@@ -33,8 +33,12 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasStaleBoundNetwork,
   isManagedServiceAccount,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -770,6 +774,13 @@ const desiredTemplate = (
   };
 };
 
+const withoutVpcAccess = (
+  template: cloudrun.GoogleCloudRunV2ExecutionTemplate,
+): cloudrun.GoogleCloudRunV2ExecutionTemplate => ({
+  ...template,
+  template: { ...template.template, vpcAccess: undefined },
+});
+
 /** Waits on a Cloud Run long-running operation (revisions roll out in minutes). */
 const waitForOperation = (
   operation: cloudrun.GoogleLongrunningOperation,
@@ -1029,13 +1040,41 @@ const makeJobProvider = () =>
         grants: secretEnv.grants,
       });
       const serviceAccount = identity.serviceAccount;
-      const effectiveNews: JobProps = { ...news, containers, serviceAccount };
-
       let current = yield* getByName(name);
       if (current?.deleteTime !== undefined) {
         yield* waitUntilGone(name);
         current = undefined;
       }
+
+      // Volumes the bindings mount (`Mount*`, `GCP.SQL.Connect`) join the
+      // declared ones. Left undeclared, the job's other volumes stay as
+      // they are.
+      const observedTask = current?.template?.template;
+      const mounted = clearStaleBoundVolumes(
+        mountBoundVolumes(
+          {
+            volumes: news.volumes ?? observedTask?.volumes,
+            containers: containers as cloudrun.GoogleCloudRunV2Container[] | undefined,
+          },
+          hostBindings,
+        ),
+        observedTask,
+      );
+      const connected = yield* connectBoundVolumes(
+        { vpcAccess: news.vpcAccess, executionEnvironment: news.executionEnvironment },
+        hostBindings,
+      );
+      // Egress a removed NFS mount added goes by sending the template
+      // without `vpcAccess` (Cloud Run rejects an empty one).
+      const staleNetwork = hasStaleBoundNetwork(connected, observedTask);
+      const effectiveNews: JobProps = {
+        ...news,
+        containers: mounted.containers as JobContainer[] | undefined,
+        volumes: mounted.volumes,
+        vpcAccess: connected.vpcAccess,
+        executionEnvironment: connected.executionEnvironment,
+        serviceAccount,
+      };
 
       if (current === undefined) {
         const created = yield* cloudrun
@@ -1099,17 +1138,19 @@ const makeJobProvider = () =>
       const serviceAccountChanged =
         (current.template?.template?.serviceAccount ?? "") !== serviceAccount;
       const executionEnvironmentChanged =
-        news.executionEnvironment !== undefined &&
-        (current.template?.template?.executionEnvironment ?? "") !== news.executionEnvironment;
+        effectiveNews.executionEnvironment !== undefined &&
+        (current.template?.template?.executionEnvironment ?? "") !==
+          effectiveNews.executionEnvironment;
       const encryptionKeyChanged =
         news.encryptionKey !== undefined &&
         (current.template?.template?.encryptionKey ?? "") !== news.encryptionKey;
       const vpcChanged =
-        news.vpcAccess !== undefined &&
-        stable(news.vpcAccess) !== stable(current.template?.template?.vpcAccess);
+        staleNetwork ||
+        (effectiveNews.vpcAccess !== undefined &&
+          stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess));
       const volumesChanged =
-        news.volumes !== undefined &&
-        stable(news.volumes) !== stable(current.template?.template?.volumes ?? []);
+        effectiveNews.volumes !== undefined &&
+        stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
       const launchStageChanged =
         news.launchStage !== undefined && (current.launchStage ?? "GA") !== news.launchStage;
       const binaryAuthorizationChanged =
@@ -1146,7 +1187,9 @@ const makeJobProvider = () =>
           annotations: news.annotations !== undefined ? desiredAnnotations : current.annotations,
           launchStage: news.launchStage ?? current.launchStage,
           binaryAuthorization: news.binaryAuthorization ?? current.binaryAuthorization,
-          template: desiredTemplate(effectiveNews, current),
+          template: staleNetwork
+            ? withoutVpcAccess(desiredTemplate(effectiveNews, current))
+            : desiredTemplate(effectiveNews, current),
           name,
         });
         yield* waitForOperation(operation);
