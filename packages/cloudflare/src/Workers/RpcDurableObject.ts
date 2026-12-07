@@ -363,8 +363,8 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  *
  * ### Cross-script binding via `Counter.from(Worker)`
  * **Example:** Hosting on WorkerA, binding from WorkerB
- * The host Worker declares `Counter` in its `Deps` (third type
- * arg of `Worker<Self, Bindings, Deps>` or second of
+ * The host Worker lists `Counter` under `objects` in its `Deps` (third
+ * type arg of `Worker<Self, Bindings, Deps>` or second of
  * `RpcWorker<Self, Deps>`) and provides `CounterLive`. Any other
  * Worker uses `Counter.from(HostWorker)` to bind to the same DO
  * instances — writes through `HostWorker.getByName(name)` are
@@ -373,7 +373,7 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * // host worker (declares + provides Counter)
  * import CounterLive, { Counter } from "./counter.ts";
  *
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
+ * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, { objects: Counter }>()(
  *   "WorkerA",
  *   { main: import.meta.url },
  * ) {}
@@ -403,13 +403,13 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * ```
  *
  * **Example:** Self-hosted isolated namespace
- * A Worker that declares `Counter` in its own `Deps` and provides
+ * A Worker that lists `Counter` under `objects` in its own `Deps` and provides
  * `CounterLive` hosts its own isolated namespace — instances under
  * it are separate from any other host's. Use `Counter.from(Self)`
  * inside the host to be explicit about which script's namespace
  * you're binding to.
  * ```typescript
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, Counter>()(
+ * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, { objects: Counter }>()(
  *   "WorkerC",
  *   { main: import.meta.url },
  * ) {}

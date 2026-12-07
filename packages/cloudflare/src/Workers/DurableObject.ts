@@ -628,17 +628,17 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  *
  * To make this type-safe, the **host Worker** must declare the DO
  * as part of its public contract via the third type argument to
- * `Cloudflare.Worker<Self, Bindings, Deps>()`. `Deps` is the set
- * of DO classes (or other Workers) the script exposes for other
- * scripts to bind to.
+ * `Cloudflare.Worker<Self, Bindings, Deps>()`. `Deps` lists what the
+ * script hosts for other scripts to bind to: Durable Objects under
+ * `objects`, `WorkerEntrypoint` classes under `entrypoints`.
  *
  * **Example:** Host Worker declares the DO in its contract
  * ```typescript
  * // workerA.ts — hosts Counter
  * import { Counter, CounterLive } from "./object.ts";
  *
- * //                                       ^^^^^^^ declared as part of WorkerA's public contract
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
+ * // `objects: Counter` declares the DO as part of WorkerA's public contract
+ * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, { objects: Counter }>()(
  *   "WorkerA",
  *   { main: import.meta.url },
  * ) {}
@@ -675,7 +675,7 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * ```
  *
  * :::tip
- * The `, Counter` in `Worker<WorkerA, {}, Counter>` is what makes
+ * The `objects: Counter` in `Worker<WorkerA, {}, { objects: Counter }>` is what makes
  * `Counter.from(WorkerA)` type-check. You can still bind across
  * scripts without it (the runtime works either way), but consumers
  * will get a TypeScript error because `WorkerA` doesn't declare
@@ -714,7 +714,7 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * **Example:** Two hosts, two isolated namespaces
  * ```typescript
  * // workerC.ts — another host of Counter, isolated from WorkerA
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, Counter>()(
+ * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, { objects: Counter }>()(
  *   "WorkerC",
  *   { main: import.meta.url },
  * ) {}

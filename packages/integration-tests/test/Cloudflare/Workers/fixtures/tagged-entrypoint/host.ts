@@ -24,9 +24,11 @@ export class Admin extends Cloudflare.WorkerEntrypoint<Admin>()(
 ) {}
 
 /** The Worker exporting `Gateway` and `Admin` beside its default export. */
-export class GatewayHost extends Cloudflare.Worker<GatewayHost, {}, Gateway | Admin>()(
-  "GatewayHost",
-) {}
+export class GatewayHost extends Cloudflare.Worker<
+  GatewayHost,
+  {},
+  { objects: Tally; entrypoints: Gateway | Admin }
+>()("GatewayHost") {}
 
 /** The implementation of `Gateway`, provided to the Worker that exports it. */
 export const GatewayLive = Gateway.make(

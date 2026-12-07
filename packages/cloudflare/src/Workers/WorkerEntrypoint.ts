@@ -1,5 +1,4 @@
 import type { Rpc } from "@cloudflare/workers-types";
-import type { Dependencies } from "alchemy/Dependencies";
 import type { Input } from "alchemy/Input";
 import { isResourceOfType } from "alchemy/Resource";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -16,7 +15,7 @@ import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 import cloudflare_workers from "./cloudflare_workers.ts";
 import { makeRpcStub } from "./Rpc.ts";
-import { Worker, type WorkerShape } from "./Worker.ts";
+import { Worker, type WorkerEntrypoints, type WorkerShape } from "./Worker.ts";
 import { bindWorker } from "./WorkerBinding.ts";
 import { WorkerExecutionContext, WorkerTypeId } from "./WorkerRuntime.ts";
 
@@ -227,8 +226,8 @@ export interface WorkerEntrypointBinding<
  * A Worker that binds an entrypoint imports its class. Declare the class
  * without an implementation and give the implementation to the host Worker
  * as a Layer, so only the host's bundle carries it. Declare the host Worker
- * the same way, and list the entrypoint as its third type argument: that is
- * what lets another Worker bind it.
+ * the same way, and list the entrypoint under `entrypoints` in its third type
+ * argument: that is what lets another Worker bind it.
  *
  * **Example:** Declare the class
  * ```typescript
@@ -252,7 +251,7 @@ export interface WorkerEntrypointBinding<
  *   }),
  * );
  *
- * export class Api extends Cloudflare.Worker<Api, {}, Gateway>()("Api") {}
+ * export class Api extends Cloudflare.Worker<Api, {}, { entrypoints: Gateway }>()("Api") {}
  *
  * export default Api.make(
  *   { main: import.meta.url },
@@ -266,8 +265,8 @@ export interface WorkerEntrypointBinding<
  * ### Calling an Entrypoint from an Effect Worker
  * `Gateway.from(worker)` binds the entrypoint of the Worker that exports it
  * and returns a client whose methods are Effects. It type-checks when the
- * Worker lists the entrypoint in its third type argument. Inside the host
- * Worker, `yield* Gateway` returns the same client over workerd's
+ * Worker lists the entrypoint under `entrypoints` in its third type argument.
+ * Inside the host Worker, `yield* Gateway` returns the same client over workerd's
  * `ctx.exports` loopback, which deploys no binding.
  *
  * **Example:** Bind another Worker's entrypoint
@@ -346,7 +345,7 @@ export type WorkerEntrypointImpl<Shape> = {
 
 /** `Gateway.from(worker)`: a client of the entrypoint `worker` exports. */
 export type WorkerEntrypointFrom<Self, Shape> = <Req = never>(
-  worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+  worker: WorkerEntrypoints<Self> | Effect.Effect<WorkerEntrypoints<Self>, never, Req>,
   options?: Pick<WorkerEntrypointOptions, "props">,
 ) => Effect.Effect<Shape, never, Worker | Req>;
 

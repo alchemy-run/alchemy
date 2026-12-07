@@ -32,6 +32,7 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import path from "pathe";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Container } from "../Containers/Container.ts";
@@ -132,6 +133,47 @@ export type WorkerCodeUpdateStrategy =
        */
       maxDelay?: Duration.Input;
     };
+
+/**
+ * What a Worker hosts for other Workers to bind, as the third type argument
+ * of `Cloudflare.Worker<Self, Shape, Deps>()`:
+ *
+ * ```typescript
+ * export class Api extends Cloudflare.Worker<
+ *   Api,
+ *   {},
+ *   { objects: Counter; entrypoints: Gateway | Admin }
+ * >()("Api") {}
+ * ```
+ *
+ * List several of a kind as a union.
+ */
+export interface WorkerDependencies {
+  /** Durable Objects the Worker hosts, bound with `Counter.from(Api)`. */
+  objects?: unknown;
+  /** `WorkerEntrypoint` classes the Worker exports, bound with `Gateway.from(Api)`. */
+  entrypoints?: unknown;
+  /** Containers the Worker's Durable Objects run, deployed with the Worker. */
+  containers?: Container.Application<any>;
+}
+
+/** The union a Worker lists under one key of its {@link WorkerDependencies}. */
+export type WorkerDependency<Deps, Key extends keyof WorkerDependencies> = Key extends keyof Deps
+  ? Exclude<Deps[Key], undefined>
+  : never;
+
+/**
+ * Tags a Worker with the `WorkerEntrypoint` classes it exports, so
+ * `Gateway.from(Api)` type-checks only when `Api` lists `Gateway`.
+ */
+export interface WorkerEntrypoints<A> {
+  /**
+   * Contravariant because it's checked as input to a function (`Gateway.from(Api)`)
+   *
+   * @internal phantom type
+   */
+  "~alchemy/entrypoints": Types.Contravariant<A>;
+}
 
 export type WorkerServices =
   | Worker
@@ -3048,13 +3090,16 @@ export const Worker: ResourceClassLike<Worker> & {
    */
   lookup(props: PropsInput<WorkerLookup>): Worker;
 } & Effect.Effect<Worker & WorkerRuntimeContext & RuntimeContext, never, Worker> & {
-    <Self, Shape extends WorkerShape, Deps = never>(): {
+    <Self, Shape extends WorkerShape, Deps extends WorkerDependencies = {}>(): {
       <const Id extends string>(
         id: Id,
       ): Effect.Effect<
-        Worker & Rpc<Self> & Dependencies<Deps>,
+        Worker &
+          Rpc<Self> &
+          Dependencies<WorkerDependency<Deps, "objects">> &
+          WorkerEntrypoints<WorkerDependency<Deps, "entrypoints">>,
         never,
-        Self | Extract<Deps, Container.Application<any>> | Providers
+        Self | WorkerDependency<Deps, "containers"> | Providers
       > &
         Named<Id> &
         PlatformIdentity<Id> & {
@@ -3068,7 +3113,7 @@ export const Worker: ResourceClassLike<Worker> & {
           ): Layer.Layer<
             Self,
             never,
-            | Extract<Deps, Container.Application<any>>
+            | WorkerDependency<Deps, "containers">
             | Providers
             | Exclude<PropsReq | InitReq, Self | WorkerServices | Tag<WorkerTypeId>>
           >;

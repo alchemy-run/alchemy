@@ -14,7 +14,13 @@ import * as Layer from "effect/Layer";
 import { type Rpc, RpcClient, type RpcGroup, RpcSerialization } from "effect/rpc";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
 import { declareServiceBinding } from "./internal/ServiceBinding.ts";
-import type { Worker, WorkerProps } from "./Worker.ts";
+import type {
+  Worker,
+  WorkerDependencies,
+  WorkerDependency,
+  WorkerEntrypoints,
+  WorkerProps,
+} from "./Worker.ts";
 import { Worker as WorkerCtor, WorkerEnvironment } from "./Worker.ts";
 import type { WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 
@@ -50,18 +56,25 @@ const SchemaSymbol = Symbol.for("alchemy.RpcWorker.schema");
 // and shouldn't leak into the Stack-side service signature.
 //
 // `Deps` mirrors `Cloudflare.Worker<Self, Bindings, Deps>` — declares
-// the DOs / Workers this script publishes for cross-script binding so
-// `Counter.from(WorkerA)` type-checks from another script.
+// the Durable Objects (`objects`) and entrypoints (`entrypoints`) this
+// script hosts so `Counter.from(WorkerA)` type-checks from another script.
 //
 // `Id` is the const logical id (`Named<Id>`), matching `Cloudflare.Worker`.
 export interface RpcWorkerYieldable<
   Self,
   Rpcs extends Rpc.Any,
-  Deps = never,
+  Deps extends WorkerDependencies = {},
   Id extends string = string,
 >
   extends
-    Effect.Effect<Worker<{}> & RpcShape<Self> & Dependencies<Deps>, never, any>,
+    Effect.Effect<
+      Worker<{}> &
+        RpcShape<Self> &
+        Dependencies<WorkerDependency<Deps, "objects">> &
+        WorkerEntrypoints<WorkerDependency<Deps, "entrypoints">>,
+      never,
+      any
+    >,
     Named<Id>,
     PlatformIdentity<Id> {
   /** @internal */
@@ -79,9 +92,9 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
    * Class-based form: `class X extends RpcWorker<X>()(name, props, impl)`.
    *
    * The optional second type argument `Deps` mirrors
-   * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the DOs
-   * this Worker publishes for cross-script binding so consumers can
-   * write `Counter.from(WorkerA)` and have it type-check. `Rpcs` is
+   * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the Durable
+   * Objects (`objects`) and entrypoints (`entrypoints`) this Worker hosts
+   * so consumers can write `Counter.from(WorkerA)` and have it type-check. `Rpcs` is
    * always inferred from `props.schema`.
    *
    * Yielding the class in a Stack returns the {@link Worker} resource
@@ -89,7 +102,7 @@ export interface RpcWorkerClass extends Effect.Effect<Worker, never, RpcWorkerSc
    * a typed `RpcClient` for *this* worker's rpc group from inside
    * another worker's init, call {@link RpcWorker.bind}.
    */
-  <Self, Deps = never>(): {
+  <Self, Deps extends WorkerDependencies = {}>(): {
     /**
      * Modular form (no impl). Mirrors `Cloudflare.Worker<Self>()(id, props)`.
      * Use `WorkerClass.make(impl)` to provide the runtime as a
@@ -352,14 +365,17 @@ const bind = <Self, Rpcs extends Rpc.Any>(
  * ### Hosting a Durable Object for cross-script binding
  * **Example:** `RpcWorker<Self, Deps>()` declares published DOs
  * The optional second type argument `Deps` mirrors
- * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the DOs
- * this Worker publishes for cross-script binding. With `Counter`
- * named in `Deps`, any other Worker can write
+ * `Cloudflare.Worker<Self, Bindings, Deps>` — it declares the Durable
+ * Objects this Worker hosts for cross-script binding. With `Counter`
+ * listed under `objects`, any other Worker can write
  * `Counter.from(TaskWorker)` and have it type-check.
  * ```typescript
  * import { Counter } from "./counter.ts";
  *
- * export class TaskWorker extends Cloudflare.RpcWorker<TaskWorker, Counter>()(
+ * export class TaskWorker extends Cloudflare.RpcWorker<
+ *   TaskWorker,
+ *   { objects: Counter }
+ * >()(
  *   "TaskWorker",
  *   { main: import.meta.url, schema: TaskRpcs },
  * ) {}

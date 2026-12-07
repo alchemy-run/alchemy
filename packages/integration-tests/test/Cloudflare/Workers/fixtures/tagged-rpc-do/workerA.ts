@@ -14,7 +14,7 @@ import { Counter, CounterLive } from "./object.ts";
 // the DO — every call is proxied to `counter.getByName(key).method({...})`.
 // Consumers can therefore hit the counter over a service binding via
 // `Cloudflare.RpcWorker.bind(WorkerA)` without knowing about DO routing.
-export class WorkerA extends Cloudflare.RpcWorker<WorkerA, Counter>()("WorkerA", {
+export class WorkerA extends Cloudflare.RpcWorker<WorkerA, { objects: Counter }>()("WorkerA", {
   schema: CounterRpcs,
 }) {}
 

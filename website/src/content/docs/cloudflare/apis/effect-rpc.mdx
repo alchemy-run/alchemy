@@ -475,7 +475,7 @@ export default TaskWorker.make(
 ```
 
 The class can also declare DOs it publishes via the second type
-argument — `RpcWorker<Self, Deps>()` mirrors
+argument — `RpcWorker<TaskWorker, { objects: Counter }>()` mirrors
 `Cloudflare.Worker<Self, Bindings, Deps>` so cross-script
 `Counter.from(TaskWorker)` type-checks.
 

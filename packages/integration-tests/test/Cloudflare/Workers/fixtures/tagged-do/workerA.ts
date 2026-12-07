@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { Counter, CounterLive } from "./object.ts";
 
 // Tag
-export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()("WorkerA") {}
+export class WorkerA extends Cloudflare.Worker<WorkerA, {}, { objects: Counter }>()("WorkerA") {}
 
 // Layer
 export default WorkerA.make(
