@@ -175,6 +175,28 @@ fn scope_of(function: &Json) -> Scope {
                         named(node, inner);
                         return;
                     }
+                    // A function a list is asked with is called there and then, and is gone
+                    // before anything is given another value: it reads each name as it is.
+                    // What it holds inside is looked at as this function's own.
+                    Some("CallExpression")
+                        if matches!(
+                            node["callee"]["property"]["name"].as_str(),
+                            Some("map" | "filter" | "flatMap" | "some" | "every" | "find" | "reduce")
+                        ) && node["callee"]["computed"] != true =>
+                    {
+                        walk(&node["callee"], scope, assigned, inner);
+                        for argument in node["arguments"].as_array().into_iter().flatten() {
+                            if matches!(
+                                argument["type"].as_str(),
+                                Some("ArrowFunctionExpression" | "FunctionExpression")
+                            ) {
+                                walk(&argument["body"], scope, assigned, inner);
+                            } else {
+                                walk(argument, scope, assigned, inner);
+                            }
+                        }
+                        return;
+                    }
                     Some("VariableDeclarator") => declared(&node["id"], &mut scope.declared),
                     Some("AssignmentExpression") => {
                         if let Some(name) = node["left"]["name"].as_str() {

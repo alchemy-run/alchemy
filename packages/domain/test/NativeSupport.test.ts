@@ -428,3 +428,182 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   300_000,
 );
+
+/** The same numbers every run: a generator seeded with one number. */
+const seeded = (seed: number) => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+/**
+ * Programs written at random out of what the table says is run: expressions of each kind
+ * of value built of each other, and small functions that loop and give names other values.
+ * A row is held to JavaScript by its own case; these hold what rows make together.
+ */
+const programs = (seed: number, count: number): ReadonlyArray<string> => {
+  const next = seeded(seed);
+  const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
+  const number = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () =>
+      pick([
+        ...["0", "1", "2", "3", "(-1)", "0.5", "10", "1.5", "7"],
+        ...["s.zero", "s.one", "s.two", "s.half", "s.less"],
+        ...names,
+      ]);
+    if (depth <= 0) return leaf();
+    const sub = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${sub()} ${pick(["+", "-", "*", "/", "%"])} ${sub()})`,
+      () => `(-${sub()})`,
+      () => `Math.${pick(["abs", "floor", "ceil", "round", "trunc"])}(${sub()})`,
+      () => `Math.${pick(["max", "min"])}(${sub()}, ${sub()})`,
+      () => `${list(depth - 1, names)}.length`,
+      () => `(${truth(depth - 1, names)} ? ${sub()} : ${sub()})`,
+      () => `(${list(depth - 1, names)}[${pick(["0", "1", "5", "(-1)"])}] ?? ${sub()})`,
+      () => `${list(depth - 1, names)}.reduce((sum, item) => sum + item, ${sub()})`,
+      () => `${text(depth - 1, names)}.length`,
+      () => `(${sub()} || ${sub()})`,
+      () => `(${sub()} && ${sub()})`,
+    ])();
+  };
+  const text = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(['""', '"a"', '"b"', '"ab"', "s.text", "s.empty"]);
+    if (depth <= 0) return leaf();
+    const sub = () => text(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${sub()} + ${sub()})`,
+      () => `(${sub()} + ${number(depth - 1, names)})`,
+      () => `\`\${${number(depth - 1, names)}}-\${${sub()}}\``,
+      () => `(${truth(depth - 1, names)} ? ${sub()} : ${sub()})`,
+      () => `\`\${${list(depth - 1, names)}}\``,
+    ])();
+  };
+  const truth = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(["true", "false", "s.flag"]);
+    if (depth <= 0) return leaf();
+    const sub = () => truth(depth - 1, names);
+    const some = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `(${some()} ${pick(["<", "<=", ">", ">=", "===", "!=="])} ${some()})`,
+      () =>
+        `(${text(depth - 1, names)} ${pick(["===", "!==", "<", ">="])} ${text(depth - 1, names)})`,
+      () => `!${sub()}`,
+      () => `(${sub()} ${pick(["&&", "||"])} ${sub()})`,
+      () => `${list(depth - 1, names)}.includes(${some()})`,
+      () => `${list(depth - 1, names)}.some((item) => item > ${some()})`,
+      () => `${list(depth - 1, names)}.every((item, at) => item + at < ${some()})`,
+      () => `(${pick(["s.nothing", "s.list[9]", some()])} ${pick(["==", "!="])} null)`,
+      () => `!!${some()}`,
+    ])();
+  };
+  const list = (depth: number, names: ReadonlyArray<string>): string => {
+    const leaf = () => pick(["s.list", "s.none", "[1, 2]", "[0.5]", "[3, 3, (-1)]"]);
+    if (depth <= 0) return leaf();
+    const sub = () => list(depth - 1, names);
+    const some = () => number(depth - 1, names);
+    return pick([
+      leaf,
+      () => `[${some()}, ${some()}]`,
+      () => `${sub()}.map((item, at) => item ${pick(["+", "*", "-"])} ${pick(["at", some()])})`,
+      () => `${sub()}.filter((item) => item ${pick(["<", ">", "!=="])} ${some()})`,
+      () => `${sub()}.concat(${sub()})`,
+      () => `[...${sub()}, ${some()}]`,
+      () => `${sub()}.flatMap((item) => [item, ${some()}])`,
+    ])();
+  };
+  /** A function that loops and gives its names other values, and what it comes to. */
+  const routine = (): string => {
+    const names = ["a", "b"];
+    const lines: Array<string> = [`let a = ${number(1, [])};`, `let b = ${number(1, [])};`];
+    const block = (depth: number, inLoop: boolean): Array<string> => {
+      const out: Array<string> = [];
+      for (let at = 0; at < 1 + Math.floor(next() * 3); at++) {
+        const name = pick(names);
+        out.push(
+          pick([
+            () => `${name} = ${number(1, names)};`,
+            () => `${name} ${pick(["+=", "-=", "*="])} ${number(1, names)};`,
+            () => `${name}${pick(["++", "--"])};`,
+            () =>
+              depth > 0
+                ? `if (${truth(1, names)}) { ${block(depth - 1, inLoop).join(" ")} } else { ${block(depth - 1, inLoop).join(" ")} }`
+                : `${name} = ${number(0, names)};`,
+            () =>
+              depth > 0
+                ? `for (const item of ${list(1, names)}) { ${block(depth - 1, true).join(" ")} ${name} += item; }`
+                : `${name} += 1;`,
+            () =>
+              depth > 0
+                ? `for (let at = 0; at < ${pick(["0", "1", "3"])}; at++) { ${block(depth - 1, true).join(" ")} ${name} += at; }`
+                : `${name} -= 1;`,
+            () =>
+              depth > 0
+                ? `{ let turns = 0; while (turns < ${pick(["0", "2", "4"])}) { turns++; ${block(depth - 1, true).join(" ")} } }`
+                : `${name} *= 2;`,
+            () =>
+              inLoop
+                ? `if (${truth(1, names)}) ${pick(["continue", "break"])};`
+                : `${name} = ${name} + 1;`,
+          ])(),
+        );
+      }
+      return out;
+    };
+    lines.push(...block(2, false));
+    return `(() => { ${lines.join(" ")} return \`\${a}|\${b}\`; })()`;
+  };
+  return Array.from({ length: count }, (_, at) =>
+    at % 4 === 3
+      ? routine()
+      : pick([
+          () => number(3, []),
+          () => text(3, []),
+          () => truth(3, []),
+          () => `\`\${${list(3, [])}}\``,
+        ])(),
+  );
+};
+
+it.effect(
+  "programs written at random out of what it runs come to what JavaScript makes of them",
+  () =>
+    Effect.gen(function* () {
+      const held = new Function(`return (${state});`)() as unknown;
+      const run = (program: string): unknown => new Function("s", `return (${program});`)(held);
+      const asked = programs(4199, 2_400).flatMap((program) => {
+        const literal = written(run(program));
+        return literal === undefined ? [] : [{ program, rule: `same(${program}, ${literal})` }];
+      });
+      expect(asked.length).toBe(2_400);
+      const made = yield* Effect.promise(() =>
+        make(
+          "Programs",
+          asked.map((one) => one.rule),
+          false,
+        ),
+      );
+      expect(asked.filter((_, at) => made.truths[at] !== true).map((one) => one.program)).toEqual(
+        [],
+      );
+      const report = yield* Native.check(made.model, {
+        source: made.source,
+        apis: [made.api],
+        proofs: false,
+      });
+      const found = Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]));
+      // Every one is built of what the table says is run: each is run, and agreed on.
+      expect(
+        asked.flatMap((one, at) =>
+          found[`Truth.r${at}`] === "checked" ? [] : [`${found[`Truth.r${at}`]}: ${one.program}`],
+        ),
+        "another answer than JavaScript's, or one it did not run",
+      ).toEqual([]);
+      expect(report.unread ?? [], "what it did not run").toEqual([]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  300_000,
+);
