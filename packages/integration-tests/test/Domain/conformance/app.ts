@@ -31,6 +31,9 @@
  * - `/api` serves {@link ConformanceApi}: calls over HTTP, live reads over WebSockets
  * - `/bench/:id?shape=&n=&consistency=&fresh=&lag=` times `n` commands sent one after
  *   another through {@link LatencyApi}, from inside the front: see `latency.ts`
+ * - `/throughput/:id?shape=&n=&group=` imports `n` events into an instance of a bench
+ *   shape (`latency-model.ts`); `{ version }`. `/count/:key?shape=` answers how many events
+ *   the shape's target has for the key, the least where there are several: see `throughput.ts`
  */
 import * as Domain from "@alchemy.run/domain";
 import type { ImportOutOfOrder, UnexpectedVersion } from "@alchemy.run/domain";
@@ -41,7 +44,30 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Option from "effect/Option";
 import { runCases } from "../vault/cases.ts";
-import { One, OneView } from "./latency-model.ts";
+import {
+  Chain,
+  ChainSecond,
+  ChainTicked,
+  Four,
+  FourA,
+  FourB,
+  FourC,
+  FourD,
+  FourTicked,
+  Logged,
+  LoggedLog,
+  LoggedTicked,
+  One,
+  OneTicked,
+  OneView,
+  Shared,
+  SharedByGroup,
+  SharedTicked,
+  Spread,
+  SpreadTicked,
+  SpreadView,
+  spreadKeys,
+} from "./latency-model.ts";
 import {
   ConformanceApi,
   Counter,
@@ -93,6 +119,20 @@ export const app = Effect.gen(function* () {
   const progress = yield* TotalWriter.Progress;
   const internals = yield* Model.Internals;
   const ones = yield* OneView;
+  // The throughput benchmark's shapes: see `throughput.ts`.
+  const shapes = {
+    one: yield* One,
+    four: yield* Four,
+    chain: yield* Chain,
+    shared: yield* Shared,
+    spread: yield* Spread,
+    logged: yield* Logged,
+  };
+  const fours = [yield* FourA, yield* FourB, yield* FourC, yield* FourD];
+  const chainSeconds = yield* ChainSecond;
+  const groups = yield* SharedByGroup;
+  const spreads = yield* SpreadView;
+  const logs = yield* LoggedLog;
   const vault = yield* Domain.Vault;
   // Only the model's next version has it.
   const replays = yield* Effect.serviceOption(CounterReplay);
@@ -112,6 +152,91 @@ export const app = Effect.gen(function* () {
     switch (action) {
       case "api":
         return yield* api.fetch;
+      case "throughput": {
+        const n = Number(url.searchParams.get("n") ?? "1");
+        const group = url.searchParams.get("group") ?? id;
+        const events = <E>(make: () => E) => Array.from({ length: n }, make);
+        const options = { commandId: `throughput:${id}`, expectedVersion: 0 };
+        const imported: Effect.Effect<
+          { readonly version: number },
+          UnexpectedVersion | ImportOutOfOrder
+        > = (() => {
+          switch (url.searchParams.get("shape")) {
+            case "four":
+              return shapes.four.import(
+                Four.ref(id),
+                events(() => new FourTicked({})),
+                options,
+              );
+            case "chain":
+              return shapes.chain.import(
+                Chain.ref(id),
+                events(() => new ChainTicked({})),
+                options,
+              );
+            case "shared":
+              return shapes.shared.import(
+                Shared.ref(id),
+                events(() => new SharedTicked({ group })),
+                options,
+              );
+            case "spread":
+              return shapes.spread.import(
+                Spread.ref(id),
+                events(() => new SpreadTicked({})),
+                options,
+              );
+            case "logged":
+              return shapes.logged.import(
+                Logged.ref(id),
+                events(() => new LoggedTicked({})),
+                options,
+              );
+            default:
+              return shapes.one.import(
+                One.ref(id),
+                events(() => new OneTicked({})),
+                options,
+              );
+          }
+        })();
+        const receipt = yield* imported.pipe(Effect.orDie);
+        return yield* HttpServerResponse.json({ version: receipt.version });
+      }
+      case "count": {
+        const counted = (read: Effect.Effect<Option.Option<{ readonly count: number }>, unknown>) =>
+          read.pipe(
+            Effect.orDie,
+            Effect.map((state) => Option.getOrElse(state, () => ({ count: 0 })).count),
+          );
+        const least = (counts: ReadonlyArray<number>) => Math.min(...counts);
+        const count: number = yield* (() => {
+          switch (url.searchParams.get("shape")) {
+            case "four":
+              return Effect.map(
+                Effect.forEach(fours, (view) => counted(view.get(Four.ref(id)))),
+                least,
+              );
+            case "chain":
+              return counted(chainSeconds.get(Chain.ref(id)));
+            case "shared":
+              return counted(groups.get(id));
+            case "spread":
+              return Effect.map(
+                Effect.forEach(spreadKeys(id), (key) => counted(spreads.get(key))),
+                least,
+              );
+            case "logged":
+              return Effect.map(
+                logs.list(Logged.ref(id), { order: "desc", take: 1 }),
+                (page) => page.entries[0]?.envelope.seq ?? 0,
+              );
+            default:
+              return counted(ones.get(One.ref(id)));
+          }
+        })();
+        return yield* HttpServerResponse.json({ count });
+      }
       case "bench": {
         const shape = url.searchParams.get("shape") ?? "one";
         const n = Number(url.searchParams.get("n") ?? "10");
