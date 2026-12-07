@@ -10956,7 +10956,8 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const cloud = yield* Cloud;
       yield* stack.destroy();
-      const deploy = (name: string) => stack.deploy(named({ name }));
+      const deploy = (name: string, retain = false) =>
+        stack.deploy(named({ name }).pipe(RemovalPolicy.retain(retain)));
       yield* deploy("old");
 
       cloud.crash.add("second");
@@ -10974,11 +10975,13 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
         old: { status: "replacing", props: { name: "second" }, attr: undefined },
       });
 
-      cloud.events.length = 0;
-      const rollback = yield* deploy("second").pipe(Effect.flip);
-      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
-      expect(cloud.events).toEqual(["read second"]);
-      expect(yield* getState("Subject")).toEqual(checkpoint);
+      for (const retain of [false, true]) {
+        cloud.events.length = 0;
+        const rollback = yield* deploy("second", retain).pipe(Effect.flip);
+        expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+        expect(cloud.events).toEqual(["read second"]);
+        expect(yield* getState("Subject")).toEqual(checkpoint);
+      }
 
       yield* deploy("fresh");
       yield* deploy("second");

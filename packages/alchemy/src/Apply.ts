@@ -1322,11 +1322,11 @@ const executeNode = (
         let old = replacement.old;
         for (;;) {
           // Cleanup can recover an interrupted generation by its saved props.
+          // Reserve its key even under retain because a retry can change the policy.
           const oldIdentity =
             old.attr === undefined &&
             prop !== undefined &&
             node.provider.read !== undefined &&
-            node.resource.RemovalPolicy !== "retain" &&
             old.adoptionBlocked !== "migrated-fqn" &&
             !old.propsIncomplete
               ? old.props?.[prop]
