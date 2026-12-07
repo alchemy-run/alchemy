@@ -1,6 +1,6 @@
 ---
 title: Calling functions
-description: Call Convex queries, mutations and actions from a Worker or Lambda, typed by their declarations, and read usage, audit logs and data.
+description: Call Convex queries, mutations and actions from a Worker or Lambda, typed by Confect refs, and read usage, audit logs and data.
 ---
 
 import Boundaries from "../../../../components/diagrams/Boundaries.astro";
@@ -15,57 +15,56 @@ A server calls a Convex function over HTTP, at the deployment's URL. Anyone with
   ]}
   zones={[{ id: "deployment", label: "prod", type: "deployment", nodes: ["list", "notify"], labelAt: "right" }]}
   links={[
-    { from: "api", to: "list", label: "RunQuery" },
+    { from: "api", to: "list", label: "calls" },
     { from: "api", to: "deployment", kind: "blocked", label: "internal" },
   ]}
   caption="The Worker reaches the public query with the deployment's URL alone. An internal function only answers the deployment's own functions, like a mutation that schedules it."
 />
 
-## Call a declared function
+## Call a Confect function
 
-Bind the deployment, then pass the function's [declaration](/convex/functions/queries-mutations-actions). Arguments, result and failure are typed by it:
+Bind the deployment with `ConfectClient`, then pass a function's ref from `confect/_generated/refs`. Arguments, result and failure are typed by its spec:
 
 ```typescript title="src/api.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Convex from "@alchemy.run/convex";
+import { ConfectClient, ConfectClientHttp } from "@alchemy.run/convex/ConfectClient";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import refs from "../confect/_generated/refs";
 import { Backend } from "./backend.ts";
-import { ListMessages } from "./messages.ts";
 
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const list = yield* Convex.RunQuery(Backend);
+    const convex = yield* ConfectClient(Backend);
     return {
       fetch: Effect.gen(function* () {
-        const messages = yield* list(ListMessages, { channel: "general" });
+        const messages = yield* convex.query(refs.public.messages.list, { channel: "general" });
         return yield* HttpServerResponse.json(messages);
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(Convex.RunQueryHttp)),
+  }).pipe(Effect.provide(ConfectClientHttp)),
 ) {}
 ```
 
-The arguments are encoded with the declaration's schema and the result decoded, so a `Date` field arrives as a `Date`. `RunQuery` grants nothing: the Worker gets the deployment's URL.
+`ConfectClient` grants nothing: the Worker gets the deployment's URL, and Confect's own [HTTP client](https://confect.dev/clients/js/http) encodes the arguments and decodes the result.
 
 ## Run a mutation or an action
 
-`RunMutation` and `RunAction` work the same way, and a declared failure arrives as its own tagged error:
+`mutation` and `action` work the same way, and a failure the spec declares arrives as its own tagged error:
 
 ```typescript
-const add = yield* Convex.RunMutation(Backend);
-yield* add(AddMessage, { channel: "", body: "hi" }).pipe(
+yield* convex.mutation(refs.public.messages.add, { channel: "", body: "hi" }).pipe(
   Effect.catchTag("EmptyChannel", () => Effect.log("pick a channel")),
 );
 ```
 
-Provide `Convex.RunMutationHttp` and `Convex.RunActionHttp` beside `RunQueryHttp`. A mutation or action isn't retried, because a lost response could run it twice.
+A failure the spec doesn't declare fails with `HttpClientError`.
 
 ## Call a function by path
 
-A function written without Alchemy, like one in another app, is called by its path. Arguments and results use Convex's JSON format, so `Int64` and `Bytes` arrive as tagged objects:
+A function written without Confect, like one in another app, is called by its path with `RunQuery`, `RunMutation` or `RunAction`. Arguments and results use Convex's JSON format, so `Int64` and `Bytes` arrive as tagged objects:
 
 ```typescript
 const list = yield* Convex.RunQuery(Backend);
@@ -83,7 +82,7 @@ Every query sees the same snapshot of the database.
 
 ## Handle a failure
 
-A function that throws, or doesn't exist, fails with `ConvexFunctionError`:
+Called by path, a function that throws, or doesn't exist, fails with `ConvexFunctionError`:
 
 ```typescript
 yield* list("messages:list").pipe(

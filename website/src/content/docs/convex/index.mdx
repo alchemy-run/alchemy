@@ -1,6 +1,6 @@
 ---
 title: Convex
-description: Build on Convex with Alchemy. Declare projects and deployments in TypeScript, write queries, mutations and actions with Effect, and call them typed from your Workers and Lambdas.
+description: Build on Convex with Alchemy. Declare projects and deployments in TypeScript, push functions written with Confect, bind other clouds from them, and call them typed from your Workers and Lambdas.
 ---
 
 import HubMap from "../../../components/HubMap.astro";
@@ -11,39 +11,44 @@ Convex is a backend platform: a document database and the TypeScript functions t
 
 ## A quick example
 
-A table and a query are declarations:
+A table and a query, written with [Confect](https://confect.dev):
 
-```typescript title="src/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+```typescript title="confect/tables/messages.ts"
+import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 
-export const Messages = Convex.Table("messages", Schema.Struct({ body: Schema.String }));
-
-export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-  args: Schema.Struct({}),
-  returns: Schema.Array(Messages.Document),
-}) {}
+export default Table.make(() => Schema.Struct({ body: Schema.String }));
 ```
 
-A Layer implements the query, and a file in `convex/` serves it:
+```typescript title="confect/messages.spec.ts"
+import { FunctionSpec, GroupSpec } from "@confect/core";
+import * as Schema from "effect/Schema";
+import messagesTable from "./_generated/tables/messages";
 
-```typescript title="convex/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+export default GroupSpec.make().addFunction(
+  FunctionSpec.publicQuery({ name: "list", returns: () => Schema.Array(messagesTable.Doc) }),
+);
+```
+
+```typescript title="confect/messages.impl.ts"
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ListMessages, Messages } from "../src/messages.ts";
+import { FunctionImpl, GroupImpl } from "./_generated/server";
+import { DatabaseReader } from "./_generated/services";
+import messagesTable from "./_generated/tables/messages";
+import messagesSpec from "./messages.spec";
 
-const ListMessagesLive = Layer.succeed(
-  ListMessages,
-  Effect.fn(function* () {
-    return yield* Messages.query().collect;
-  }),
+const list = FunctionImpl.make(messagesSpec, "list", () =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    return yield* reader.table(messagesTable).index("by_creation_time").collect();
+  }).pipe(Effect.orDie),
 );
 
-export const list = Convex.serve(ListMessages, ListMessagesLive);
+export default GroupImpl.make(messagesSpec).pipe(Layer.provide(list), GroupImpl.finalize);
 ```
 
-The Stack creates a project and a deployment, and pushes the functions on every deploy:
+The Stack creates a project and a deployment, and generates and pushes the functions on every deploy:
 
 ```typescript title="alchemy.run.ts"
 import * as Convex from "@alchemy.run/convex";

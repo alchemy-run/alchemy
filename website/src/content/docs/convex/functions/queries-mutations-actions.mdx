@@ -1,6 +1,6 @@
 ---
 title: Queries, mutations and actions
-description: Declare Convex queries, mutations and actions with Effect Schema, implement them as Layers, schedule work after a mutation commits, and bind other clouds from an action.
+description: Write Convex queries, mutations and actions with Confect, read deploy-time Config in their dependency layers, and bind other clouds from an action.
 ---
 
 import Tree from "../../../../components/diagrams/Tree.astro";
@@ -30,152 +30,143 @@ A mutation can't call out, because Convex may run it twice. It **schedules** an 
   caption="The query only reads. The mutation writes messages and schedules notify in the same transaction. Only the action reaches outside Convex, here an SQS Queue."
 />
 
-In Alchemy, each function is a **declaration** and a **Layer**. The declaration holds the path and the schemas, so a browser, Worker or Lambda can import it to call the function. The Layer holds the code, and runs inside Convex.
+You write the functions with [Confect](https://confect.dev), which writes them with Effect. Each group of functions is a **spec**, holding names and schemas that clients import, and an **impl**, holding the code that runs in Convex. Confect's docs cover [functions](https://confect.dev/server/functions), [middleware](https://confect.dev/server/middleware), [authentication](https://confect.dev/server/authentication), the [HTTP API](https://confect.dev/server/http-api) and [cron jobs](https://confect.dev/server/cron-jobs). Alchemy runs `confect codegen`, pushes the result, and wires up what the functions bind.
 
-## Declare a function
+## Declare functions
 
-A declaration names its path, arguments and result. The path is the file in `convex/` and the export that serves it:
+A spec names each function and its schemas. The file names the group, so `list` in `confect/messages.spec.ts` is the Convex function `messages:list`:
 
-```typescript title="src/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+```typescript title="confect/messages.spec.ts"
+import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
+import { Id } from "./_generated/id";
+import messagesTable from "./_generated/tables/messages";
 
-export const Messages = Convex.Table("messages", Schema.Struct({ channel: Schema.String, body: Schema.String }));
-
-export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-  args: Schema.Struct({ channel: Schema.String }),
-  returns: Schema.Array(Messages.Document),
-}) {}
-```
-
-`Convex.Mutation` and `Convex.Action` declare the other kinds the same way. Leave out `returns` for a function that returns nothing.
-
-## Implement it with a Layer
-
-The handler reads the table through the transaction it runs in:
-
-```typescript title="src/messages.live.ts"
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { ListMessages, Messages } from "./messages.ts";
-
-export const ListMessagesLive = Layer.succeed(
-  ListMessages,
-  Effect.fn(function* ({ channel }) {
-    return yield* Messages.query((q) =>
-      q.withIndex("by_channel", (r) => r.eq("channel", channel)),
-    ).collect;
-  }),
-);
-```
-
-A handler may only use what its kind allows. A query that inserts or schedules doesn't type-check.
-
-## Construct it once
-
-`Layer.effect` gives the handler a constructor. It runs once per Convex isolate, before the first call, and `Config` there reads the deployment's environment variables:
-
-```typescript
-export const AddMessageLive = Layer.effect(
-  AddMessage,
-  Effect.gen(function* () {
-    const prefix = yield* Config.String("MESSAGE_PREFIX");
-    return Effect.fn(function* ({ channel, body }) {
-      return yield* Messages.insert({ channel, body: `${prefix}${body}` });
-    });
-  }),
-);
-```
-
-## Serve it
-
-Each export in `convex/` registers one function, so `messages:list` is the `list` export of `convex/messages.ts`:
-
-```typescript title="convex/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
-import { MessagesLive } from "../src/messages.live.ts";
-import { AddMessage, ListMessages } from "../src/messages.ts";
-
-export const list = Convex.serve(ListMessages, MessagesLive);
-export const add = Convex.serve(AddMessage, MessagesLive);
-```
-
-Convex checks the arguments' encoded shape before the handler runs, and the handler decodes them with the declaration's schema. [Push the folder](/convex/functions/functions) with `Convex.Functions`.
-
-## Fail with a typed error
-
-Declare the failure with `error`. The caller gets the decoded value back:
-
-```typescript
 export class EmptyChannel extends Schema.TaggedError<EmptyChannel>()("EmptyChannel", {}) {}
 
-export class AddMessage extends Convex.Mutation<AddMessage>()("messages:add", {
-  args: Schema.Struct({ channel: Schema.String, body: Schema.String }),
-  returns: Messages.Id,
-  error: EmptyChannel,
-}) {}
+export default GroupSpec.make()
+  .addFunction(
+    FunctionSpec.publicQuery({
+      name: "list",
+      args: () => ({ channel: Schema.String }),
+      returns: () => Schema.Array(messagesTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.publicMutation({
+      name: "add",
+      args: () => ({ channel: Schema.String, body: Schema.String }),
+      returns: () => Id("messages"),
+      error: () => EmptyChannel,
+    }),
+  );
 ```
 
-A mutation that fails, with its declared error or any other, writes nothing.
+A caller gets `EmptyChannel` back decoded, as its own tagged error. A mutation that fails writes nothing.
 
-## Schedule work after a mutation commits
+## Implement them
 
-```typescript
-const id = yield* Messages.insert({ channel, body });
-yield* Convex.schedule(Notify, { id });
+The impl gives each function a handler, and `GroupImpl.finalize` doesn't type-check until every function has one:
+
+```typescript title="confect/messages.impl.ts"
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { FunctionImpl, GroupImpl } from "./_generated/server";
+import { DatabaseReader, DatabaseWriter } from "./_generated/services";
+import messagesTable from "./_generated/tables/messages";
+import messagesSpec, { EmptyChannel } from "./messages.spec";
+
+const list = FunctionImpl.make(messagesSpec, "list", ({ channel }) =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    return yield* reader
+      .table(messagesTable)
+      .index("by_channel", (q) => q.eq("channel", channel))
+      .collect();
+  }).pipe(Effect.orDie),
+);
+
+const add = FunctionImpl.make(messagesSpec, "add", ({ channel, body }) =>
+  Effect.gen(function* () {
+    if (channel === "") return yield* new EmptyChannel();
+    const writer = yield* DatabaseWriter;
+    return yield* writer.table(messagesTable).insert({ channel, body }).pipe(Effect.orDie);
+  }),
+);
+
+export default GroupImpl.make(messagesSpec).pipe(
+  Layer.provide(list),
+  Layer.provide(add),
+  GroupImpl.finalize,
+);
 ```
 
-Convex runs `Notify` once the mutation commits, and never if it fails. Pass `{ after: "1 hour" }` or `{ at: date }` to run it later. Declare `internal: true` on a function only other functions may call:
+A query that asks for `DatabaseWriter` doesn't type-check. [Push the app](/convex/functions/functions) with `Convex.Functions`.
 
-```typescript
-export class Notify extends Convex.Action<Notify>()("messages:notify", {
-  args: Schema.Struct({ id: Messages.Id }),
-  internal: true,
-}) {}
+## Read Config from your machine
+
+A handler's own services come from **dependency layers**, which Confect builds for each call. `Config` they read comes from the deployment's environment variables:
+
+```typescript title="confect/Prefix.ts"
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export class Prefix extends Context.Service<Prefix, { readonly value: string }>()("app/Prefix") {}
+
+export const PrefixLive = Layer.effect(
+  Prefix,
+  Effect.gen(function* () {
+    return { value: yield* Config.String("MESSAGE_PREFIX") };
+  }),
+).pipe(Layer.orDie);
 ```
 
-## Call functions from an action
-
-```typescript
-const messages = yield* Convex.run(ListMessages, { channel });
-yield* Convex.run(AddMessage, { channel, body: `${messages.length} messages` });
-```
-
-Each `run` is its own transaction, so a later one can fail after an earlier one committed.
+Register it on the group with `Layer.provide(Dependency.layer(PrefixLive))`. At deploy, `Convex.Functions` builds every dependency layer once on your machine. Each `Config` value it reads there, from `.env` or a [secret provider](/environments/secret-providers), becomes a variable of the same name on the deployment. See [Dependencies](https://confect.dev/server/dependencies).
 
 ## Bind another cloud from an action
 
-An action's constructor takes Alchemy bindings, as a Worker's does:
+A dependency layer takes Alchemy bindings, as a Worker does:
 
-```typescript title="src/outbox.live.ts"
+```typescript title="confect/Outbox.ts"
 import * as AWS from "@alchemy.run/aws";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Outbox, Publish } from "./outbox.ts";
+
+export const Queue = AWS.SQS.Queue("Outbox");
+
+export class Outbox extends Context.Service<
+  Outbox,
+  { readonly publish: (body: string) => Effect.Effect<string> }
+>()("app/Outbox") {}
 
 export const OutboxLive = Layer.effect(
-  Publish,
+  Outbox,
   Effect.gen(function* () {
-    const send = yield* AWS.SQS.SendMessage(Outbox);
-    return Effect.fn(function* ({ body }) {
-      yield* send({ MessageBody: body }).pipe(Effect.orDie);
-    });
+    const send = yield* AWS.SQS.SendMessage(Queue);
+    return {
+      publish: (body) =>
+        send({ MessageBody: body }).pipe(
+          Effect.map((sent) => sent.MessageId ?? ""),
+          Effect.orDie,
+        ),
+    };
   }),
-).pipe(Layer.provide(AWS.SQS.SendMessageHttp));
+).pipe(Layer.provide(AWS.SQS.SendMessageHttp), Layer.orDie);
 ```
 
-Pass the Layer to `Convex.Functions` as `functions`. Alchemy runs the constructors at deploy, creates what each binding needs, and sets the variables it reads on the deployment:
+Give it to actions only, from a root dependencies file, with `ConfectRuntime` for what bindings read at runtime:
 
-```typescript
-yield* Convex.Functions("Functions", { deployment, rootDir: ".", functions: OutboxLive });
+```typescript title="confect/dependencies.nodeAction.ts"
+import { ConfectRuntime } from "@alchemy.run/convex/ConfectRuntime";
+import * as Layer from "effect/Layer";
+import { OutboxLive } from "./Outbox";
+
+export default OutboxLive.pipe(Layer.provideMerge(ConfectRuntime));
 ```
 
-An AWS binding gets an IAM user that may only assume a role allowed to send to `Outbox`. A `Config` the constructor reads at deploy becomes a variable of the same name on the deployment. A file whose actions import a cloud SDK starts with `"use node";`, so Convex runs it on Node.js.
+An action's handler then asks for `Outbox`. Only Node actions get this file, so `GroupImpl.finalize` rejects a query or mutation that asks for it.
 
-## Read the caller's identity
-
-```typescript
-const user = yield* Convex.identity;
-```
-
-It is `Option.none()` for an anonymous call, and otherwise the claims from the caller's verified JWT.
+At deploy, `Convex.Functions` finds the binding, creates the queue and an IAM user that may only assume a role allowed to send to it, and sets the user's key on the deployment. A group whose actions import a cloud SDK is declared with `GroupSpec.makeNode()`, so Convex runs it on Node.js. See [Node actions](https://confect.dev/server/node-actions).

@@ -187,6 +187,24 @@ export type Functions = Resource<
  * });
  * ```
  *
+ * ### Confect Apps
+ * When `rootDir` holds a `confect/` folder, the app is written with
+ * [Confect](https://confect.dev). Alchemy runs its `confect codegen` before
+ * the push, then builds the app's dependency layers on the deploying machine.
+ * A binding in one creates what it needs, and `Config` read there is set on
+ * the deployment as a variable of the same name.
+ *
+ * **Example:** A Node action that sends to an SQS queue
+ * ```typescript
+ * // confect/dependencies.nodeAction.ts
+ * import { ConfectRuntime } from "@alchemy.run/convex/ConfectRuntime";
+ *
+ * export default OutboxLive.pipe(Layer.provideMerge(ConfectRuntime));
+ *
+ * // alchemy.run.ts
+ * yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+ * ```
+ *
  * ### Project Layout
  * `rootDir` holds the `convex/` folder and a `package.json` that lists `convex`.
  * In a monorepo, point it at the package.

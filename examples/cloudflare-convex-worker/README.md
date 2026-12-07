@@ -1,6 +1,6 @@
 # cloudflare-convex-worker
 
-A Cloudflare Worker that reads and writes a Convex deployment through bindings.
+A Cloudflare Worker that reads and writes a Convex deployment. The functions are written with [Confect](https://confect.dev), and the Worker calls them with `ConfectClient`.
 
 ```sh
 bun alchemy deploy

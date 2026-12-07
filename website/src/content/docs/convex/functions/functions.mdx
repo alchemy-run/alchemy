@@ -34,6 +34,10 @@ yield* Convex.Functions("Functions", {
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
 
+## Generate Confect code first
+
+When `rootDir` holds a `confect/` folder, `Convex.Functions` runs the app's own `confect codegen` before the push, which writes `confect/_generated/` and the files in `convex/`. A fresh checkout deploys without generated files, and committed ones are rewritten to match the code. Install `@confect/cli` in the app, or the deploy fails with `ConfectCliNotFound`.
+
 ## The key it pushes with
 
 On Convex Cloud, each push gets its own deploy key, limited to pushing and environment variables. It expires after two hours, and Alchemy deletes it once the push ends, so no key is kept in state. A self-hosted backend uses its admin key.
@@ -60,4 +64,4 @@ A failed push fails the deploy with `CodePushFailed`, and shows the end of Conve
 
 ## Bind resources from your functions
 
-When your actions bind other resources, pass their Layer as `functions`, and the push sets what those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).
+Before the push, `Convex.Functions` also builds the Confect app's dependency layers on your machine. A binding in one creates what it needs, like an IAM user for an SQS queue, and `Config` read there becomes a deployment variable. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).
