@@ -4,14 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Docker from "./Docker.ts";
 import type * as Globals from "./globals/Globals.ts";
 import * as Storage from "./globals/Storage.ts";
 import {
+  DEFAULT_COMPATIBILITY_DATE,
   defaultDurableObjectUniqueKey,
   SERVICE_USER_WORKER,
   SOCKET_USER_ENTRY,
@@ -19,9 +22,11 @@ import {
   withDefaultFlags,
 } from "./internal/constants.ts";
 import { moduleToWorkerd } from "./internal/internal-modules.ts";
+import { withStartupLocks } from "./internal/StartupLock.ts";
 import type { BindingHook } from "./PluginContext.ts";
 import * as PluginContext from "./PluginContext.ts";
 import * as RegistryProxy from "./registry/RegistryProxy.ts";
+import * as SharedStorage from "./registry/SharedStorage.ts";
 import { type RuntimeError, SystemError } from "./RuntimeError.shared.ts";
 import type { BindingHooks, RuntimeWorker, WorkerdEvent } from "./RuntimeWorker.ts";
 import type * as WorkerdConfig from "./workerd/Config.ts";
@@ -46,10 +51,20 @@ export const RuntimeLive = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const storage = yield* Storage.Storage;
     const docker = yield* Docker.Docker;
+    const path = yield* Path.Path;
     const plugins = yield* PluginContext.pickPluginsFromContext<Globals.Globals>();
 
     const preparePlugins = Effect.fnUntraced(function* (worker: RuntimeWorker) {
       const context = yield* PluginContext.make(worker as RuntimeWorker, plugins);
+      const sharedStorage = context
+        .get(SharedStorage.SharedStorage)
+        .pipe(Effect.map((plugin) => plugin.api));
+      if (storageHosts.has(worker)) {
+        yield* sharedStorage.pipe(
+          Effect.flatMap((api) => api.host),
+          Effect.orElseSucceed(() => undefined),
+        );
+      }
       const [bindings, { tails, streamingTails }] = yield* Effect.all(
         [
           Effect.all(worker.bindings as ReadonlyArray<BindingHook<never>>, {
@@ -59,7 +74,11 @@ export const RuntimeLive = Layer.effect(
         ],
         { concurrency: "unbounded" },
       );
-      return { config: yield* context.config, context, bindings, tails, streamingTails };
+      const routed = yield* sharedStorage.pipe(
+        Effect.flatMap((api) => api.routed),
+        Effect.orElseSucceed(() => false),
+      );
+      return { config: yield* context.config, context, bindings, tails, streamingTails, routed };
     });
 
     /**
@@ -197,20 +216,65 @@ export const RuntimeLive = Layer.effect(
       return { containerOptions, containerEngine };
     });
 
-    return Runtime.of({
+    // The layer's storage host (see `SharedStorage`): started with the first
+    // runtime that routes storage and kept for the layer's lifetime, so
+    // runtimes starting and stopping never move storage ownership.
+    const layerScope = yield* Effect.scope;
+    const storageHostLock = yield* Semaphore.make(1);
+    let storageHostRunning = false;
+    const ensureStorageHost: Effect.Effect<void, RuntimeError> = storageHostLock.withPermits(1)(
+      Effect.suspend(() => {
+        if (storageHostRunning) return Effect.void;
+        const host: RuntimeWorker = {
+          name: STORAGE_HOST_NAME,
+          compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
+          compatibilityFlags: [],
+          modules: [
+            {
+              name: "storage-host.js",
+              type: "ESModule",
+              content:
+                "export default { fetch() { return new Response(null, { status: 404 }); } };",
+            },
+          ],
+          bindings: [],
+          cache: false,
+          onEvent: (event) => {
+            // Recovery gave up: the next routed runtime starts another host.
+            if (event.type === "workerd.recovery.stopped") storageHostRunning = false;
+          },
+        };
+        storageHosts.add(host);
+        return runtime.start(host).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              storageHostRunning = true;
+            }),
+          ),
+          Effect.asVoid,
+          Scope.provide(layerScope),
+        );
+      }),
+    );
+
+    const runtime = Runtime.of({
       start: Effect.fn(function* (worker) {
+        const storageHost = storageHosts.has(worker);
         worker = {
           ...worker,
           compatibilityFlags: withDefaultFlags(worker.compatibilityFlags, {
             date: worker.compatibilityDate,
+            bundle: worker.bundle,
           }),
         };
+        if (storageHost) storageHosts.add(worker);
         const [
-          { config, context, bindings, tails, streamingTails },
+          { config, context, bindings, tails, streamingTails, routed },
           { containerEngine, containerOptions },
         ] = yield* Effect.all([preparePlugins(worker), prepareContainers(worker)], {
           concurrency: "unbounded",
         });
+        if (routed) yield* ensureStorageHost;
         // Everything slow (image builds/pulls) is done; let the caller retire
         // whatever must be gone before this workerd boots.
         if (worker.beforeServe) yield* worker.beforeServe;
@@ -335,8 +399,26 @@ export const RuntimeLive = Layer.effect(
         const generations = yield* Scope.fork(parentScope);
         let processScope = yield* Scope.fork(generations);
         const startProcess = (pinned?: Workerd.WorkerdPorts) =>
-          serveWorker(pinned).pipe(
-            Effect.tap((ports) => context.start(ports)),
+          Effect.gen(function* () {
+            // Forked before the process starts, so plugin resources (registry
+            // entries, loops) are released only after workerd has exited: a
+            // storage owner withdraws its candidacy once it no longer serves.
+            const pluginScope = yield* Scope.fork(processScope);
+            // Plugins start under the lock too, so a storage candidate is
+            // registered before the next runtime for the directory boots and
+            // elects an owner.
+            return yield* withStartupLocks(
+              config.startupLocks,
+              serveWorker(pinned).pipe(
+                Effect.tap((ports) =>
+                  context.start(ports, { pid }).pipe(Scope.provide(pluginScope)),
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+            );
+          }).pipe(
             Scope.provide(processScope),
             Effect.onExit((exit) =>
               Exit.isFailure(exit) ? Scope.close(processScope, exit) : Effect.void,
@@ -396,8 +478,14 @@ export const RuntimeLive = Layer.effect(
         return new URL(`http://127.0.0.1:${ports[SOCKET_USER_ENTRY]}`);
       }),
     });
+    return runtime;
   }),
 );
+
+/** The workerd process each runtime layer hosts its shared storage in. */
+const STORAGE_HOST_NAME = "__alchemy-storage-host";
+/** The storage hosts' worker definitions, so `start` knows them from Workers. */
+const storageHosts = new WeakSet<RuntimeWorker>();
 
 const SOCKET_DEBUG_PORT = "debug-port";
 

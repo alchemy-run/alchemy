@@ -5,11 +5,8 @@ import { isResolved } from "alchemy/Diff";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -358,6 +355,7 @@ export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRu
 } = Object.assign(
   Platform("Boat.Sandbox", {
     createRuntimeContext: createHostRuntimeContext("Boat.Sandbox"),
+    sandbox: {},
     // A declaration passed as a prop (`snapshot: Golden`) is an Effect until
     // yielded. Yield it here so it is registered and the prop resolves to
     // its attributes, as with `yield* Golden` inside Effect.gen.
@@ -408,7 +406,8 @@ const plainEnv = (env: SandboxProps["env"]) =>
 
 export const toAttributes = (sandbox: boat.Sandbox): SandboxAttributes => ({
   sandboxId: sandbox.id,
-  name: sandbox.name,
+  // Boat omits `name` only on a cancelled sandbox, which `observeSandbox` drops.
+  name: sandbox.name ?? "",
   state: sandbox.state,
   type: sandbox.type,
   vcpu: sandbox.vcpu,

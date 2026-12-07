@@ -1,19 +1,7 @@
-import type * as cf from "@cloudflare/workers-types";
 import {
-  asEffectOrStream,
-  currentRpcMeta,
-  decodeRpcResult,
-  makeRpcErrorReviver,
-  RPC_PROTOCOL_VERSION,
-  rpcRequestMethod,
-  RpcCallError,
-  type RpcErrorClass,
-  type RpcRequest,
-} from "alchemy/Rpc";
-import { isYieldableEffect } from "alchemy/Util/effect";
-import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
-import { fromCloudflareFetcher } from "../Fetcher.ts";
+  makeRpcStub as makeWorkerdRpcStub,
+  type RpcStubOptions,
+} from "alchemy/Workers/Workerd/RpcStub";
 import { isPlaceholderReset } from "./Placeholder.ts";
 
 // The transport-agnostic RPC wire protocol (envelopes, error types, stream
@@ -23,122 +11,14 @@ import { isPlaceholderReset } from "./Placeholder.ts";
 export * from "alchemy/Rpc";
 
 /**
- * Whether a call failed because the host doesn't serve `~alchemy/rpc/*` yet: an
- * isolate still running a deploy that predates it, which treats the name as
- * an unknown user method. The message is the one every earlier bridge
- * (Durable Object and Worker entrypoint) produces.
- */
-const isRequestMethodMissing = (method: string, cause: unknown) =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "message" in cause &&
-  typeof cause.message === "string" &&
-  cause.message.includes(`Method "${rpcRequestMethod(method)}" not found`);
-
-/**
  * Wrap a Cloudflare service-binding stub (or an `Effect` that resolves
- * to one — useful when the stub depends on a service like
- * `WorkerEnvironment` that's only available at *exec* phase) into an
- * Effect-typed RPC client.
- *
- * `Service.fetch`/`Service.connect` are passed through eagerly when the
- * stub is already resolved; everything else is treated as an RPC method
- * whose dispatch is deferred until call time, so the user effect runs in
- * the right runtime layer (which is what `bindWorker` actually wants —
- * its methods are called at exec, even though it's *defined* at init).
+ * to one) into an Effect-typed RPC client. A call answered by the
+ * placeholder script a deploy starts objects on is tried again, on a new
+ * stub when `renew` gives one.
  */
 export const makeRpcStub = <Shape>(
   stubSource: unknown,
-  options?: {
-    /**
-     * Declared error classes (see {@link RpcErrorClass}): failed method
-     * results whose `_tag` matches one are reconstructed as real class
-     * instances instead of the plain objects RPC serialization produces.
-     */
-    readonly errors?: ReadonlyArray<RpcErrorClass> | undefined;
-    /**
-     * How calls reach the callee:
-     *
-     * - `"envelope"`: one `~alchemy/rpc/<method>` call carrying the
-     *   method's arguments untouched, and the call's metadata (the caller's trace
-     *   context). Only for a callee known to run Alchemy's bridge of this
-     *   version or later — a Durable Object or Worker built by the same
-     *   deploy. A host still on older code (while a deploy or a gradual
-     *   rollout is under way) rejects the method as unknown before running
-     *   anything; the call is then made `"direct"`, without trace context.
-     * - `"direct"`: the method itself, with exactly the caller's arguments
-     *   and no metadata — for any other callee (plain JS, another stack, a
-     *   script name).
-     *
-     * @default "direct"
-     */
-    readonly protocol?: "envelope" | "direct" | undefined;
-  },
-): Shape => {
-  const isLazy = isYieldableEffect(stubSource);
-  const eagerFetcher = isLazy ? undefined : fromCloudflareFetcher(stubSource as cf.Fetcher);
-  const proxyTarget: object = eagerFetcher ?? {};
-  const revive = makeRpcErrorReviver(options?.errors);
-
-  return new Proxy(proxyTarget, {
-    get: (target: any, prop) => {
-      if (!isLazy && prop in target) return target[prop];
-      if (typeof prop !== "string" && typeof prop !== "symbol") {
-        return target[prop];
-      }
-      return (...args: any[]) =>
-        asEffectOrStream(
-          Effect.gen(function* () {
-            // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- untyped lazy stub source
-            const stub = isLazy ? yield* stubSource as Effect.Effect<any> : stubSource;
-            const envelope =
-              options?.protocol === "envelope"
-                ? ({
-                    v: RPC_PROTOCOL_VERSION,
-                    method: String(prop),
-                    args,
-                    meta: yield* currentRpcMeta,
-                  } satisfies RpcRequest)
-                : undefined;
-            const call = (useEnvelope: boolean) =>
-              Effect.tryPromise({
-                try: () =>
-                  useEnvelope
-                    ? (stub as any)[rpcRequestMethod(String(prop))](envelope)
-                    : (stub as any)[prop](...args),
-                catch: (cause) => new RpcCallError({ method: String(prop), cause }),
-              }).pipe(
-                // Right after a deploy, an object can still start on the
-                // placeholder script, which runs none of the real code and
-                // resets itself so the next call gets the deployed code. The
-                // new code can take a while to reach every edge (~35s here).
-                Effect.retry({
-                  while: (error) => isPlaceholderReset(error.cause),
-                  schedule: Schedule.min([
-                    Schedule.exponential("200 millis"),
-                    Schedule.spaced("2 seconds"),
-                  ]),
-                  times: 20,
-                }),
-              );
-            return yield* (
-              envelope === undefined
-                ? call(false)
-                : call(true).pipe(
-                    // A host on older code (mid-deploy, or the old side of a
-                    // gradual rollout) has no `~alchemy/rpc/*`; it rejected the
-                    // call before running anything. Call the method itself, the
-                    // form that host speaks: the call succeeds, untraced.
-                    Effect.catchIf(
-                      (error) => isRequestMethodMissing(String(prop), error.cause),
-                      () => call(false),
-                    ),
-                  )
-            ).pipe(Effect.flatMap((value) => decodeRpcResult(value, revive)));
-          }),
-        );
-    },
-  }) as Shape;
-};
+  options?: Omit<RpcStubOptions, "stale">,
+): Shape => makeWorkerdRpcStub<Shape>(stubSource, { ...options, stale: isPlaceholderReset });
 
 export { bindEffectRpc } from "alchemy/Workers/EffectRpc";

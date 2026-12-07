@@ -16,6 +16,7 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import { definitionProblems } from "./definition-problems.ts";
 
 // ---------------------------------------------------------------- a wallet domain
 
@@ -242,11 +243,31 @@ const OwnerOfLive = OwnerOf.toLayer(
   }),
 );
 
+/** A wallet the viewer owns: refused for anyone else, judged after the wait. */
+class OwnWallet extends Domain.Query("OwnWallet", {
+  input: { wallet: Schema.String },
+  success: Schema.String,
+  waitsFor: [WalletOwner],
+  middleware: [ViewerSession],
+  rejects: [NotYours],
+}) {}
+const OwnWalletLive = OwnWallet.toLayer(
+  Effect.gen(function* () {
+    const owners = yield* WalletOwner;
+    return Effect.fn(function* ({ wallet }) {
+      const viewer = yield* Viewer;
+      const owner = Option.getOrNull(yield* owners.get(Wallet.ref(wallet)).pipe(Effect.orDie));
+      if (owner?.owner !== viewer) return yield* new NotYours({ wallet });
+      return wallet;
+    });
+  }),
+);
+
 class Wallets extends Domain.Model("QueryWallets", {
   aggregates: [Wallet],
   views: [WalletOwner],
   projections: [Ledger],
-  queries: [WalletMovements, LargeMovements, Total, Combined, OwnerOf],
+  queries: [WalletMovements, LargeMovements, Total, Combined, OwnerOf, OwnWallet],
 }) {}
 
 class WalletApi extends Domain.Api("QueryWalletApi", {
@@ -254,7 +275,7 @@ class WalletApi extends Domain.Api("QueryWalletApi", {
   commands: ["Deposit"],
   views: [],
   streams: [],
-  queries: ["WalletMovements", "LargeMovements", "Total", "Combined", "OwnerOf"],
+  queries: ["WalletMovements", "LargeMovements", "Total", "Combined", "OwnerOf", "OwnWallet"],
 }) {}
 
 const handlers = (options?: Domain.Projection.Options) =>
@@ -265,6 +286,7 @@ const handlers = (options?: Domain.Projection.Options) =>
     TotalLive,
     CombinedLive,
     OwnerOfLive,
+    OwnWalletLive,
   );
 
 const story = Story.make(Wallets, { layer: handlers() });
@@ -330,6 +352,26 @@ describe("Domain Query", { tags: ["unit", "local"] }, () => {
           expect(page.cursor).not.toBeNull();
         },
         { take: 10 },
+      ),
+      // A take that is not a number gets the default page size.
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries.map((row) => row.amount)).toEqual([1, 2]),
+        { take: Number.NaN },
+      ),
+      // An infinite take is clamped like any other.
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries).toHaveLength(3),
+        { take: Number.POSITIVE_INFINITY },
+      ),
+      Story.query(
+        WalletMovements,
+        { wallet: "sam-1" },
+        (page) => expect(page.entries.map((row) => row.amount)).toEqual([1]),
+        { take: Number.NEGATIVE_INFINITY },
       ),
     ).pipe(Effect.provide(Movements.memory)),
   );
@@ -506,6 +548,33 @@ describe("Domain Query", { tags: ["unit", "local"] }, () => {
     ),
   );
 
+  it.live("judges a caller on the state after the write it waits for", () =>
+    Effect.gen(function* () {
+      const wallets = yield* Wallet;
+      const api = yield* WalletApi.clientInProcess;
+      const asSamHeaders = { headers: { "x-viewer": "sam" } };
+      const toKim = yield* wallets.send(new Open({ id: "kim-2", owner: "kim" }));
+      yield* api.OwnerOf({ wallet: "kim-2" }, { atLeast: toKim });
+      expect(
+        yield* api
+          .OwnWallet({ wallet: "kim-2" }, { ...asSamHeaders, atLeast: [] })
+          .pipe(Effect.flip),
+      ).toEqual(new NotYours({ wallet: "kim-2" }));
+      // The wallet passes to sam: the read waits for that write, then judges.
+      const toSam = yield* wallets.send(new Open({ id: "kim-2", owner: "sam" }));
+      expect(yield* api.OwnWallet({ wallet: "kim-2" }, { ...asSamHeaders, atLeast: toSam })).toBe(
+        "kim-2",
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Wallets.layer(handlers()).pipe(
+          Layer.provideMerge(Layer.mergeAll(InMemory, Movements.memory, ViewerSessionLive)),
+        ),
+      ),
+    ),
+  );
+
   it.live("a projection catches up to a client's receipt, which carries no events", () =>
     Effect.gen(function* () {
       const wallets = yield* Wallet;
@@ -586,31 +655,43 @@ describe("Domain Query", { tags: ["unit", "local"] }, () => {
     expect(String(exit)).toContain("Two entities are named 'Deposit'");
   });
 
-  it("verify reports every query problem without hosting the model", () => {
-    class Pages extends Domain.Query("Pages", { paged: true }) {}
-    class Named extends Domain.Query("WalletOwner", { success: Schema.Number }) {}
-    // A view the model does not hold: there is nothing to wait for.
-    class Elsewhere extends Domain.View("Elsewhere", {
-      from: [Wallet],
-      key: Wallet,
-      state: Schema.Struct({ owner: Schema.String }),
-      initial: { owner: "" },
-      evolve: { Opened: (_, e) => ({ owner: e.owner }) },
-    }) {}
-    class Unheld extends Domain.Query("Unheld", { waitsFor: [Elsewhere] }) {}
-    class Broken extends Domain.Model("QueryBroken", {
-      aggregates: [Wallet],
-      views: [WalletOwner],
-      queries: [Pages, Named, Total, Unheld, Total],
-    }) {}
-    expect(Domain.verify(Broken).map((problem) => problem.message)).toEqual([
-      "Query 'Pages' is `paged` but declares no `success`: name the schema of one entry",
-      "Two entities are named 'WalletOwner'",
-      "Total waits for Ledger, which is not in the Domain",
-      "Unheld waits for Elsewhere, which is not in the Domain",
-      "Duplicate query 'Total'",
-    ]);
-  });
+  it("refuses a model with every query problem at once", () =>
+    Effect.gen(function* () {
+      class Pages extends Domain.Query("Pages", { paged: true }) {}
+      class Named extends Domain.Query("WalletOwner", { success: Schema.Number }) {}
+      // A view the model does not hold: there is nothing to wait for.
+      class Elsewhere extends Domain.View("Elsewhere", {
+        from: [Wallet],
+        key: Wallet,
+        state: Schema.Struct({ owner: Schema.String }),
+        initial: { owner: "" },
+        evolve: { Opened: (_, e) => ({ owner: e.owner }) },
+      }) {}
+      class Unheld extends Domain.Query("Unheld", { waitsFor: [Elsewhere] }) {}
+      class Broken extends Domain.Model("QueryBroken", {
+        aggregates: [Wallet],
+        views: [WalletOwner],
+        queries: [Pages, Named, Total, Unheld, Total],
+      }) {}
+      const layer = Broken.layer(
+        Layer.mergeAll(
+          Pages.toLayer(Effect.succeed(() => Effect.succeed([]))),
+          Named.toLayer(Effect.succeed(() => Effect.succeed(0))),
+          Unheld.toLayer(Effect.succeed(() => Effect.void)),
+          Layer.provide(TotalLive, Movements.memory),
+        ),
+      );
+      expect(yield* definitionProblems(layer)).toMatchObject([
+        {
+          message:
+            "Query 'Pages' is `paged` but declares no `success`: name the schema of one entry",
+        },
+        { message: "Two entities are named 'WalletOwner'" },
+        { message: "Total waits for Ledger, which is not in the Domain" },
+        { message: "Unheld waits for Elsewhere, which is not in the Domain" },
+        { message: "Duplicate query 'Total'" },
+      ]);
+    }).pipe(Effect.runPromise));
 });
 
 // ---------------------------------------------------------------- Foldkit Commands for queries

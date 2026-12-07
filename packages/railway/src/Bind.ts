@@ -1,5 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import type { Rpc } from "alchemy/Rpc";
+import { encodeRpcArgs } from "alchemy/RpcArgs";
 import { unpackEnvValue } from "alchemy/RuntimeContext";
 import { isYieldableEffectLike } from "alchemy/Util/effect";
 import * as Data from "effect/Data";
@@ -87,7 +88,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
                     [RPC_PROTOCOL_HEADER]: String(RPC_PROTOCOL_VERSION),
                     ...(traceparent === undefined ? {} : { [RPC_TRACEPARENT_HEADER]: traceparent }),
                   },
-                  body: JSON.stringify(args),
+                  body: encodeRpcArgs(args),
                   signal: AbortSignal.timeout(25_000),
                 }),
               catch: (cause) => new RpcCallError({ method: prop, cause }),

@@ -119,9 +119,6 @@ const asSecretStatus = (status: string): SecretStatus => status as SecretStatus;
  * **Example:** Reading a secret at runtime
  * ```typescript
  * const apiKey = yield* Cloudflare.SecretsStore.ReadSecret(ApiKey);
- * // `apiKey` is itself an Effect that resolves to the secret value:
- * const value = yield* apiKey;
- * // Or call `.get()` explicitly:
  * const value = yield* apiKey.get();
  * ```
  *

@@ -214,7 +214,19 @@ const encodeBignum = (writer: Writer, tag: number, magnitude: bigint) => {
 /** Whether `value` is skipped (in objects) or `null` (in arrays), as JSON does. */
 const isDropped = (value: unknown) => typeof value === "function" || typeof value === "symbol";
 
-const encodeValue = (writer: Writer, value: unknown, seen: Set<object>): void => {
+/** Swaps a value for the one to encode in its place (see {@link encodeUnsafe}). */
+type Replace = (value: unknown) => unknown;
+
+const encodeValue = (
+  writer: Writer,
+  value: unknown,
+  seen: Set<object>,
+  replace: Replace | undefined,
+): void => {
+  if (replace !== undefined && typeof value === "object" && value !== null) {
+    const replaced = replace(value);
+    if (replaced !== value) return encodeValue(writer, replaced, seen, undefined);
+  }
   switch (typeof value) {
     case "undefined":
       return writer.byte(0xf7);
@@ -262,35 +274,35 @@ const encodeValue = (writer: Writer, value: unknown, seen: Set<object>): void =>
   try {
     if (Array.isArray(object)) {
       writer.head(4, object.length);
-      for (const item of object) encodeValue(writer, isDropped(item) ? null : item, seen);
+      for (const item of object) encodeValue(writer, isDropped(item) ? null : item, seen, replace);
       return;
     }
     if (object instanceof Map) {
       writer.head(6, TAG_MAP);
       writer.head(5, object.size);
       for (const [key, item] of object) {
-        encodeValue(writer, key, seen);
-        encodeValue(writer, item, seen);
+        encodeValue(writer, key, seen, replace);
+        encodeValue(writer, item, seen, replace);
       }
       return;
     }
     if (object instanceof Set) {
       writer.head(6, TAG_SET);
       writer.head(4, object.size);
-      for (const item of object) encodeValue(writer, item, seen);
+      for (const item of object) encodeValue(writer, item, seen, replace);
       return;
     }
     const toJSON = (object as { toJSON?: unknown }).toJSON;
     if (typeof toJSON === "function") {
-      return encodeValue(writer, toJSON.call(object), seen);
+      return encodeValue(writer, toJSON.call(object), seen, replace);
     }
     const keys = Object.keys(object).filter(
       (key) => !isDropped((object as Record<string, unknown>)[key]),
     );
     writer.head(5, keys.length);
     for (const key of keys) {
-      encodeValue(writer, key, seen);
-      encodeValue(writer, (object as Record<string, unknown>)[key], seen);
+      encodeValue(writer, key, seen, replace);
+      encodeValue(writer, (object as Record<string, unknown>)[key], seen, replace);
     }
   } finally {
     seen.delete(object);
@@ -300,10 +312,13 @@ const encodeValue = (writer: Writer, value: unknown, seen: Set<object>): void =>
 /**
  * Encode `value` as CBOR. Throws {@link CborEncodeError} for a circular
  * structure; use {@link encode} for the Effect form.
+ *
+ * `replace` sees each object in `value` before it is encoded, and returns
+ * what to encode in its place (itself to keep it).
  */
-export const encodeUnsafe = (value: unknown): Uint8Array => {
+export const encodeUnsafe = (value: unknown, replace?: Replace): Uint8Array => {
   const writer = new Writer();
-  encodeValue(writer, value, new Set());
+  encodeValue(writer, value, new Set(), replace);
   return writer.result();
 };
 

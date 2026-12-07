@@ -1003,26 +1003,6 @@ import {
   RepositoryProvider as DataformRepositoryProvider,
 } from "./Dataform/Repository.ts";
 import { Team, TeamProvider } from "./Dataform/Team.ts";
-import {
-  AnnotationSpecSet as DatalabelingAnnotationSpecSet,
-  AnnotationSpecSetProvider as DatalabelingAnnotationSpecSetProvider,
-} from "./DataLabeling/AnnotationSpecSet.ts";
-import {
-  Dataset as DatalabelingDataset,
-  DatasetProvider as DatalabelingDatasetProvider,
-} from "./DataLabeling/Dataset.ts";
-import {
-  DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage,
-  DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessageProvider,
-} from "./DataLabeling/DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage.ts";
-import {
-  EvaluationJob as DatalabelingEvaluationJob,
-  EvaluationJobProvider as DatalabelingEvaluationJobProvider,
-} from "./DataLabeling/EvaluationJob.ts";
-import {
-  Instruction as DatalabelingInstruction,
-  InstructionProvider as DatalabelingInstructionProvider,
-} from "./DataLabeling/Instruction.ts";
 import { Process, ProcessProvider } from "./DataLineage/Process.ts";
 import { ProcessesRun, ProcessesRunProvider } from "./DataLineage/ProcessesRun.ts";
 import {
@@ -1527,6 +1507,10 @@ import { HostServiceAccount, HostServiceAccountProvider } from "./IAM/HostServic
 import { Member as IamMember, MemberProvider as IamMemberProvider } from "./IAM/Member.ts";
 import { Policy as IamPolicy, PolicyProvider as IamPolicyProvider } from "./IAM/Policy.ts";
 import {
+  ProjectAuditConfig as IamProjectAuditConfig,
+  ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
+} from "./IAM/ProjectAuditConfig.ts";
+import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
 } from "./IAM/ServiceAccount.ts";
@@ -1591,6 +1575,8 @@ import { DecryptHttp } from "./KMS/DecryptHttp.ts";
 import { EncryptHttp } from "./KMS/EncryptHttp.ts";
 import { ImportJob, ImportJobProvider } from "./KMS/ImportJob.ts";
 import { KeyRing, KeyRingProvider } from "./KMS/KeyRing.ts";
+import { MacSignHttp } from "./KMS/MacSignHttp.ts";
+import { MacVerifyHttp } from "./KMS/MacVerifyHttp.ts";
 import {
   SingleTenantHsmInstanceProposal,
   SingleTenantHsmInstanceProposalProvider,
@@ -1699,8 +1685,6 @@ import {
   Instance as MemcacheInstance,
   InstanceProvider as MemcacheInstanceProvider,
 } from "./Memcache/Instance.ts";
-import { MerchantReview, MerchantReviewProvider } from "./MerchantApiReviews/MerchantReview.ts";
-import { ProductReview, ProductReviewProvider } from "./MerchantApiReviews/ProductReview.ts";
 import {
   Federation as MetastoreFederation,
   FederationProvider as MetastoreFederationProvider,
@@ -3316,8 +3300,6 @@ const makeProviders = () =>
       Object.assign(
         merged,
         (yield* Provider.collection([
-          MerchantReview,
-          ProductReview,
           ContentwarehouseDocumentSchema,
           ContentwarehouseDocument,
           ContentwarehouseRuleSet,
@@ -3384,11 +3366,6 @@ const makeProviders = () =>
           SasportalCustomersNode,
           SasportalNodesDevice,
           SasportalNodesNode,
-          DatalabelingAnnotationSpecSet,
-          DatalabelingDataset,
-          DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessage,
-          DatalabelingEvaluationJob,
-          DatalabelingInstruction,
           Process,
           ProcessesRun,
           ProcessesRunsLineageEvent,
@@ -3599,6 +3576,7 @@ const makeProviders = () =>
           IamPolicy,
           HostServiceAccount,
           IamMember,
+          IamProjectAuditConfig,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -4392,13 +4370,6 @@ const makeProviders = () =>
             SasportalNodesNodeProvider(),
           ),
           Layer.mergeAll(
-            DatalabelingAnnotationSpecSetProvider(),
-            DatalabelingDatasetProvider(),
-            DatasetsAnnotatedDatasetsFeedbackThreadsFeedbackMessageProvider(),
-            DatalabelingEvaluationJobProvider(),
-            DatalabelingInstructionProvider(),
-          ),
-          Layer.mergeAll(
             ProcessProvider(),
             ProcessesRunProvider(),
             ProcessesRunsLineageEventProvider(),
@@ -4472,8 +4443,6 @@ const makeProviders = () =>
                 ApisConfigProvider(),
               ),
               Layer.mergeAll(
-                MerchantReviewProvider(),
-                ProductReviewProvider(),
                 ContentwarehouseDocumentSchemaProvider(),
                 ContentwarehouseDocumentProvider(),
                 ContentwarehouseRuleSetProvider(),
@@ -4733,6 +4702,7 @@ const makeProviders = () =>
                 IamPolicyProvider(),
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
+                IamProjectAuditConfigProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
                 WorkloadIdentityPoolProvider(),
@@ -4814,6 +4784,8 @@ const makeProviders = () =>
           GetPubsubliteTopicHttp,
           DecryptHttp,
           EncryptHttp,
+          MacSignHttp,
+          MacVerifyHttp,
           AccessSecretVersionHttp,
           AddSecretVersionHttp,
           GetParameterHttp,

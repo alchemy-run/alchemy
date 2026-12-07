@@ -10,7 +10,7 @@ import { Command, type Subscription } from "foldkit";
 import { defineMessageUnion, type MessageUnion } from "foldkit/message";
 import type * as Aggregate from "./Aggregate.ts";
 import type * as Api from "./Api.ts";
-import type * as DomainCommand from "./Command.ts";
+import * as DomainCommand from "./Command.ts";
 import { sendPayload } from "./internal.ts";
 import * as Key from "./Key.ts";
 import type * as Middleware from "./Middleware.ts";
@@ -44,10 +44,15 @@ type Reply<C extends DomainCommand.Any> = C["reply"] extends Schema.Top ? C["rep
 type Rejection<C extends DomainCommand.Any> = C["rejects"][number]["Type"];
 type Denial<C extends DomainCommand.Any> = C["middleware"][number]["error"]["Type"];
 
-/** A refusal is final; an unknown outcome can be retried with the same id. */
+/**
+ * A refusal is final; an unknown outcome can be retried with the same id.
+ * `Reused` is final too: the id was sent before with another input, and
+ * nothing was applied. Send the command again under a new id.
+ */
 export type Failure<C extends DomainCommand.Any> =
   | Readonly<{ _tag: "Rejected"; rejection: Rejection<C> }>
   | Readonly<{ _tag: "Denied"; error: Denial<C> }>
+  | Readonly<{ _tag: "Reused" }>
   | Readonly<{ _tag: "Unknown" }>;
 
 type QueryRejection<Q extends Query.Any> = Aggregate.InstanceOf<
@@ -142,7 +147,11 @@ type CommandDefinitions<A extends Api.Any> = {
   >;
 } & { readonly Message: MessageUnion<Cases<A>> };
 
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 /** A query's `atLeast`: one receipt, or one per command. */
 const Receipts = Schema.Union([Receipt, Schema.Array(Receipt)]);
 
@@ -164,6 +173,7 @@ function commandDefinitions(api: Api.Any): unknown {
       failure: Schema.Union([
         Schema.TaggedStruct("Rejected", { rejection }),
         Schema.TaggedStruct("Denied", { error: denial }),
+        Schema.TaggedStruct("Reused", {}),
         Schema.TaggedStruct("Unknown", {}),
       ]),
     };
@@ -215,12 +225,22 @@ function commandDefinitions(api: Api.Any): unknown {
             client[command.tag],
             { ...args, input, commandId },
             { headers },
-          )) as { reply: unknown; stream?: string; version?: number; commits?: unknown };
+          )) as {
+            reply: unknown;
+            stream?: string;
+            version?: number;
+            sig?: string;
+            commits?: unknown;
+          };
           return {
             _tag: `Succeeded${command.tag}`,
             commandId,
             reply,
-            receipt: { stream: receipt.stream, version: receipt.version },
+            receipt: {
+              stream: receipt.stream,
+              version: receipt.version,
+              ...(receipt.sig === undefined ? {} : { sig: receipt.sig }),
+            },
             commits: receipt.commits,
           };
         },
@@ -319,6 +339,7 @@ const classifyFailure = (command: DomainCommand.Any, error: unknown) => {
   if (command.middleware.some((middleware) => Schema.is(middleware.error)(error))) {
     return { _tag: "Denied", error };
   }
+  if (Schema.is(DomainCommand.CommandIdReused)(error)) return { _tag: "Reused" };
   return { _tag: "Unknown" };
 };
 
@@ -422,7 +443,8 @@ export type Snapshot<State> = Readonly<{
 export interface WatchOptions<Model, Message, V extends ReadEntry> {
   readonly key: (model: Model) => ReadKey<V>;
   readonly isEnabled?: (model: Model) => boolean;
-  readonly toMessage: (snapshot: Snapshot<StateOf<V>>) => Message;
+  /** The snapshot, and the key it is of: a Model that keeps several keys files it under this one. */
+  readonly toMessage: (snapshot: Snapshot<StateOf<V>>, key: ReadKey<V>) => Message;
   readonly onFailure: (error: ErrorOf<V>) => Message;
   /** Handle unexpected read defects. Interruption does not call this callback. */
   readonly onDefect: (cause: Cause.Cause<unknown>) => Message;
@@ -448,13 +470,17 @@ function watchRead(
       isEnabled
         ? Stream.unwrap(
             api.Client.pipe(
-              Effect.map((client) =>
-                (client as Record<string, ReadClient<ReadEntry>>)[name].watch(key),
+              Effect.map(
+                (client) =>
+                  // A view's frames also carry `position`; both kinds are read as a plain snapshot here.
+                  (client as Record<string, ReadClient<ReadEntry>>)[name].watch(
+                    key,
+                  ) as Stream.Stream<Read.Snapshot<unknown>, ErrorOf<ReadEntry>>,
               ),
             ),
           ).pipe(
             Stream.map(({ state, cursor }) =>
-              options.toMessage({ state: Option.fromNullishOr(state), cursor }),
+              options.toMessage({ state: Option.fromNullishOr(state), cursor }, key),
             ),
             Stream.catchCause((cause) => {
               if (Cause.hasDies(cause)) {
@@ -477,7 +503,8 @@ export interface EventsOptions<Model, Message, V extends ReadEntry> {
   readonly isEnabled?: (model: Model) => boolean;
   readonly restartKey?: (model: Model) => number;
   readonly onEntry: (entry: EntryOf<V>) => Message;
-  readonly onCaughtUp: (cursor: number) => Message;
+  /** Every stored entry of `key` has been delivered: what follows is live. */
+  readonly onCaughtUp: (cursor: number, key: ReadKey<V>) => Message;
   readonly onFailure: (error: ErrorOf<V>) => Message;
   /** Handle unexpected read defects. Interruption does not call this callback. */
   readonly onDefect: (cause: Cause.Cause<unknown>) => Message;
@@ -585,7 +612,7 @@ function readEvents(
             return true;
           }),
           Stream.map((frame) =>
-            Read.isCaughtUp(frame) ? options.onCaughtUp(frame.cursor) : options.onEntry(frame),
+            Read.isCaughtUp(frame) ? options.onCaughtUp(frame.cursor, key) : options.onEntry(frame),
           ),
           Stream.catchCause((cause) => {
             if (Cause.hasDies(cause)) {

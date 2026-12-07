@@ -6,11 +6,8 @@ import type { MountCapability } from "alchemy/Mount";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { Resource, ResourceBinding, LookupMethod } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -409,6 +406,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
 export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRuntimeContext> &
   LookupMethod<Sandbox> = Platform("Daytona.Sandbox", {
   createRuntimeContext: createHostRuntimeContext("Daytona.Sandbox"),
+  sandbox: {},
   // A declaration passed as a prop (`snapshot: Base`) is an Effect until
   // yielded. Yield it here so it is registered and the prop resolves to
   // its attributes, as with `yield* Snapshot(...)` inside Effect.gen.
