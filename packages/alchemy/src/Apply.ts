@@ -1380,7 +1380,11 @@ const executeNode = (
       }
 
       if (inCycle && node.provider.precreate && attr === undefined) {
-        yield* checkpointReplacement();
+        // An unresolved identity only produces a provisional output. Keep
+        // the old row until that identity is admitted and can be claimed.
+        if (admitted) {
+          yield* checkpointReplacement();
+        }
         yield* report("pre-creating");
         attr = yield* node.provider
           .precreate({
@@ -1392,12 +1396,9 @@ const executeNode = (
             bindings: excludeDeletedBindings(node.bindings),
           })
           .pipe(instrumentLifecycle("precreate", fqn, node.resource.Type, logicalId, instanceId));
-        yield* commit<ReplacingResourceState>({
-          ...replacement,
-          // A stub for an unresolved identity claims nothing. Leave the
-          // checkpoint without it, so a retry checks the identity again.
-          attr: admitted ? attr : undefined,
-        });
+        if (admitted) {
+          yield* commit<ReplacingResourceState>({ ...replacement, attr });
+        }
         yield* storeAndSignal({ output: attr, props: {}, bindings: [], instanceId });
       }
 

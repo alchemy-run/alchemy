@@ -5,19 +5,30 @@ import * as Effect from "effect/Effect";
 import { enabled, test } from "../setup.ts";
 
 test.provider.skipIf(!enabled)(
-  "update an upstream registry URL in place",
+  "update an upstream registry URL and clear unmanaged credentials in place",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const deploy = (upstreamUrl: string) =>
         stack.deploy(Depot.Registry.Upstream("Upstream", { upstreamUrl }));
       const created = yield* deploy("https://ghcr.io");
+      // Simulate an update that persisted credentials in Depot before its
+      // response failed, leaving the stack's last applied props unchanged.
+      const seeded = yield* Api.updateUpstreamRegistry({
+        upstreamRegistryId: created.id,
+        username: "alchemy-integration-test",
+        password: "fixture-password",
+      });
+      expect(seeded.upstreamRegistry).toMatchObject({
+        username: "alchemy-integration-test",
+        hasPassword: true,
+      });
       const updated = yield* deploy("https://quay.io");
       expect(updated.id).toBe(created.id);
       const { upstreamRegistries } = yield* Api.listUpstreamRegistries({});
-      expect(upstreamRegistries.find(({ id }) => id === updated.id)?.upstreamUrl).toContain(
-        "quay.io",
-      );
+      const current = upstreamRegistries.find(({ id }) => id === updated.id);
+      expect(current?.upstreamUrl).toContain("quay.io");
+      expect(current).toMatchObject({ username: "", hasPassword: false });
       yield* stack.destroy();
       const after = yield* Api.listUpstreamRegistries({});
       expect(after.upstreamRegistries.some(({ id }) => id === updated.id)).toBe(false);

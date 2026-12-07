@@ -11813,19 +11813,30 @@ describe("scoped identity admission", { tags: ["unit", "local"] }, () => {
       }),
   );
 
-  test.provider("a retry of a refused replacement checks the identity again", (stack) =>
+  test.provider("a refused cyclic replacement supports both retry and rollback", (stack) =>
     Effect.gen(function* () {
       const cloud = yield* deployed(stack);
+      const state = yield* yield* State;
+      const deleting = yield* state.set({
+        stack: stack.name,
+        stage: stack.stage,
+        fqn: "Subject",
+        value: { ...(yield* getState("Subject")), status: "deleting" },
+      });
+
       yield* stack.deploy(subject("tenant")).pipe(Effect.flip);
-      const replacing = yield* getState("Subject");
-      assert(replacing.status === "replacing");
-      expect(replacing.attr).toBeUndefined();
+      expect(yield* getState("Subject")).toEqual(deleting);
       cloud.events.length = 0;
       const error = yield* stack.deploy(subject("tenant")).pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "OwnedBySomeoneElse" });
       expect(cloud.events).not.toContain("reconcile tenant/api");
       expect(cloud.owners.get("tenant/api")).toBe("SomeoneElse");
+
+      cloud.events.length = 0;
+      yield* stack.deploy(subject("old", { late: "none", cycle: false, adopt: true }));
+      expect(cloud.events).not.toContain("delete old/api");
       expect(cloud.owners.get("old/api")).toBe("Subject");
+      expect((yield* getState("Subject")).instanceId).toBe(deleting.instanceId);
       yield* stack.destroy();
       expect(cloud.owners.has("old/api")).toBe(false);
     }),

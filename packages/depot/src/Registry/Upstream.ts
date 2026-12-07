@@ -85,16 +85,16 @@ export const UpstreamProvider = () =>
             ? Unowned(registry)
             : registry;
         }),
-        reconcile: Effect.fn(function* ({ id, news, olds, output }) {
+        reconcile: Effect.fn(function* ({ id, news, output }) {
           const current = output && (yield* find({ id: output.id }));
           const name = news.name ?? (yield* physicalName(id));
           const response = current
             ? yield* update({
                 upstreamRegistryId: current.id,
                 upstreamUrl: news.upstreamUrl,
-                username: news.username ?? (olds?.username === undefined ? undefined : ""),
-                password: news.password ?? (olds?.password === undefined ? undefined : ""),
-                roleArn: news.roleArn ?? (olds?.roleArn === undefined ? undefined : ""),
+                username: news.username ?? (current.username ? "" : undefined),
+                password: news.password ?? (current.hasPassword ? "" : undefined),
+                roleArn: news.roleArn ?? (current.roleArn ? "" : undefined),
               })
             : yield* create({ ...news, name });
           return yield* requireResource(
