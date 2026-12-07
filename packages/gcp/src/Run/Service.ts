@@ -39,7 +39,9 @@ import {
   alchemyRuntimeEnv,
   isManagedServiceAccount,
   mergeContainerEnv,
-  mountCloudSqlInstances,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -1477,9 +1479,12 @@ const makeServiceProvider = () =>
         ];
       }
 
-      const mounted = mountCloudSqlInstances(template, hostBindings);
+      const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
+      const connected = yield* connectBoundVolumes(template, hostBindings);
+      template.vpcAccess = connected.vpcAccess;
+      template.executionEnvironment = connected.executionEnvironment;
 
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.
@@ -1572,6 +1577,7 @@ const makeServiceProvider = () =>
       const trafficChanged =
         news.traffic !== undefined &&
         trafficFingerprint(current.traffic) !== trafficFingerprint(news.traffic);
+      Object.assign(template, clearStaleBoundVolumes(template, current.template));
       const templateChanged = templateNeedsSync(template, current.template);
 
       if (
