@@ -23,7 +23,7 @@ import * as AwsCredentials from "../Credentials.ts";
 import * as Endpoint from "../Endpoint.ts";
 import { AWSEnvironment, providedOrDefault } from "../Environment.ts";
 import * as AwsRegion from "../Region.ts";
-import { objectEncryption, syncBucketEncryption, type BucketEncryption } from "../S3/Bucket.ts";
+import { objectEncryption, writeBucketEncryption, type BucketEncryption } from "../S3/Bucket.ts";
 import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 
 /** Maximum number of keys S3 accepts in a single DeleteObjects call. */
@@ -525,9 +525,7 @@ const ensureStateBucket = (bucket: string, region: string, options: S3StateOptio
 
     // Objects are written with this encryption themselves, so a store
     // never waits on S3 to report a just-changed default.
-    yield* syncBucketEncryption(bucket, options.encryption).pipe(
-      Effect.catchTag("BucketEncryptionNotConverged", () => Effect.void),
-    );
+    yield* writeBucketEncryption(bucket, options.encryption);
 
     const desiredPublicAccess: s3.PublicAccessBlockConfiguration = {
       BlockPublicAcls: true,

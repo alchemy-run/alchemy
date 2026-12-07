@@ -36,7 +36,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { bucketEncryptionMatches, objectEncryption, syncBucketEncryption } from "../S3/Bucket.ts";
+import { bucketEncryptionMatches, objectEncryption, writeBucketEncryption } from "../S3/Bucket.ts";
 import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 import {
   fenceLegacyStage,
@@ -449,12 +449,9 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       Effect.all(
         [
           tableEncrypted ? Effect.void : encryptTable(table, observed, keyArn),
-          bucketEncrypted
-            ? Effect.void
-            : // Overflow objects are written with this encryption themselves.
-              syncBucketEncryption(bucket, encryption).pipe(
-                Effect.catchTag("BucketEncryptionNotConverged", () => Effect.void),
-              ),
+          // Overflow objects are written with this encryption themselves, so
+          // the store never waits on S3 to report the new default.
+          bucketEncrypted ? Effect.void : writeBucketEncryption(bucket, encryption),
         ],
         { concurrency: 2, discard: true },
       ),
