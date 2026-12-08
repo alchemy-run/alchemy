@@ -68,6 +68,9 @@ export const fromAuthProvider = () => {
       const resolve = yield* lazyCredentials<DaytonaV2ResolvedCredentials>()(
         DAYTONA_V2_AUTH_PROVIDER_NAME,
         (creds) => creds,
+        // A signed-in user's token lasts about an hour: re-resolve (and so
+        // refresh) it before then instead of caching it for the process.
+        { expiresAt: (creds) => (creds.type === "jwt" ? creds.expires : undefined) },
       );
       const jwtLock = Semaphore.makeUnsafe(1);
       let cachedJwtKey: string | undefined;
