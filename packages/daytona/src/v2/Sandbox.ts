@@ -37,6 +37,7 @@ import {
   userLabels,
 } from "./internal/Labels.ts";
 import { resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import {
   toLifecyclePolicyRequest,
   toNetworkPolicyRequest,
@@ -1507,12 +1508,11 @@ export const SandboxProvider = () =>
               ? resolveSnapshotName(props.snapshot)
               : undefined;
           const isSnapshotSandbox = props.snapshot !== undefined;
-          // An image or snapshot ref's identity is stable, so an unresolved one on
-          // an existing sandbox means the upstream is being replaced (e.g. an Image
-          // rebuilt under the same name). Boot sources are fixed at create.
-          const bootSourcePending =
-            (props.image !== undefined && !known(props.image)) ||
-            (props.snapshot !== undefined && !known(props.snapshot));
+          // A pending direct image or snapshot ref on an existing sandbox means the
+          // upstream is being created or replaced (e.g. an Image rebuilt under the
+          // same name). Boot sources are fixed at create. A computed ref pending
+          // through an in-place update doesn't count.
+          const bootSourcePending = parentPending(props.image) || parentPending(props.snapshot);
           // An image or snapshot rebuilt under the same name has a new id (e.g.
           // after a deploy failed between rebuilding it and replacing the sandbox).
           const imageId = image !== undefined ? imageIdOf(props.image) : undefined;
@@ -1561,11 +1561,12 @@ export const SandboxProvider = () =>
                         (b.data.mounts === undefined || known(b.data.mounts)))),
                 )
               : newBindings === undefined);
-          // A mounted volume's id is stable, so an unresolved one in props means
-          // the volume is being created or replaced. Mounts are fixed at create.
-          // (Binding mounts aren't checked here: a binding cycle's first pass
-          // always sees them unresolved.)
-          const mountsPending = !known(props.mounts);
+          // A pending direct volume ref in props means the volume is being created
+          // or replaced. Mounts are fixed at create. (A computed mount ref, and
+          // binding mounts, which a binding cycle's first pass always sees
+          // unresolved, aren't counted: reconcile's SandboxMountsChanged catches
+          // a real change.)
+          const mountsPending = parentPending(props.mounts);
           // Compare with what the sandbox actually mounts (saved at create) when
           // known: after a mounted volume is replaced, the old bindings already
           // carry the new id while the sandbox still mounts the old one.

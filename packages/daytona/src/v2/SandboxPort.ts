@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { declarable } from "./internal/Declared.ts";
 import { parsePortsLabel, PORTS_LABEL } from "./internal/Labels.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -93,12 +94,15 @@ export const SandboxPortProvider = () =>
       diff: Effect.fn(function* ({ news, output }) {
         if (output === undefined) return undefined;
         const props = news as SandboxPortProps;
-        // A pending port or sandbox may resolve to a new identity. Replace through
+        // A pending direct ref to a sandbox being created or replaced (or a port
+        // read from one) may resolve to a new identity. Replace through
         // the engine (so removal policies apply), deleting first so a replacement
         // that resolves to the same identity can't delete the port it confirmed.
-        if (!isResolved(props.port) || !isResolved(props.sandbox)) {
+        if (parentPending(props.sandbox) || parentPending(props.port)) {
           return { action: "replace", deleteFirst: true } as const;
         }
+        // A computed ref pending through an in-place update: decide once resolved.
+        if (!isResolved(props.port) || !isResolved(props.sandbox)) return undefined;
         if (props.port !== output.port) return { action: "replace" } as const;
         if (resolved(props.sandbox).sandboxId !== output.sandboxId) {
           return { action: "replace" } as const;
