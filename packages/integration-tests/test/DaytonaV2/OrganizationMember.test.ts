@@ -101,7 +101,7 @@ test.provider.skipIf(!createOrgs)(
 const otherUserId = process.env.DAYTONA_TEST_MEMBER_USER_ID;
 const otherOrgId = process.env.DAYTONA_TEST_MEMBER_ORG_ID;
 
-test.provider.skipIf(!otherUserId || !createOrgs)(
+test.provider.skipIf(!otherUserId)(
   "change another member's roles in place, restore their original roles on destroy",
   (stack) =>
     Effect.gen(function* () {

@@ -79,7 +79,7 @@ test.provider.skipIf(!createOrgs)(
 const otherUserId = process.env.DAYTONA_TEST_MEMBER_USER_ID;
 const otherOrgId = process.env.DAYTONA_TEST_MEMBER_ORG_ID;
 
-test.provider.skipIf(!otherUserId || !createOrgs)(
+test.provider.skipIf(!otherUserId)(
   "grant another member a project explicitly, revoke it on removal",
   (stack) =>
     Effect.gen(function* () {
