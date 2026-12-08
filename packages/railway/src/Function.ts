@@ -443,6 +443,19 @@ const resolveFunctionProps = (
  * });
  * ```
  *
+ * ### IPv6 egress
+ * `ipv6Egress` turns outbound IPv6 on or off for the Function
+ * (`deploy.ipv6EgressEnabled`). Omit it to leave the current setting.
+ *
+ * **Example:** Enable IPv6 egress
+ * ```typescript
+ * const fetcher = yield* Railway.Function("Fetcher", {
+ *   project: site,
+ *   source: `console.log("hi");`,
+ *   ipv6Egress: true,
+ * });
+ * ```
+ *
  * ### Schemaless RPC
  * Return methods next to `fetch`. Call `enableRailwayRpc()` in init
  * (canvas Functions are capped at 96KB; the dispatcher is opt-in).

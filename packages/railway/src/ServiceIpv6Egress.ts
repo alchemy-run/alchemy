@@ -75,10 +75,16 @@ const readObserved = (target: ServiceTarget) =>
     Effect.catchTag("RailwayNotFound", () => Effect.succeedNone),
   );
 
-/** IPv6 egress reported by the environment config, without writing. */
+/**
+ * IPv6 egress reported by the environment config, without writing.
+ * `undefined` when Railway has stored no value or one that is not a boolean.
+ */
 export const readServiceIpv6Egress = Effect.fn(function* (target: ServiceTarget) {
   if (target.environmentId.length === 0 || target.serviceId.length === 0) return undefined;
-  const observed = yield* readObserved(target);
+  // A malformed value reads as unknown so it cannot fail every plan.
+  const observed = yield* readObserved(target).pipe(
+    Effect.catchTag("SchemaError", () => Effect.succeedNone),
+  );
   return Option.getOrUndefined(observed);
 });
 
