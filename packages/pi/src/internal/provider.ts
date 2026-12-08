@@ -24,9 +24,12 @@ import type {
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { LanguageModel, Tool as AiTool, type Prompt, type Response, type Toolkit } from "effect/ai";
+import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { messageOf } from "./promise.ts";
 
@@ -98,6 +101,38 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
   return { prompt: [...text, ...sections.values()].join("\n\n"), tools: [...tools.values()] };
 };
 
+/**
+ * Keyed by this provider's API name, so a signature written by another pi-ai
+ * provider, or before metadata was kept, decodes to nothing.
+ */
+const signatureOf = (metadata: Response.ProviderMetadata): string =>
+  JSON.stringify({ [API]: metadata });
+
+const decodeSignature = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ [API]: Response.ProviderMetadata })),
+);
+
+const mergeMetadata = (
+  current: Response.ProviderMetadata | undefined,
+  next: Response.ProviderMetadata,
+): Response.ProviderMetadata => {
+  const merged = { ...current };
+  for (const [provider, value] of Object.entries(next)) {
+    const previous = merged[provider];
+    merged[provider] =
+      Predicate.isObject(previous) && Predicate.isObject(value)
+        ? Object.assign({}, previous, value)
+        : value;
+  }
+  return merged;
+};
+
+const optionsOf = (signature: string | undefined): { readonly options?: Prompt.ProviderOptions } =>
+  Option.match(signature === undefined ? Option.none() : decodeSignature(signature), {
+    onNone: () => ({}),
+    onSome: (kept) => ({ options: kept[API] }),
+  });
+
 const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
   const { prompt } = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
@@ -124,14 +159,19 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
           role: "assistant",
           content: message.content.map((part) =>
             part.type === "text"
-              ? { type: "text" as const, text: part.text }
+              ? { type: "text" as const, text: part.text, ...optionsOf(part.textSignature) }
               : part.type === "thinking"
-                ? { type: "reasoning" as const, text: part.thinking }
+                ? {
+                    type: "reasoning" as const,
+                    text: part.thinking,
+                    ...optionsOf(part.thinkingSignature),
+                  }
                 : {
                     type: "tool-call" as const,
                     id: part.id,
                     name: part.name,
                     params: part.arguments,
+                    ...optionsOf(part.thoughtSignature),
                   },
           ),
         });
@@ -155,6 +195,26 @@ const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
     }
   }
   return out;
+};
+
+const contentKeyOf = (part: Response.StreamPartEncoded): string | undefined => {
+  switch (part.type) {
+    case "text-start":
+    case "text-delta":
+    case "text-end":
+      return `text:${part.id}`;
+    case "reasoning-start":
+    case "reasoning-delta":
+    case "reasoning-end":
+      return `thinking:${part.id}`;
+    case "tool-params-start":
+    case "tool-params-delta":
+    case "tool-params-end":
+    case "tool-call":
+      return `tool:${part.id}`;
+    default:
+      return undefined;
+  }
 };
 
 /** The tools Pi offers, as an Effect toolkit that is declared but never run. */
@@ -197,6 +257,23 @@ const streamWith =
     const indexOf = new Map<string, number>();
     const argumentText = new Map<string, string>();
     const push = (event: AssistantMessageEvent) => events.push(event);
+
+    // Merged across a block's parts: Anthropic signs thinking on a delta,
+    // OpenAI names its item on start and end.
+    const metadataOf = new Map<number, Response.ProviderMetadata>();
+    const keepMetadata = (part: Response.StreamPartEncoded) => {
+      const key = contentKeyOf(part);
+      const index = key === undefined ? undefined : indexOf.get(key);
+      if (index === undefined || part.metadata === undefined) return;
+      if (Object.keys(part.metadata).length === 0) return;
+      const metadata = mergeMetadata(metadataOf.get(index), part.metadata);
+      metadataOf.set(index, metadata);
+      const signature = signatureOf(metadata);
+      const content = partial.content[index]!;
+      if (content.type === "text") content.textSignature = signature;
+      else if (content.type === "thinking") content.thinkingSignature = signature;
+      else if (content.type === "toolCall") content.thoughtSignature = signature;
+    };
 
     const onPart = (part: Response.StreamPartEncoded) =>
       Effect.sync(() => {
@@ -300,7 +377,7 @@ const streamWith =
           default:
             return;
         }
-      });
+      }).pipe(Effect.andThen(Effect.sync(() => keepMetadata(part))));
 
     const { tools } = systemOf(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
