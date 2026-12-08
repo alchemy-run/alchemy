@@ -325,7 +325,7 @@ export interface SandboxAttributes {
   mounts?: SandboxVolumeBinding[] | undefined;
   /**
    * SHA-256 of each create-only prop's value (the boot `image` or `snapshot`
-   * as declared, `regionId` as declared,
+   * name as declared, `regionId` as declared,
    * `memoryMaxMib`, `diskMaxMib`, `cpuArch`, `cpuType`, `desktop`, `user`,
    * `env` without `main`, `spot`, `autoRenew`) when the sandbox was created.
    * Daytona fixes these at create and doesn't report them back, so a change
@@ -1388,13 +1388,9 @@ const snapshotIdOf = (ref: Ref<SandboxSnapshotRef> | undefined): string | undefi
     : undefined;
 };
 
-/** A boot source ref's identity; a pending ref is kept as is, so it is skipped. */
-const bootSourceIdentity = <R>(
-  ref: R | undefined,
-  idOf: (ref: R) => string | undefined,
-  nameOf: (ref: R) => string | undefined,
-): unknown =>
-  ref === undefined ? undefined : !isResolved<unknown>(ref) ? ref : (idOf(ref) ?? nameOf(ref));
+/** A boot source ref's name; a pending ref is kept as is, so it is skipped. */
+const bootSourceName = <R>(ref: R | undefined, nameOf: (ref: R) => string | undefined): unknown =>
+  ref === undefined ? undefined : !isResolved<unknown>(ref) ? ref : nameOf(ref);
 
 /**
  * The create-only props Daytona fixes at create and doesn't report back.
@@ -1403,11 +1399,12 @@ const bootSourceIdentity = <R>(
  */
 const createOnlyValues = (props: SandboxProps): Record<string, unknown> => ({
   ...(props.regionId !== undefined ? { regionId: props.regionId } : {}),
-  // The boot source as declared (a derived image's base, not the derived one):
-  // its id when the ref carries one, else its name. A computed ref can change
-  // it during an upstream's in-place update, which diff doesn't see.
-  image: bootSourceIdentity(props.image, imageIdOf, resolveImageName),
-  snapshot: bootSourceIdentity(props.snapshot, snapshotIdOf, resolveSnapshotName),
+  // The boot source's name as declared (a derived image's base, not the derived
+  // one), the same for a string and a ref. A computed ref can change it during
+  // an upstream's in-place update, which diff doesn't see. (A same-name rebuild
+  // is diff's id comparison.)
+  image: bootSourceName(props.image, resolveImageName),
+  snapshot: bootSourceName(props.snapshot, resolveSnapshotName),
   memoryMaxMib: props.memoryMaxMib,
   diskMaxMib: props.diskMaxMib,
   cpuArch: props.cpuArch,
