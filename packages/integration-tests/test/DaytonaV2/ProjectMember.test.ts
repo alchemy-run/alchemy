@@ -5,6 +5,7 @@ import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as projects from "@distilled.cloud/daytona/v2/projects";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { createOrgs } from "./fixtures/orgs.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 const cp = DaytonaV2.withControlPlaneAuth("DaytonaV2.ProjectMember.test");
@@ -27,7 +28,7 @@ const findOrg = (orgId: string) =>
 // A new organization's only member is the signed-in caller, an admin, and an
 // admin reaches every project of the organization. Granting the caller a
 // project is accepted, and the membership reports itself as implicit.
-test.provider(
+test.provider.skipIf(!createOrgs)(
   "grant an organization admin a project: the membership stays implicit, destroy keeps their access",
   (stack) =>
     Effect.gen(function* () {
@@ -78,7 +79,7 @@ test.provider(
 const otherUserId = process.env.DAYTONA_TEST_MEMBER_USER_ID;
 const otherOrgId = process.env.DAYTONA_TEST_MEMBER_ORG_ID;
 
-test.provider.skipIf(!otherUserId)(
+test.provider.skipIf(!otherUserId || !createOrgs)(
   "grant another member a project explicitly, revoke it on removal",
   (stack) =>
     Effect.gen(function* () {

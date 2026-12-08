@@ -5,6 +5,7 @@ import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as roles from "@distilled.cloud/daytona/v2/roles";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { createOrgs } from "./fixtures/orgs.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 const cp = DaytonaV2.withControlPlaneAuth("DaytonaV2.Organization.test");
@@ -48,7 +49,7 @@ const orgName = (stage: string, what: string) =>
 // them (the provider fails with UserSessionRequired). Sign the profile in with
 // `alchemy profile edit --profile testing --add DaytonaV2`.
 // Creating an organization needs no entitlement; its plan-gated settings do.
-test.provider(
+test.provider.skipIf(!createOrgs)(
   "create a v2 organization, rename it and change its sandbox timeout cap in place, destroy it",
   (stack) =>
     Effect.gen(function* () {
@@ -83,7 +84,7 @@ test.provider(
 // entitled plan to run the toggle; otherwise the probe pins the typed rejection.
 const previewOptOut = !!process.env.DAYTONA_TEST_PREVIEW_WARNING_OPT_OUT;
 
-test.provider.skipIf(!previewOptOut)(
+test.provider.skipIf(!previewOptOut || !createOrgs)(
   "disable and re-enable an organization's preview warning page in place",
   (stack) =>
     Effect.gen(function* () {
@@ -103,7 +104,7 @@ test.provider.skipIf(!previewOptOut)(
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );
 
-test.provider.skipIf(previewOptOut)(
+test.provider.skipIf(previewOptOut || !createOrgs)(
   "a plan without the preview warning opt-out rejects it with EntitlementRequired",
   (stack) =>
     Effect.gen(function* () {

@@ -6,6 +6,7 @@ import * as projects from "@distilled.cloud/daytona/v2/projects";
 import * as serviceAccounts from "@distilled.cloud/daytona/v2/service_accounts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { createOrgs } from "./fixtures/orgs.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 const cp = DaytonaV2.withControlPlaneAuth("DaytonaV2.ServiceAccount.test");
@@ -59,11 +60,9 @@ const app = (roles: string[], description: string) =>
 // Control-plane resources need a user session: sign the profile in with
 // `alchemy profile edit --profile testing --add DaytonaV2`.
 //
-// Gated: a personal organization refuses service accounts, so the test brings
-// its own organization, and Daytona's v0 sync sometimes re-creates that
-// organization after it is deleted (`from_v0: true`), where it can only be
-// removed by Daytona support. Set DAYTONA_TEST_SERVICE_ACCOUNTS=1 to run it.
-test.provider.skipIf(!process.env.DAYTONA_TEST_SERVICE_ACCOUNTS)(
+// A personal organization refuses service accounts, so the test brings its own
+// organization: it runs with DAYTONA_TEST_CREATE_ORGS=1 (see fixtures/orgs.ts).
+test.provider.skipIf(!createOrgs)(
   "create a service account with built-in roles, attach it to a project, update roles in place, destroy",
   (stack) =>
     Effect.gen(function* () {

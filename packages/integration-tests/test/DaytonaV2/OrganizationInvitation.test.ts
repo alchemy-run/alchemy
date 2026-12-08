@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { createOrgs } from "./fixtures/orgs.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 const cp = DaytonaV2.withControlPlaneAuth("DaytonaV2.OrganizationInvitation.test");
@@ -43,7 +44,7 @@ const app = (email: string, roles: string[]) =>
 // Control-plane resources need a user session: sign the profile in with
 // `alchemy profile edit --profile testing --add DaytonaV2`.
 // The address is on example.com (reserved, never delivered) and derived from the stage.
-test.provider(
+test.provider.skipIf(!createOrgs)(
   "invite a member with a built-in role, replace the invitation on a role change, revoke it on destroy",
   (stack) =>
     Effect.gen(function* () {

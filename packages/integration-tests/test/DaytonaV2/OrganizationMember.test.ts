@@ -5,6 +5,7 @@ import { Forbidden } from "@distilled.cloud/daytona/v2/Errors";
 import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { createOrgs } from "./fixtures/orgs.ts";
 
 const { test } = Test.make({ providers: DaytonaV2.providers() });
 const cp = DaytonaV2.withControlPlaneAuth("DaytonaV2.OrganizationMember.test");
@@ -42,7 +43,7 @@ const withMe = (userId: string | undefined, roles: string[]) =>
 
 // Control-plane resources need a user session: sign the profile in with
 // `alchemy profile edit --profile testing --add DaytonaV2`.
-test.provider(
+test.provider.skipIf(!createOrgs)(
   "manage an existing member with the roles they hold, leave them unchanged on removal",
   (stack) =>
     Effect.gen(function* () {
@@ -73,7 +74,7 @@ test.provider(
   { tags: ["provider:daytona-v2", "live"], timeout: 120_000 },
 );
 
-test.provider(
+test.provider.skipIf(!createOrgs)(
   "changing the caller's own roles is refused with Forbidden",
   (stack) =>
     Effect.gen(function* () {
@@ -100,7 +101,7 @@ test.provider(
 const otherUserId = process.env.DAYTONA_TEST_MEMBER_USER_ID;
 const otherOrgId = process.env.DAYTONA_TEST_MEMBER_ORG_ID;
 
-test.provider.skipIf(!otherUserId)(
+test.provider.skipIf(!otherUserId || !createOrgs)(
   "change another member's roles in place, restore their original roles on destroy",
   (stack) =>
     Effect.gen(function* () {
