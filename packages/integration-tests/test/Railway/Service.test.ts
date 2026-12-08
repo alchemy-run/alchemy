@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
+import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { serviceIpv6Egress } from "@alchemy.run/railway/ServiceIpv6Egress";
 import { serviceLimitsOf } from "@alchemy.run/railway/ServiceLimits";
 import { activeReplicaRegions, serviceRegionPlacement } from "@alchemy.run/railway/ServiceRegion";
@@ -8,6 +9,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwayApi } from "@distilled.cloud/railway";
+import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -73,8 +75,18 @@ const readServiceDomains = Query.fn(
 );
 
 const environmentPatchCommit = Query.fn(
-  (args: { environmentId: string; commitMessage: string; patch: unknown }) =>
+  (args: { environmentId: string; commitMessage: string; patch: unknown; skipDeploys?: boolean }) =>
     RailwayApi.environmentPatchCommit(args),
+);
+
+const readAutoDeploy = Query.fn(
+  (args: { environmentId: string; projectId: string; serviceId: string }) => ({
+    enabled: RailwayApi.serviceInstanceAutoDeployStatus({
+      environmentId: args.environmentId,
+      projectId: args.projectId,
+      serviceId: args.serviceId,
+    }).enabled,
+  }),
 );
 
 const readGithubRepos = Query.fn(() =>
@@ -935,6 +947,133 @@ test.provider(
 
       const gone = yield* waitUntilGone(created.api.serviceId);
       expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
+  "set, change, keep and clear an image update policy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (imageUpdates: Railway.ImageUpdates | undefined, autoUpdates?: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("ImageUpdates", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            autoUpdates,
+            ...(imageUpdates !== undefined ? { imageUpdates } : {}),
+          });
+          return { api };
+        });
+      const observe = (api: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(api.environmentId, api.projectId).pipe(
+          Effect.flatMap((read) => serviceImageUpdates(read.config, api.serviceId)),
+        );
+
+      const policy = {
+        type: "patch",
+        tagMode: "semver",
+        schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+      } as const;
+      // The auto-deploy toggle off beside a policy: neither overwrites the other.
+      const first = program(policy, false);
+      const created = yield* stack.deploy(first);
+      expect(yield* observe(created.api)).toEqual(policy);
+      expect(created.api.imageUpdates).toEqual(policy);
+      expect((yield* readAutoDeploy(created.api)).enabled).toBe(false);
+
+      // Deploying the same policy again changes nothing.
+      expect((yield* stack.plan(first)).resources.ImageUpdates?.action).toEqual("noop");
+
+      // A fresh deploy reads back exactly what reconcile returned.
+      const target = { name: stack.name, stage: stack.stage };
+      const baseline = yield* Drift.detect(target).pipe(Effect.provide(stack.state));
+      expect(baseline.resources.ImageUpdates?.action).toEqual("unchanged");
+
+      // Disabled in the dashboard: drift reports it and repair restores it.
+      yield* withEnvironmentConfigLock(
+        created.api.environmentId,
+        environmentPatchCommit({
+          environmentId: created.api.environmentId,
+          commitMessage: "Disable image updates out of band",
+          patch: {
+            services: {
+              [created.api.serviceId]: { source: { autoUpdates: { type: "disabled" } } },
+            },
+          },
+          skipDeploys: true,
+        }),
+      );
+      const drifted = yield* Drift.detect(target).pipe(
+        Effect.map((result) => result.resources.ImageUpdates?.action),
+        Effect.provide(stack.state),
+        Effect.repeat({
+          until: (action) => action === "drifted",
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(drifted).toEqual("drifted");
+      yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+      expect(yield* observe(created.api)).toEqual(policy);
+      expect((yield* readAutoDeploy(created.api)).enabled).toBe(false);
+
+      const changed = yield* stack.deploy(
+        program({
+          type: "minor",
+          tagMode: "sha",
+          schedule: [
+            { day: 0, startHour: 0, endHour: 24 },
+            { day: 6, startHour: 0, endHour: 24 },
+          ],
+        }),
+      );
+      expect(changed.api.serviceId).toEqual(created.api.serviceId);
+      const afterChange = yield* observe(changed.api);
+      expect(afterChange.type).toEqual("minor");
+      expect(afterChange.tagMode).toEqual("sha");
+      expect([...(afterChange.schedule ?? [])].sort((a, b) => a.day - b.day)).toEqual([
+        { day: 0, startHour: 0, endHour: 24 },
+        { day: 6, startHour: 0, endHour: 24 },
+      ]);
+
+      // Omitted right after a full policy, so resetting any field would show.
+      yield* stack.deploy(program(undefined));
+      const afterOmit = yield* observe(changed.api);
+      expect(afterOmit.type).toEqual("minor");
+      expect(afterOmit.tagMode).toEqual("sha");
+      expect([...(afterOmit.schedule ?? [])].sort((a, b) => a.day - b.day)).toEqual([
+        { day: 0, startHour: 0, endHour: 24 },
+        { day: 6, startHour: 0, endHour: 24 },
+      ]);
+
+      // `schedule: []` clears the windows and leaves type and tag mode alone.
+      yield* stack.deploy(program({ type: "minor", schedule: [] }));
+      const afterClear = yield* observe(changed.api);
+      expect(afterClear.type).toEqual("minor");
+      expect(afterClear.tagMode).toEqual("sha");
+      expect(afterClear.schedule ?? []).toEqual([]);
+
+      yield* stack.deploy(program({ type: "disabled" }));
+      expect((yield* observe(changed.api)).type).toEqual("disabled");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(created.api.serviceId)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: [
