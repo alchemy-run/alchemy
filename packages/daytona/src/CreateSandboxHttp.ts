@@ -522,31 +522,49 @@ export const CreateSandboxHttp = Layer.effect(
           );
         });
 
+      /**
+       * The live sandbox named `name`: labelled and actually named so, not dead,
+       * judged by its current record (search results can lag a change).
+       */
+      const findLive = (name: string, regionId?: string) =>
+        Effect.gen(function* () {
+          yield* checkPrefix(name);
+          const page = yield* authorize(
+            sandboxes.searchSandboxes({
+              labels: JSON.stringify({ [NAME_LABEL]: name }),
+              region_ids: regionId,
+            }),
+          );
+          for (const listed of page.sandboxes) {
+            if (listed.name !== name || isDead(listed.status)) continue;
+            const existing = yield* authorize(
+              sandboxes
+                .getSandbox({ sandbox_id: listed.id })
+                .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
+            );
+            if (existing !== undefined && !isDead(existing.status)) return existing;
+          }
+          return undefined;
+        });
+
       const client: CreateSandboxClient = {
         create,
+        find: (name, options) =>
+          findLive(name, options?.regionId).pipe(
+            Effect.map((found) =>
+              found === undefined
+                ? undefined
+                : { sandbox: wrapSandbox(found), status: found.status },
+            ),
+          ),
         getOrCreate: (name, input) =>
           Effect.gen(function* () {
-            yield* checkPrefix(name);
-            const page = yield* authorize(
-              sandboxes.searchSandboxes({
-                labels: JSON.stringify({ [NAME_LABEL]: name }),
-                region_ids: input?.regionId,
-              }),
-            );
-            // Search results can lag a change, so act on each match's current status.
-            for (const listed of page.sandboxes) {
-              if (listed.name !== name || isDead(listed.status)) continue;
-              const existing = yield* authorize(
-                sandboxes
-                  .getSandbox({ sandbox_id: listed.id })
-                  .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
-              );
-              if (existing !== undefined && existing.status === "running") {
-                return wrapSandbox(existing);
-              }
-              if (existing !== undefined && !isDead(existing.status)) {
-                return yield* ensureRunning(existing.id, existing.status, input?.createTimeout);
-              }
+            const existing = yield* findLive(name, input?.regionId);
+            if (existing !== undefined && existing.status === "running") {
+              return wrapSandbox(existing);
+            }
+            if (existing !== undefined) {
+              return yield* ensureRunning(existing.id, existing.status, input?.createTimeout);
             }
             const request = {
               ...input,

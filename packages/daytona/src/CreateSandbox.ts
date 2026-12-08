@@ -269,6 +269,19 @@ export interface CreateSandboxClient {
     | StateFailed,
     RuntimeContext
   >;
+  /**
+   * The live sandbox `getOrCreate(name)` would return, without starting or
+   * creating one: labelled and named `name`, not deleted or failed, with its
+   * current status. `undefined` when there is none.
+   */
+  find(
+    name: string,
+    options?: { readonly regionId?: string },
+  ): Effect.Effect<
+    { readonly sandbox: ScopedDaytonaSandbox; readonly status: string } | undefined,
+    sandboxes.SearchSandboxesError | sandboxes.GetSandboxError | NameOutsidePrefix,
+    RuntimeContext
+  >;
   /** Wait until an accepted sandbox is `running` and return its handle. */
   waitUntilRunning(
     sandboxId: string,

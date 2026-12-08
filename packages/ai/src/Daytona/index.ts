@@ -52,12 +52,9 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const sandboxes = yield* Daytona.CreateSandbox(yield* base);
 
-      /** The sandbox `getOrCreate` named `key`, if any. */
-      const find = (key: string) =>
-        sandboxes
-          .search({ labels: { name: key } })
-          .pipe(Effect.map((page) => page.sandboxes.find((s) => s.status !== "deleted")));
-
+      // `open` finds a key's sandbox through `getOrCreate`; `suspend` and
+      // `remove` use the same lookup (`find`: the `name` label and the actual
+      // name, dead ones skipped, judged by the current record).
       return {
         open: (key) =>
           sandboxes.getOrCreate(key, {
@@ -70,14 +67,12 @@ export const Sandboxes = <E, R>(
             },
           }),
         suspend: Effect.fn(function* (key) {
-          const found = yield* find(key);
-          if (found === undefined || found.status !== "running") return;
-          const sandbox = yield* sandboxes.get(found.id);
-          if (sandbox !== undefined) yield* sandbox.stopSandbox();
+          const found = yield* sandboxes.find(key);
+          if (found?.status === "running") yield* found.sandbox.stopSandbox();
         }),
         remove: Effect.fn(function* (key) {
-          const found = yield* find(key);
-          if (found !== undefined) yield* sandboxes.delete(found.id);
+          const found = yield* sandboxes.find(key);
+          if (found !== undefined) yield* sandboxes.delete(found.sandbox.sandboxId);
         }),
       };
     }),

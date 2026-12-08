@@ -69,6 +69,9 @@ describe("Daytona runtime lifecycle", { tags: ["provider:daytona", "live"] }, ()
       expect(result).toMatchObject({
         same: true,
         found: true,
+        findRunning: "running",
+        findStopped: "stopped",
+        findMissing: true,
         restartedSame: true,
         restartedWorks: true,
       });
