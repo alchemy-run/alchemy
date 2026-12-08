@@ -51,6 +51,12 @@ import {
   findServiceDomainById,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
+import {
+  readServiceImageUpdates,
+  syncServiceImageUpdates,
+  validateImageUpdates,
+  type ObservedImageUpdates,
+} from "./ServiceImageUpdates.ts";
 import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egress.ts";
 import { readServiceLimits, syncServiceLimits, type ServiceLimits } from "./ServiceLimits.ts";
 import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
@@ -59,6 +65,10 @@ import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
 export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
+export {
+  ServiceImageUpdatesInvalid,
+  ServiceImageUpdatesNotApplied,
+} from "./ServiceImageUpdates.ts";
 export { ServiceRegionNotApplied } from "./ServiceRegion.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -847,6 +857,7 @@ const toAttrs = (input: {
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
   ipv6Egress: boolean | undefined;
+  imageUpdates?: ObservedImageUpdates | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -864,6 +875,7 @@ const toAttrs = (input: {
   rootDirectory: input.instance?.rootDirectory ?? undefined,
   region: input.region,
   ipv6Egress: input.ipv6Egress,
+  imageUpdates: input.imageUpdates,
   port: input.port,
   url: input.domain?.url,
   domain: input.domain?.domain,
@@ -990,6 +1002,11 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
+          const imageUpdates = yield* readServiceImageUpdates({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const attrs = toAttrs({
             service: found,
             instance,
@@ -1003,6 +1020,7 @@ export const ServiceProvider = () =>
             replicas: placement?.replicas,
             limits,
             ipv6Egress,
+            imageUpdates,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1073,6 +1091,7 @@ export const ServiceProvider = () =>
             rootDirectory: undefined,
             region: undefined,
             ipv6Egress: undefined,
+            imageUpdates: undefined,
             port,
             url: undefined,
             domain: undefined,
@@ -1105,6 +1124,18 @@ export const ServiceProvider = () =>
           }
           const name = yield* resolveName(id, props.name, output?.name);
           const source = yield* resolveRailwayServiceSource(props);
+          // Image update policy belongs to `source.image`. `main`, `context`
+          // and `repo` services have no image source to update, so fail
+          // before any cloud call instead of writing a policy Railway ignores.
+          if (props.imageUpdates !== undefined) {
+            if (source.mode !== "image") {
+              return yield* new ServiceSourceInvalid({
+                message:
+                  "Railway.Service `imageUpdates` applies only to a service that runs a public image (`image` without `main`, `context` or `repo`).",
+              });
+            }
+            yield* validateImageUpdates(props.imageUpdates);
+          }
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
             source.mode === "context" ? source : undefined;
@@ -1354,6 +1385,15 @@ export const ServiceProvider = () =>
             enabled: props.autoUpdates,
           });
 
+          if (props.imageUpdates !== undefined) {
+            yield* syncServiceImageUpdates({
+              projectId,
+              environmentId,
+              serviceId: current.id,
+              desired: props.imageUpdates,
+            });
+          }
+
           const envChanged = yield* syncEnv({
             projectId,
             environmentId,
@@ -1443,6 +1483,11 @@ export const ServiceProvider = () =>
 
           placement = yield* placeRegion();
           ipv6Egress = yield* placeIpv6Egress();
+          const imageUpdates = yield* readServiceImageUpdates({
+            environmentId,
+            projectId,
+            serviceId,
+          });
 
           return toAttrs({
             service: current,
@@ -1457,6 +1502,7 @@ export const ServiceProvider = () =>
             replicas: placement.replicas,
             limits,
             ipv6Egress,
+            imageUpdates,
           });
         }),
 
