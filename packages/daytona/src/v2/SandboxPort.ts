@@ -78,6 +78,21 @@ export class PortClaimedBySandbox extends Data.TaggedError("DaytonaV2.PortClaime
   }
 }
 
+/**
+ * A computed `sandbox` or `port` resolved to another identity during an update.
+ * Deploy again: the next diff sees the change and replaces the exposure.
+ */
+export class SandboxPortIdentityChanged extends Data.TaggedError(
+  "DaytonaV2.SandboxPortIdentityChanged",
+)<{
+  readonly from: { readonly sandboxId: string; readonly port: number };
+  readonly to: { readonly sandboxId: string; readonly port: number };
+}> {
+  override get message() {
+    return `DaytonaV2.SandboxPort changed from port ${this.from.port} on ${this.from.sandboxId} to port ${this.to.port} on ${this.to.sandboxId} during this deploy; deploy again to replace it (the old port stays exposed until then)`;
+  }
+}
+
 const toAttributes = (sandboxId: string, p: previews.SandboxPort): SandboxPortAttributes => ({
   sandboxId,
   port: p.port,
@@ -101,7 +116,8 @@ export const SandboxPortProvider = () =>
         if (parentPending(props.sandbox) || parentPending(props.port)) {
           return { action: "replace", deleteFirst: true } as const;
         }
-        // A computed ref pending through an in-place update: decide once resolved.
+        // A computed ref pending through an in-place update: update, and reconcile
+        // refuses it if it resolves to another identity.
         if (!isResolved(props.port) || !isResolved(props.sandbox)) return undefined;
         if (props.port !== output.port) return { action: "replace" } as const;
         if (resolved(props.sandbox).sandboxId !== output.sandboxId) {
@@ -130,6 +146,15 @@ export const SandboxPortProvider = () =>
       }),
       reconcile: Effect.fn(function* ({ news, olds, output }) {
         const sandboxId = resolved(news.sandbox).sandboxId;
+        // The identity is fixed: a computed ref that resolved to another one
+        // fails here, before any write, so state keeps the old exposure and the
+        // next deploy's diff replaces it.
+        if (output !== undefined && (output.sandboxId !== sandboxId || output.port !== news.port)) {
+          return yield* new SandboxPortIdentityChanged({
+            from: { sandboxId: output.sandboxId, port: output.port },
+            to: { sandboxId, port: news.port },
+          });
+        }
         const desiredPublic = news.public ?? false;
         const current = yield* previews
           .getSandboxPort({ sandbox_id: sandboxId, port: news.port })
