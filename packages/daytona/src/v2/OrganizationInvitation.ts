@@ -124,7 +124,14 @@ export const OrganizationInvitationProvider = () =>
           .map(toAttributes);
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as OrganizationInvitationProps;
+        if (!isResolved<unknown>(props.organization)) {
+          return { action: "replace", deleteFirst: true } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const desiredRoles = news.roles ?? ["developer"];
         if (
           (yield* movesOrganization(news.organization, output)) ||

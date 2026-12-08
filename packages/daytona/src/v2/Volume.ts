@@ -333,10 +333,16 @@ export const VolumeProvider = () =>
           isResolved(props.sizeGib) &&
           props.sizeGib !== undefined &&
           props.sizeGib !== output.sizeGib;
+        // A secret's name is stable, so a pending credentials secret means it is
+        // being created or replaced: create the volume again with it.
+        const credentials = props.bucket?.credentials;
         const bucketChanged =
           olds !== undefined &&
-          isResolved(props.bucket) &&
-          !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket));
+          (isResolved(props.bucket)
+            ? !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket))
+            : credentials !== undefined &&
+              (!isResolved<unknown>(credentials.accessKeySecret) ||
+                !isResolved<unknown>(credentials.secretKeySecret)));
         // A volume in `error`, or gone, never comes back. Plan it as a replacement
         // so mounts pick up the new volume id instead of the dead one.
         const live = yield* getVolumeById(output.volumeId);

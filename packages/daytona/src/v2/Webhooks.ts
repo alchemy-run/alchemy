@@ -120,7 +120,12 @@ export const WebhooksProvider = () =>
       stables: ["orgId", "svixApplicationId"],
       nuke: { singleton: true },
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as WebhooksProps;
+        if (!isResolved<unknown>(props.organization)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
         if (yield* movesOrganization(news.organization, output)) {
           return { action: "replace" } as const;
         }

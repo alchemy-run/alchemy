@@ -139,7 +139,18 @@ export const OrgApiKeyProvider = () =>
         }));
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as OrgApiKeyProps;
+        if (!isResolved<unknown>(props.organization)) {
+          return {
+            action: "replace",
+            deleteFirst:
+              props.name !== undefined && (!isResolved(props.name) || props.name === output.name),
+          } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const name = yield* resolveName(
           id,
           news.name,

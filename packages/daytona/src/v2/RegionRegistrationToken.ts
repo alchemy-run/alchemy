@@ -118,7 +118,14 @@ export const RegionRegistrationTokenProvider = () =>
     Effect.succeed({
       stables: ["tokenId", "orgId", "regionId", "createdAt", "token"],
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // Organization and region IDs are stable, so a pending one means it is
+        // being created or replaced: mint the token again there.
+        const props = news as RegionRegistrationTokenProps;
+        if (!isResolved<unknown>(props.organization) || !isResolved<unknown>(props.region)) {
+          return { action: "replace" } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const name = yield* resolveName(
           id,
           news.name,

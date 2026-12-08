@@ -265,7 +265,18 @@ export const ProjectApiKeyProvider = () =>
         }));
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // Project and service account IDs are stable, so a pending one means it
+        // is being created or replaced: mint the key again there.
+        const props = news as ProjectApiKeyProps;
+        if (!isResolved<unknown>(props.project) || !isResolved<unknown>(props.serviceAccount)) {
+          return {
+            action: "replace",
+            deleteFirst:
+              props.name !== undefined && (!isResolved(props.name) || props.name === output.name),
+          } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const name = yield* resolveName(
           id,
           news.name,

@@ -148,7 +148,12 @@ export const RegionProvider = () =>
         return Array.from(all).map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as RegionProps;
+        if (!isResolved<unknown>(props.organization)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
         if (
           (yield* movesOrganization(news.organization, output)) ||
           news.parentRegionId !== output.parentRegionId ||

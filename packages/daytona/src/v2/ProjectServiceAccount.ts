@@ -100,7 +100,14 @@ export const ProjectServiceAccountProvider = () =>
     Effect.succeed({
       stables: ["projectId", "serviceAccountId"],
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // Project and service account IDs are stable, so a pending one means it
+        // is being created or replaced: move with it.
+        const props = news as ProjectServiceAccountProps;
+        if (!isResolved<unknown>(props.project) || !isResolved<unknown>(props.serviceAccount)) {
+          return { action: "replace" } as const;
+        }
+        if (!isResolved(news)) return undefined;
         const saId = resolveServiceAccountId(news.serviceAccount);
         if ((yield* movesProject(news.project, output)) || saId !== output.serviceAccountId) {
           return { action: "replace" } as const;

@@ -92,7 +92,12 @@ export const ProjectMemberProvider = () =>
     Effect.succeed({
       stables: ["projectId", "userId"],
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
+        if (output === undefined) return undefined;
+        // A project's ID is stable, so a pending one means it is being created
+        // or replaced: move with it.
+        const props = news as ProjectMemberProps;
+        if (!isResolved<unknown>(props.project)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
         if ((yield* movesProject(news.project, output)) || news.userId !== output.userId) {
           return { action: "replace" } as const;
         }
