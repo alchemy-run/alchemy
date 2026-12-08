@@ -12,6 +12,7 @@ import {
   toLabels,
   userLabels,
 } from "@alchemy.run/daytona/internal/Labels";
+import { OAUTH_CLIENT_ID } from "@alchemy.run/daytona/internal/OAuthClient";
 import { tar } from "@alchemy.run/daytona/internal/Tar";
 import { describe, expect, it } from "@alchemy.run/test";
 import { AuthProvidersLive, getAuthProvider } from "alchemy/Auth/AuthProvider";
@@ -19,6 +20,7 @@ import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 
@@ -114,6 +116,41 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
           ),
         );
         expect(String(error)).toContain("alchemy profile edit --add Daytona");
+      }),
+    );
+
+    it.live("refuses an OAuth profile on Daytona's v0 API before refreshing it", () =>
+      Effect.gen(function* () {
+        const provider = yield* getProvider;
+        // Refresh tokens are single-use: refusing the profile must not spend one.
+        let requests = 0;
+        const fetch: typeof globalThis.fetch = Object.assign(
+          async () => {
+            requests++;
+            return Response.json({ error: "invalid_grant" }, { status: 400 });
+          },
+          { preconnect: globalThis.fetch.preconnect },
+        );
+        const error = yield* Effect.flip(
+          provider
+            .read(
+              "v0-oauth-profile",
+              Effect.succeed({
+                method: "oauth" as const,
+                projectId: "prj_123",
+                orgId: "org_123",
+                clientId: OAUTH_CLIENT_ID,
+                access: "expired-access-token",
+                refresh: "single-use-refresh-token",
+                expires: 0,
+                scopes: [],
+                apiBaseUrl: "https://app.daytona.io/api",
+              }),
+            )
+            .pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
+        );
+        expect(String(error)).toContain("alchemy profile edit --add Daytona");
+        expect(requests).toBe(0);
       }),
     );
 

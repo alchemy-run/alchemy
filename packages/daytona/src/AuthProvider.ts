@@ -333,6 +333,13 @@ export const DaytonaAuth = AuthProviderLayer<DaytonaAuthConfig, DaytonaResolvedC
         ),
         Match.when({ method: "oauth" }, (oauth) =>
           Effect.gen(function* () {
+            // Refuse a v0 root before anything refreshes: a refresh spends the
+            // single-use refresh token.
+            const apiBaseUrl = yield* resolveApiBaseUrl(
+              oauth.apiBaseUrl,
+              `profile '${profileName}' stores an apiBaseUrl that`,
+              PROFILE_FIX,
+            );
             const reauth = refreshHint(DAYTONA_AUTH_PROVIDER_NAME, profileName);
             const session = toOAuthCredentials(oauth);
             if (!OAuthClient.usesCurrentClient(session)) {
@@ -368,11 +375,7 @@ export const DaytonaAuth = AuthProviderLayer<DaytonaAuthConfig, DaytonaResolvedC
               jwtToken: fresh.access,
               projectId: oauth.projectId,
               orgId: oauth.orgId,
-              apiBaseUrl: yield* resolveApiBaseUrl(
-                oauth.apiBaseUrl,
-                `profile '${profileName}' stores an apiBaseUrl that`,
-                PROFILE_FIX,
-              ),
+              apiBaseUrl,
               toolboxBaseUrl: oauth.toolboxBaseUrl,
               region: oauth.region,
               expires: fresh.expires,
