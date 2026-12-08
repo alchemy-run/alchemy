@@ -60,8 +60,8 @@ const runLogs = Effect.fn(function* ({
     .map((resource) => resource.trim())
     .filter((resource) => resource.length > 0);
   const stack = yield* Alchemist.importStack(main);
-  // Logs only read state: they need read access to the store alone, and never
-  // provision or upgrade it.
+  // Logs only read state: they need read access to the store alone, and a
+  // missing store fails instead of being provisioned.
   const options = {
     stage,
     profile,

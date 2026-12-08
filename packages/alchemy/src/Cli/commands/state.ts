@@ -147,7 +147,7 @@ const normalizedPath = (path: string | undefined) => {
 
 /**
  * The store a listing or a read opens: read-only, so it needs read access to
- * the store alone, and never provisions or upgrades it.
+ * the store alone, and a missing store fails instead of being provisioned.
  */
 const readOnlyStore = (args: Parameters<typeof source>[0]) =>
   source(args).pipe(
