@@ -1,51 +1,49 @@
-import * as organizations from "@distilled.cloud/daytona/organizations";
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { declarable } from "./internal/Declared.ts";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import {
-  currentOrganizationId,
   movesOrganization,
   organizationIdFor,
+  withControlPlaneAuth,
   type OrganizationRef,
-} from "./internal/Organization.ts";
-import { resolved, type Ref } from "./internal/Ref.ts";
+} from "./internal/Context.ts";
+import { declarable } from "./internal/Declared.ts";
+import { parentPending } from "./internal/Pending.ts";
+import type { Ref } from "./internal/Ref.ts";
+import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
-/** A role, by id. Accepts a `Daytona.OrganizationRole` or `{ roleId }`. */
-export type RoleRef = { readonly roleId: string };
-
-/** `owner` manages the organization; `member` gets only the assigned roles. */
-export type MemberRole = "owner" | "member";
-
 export interface OrganizationInvitationProps {
-  /**
-   * Organization to act on, e.g. a `Daytona.Organization`. Defaults to the
-   * credentials' organization. Changing it replaces the resource.
-   */
+  /** Organization to invite into. Defaults to the credentials' org. Changing replaces. */
   organization?: Ref<OrganizationRef>;
-  /** Email to invite. Changing it replaces the invitation. */
+  /** Email address to invite. Changing replaces. */
   email: string;
-  /** Base role. @default "member" */
-  role?: MemberRole;
-  /** Custom roles to assign. Updated in place. */
-  roles?: Ref<RoleRef>[];
-  /** When the invitation expires, as an ISO 8601 timestamp. */
-  expiresAt?: string;
+  /** Role identifiers granted upon acceptance (defaults to `["developer"]`). Changing replaces. */
+  roles?: string[];
 }
 
 export interface OrganizationInvitationAttributes {
   /** Invitation ID. */
   invitationId: string;
   /** Organization ID. */
-  organizationId: string;
-  /** Invited email. */
+  orgId: string;
+  /** Invited email address. */
   email: string;
-  /** `pending`, `accepted`, `declined`, `cancelled`. */
-  status: string;
-  /** When it expires. */
+  /** Role identifiers granted upon acceptance. */
+  roles: string[];
+  /** Invitation status (`pending`, `declined`, `expired`). */
+  status: organizations.InvitationStatus;
+  /** Acceptance URL when not delivered by email. Anyone holding it can accept, so it is redacted. */
+  acceptUrl: Redacted.Redacted<string> | undefined;
+  /** When the invitation expires. */
   expiresAt: string;
+  /** When the invitation was created. */
+  createdAt: string;
 }
 
 export type OrganizationInvitation = Resource<
@@ -57,17 +55,15 @@ export type OrganizationInvitation = Resource<
 >;
 
 /**
- * Invite someone to the Daytona organization by email, with a base role
- * and custom {@link OrganizationRole}s. Destroying it cancels the
- * invitation if it hasn't been accepted; an accepted invitation leaves the
- * member in place.
+ * Invites a user by email to a Daytona organization with the specified
+ * roles. Destroying revokes the pending invitation.
  *
- * ### Inviting a Developer
- * **Example:** A member with a custom role
+ * ### Inviting a Teammate
+ * **Example:** Invite a developer to the organization
  * ```typescript
- * export const Alice = Daytona.OrganizationInvitation("Alice", {
- *   email: "alice@example.com",
- *   roles: [Developer],
+ * export const BobInvite = Daytona.OrganizationInvitation("BobInvite", {
+ *   email: "bob@acme.dev",
+ *   roles: ["developer"],
  * });
  * ```
  *
@@ -78,97 +74,116 @@ export const OrganizationInvitation = declarable<OrganizationInvitation>()(
   Resource<OrganizationInvitation>("Daytona.OrganizationInvitation"),
 );
 
-const resolveRoles = (roles: OrganizationInvitationProps["roles"]) =>
-  Effect.succeed((roles ?? []).map((r) => resolved(r).roleId));
-
 const toAttributes = (
-  i: organizations.OrganizationInvitation,
+  inv: organizations.Invitation | organizations.CreateInvitationResponse,
 ): OrganizationInvitationAttributes => ({
-  invitationId: i.id,
-  organizationId: i.organizationId,
-  email: i.email,
-  status: i.status,
-  expiresAt: i.expiresAt,
+  invitationId: inv.id,
+  orgId: inv.org_id,
+  email: inv.email,
+  roles: inv.roles,
+  status: inv.status,
+  acceptUrl: "accept_url" in inv && inv.accept_url ? Redacted.make(inv.accept_url) : undefined,
+  expiresAt: inv.expires_at,
+  createdAt: inv.created_at,
 });
+
+const cpAuth = withControlPlaneAuth("Daytona.OrganizationInvitation");
+
+const findInvitationById = (orgId: string, invitationId: string) =>
+  cpAuth(
+    organizations.listOrgInvitations.items({ org_id: orgId }).pipe(
+      Stream.filter((inv) => inv.id === invitationId && inv.status === "pending"),
+      Stream.runHead,
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+    ),
+  );
+
+const findPendingInvitation = (orgId: string, email: string) =>
+  cpAuth(
+    organizations.listOrgInvitations.items({ org_id: orgId }).pipe(
+      Stream.filter(
+        (inv) => inv.status === "pending" && inv.email.toLowerCase() === email.toLowerCase(),
+      ),
+      Stream.runHead,
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+    ),
+  );
+
+const sorted = (items: ReadonlyArray<string>) => [...new Set(items)].sort();
 
 export const OrganizationInvitationProvider = () =>
   Provider.effect(
     OrganizationInvitation,
     Effect.succeed({
-      stables: ["invitationId", "organizationId"],
+      stables: ["invitationId", "orgId", "email", "createdAt"],
       list: Effect.fn(function* () {
-        const organizationId = yield* currentOrganizationId;
-        return (yield* organizations.listOrganizationInvitations({ organizationId })).map(
-          toAttributes,
+        const orgId = yield* organizationIdFor(undefined);
+        const all = yield* cpAuth(
+          organizations.listOrgInvitations.items({ org_id: orgId }).pipe(Stream.runCollect),
         );
+        return Array.from(all)
+          .filter((inv) => inv.status === "pending")
+          .map(toAttributes);
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
-        if (yield* movesOrganization(news.organization, output))
-          return { action: "replace" } as const;
-        if (news.email !== output.email) return { action: "replace" } as const;
-      }),
-      read: Effect.fn(function* ({ output }) {
+        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
         if (output === undefined) return undefined;
-        const all = yield* organizations.listOrganizationInvitations({
-          organizationId: output.organizationId,
-        });
-        const found = all.find((i) => i.id === output.invitationId);
-        return found ? toAttributes(found) : undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as OrganizationInvitationProps;
+        if (parentPending(props.organization)) {
+          return { action: "replace", deleteFirst: true } as const;
+        }
+        if (!isResolved(news)) return undefined;
+        const desiredRoles = news.roles ?? ["developer"];
+        if (
+          (yield* movesOrganization(news.organization, output)) ||
+          news.email.toLowerCase() !== output.email.toLowerCase() ||
+          !deepEqual(sorted(desiredRoles), sorted(output.roles))
+        ) {
+          return { action: "replace", deleteFirst: true } as const;
+        }
+      }),
+      read: Effect.fn(function* ({ olds, output, previous }) {
+        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
+        const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
+        const email = output?.email ?? olds?.email;
+        const byId = output ? yield* findInvitationById(orgId, output.invitationId) : undefined;
+        const found =
+          byId ?? (email !== undefined ? yield* findPendingInvitation(orgId, email) : undefined);
+        if (found === undefined) return undefined;
+        const isSameId = output !== undefined && found.id === output.invitationId;
+        const attrs = {
+          ...toAttributes(found),
+          acceptUrl: isSameId ? output.acceptUrl : undefined,
+        };
+        return isSameId ? attrs : unownedUnlessPrevious(attrs, previous, "invitationId");
       }),
       reconcile: Effect.fn(function* ({ news, output }) {
-        const organizationId = yield* organizationIdFor(news.organization);
-        const assignedRoleIds = yield* resolveRoles(news.roles);
-        const role = news.role ?? "member";
-        // Observe the pending invitation for this email.
-        const all = yield* organizations.listOrganizationInvitations({ organizationId });
-        const current =
-          all.find((i) => i.id === output?.invitationId) ??
-          all.find((i) => i.email === news.email && i.status === "pending");
-        // Ensure
-        if (current === undefined || current.status !== "pending") {
-          if (current?.status === "accepted") return toAttributes(current);
-          return toAttributes(
-            yield* organizations.createOrganizationInvitation({
-              organizationId,
-              email: news.email,
-              role,
-              assignedRoleIds,
-              expiresAt: news.expiresAt,
-            }),
-          );
+        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
+        const orgId = yield* organizationIdFor(news.organization);
+        // Only reuse an invite whose ID is already tracked (prior state or explicit `--adopt`);
+        // never silently adopt a racing foreign invite for the same email.
+        const existing = output ? yield* findInvitationById(orgId, output.invitationId) : undefined;
+        if (existing !== undefined && existing.status === "pending") {
+          return { ...toAttributes(existing), acceptUrl: output?.acceptUrl };
         }
-        // Sync
-        const observedRoles = current.assignedRoles.map((r) => r.id).sort();
-        if (
-          current.role === role &&
-          deepEqual(observedRoles, [...assignedRoleIds].sort()) &&
-          (news.expiresAt === undefined || news.expiresAt === current.expiresAt)
-        ) {
-          return toAttributes(current);
-        }
-        return toAttributes(
-          yield* organizations.updateOrganizationInvitation({
-            organizationId,
-            invitationId: current.id,
-            role,
-            assignedRoleIds,
-            expiresAt: news.expiresAt,
+        const created = yield* cpAuth(
+          organizations.createInvitation({
+            org_id: orgId,
+            email: news.email,
+            roles: news.roles,
           }),
         );
+        return toAttributes(created);
       }),
       delete: Effect.fn(function* ({ output }) {
-        const all = yield* organizations.listOrganizationInvitations({
-          organizationId: output.organizationId,
-        });
-        const found = all.find((i) => i.id === output.invitationId);
-        if (found?.status !== "pending") return;
-        yield* organizations
-          .cancelOrganizationInvitation({
-            organizationId: output.organizationId,
-            invitationId: output.invitationId,
-          })
-          .pipe(Effect.catchTag("OrganizationInvitationNotFound", () => Effect.void));
+        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
+        yield* cpAuth(
+          organizations
+            .revokeInvitation({ org_id: output.orgId, invitation_id: output.invitationId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
       }),
     }),
   );

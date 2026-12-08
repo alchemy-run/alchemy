@@ -1,49 +1,52 @@
-import * as organizations from "@distilled.cloud/daytona/organizations";
-import { Unowned } from "alchemy/AdoptPolicy";
+import * as roles from "@distilled.cloud/daytona/v2/roles";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type { Permission } from "./ApiKey.ts";
-import { declarable } from "./internal/Declared.ts";
-import { isOwnedName, resolveName } from "./internal/Names.ts";
 import {
-  currentOrganizationId,
   movesOrganization,
   organizationIdFor,
+  withControlPlaneAuth,
   type OrganizationRef,
-} from "./internal/Organization.ts";
+} from "./internal/Context.ts";
+import { declarable } from "./internal/Declared.ts";
+import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
+import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationRoleProps {
-  /**
-   * Organization to act on, e.g. a `Daytona.Organization`. Defaults to the
-   * credentials' organization. Changing it replaces the resource.
-   */
+  /** Organization the role belongs to. Defaults to the credentials' org. Changing replaces. */
   organization?: Ref<OrganizationRef>;
-  /**
-   * Role name. If omitted, a unique name is generated from the stack,
-   * stage and logical ID. Renames update in place.
-   */
+  /** Role display name (1-64 chars). If omitted, generated from stack, stage, and logical ID. Updated in place. */
   name?: string;
-  /** What the role is for. */
+  /** Role purpose description. Updated in place. */
   description?: string;
-  /** Permissions members with this role get. Updated in place. */
-  permissions: Permission[];
+  /** Organization-scoped permissions granted by the role. Updated in place. */
+  organizationPermissions?: string[];
+  /** Project-scoped permissions granted by the role. Updated in place. */
+  projectPermissions?: string[];
 }
 
 export interface OrganizationRoleAttributes {
-  /** Role ID; what invitations and member access take. */
+  /** Role ID. */
   roleId: string;
-  /** Organization the role belongs to. */
-  organizationId: string;
-  /** Role name. */
+  /** Organization ID. */
+  orgId: string;
+  /** Role display name. */
   name: string;
-  /** Description. */
+  /** Role description. */
   description: string;
-  /** Permissions the role grants. */
-  permissions: Permission[];
+  /** Role kind (`custom` or `built_in`). */
+  kind: roles.OrganizationRoleKind;
+  /** Organization-scoped permissions. */
+  organizationPermissions: string[];
+  /** Project-scoped permissions. */
+  projectPermissions: string[];
+  /** Combined permissions list. */
+  permissions: string[];
 }
 
 export type OrganizationRole = Resource<
@@ -55,17 +58,19 @@ export type OrganizationRole = Resource<
 >;
 
 /**
- * A custom role in the Daytona organization: a named set of permissions to
- * give members, through {@link OrganizationInvitation} or
- * {@link OrganizationMember}.
- * @see https://www.daytona.io/docs/en/organizations/
+ * A custom role in a Daytona organization, grouping organization and
+ * project permissions to assign to members ({@link OrganizationMember}),
+ * invitations ({@link OrganizationInvitation}), or service accounts
+ * ({@link ServiceAccount}).
  *
- * ### Creating a Role
- * **Example:** A role that can run sandboxes but not manage images
+ * ### Creating a Custom Role
+ * **Example:** Sandbox-only developer role
  * ```typescript
- * export const Developer = Daytona.OrganizationRole("Developer", {
- *   description: "Run sandboxes",
- *   permissions: ["write:sandboxes", "delete:sandboxes", "read:volumes"],
+ * export const SandboxDev = Daytona.OrganizationRole("SandboxDev", {
+ *   name: "Sandbox Developer",
+ *   description: "Can manage sandboxes and volumes without changing org settings",
+ *   organizationPermissions: [],
+ *   projectPermissions: ["read:sandboxes", "write:sandboxes", "read:volumes"],
  * });
  * ```
  *
@@ -76,92 +81,127 @@ export const OrganizationRole = declarable<OrganizationRole>()(
   Resource<OrganizationRole>("Daytona.OrganizationRole"),
 );
 
-const toAttributes = (
-  organizationId: string,
-  r: organizations.OrganizationRole,
-): OrganizationRoleAttributes => ({
+const toAttributes = (orgId: string, r: roles.OrganizationRole): OrganizationRoleAttributes => ({
   roleId: r.id,
-  organizationId,
+  orgId,
   name: r.name,
   description: r.description,
+  kind: r.kind,
+  organizationPermissions: r.organization_permissions,
+  projectPermissions: r.project_permissions,
   permissions: r.permissions,
 });
 
-const listRoles = (organizationId: string) =>
-  organizations.listOrganizationRoles({ organizationId });
+const cpAuth = withControlPlaneAuth("Daytona.OrganizationRole");
 
-const sorted = (permissions: readonly string[]) => [...permissions].sort();
+const getById = (orgId: string, roleId: string) =>
+  cpAuth(
+    roles
+      .getOrganizationRole({ org_id: orgId, role_id: roleId })
+      .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
+  );
+
+const findByName = (orgId: string, name: string) =>
+  cpAuth(
+    roles
+      .listOrganizationRoles({ org_id: orgId })
+      .pipe(
+        Effect.map((res) =>
+          res.roles.find((r) => r.kind === "custom" && r.name.toLowerCase() === name.toLowerCase()),
+        ),
+      ),
+  );
+
+const sorted = (items: ReadonlyArray<string>) => [...new Set(items)].sort();
 
 export const OrganizationRoleProvider = () =>
   Provider.effect(
     OrganizationRole,
     Effect.succeed({
-      stables: ["roleId", "organizationId"],
+      stables: ["roleId", "orgId", "kind"],
       list: Effect.fn(function* () {
-        const organizationId = yield* currentOrganizationId;
-        const roles = yield* listRoles(organizationId);
-        return roles.filter((r) => !r.isGlobal).map((r) => toAttributes(organizationId, r));
+        const orgId = yield* organizationIdFor(undefined);
+        const res = yield* cpAuth(roles.listOrganizationRoles({ org_id: orgId }));
+        return res.roles.filter((r) => r.kind === "custom").map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
-        if (yield* movesOrganization(news.organization, output))
+        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as OrganizationRoleProps;
+        if (parentPending(props.organization)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
+        if (yield* movesOrganization(news.organization, output)) {
           return { action: "replace" } as const;
+        }
       }),
-      read: Effect.fn(function* ({ id, olds, output }) {
-        const organizationId = output?.organizationId ?? (yield* currentOrganizationId);
-        const name = yield* resolveName(id, olds?.name, output?.name);
-        const roles = yield* listRoles(organizationId);
+      read: Effect.fn(function* ({ id, olds, output, previous }) {
+        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
+        const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
+        const name = yield* resolveName(id, olds?.name, output?.name, 64);
         const found =
-          roles.find((r) => r.id === output?.roleId) ?? roles.find((r) => r.name === name);
+          (output ? yield* getById(orgId, output.roleId) : undefined) ??
+          (yield* findByName(orgId, name));
         if (found === undefined) return undefined;
-        const attrs = toAttributes(organizationId, found);
-        return (yield* isOwnedName(id, found.name, output !== undefined)) ? attrs : Unowned(attrs);
+        const attrs = toAttributes(orgId, found);
+        const isSameId = output !== undefined && found.id === output.roleId;
+        return (yield* isOwnedName(id, found.name, isSameId, 64))
+          ? attrs
+          : unownedUnlessPrevious(attrs, previous, "roleId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        const organizationId = yield* organizationIdFor(news.organization);
-        const name = yield* resolveName(id, news.name, output?.name);
+        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
+        const orgId = yield* organizationIdFor(news.organization);
+        const name = yield* resolveName(id, news.name, output?.name, 64);
+        const orgPerms = news.organizationPermissions ?? [];
+        const projPerms = news.projectPermissions ?? [];
         const description = news.description ?? "";
-        // Observe
-        const roles = yield* listRoles(organizationId);
-        const current =
-          roles.find((r) => r.id === output?.roleId) ?? roles.find((r) => r.name === name);
-        // Ensure
+
+        const ownedByName = yield* isOwnedName(id, name, false, 64);
+        let current =
+          (output ? yield* getById(orgId, output.roleId) : undefined) ??
+          (ownedByName ? yield* findByName(orgId, name) : undefined);
         if (current === undefined) {
-          const created = yield* organizations
-            .createOrganizationRole({
-              organizationId,
+          current = yield* cpAuth(
+            roles.createOrganizationRole({
+              org_id: orgId,
               name,
               description,
-              permissions: news.permissions,
-            })
-            .pipe(Effect.catchTag("OrganizationRoleAlreadyExists", () => Effect.undefined));
-          if (created) return toAttributes(organizationId, created);
+              organization_permissions: orgPerms,
+              project_permissions: projPerms,
+            }),
+          );
         }
-        const existing = current ?? (yield* listRoles(organizationId)).find((r) => r.name === name);
-        if (existing === undefined) {
-          return yield* Effect.die(`Daytona role ${name} vanished during create`);
-        }
-        // Sync against observed state.
+
         if (
-          existing.name === name &&
-          existing.description === description &&
-          deepEqual(sorted(existing.permissions), sorted(news.permissions))
+          current.name !== name ||
+          (current.description ?? "") !== description ||
+          !deepEqual(sorted(current.organization_permissions), sorted(orgPerms)) ||
+          !deepEqual(sorted(current.project_permissions), sorted(projPerms))
         ) {
-          return toAttributes(organizationId, existing);
+          const updated = yield* cpAuth(
+            roles.updateOrganizationRole({
+              org_id: orgId,
+              role_id: current.id,
+              name,
+              description,
+              organization_permissions: orgPerms,
+              project_permissions: projPerms,
+            }),
+          );
+          current = updated.role;
         }
-        const updated = yield* organizations.updateOrganizationRole({
-          organizationId,
-          roleId: existing.id,
-          name,
-          description,
-          permissions: news.permissions,
-        });
-        return toAttributes(organizationId, updated);
+
+        return toAttributes(orgId, current);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* organizations
-          .deleteOrganizationRole({ organizationId: output.organizationId, roleId: output.roleId })
-          .pipe(Effect.catchTag("OrganizationRoleNotFound", () => Effect.void));
+        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
+        yield* cpAuth(
+          roles
+            .deleteOrganizationRole({ org_id: output.orgId, role_id: output.roleId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
       }),
     }),
   );

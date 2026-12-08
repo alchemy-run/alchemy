@@ -1,84 +1,186 @@
-import { createHash } from "node:crypto";
-import * as secrets from "@distilled.cloud/daytona/secret";
-import { Unowned } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import * as secrets from "@distilled.cloud/daytona/v2/secrets";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { ensureSecret, getSecretByName, toSecretAttributes } from "./internal/Secrets.ts";
+import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface SecretProps {
   /**
-   * Secret name, unique in the organization (letters, digits, `-`, `_`).
-   * If omitted, a unique name is generated from the stack, stage and
-   * logical ID. Changing it replaces the secret.
+   * Project-unique secret name, matching `[A-Za-z_][A-Za-z0-9_]*` (Daytona
+   * names secrets like environment variables). If omitted, a unique name is
+   * generated from the stack, stage, and logical ID. Changing it replaces the
+   * secret.
    */
   name?: string;
-  /** The secret value. Changing it updates the secret in place. */
+  /** The secret value (write-only, max 64 KiB). Updated in place. */
   value: string | Redacted.Redacted<string>;
-  /** What the secret is for. */
-  description?: string;
   /**
-   * The only hosts Daytona will send the real value to. A sandbox sees a
-   * placeholder in its environment; Daytona's egress proxy swaps in the
-   * value on requests to these hosts. Omit to allow any host.
+   * Required per-secret egress scope: hostnames, `*.` wildcards, or `["*"]`
+   * for any verified host. Daytona substitutes the real value only on
+   * outbound requests to these domains. Updated in place.
    */
-  hosts?: string[];
+  allowedDomains: string[];
+  /** Optional user-facing description. Updated in place. */
+  description?: string;
 }
 
 export interface SecretAttributes {
-  /** Secret ID. */
-  secretId: string;
-  /** Secret name. */
+  /** Secret name (unique identifier in Daytona). */
   name: string;
-  /**
-   * The placeholder a sandbox sees instead of the value. Put it in a
-   * sandbox's env (`env: { NPM_TOKEN: secret.placeholder }`) or pass the
-   * secret in `secrets`.
-   */
-  placeholder: string;
-  /** Hosts the value may be sent to. */
-  hosts: string[];
-  /** Description, if any. */
+  /** Allowed outbound hosts the secret value may be sent to. */
+  allowedDomains: string[];
+  /** Description, if set. */
   description: string | undefined;
+  /** When the secret was created. */
+  createdAt: string;
+  /** When the secret was last updated. */
+  updatedAt: string;
   /**
    * SHA-256 of the value last written. Daytona never returns a secret's
-   * value, so this is how reconcile knows whether to write it again.
+   * value, so this tracks whether `value` needs to be written again.
    */
   valueHash: string;
 }
 
-export type Secret = Resource<"Daytona.Secret", SecretProps, SecretAttributes, never, Providers>;
+export type Secret = Resource<
+  "Daytona.Secret",
+  SecretProps,
+  SecretAttributes,
+  never,
+  Providers,
+  SecretLookup
+>;
+
+/** Props for {@link Secret.lookup}: find a secret by name. */
+export interface SecretLookup {
+  /** Secret name. */
+  name: string;
+}
 
 /**
- * A secret stored in Daytona. A sandbox gets a placeholder in place of
- * the value, and Daytona's egress proxy substitutes the real value only on
- * requests to the secret's `hosts`, so code in the sandbox (or an agent
- * running there) can use a credential without being able to read it.
+ * A Daytona project secret, attached to sandboxes by name. The sandbox's
+ * environment variable holds a placeholder; Daytona's egress proxy swaps in
+ * the real value only in HTTPS request headers (such as `Authorization` or
+ * `X-Api-Key`) sent to `allowedDomains`, so code inside the sandbox can't
+ * read or exfiltrate it. Bodies, query strings and plain HTTP are never
+ * substituted.
  *
- * Declare a secret here for credentials the whole app shares. For a secret
- * per user, create it at runtime with {@link CreateSecret}.
- * @see https://www.daytona.io/docs/en/secrets/
+ * :::caution
+ * The name is the environment variable the secret appears as, and Daytona
+ * doesn't yet put a secret under a variable of another name: give the secret
+ * an environment-variable `name` and attach it as `{ NAME: secret }`.
+ * Changing `name` replaces the secret; `value`, `allowedDomains` and
+ * `description` update in place.
+ * :::
  *
  * ### Creating a Secret
- * **Example:** An npm token only sent to the registry
+ * **Example:** An npm token scoped to the npm registry
  * ```typescript
  * export const NpmToken = Daytona.Secret("NpmToken", {
+ *   name: "NPM_TOKEN",
  *   value: Config.Redacted("NPM_TOKEN"),
- *   hosts: ["registry.npmjs.org"],
+ *   allowedDomains: ["registry.npmjs.org"],
+ *   description: "Read-only npm registry token",
  * });
  * ```
  *
- * ### Using a Secret in a Sandbox
- * **Example:** Expose it to a sandbox as an environment variable
+ * ### Scoping Egress
+ * `allowedDomains` is required. It takes hostnames, `*.` wildcards, or
+ * `["*"]` for any verified host, and it belongs to the secret, not to each
+ * sandbox that uses it.
+ *
+ * **Example:** A key usable on every subdomain of one API
  * ```typescript
+ * export const Stripe = Daytona.Secret("Stripe", {
+ *   name: "STRIPE_API_KEY",
+ *   value: Config.Redacted("STRIPE_API_KEY"),
+ *   allowedDomains: ["*.stripe.com"],
+ * });
+ * ```
+ *
+ * ### Attaching to a Sandbox
+ * **Example:** Expose the secret under its environment variable
+ * ```typescript
+ * import { Base } from "./images.ts";
+ * import { NpmToken } from "./secrets.ts";
+ *
  * export const DevBox = Daytona.Sandbox("DevBox", {
- *   snapshot: Base,
+ *   image: Base,
  *   secrets: { NPM_TOKEN: NpmToken },
  * });
+ * ```
+ *
+ * **Example:** Attach it to sandboxes a Worker creates
+ * ```typescript
+ * import { Base } from "./images.ts";
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: the binding's key carries `read:secrets` to attach project secrets
+ *     const sandboxes = yield* Daytona.CreateSandbox(Base);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const sandbox = yield* sandboxes.create({ secrets: { NPM_TOKEN: "NPM_TOKEN" } });
+ *         const out = yield* sandbox.exec("npm whoami");
+ *         return yield* HttpServerResponse.json(out);
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Daytona.CreateSandboxHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Rotating a Value
+ * Change `value` (or the config it reads) and deploy. Running Linux
+ * sandboxes get the new value without a restart; others get it when they
+ * next start.
+ *
+ * **Example:** Read the value from the environment, rotated by redeploying
+ * ```typescript
+ * export const OpenAI = Daytona.Secret("OpenAI", {
+ *   name: "OPENAI_API_KEY",
+ *   value: Config.Redacted("OPENAI_API_KEY"),
+ *   allowedDomains: ["api.openai.com"],
+ * });
+ * ```
+ *
+ * ### Secrets Created at Runtime
+ * Per-user or per-tenant secrets belong to a host, not the stack: create
+ * them with the {@link CreateSecret} binding.
+ *
+ * **Example:** Store a tenant's token from a host
+ * ```typescript
+ * // init
+ * const secrets = yield* Daytona.CreateSecret({ prefix: "TENANT_" });
+ * // runtime
+ * const id = "acme";
+ * const token = Redacted.make("ghp_...");
+ * yield* secrets.set({ name: `TENANT_${id}_GH`, value: token, allowedDomains: ["api.github.com"] });
+ * ```
+ *
+ * ### Adoption and Deletion
+ * Daytona never returns a secret's value, so a secret someone deleted and
+ * recreated under the same name fails the deploy with
+ * `SecretReplacedOutOfBand` instead of being overwritten. Deleting the
+ * resource leaves a same-name secret created after ours alone.
+ *
+ * ### Looking up an Existing Secret
+ * **Example:** Reference a secret managed outside this stack
+ * ```typescript
+ * import { Base } from "./images.ts";
+ *
+ * const apiKey = Daytona.Secret.lookup({ name: "OPENAI_KEY" });
+ * export const Agent = Daytona.Sandbox("Agent", { image: Base, secrets: { OPENAI_KEY: apiKey } });
  * ```
  *
  * @resource
@@ -86,118 +188,108 @@ export type Secret = Resource<"Daytona.Secret", SecretProps, SecretAttributes, n
  */
 export const Secret = Resource<Secret>("Daytona.Secret");
 
-export const hashSecretValue = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
-
-export const toSecretAttributes = (s: secrets.Secret2, valueHash: string): SecretAttributes => ({
-  secretId: s.id,
-  name: s.name,
-  placeholder: s.placeholder,
-  hosts: s.hosts,
-  description: s.description,
-  valueHash,
-});
-
-export const getSecretById = (secretId: string) =>
-  secrets.getSecret({ secretId }).pipe(Effect.catchTag("SecretNotFound", () => Effect.undefined));
-
-/** Exact-name lookup over the paginated list (its `name` filter is a substring match). */
-export const findSecretByName = (name: string) =>
-  secrets.listSecretsPaginated.items({ name }).pipe(
-    Stream.filter((s) => s.name === name),
-    Stream.runHead,
-    Effect.map((found) => (found._tag === "Some" ? found.value : undefined)),
-  );
-
-export const ensureSecret = Effect.fn(function* (input: {
-  readonly name: string;
-  readonly value: string | Redacted.Redacted<string>;
-  readonly description?: string | undefined;
-  readonly hosts?: string[] | undefined;
-  readonly existing?: secrets.Secret2 | undefined;
-  readonly knownHash?: string | undefined;
-}) {
-  const valueHash = yield* hashSecretValue(input.value);
-  const existing = input.existing ?? (yield* findSecretByName(input.name));
-  if (existing === undefined) {
-    const created = yield* secrets
-      .createSecret({
-        name: input.name,
-        value: input.value,
-        description: input.description,
-        hosts: input.hosts,
-      })
-      .pipe(Effect.catchTag("SecretAlreadyExists", () => Effect.undefined));
-    if (created !== undefined) return toSecretAttributes(created, valueHash);
+/** A same-name secret replaced ours out of band; refuse to overwrite it. */
+export class SecretReplacedOutOfBand extends Data.TaggedError("Daytona.SecretReplacedOutOfBand")<{
+  readonly secretName: string;
+}> {
+  override get message() {
+    return `Daytona secret ${this.secretName} was deleted and recreated outside this stack; delete that secret, or remove this resource from the stack's state and redeploy with --adopt`;
   }
-  const current = existing ?? (yield* findSecretByName(input.name));
-  if (current === undefined)
-    return yield* Effect.die(`Daytona secret ${input.name} vanished during create`);
-  // Sync — the value can't be observed, so it is rewritten unless the
-  // hash we last wrote matches. Description and hosts diff against cloud.
-  const hostsChanged =
-    input.hosts !== undefined && !deepEqual([...input.hosts].sort(), [...current.hosts].sort());
-  const descriptionChanged =
-    input.description !== undefined && input.description !== current.description;
-  const valueChanged = input.knownHash !== valueHash;
-  if (!hostsChanged && !descriptionChanged && !valueChanged)
-    return toSecretAttributes(current, valueHash);
-  const updated = yield* secrets.updateSecret({
-    secretId: current.id,
-    value: valueChanged ? input.value : undefined,
-    description: descriptionChanged ? input.description : undefined,
-    hosts: hostsChanged ? input.hosts : undefined,
-  });
-  return toSecretAttributes(updated, valueHash);
-});
+}
 
 export const SecretProvider = () =>
   Provider.effect(
     Secret,
     Effect.succeed({
-      stables: ["secretId", "placeholder"],
+      stables: ["name", "createdAt"],
       list: Effect.fn(function* () {
-        const all = yield* secrets.listSecretsPaginated.items({}).pipe(Stream.runCollect);
+        // `GET /secrets` is retired (410 Gone); search lists the same secrets.
+        const all = yield* secrets.searchSecrets.items({}).pipe(Stream.runCollect);
         return Array.from(all).map((s) => toSecretAttributes(s, ""));
       }),
       diff: Effect.fn(function* ({ id, news, output }) {
+        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
         if (!isResolved(news) || output === undefined) return undefined;
         const name = yield* resolveName(
           id,
           news.name,
           news.name === undefined ? output.name : undefined,
+          undefined,
+          "env",
         );
-        if (name !== output.name) return { action: "replace", deleteFirst: true } as const;
+        if (name !== output.name) {
+          return { action: "replace" } as const;
+        }
       }),
-      read: Effect.fn(function* ({ id, olds, output }) {
-        const name = yield* resolveName(id, olds?.name, output?.name);
-        const found =
-          (output ? yield* getSecretById(output.secretId) : undefined) ??
-          (yield* findSecretByName(name));
+      lookup: Effect.fn(function* ({ name }) {
+        const found = yield* getSecretByName(name);
+        return found === undefined ? undefined : toSecretAttributes(found, "");
+      }),
+      read: Effect.fn(function* ({ id, olds, output, previous }) {
+        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
+        const name = yield* resolveName(id, olds?.name, output?.name, undefined, "env");
+        const found = yield* getSecretByName(name);
         if (found === undefined) return undefined;
-        const attrs = toSecretAttributes(found, output?.valueHash ?? "");
-        return (yield* isOwnedName(id, found.name, output !== undefined)) ? attrs : Unowned(attrs);
+        // Same name but a different `created_at` means someone deleted ours and
+        // made a new one; that secret isn't ours.
+        const isSameSecret = output !== undefined && found.created_at === output.createdAt;
+        // Carry the saved hash only while the secret is unchanged since we wrote
+        // it, so drift repair rewrites a value rotated out of band.
+        const attrs = toSecretAttributes(
+          found,
+          isSameSecret && found.updated_at === output.updatedAt ? output.valueHash : "",
+        );
+        return (yield* isOwnedName(id, found.name, isSameSecret, undefined, "env"))
+          ? attrs
+          : unownedUnlessPrevious(attrs, previous, "name");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        const name = yield* resolveName(id, news.name, output?.name);
-        const byId = output ? yield* getSecretById(output.secretId) : undefined;
+        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
+        const name = yield* resolveName(id, news.name, output?.name, undefined, "env");
+        const existing = yield* getSecretByName(name);
+        if (
+          existing !== undefined &&
+          output !== undefined &&
+          existing.created_at !== output.createdAt &&
+          !(yield* isOwnedName(id, name, false, undefined, "env"))
+        ) {
+          return yield* new SecretReplacedOutOfBand({ secretName: name });
+        }
         return yield* ensureSecret({
           name,
           value: news.value,
+          allowedDomains: news.allowedDomains,
           description: news.description,
-          hosts: news.hosts,
-          existing: byId?.name === name ? byId : undefined,
-          knownHash: byId?.name === name ? output?.valueHash : undefined,
+          // Secrets carry no ownership tags. Write create-only (`If-None-Match: *`)
+          // when none was observed, or when we hold no record of one (a greenfield
+          // create racing a foreign secret), so it fails instead of overwriting.
+          createOnly: existing === undefined || output === undefined,
+          existing,
+          // Trust the saved hash only while the secret is unchanged since we wrote it.
+          knownHash:
+            output !== undefined &&
+            existing?.name === output.name &&
+            existing.created_at === output.createdAt &&
+            existing.updated_at === output.updatedAt
+              ? output.valueHash
+              : undefined,
         });
       }),
-      delete: Effect.fn(function* ({ output }) {
+      delete: Effect.fn(function* ({ id, output }) {
+        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
+        // Leave a same-name secret someone created after ours was removed. A
+        // generated name is ours either way, as reconcile treats it.
+        const found = yield* getSecretByName(output.name);
+        if (found === undefined) return;
+        if (
+          found.created_at !== output.createdAt &&
+          !(yield* isOwnedName(id, output.name, false, undefined, "env"))
+        ) {
+          return;
+        }
         yield* secrets
-          .deleteSecret({ secretId: output.secretId })
-          .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
+          .deleteSecret({ name: output.name })
+          .pipe(Effect.catchTag("NotFound", () => Effect.void));
       }),
     }),
   );

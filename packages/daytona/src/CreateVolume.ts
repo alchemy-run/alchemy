@@ -1,12 +1,12 @@
-import type * as volumes from "@distilled.cloud/daytona/volumes";
+import type * as volumes from "@distilled.cloud/daytona/v2/volumes";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type { StateFailed, StateTimeout } from "./internal/Wait.ts";
-import type { VolumeAttributes } from "./Volume.ts";
+import type { VolumeAttributes, VolumeBucketOptions } from "./Volume.ts";
 
-/** A name outside the binding's `prefix`. */
+/** A name outside the binding's configured `prefix`. */
 export class NameOutsidePrefix extends Data.TaggedError("Daytona.NameOutsidePrefix")<{
   readonly objectName: string;
   readonly prefix: string;
@@ -16,80 +16,124 @@ export class NameOutsidePrefix extends Data.TaggedError("Daytona.NameOutsidePref
   }
 }
 
+export interface CreateVolumeInput {
+  /** Project-unique volume name. */
+  readonly name: string;
+  /** `"disk"` (default) or `"bucket"`. */
+  readonly type?: volumes.VolumeType;
+  /** Disk capacity in GiB (disk volumes only). */
+  readonly sizeGib?: number;
+  /** External S3 bucket settings (bucket volumes only). */
+  readonly bucket?: VolumeBucketOptions;
+}
+
 export interface CreateVolumeClient {
-  /**
-   * The volume named `name`, created (and waited on until ready) if it
-   * doesn't exist. Returns the same attributes as `Daytona.Volume`.
-   */
-  getOrCreate(input: {
-    readonly name: string;
-  }): Effect.Effect<
+  /** Return the volume named `name`, creating and waiting until ready if missing. */
+  getOrCreate(
+    input: CreateVolumeInput,
+  ): Effect.Effect<
     VolumeAttributes,
     | volumes.CreateVolumeError
-    | volumes.GetVolumeByNameError
     | volumes.GetVolumeError
     | StateTimeout
     | StateFailed
     | NameOutsidePrefix,
     RuntimeContext
   >;
-  /** The volume with this name, or `undefined`. */
+  /** Fetch a volume by ID or name, or `undefined`. */
   get(
-    name: string,
-  ): Effect.Effect<VolumeAttributes | undefined, volumes.GetVolumeByNameError, RuntimeContext>;
-  /** Every volume in the organization. */
-  list(): Effect.Effect<VolumeAttributes[], volumes.ListVolumesError, RuntimeContext>;
+    idOrName: string,
+  ): Effect.Effect<VolumeAttributes | undefined, volumes.GetVolumeError, RuntimeContext>;
   /**
-   * Delete a volume. Returns once Daytona has accepted the delete; it
-   * removes the volume in the background. Fails with `VolumeInUse` while a
-   * sandbox mounts it: Daytona releases a volume about a minute after the
-   * sandbox that wrote to it is deleted, so retry later. Deleting a missing
-   * one succeeds.
+   * List the project's volumes (within `prefix`, when set). Backed by volume
+   * search, so a volume created or deleted a moment ago may not show yet.
    */
+  list(): Effect.Effect<VolumeAttributes[], volumes.SearchVolumesError, RuntimeContext>;
+  /** Search volumes with filters. */
+  search(
+    input?: volumes.SearchVolumesRequest,
+  ): Effect.Effect<
+    volumes.VolumeSearchPage,
+    volumes.SearchVolumesError | NameOutsidePrefix,
+    RuntimeContext
+  >;
+  /** Delete a volume by ID or name. Deleting a missing volume succeeds. */
   delete(
-    volumeId: string,
+    idOrName: string,
   ): Effect.Effect<
     void,
-    volumes.DeleteVolumeError | volumes.GetVolumeError | StateTimeout,
+    volumes.DeleteVolumeError | volumes.GetVolumeError | StateTimeout | NameOutsidePrefix,
     RuntimeContext
   >;
 }
 
-/**
- * Options for {@link CreateVolume}. Volumes have only a name, no labels or
- * description, so a `prefix` is how you find the ones a binding created:
- * the binding refuses names that don't start with it.
- */
 export interface CreateVolumeOptions {
-  /** Every name the binding creates or gets must start with this. */
+  /** Every name the binding creates must start with this prefix. */
   readonly prefix?: string;
 }
 
 /**
- * Create, find and delete Daytona volumes at runtime: a volume per user,
- * per project or per session, mounted into the sandboxes you create.
+ * Create, search, and delete Daytona disk or bucket volumes at runtime
+ * from any host (e.g. one persistent home volume per user).
  *
- * The host gets its own Daytona API key with `read:volumes`,
- * `write:volumes` and `delete:volumes`. Volumes have only a name, so the
- * `prefix` you give is how you find the ones it created. They are not
- * deleted when the stack is destroyed: `list()` and delete the names with
- * your prefix to clean them up.
+ * Mints a project-wide {@link ProjectApiKey} with `read:volumes`,
+ * `write:volumes`, and `delete:volumes`. Daytona signs no workload identity
+ * a host could federate with, so the host gets its own key, kept `Redacted`
+ * in its environment. Volumes created at runtime are not deleted when the
+ * stack is destroyed.
  *
- * ### Volume per User
- * **Example:** Mount the user's volume as their home directory
+ * A sandbox with a volume mounted can't be paused or snapshotted, and a
+ * volume can't be deleted while a sandbox mounts it.
+ *
+ * ### Per-User Persistent Volume
+ * **Example:** A Worker that mounts each user's disk volume into their sandbox
  * ```typescript
+ * import { Base } from "./images.ts";
+ *
+ * export default class Api extends Cloudflare.Worker<Api>()(
+ *   "Api",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init
+ *     const volumes = yield* Daytona.CreateVolume({ prefix: "user-" });
+ *     const sandboxes = yield* Daytona.CreateSandbox(Base);
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const request = yield* HttpServerRequest;
+ *         const userId = request.headers["x-user-id"] ?? "anonymous";
+ *         const home = yield* volumes.getOrCreate({ name: `user-${userId}`, sizeGib: 20 });
+ *         const box = yield* sandboxes.create({
+ *           mounts: [{ volume: home, path: "/home/daytona/work" }],
+ *         });
+ *         return yield* HttpServerResponse.json({ sandboxId: box.sandboxId });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Layer.mergeAll(Daytona.CreateVolumeHttp, Daytona.CreateSandboxHttp))),
+ * ) {}
+ * ```
+ *
+ * ### Bucket Volumes
+ * **Example:** A Daytona-managed bucket per tenant
+ * ```typescript
+ * // init
  * const volumes = yield* Daytona.CreateVolume({ prefix: "user-" });
- * const sandboxes = yield* Daytona.CreateSandbox(Base);
- * return {
- *   fetch: Effect.gen(function* () {
- *     const home = yield* volumes.getOrCreate({ name: `user-${user}` });
- *     const sandbox = yield* sandboxes.create({
- *       mounts: [{ volume: home, path: "/home/daytona/work" }],
- *     });
- *     const ls = yield* sandbox.exec("ls /home/daytona/work");
- *     return yield* HttpServerResponse.json(ls);
- *   }),
- * };
+ * // runtime: omit `bucket` for a Daytona-managed bucket
+ * const tenantId = "acme";
+ * const files = yield* volumes.getOrCreate({ name: `user-${tenantId}-files`, type: "bucket" });
+ * ```
+ *
+ * ### Deleting a User's Volume
+ * **Example:** Delete the sandbox first, then the volume
+ * ```typescript
+ * // init
+ * const volumes = yield* Daytona.CreateVolume({ prefix: "user-" });
+ * const sandboxes = yield* Daytona.CreateSandbox();
+ * // runtime: `delete` succeeds when the volume is already gone
+ * const userId = "alice";
+ * const sandboxId = "sbx_123"; // the sandbox that mounts `user-alice`
+ * yield* sandboxes.delete(sandboxId);
+ * yield* volumes.delete(`user-${userId}`);
  * ```
  *
  * @binding

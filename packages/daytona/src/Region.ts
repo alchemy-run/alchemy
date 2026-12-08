@@ -1,226 +1,238 @@
-import * as organizations from "@distilled.cloud/daytona/organizations";
-import { Unowned } from "alchemy/AdoptPolicy";
+import * as regions from "@distilled.cloud/daytona/v2/regions";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import {
+  movesOrganization,
+  organizationIdFor,
+  withControlPlaneAuth,
+  type OrganizationRef,
+} from "./internal/Context.ts";
+import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
+import type { Ref } from "./internal/Ref.ts";
+import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface RegionProps {
-  /** Region name. If omitted, generated from the stack, stage and logical ID. Changing it replaces the region. */
+  /** Organization the private region belongs to. Defaults to the credentials' org. Changing replaces. */
+  organization?: Ref<OrganizationRef>;
+  /** Display name (1-100 chars). If omitted, generated from stack, stage, and logical ID. Updated in place. */
   name?: string;
-  /** URL of the region's sandbox proxy. */
-  proxyUrl?: string;
-  /** URL of the region's SSH gateway. */
-  sshGatewayUrl?: string;
-  /** URL of the region's snapshot manager (image registry). */
-  snapshotManagerUrl?: string;
-  /** OTLP endpoint the region's runners export to. */
-  otelEndpoint?: string;
-  /** S3 bucket for Dockerfile build contexts. */
-  buildContextBucket?: string;
-  /** Region of that bucket. */
-  buildContextBucketRegion?: string;
-  /** IAM role Daytona assumes to use the bucket. */
-  buildContextRoleArn?: string;
-  /**
-   * Bump a counter to rotate that credential on the next deploy.
-   */
-  rotate?: { proxyApiKey?: number; sshGatewayApiKey?: number; snapshotManagerCredentials?: number };
+  /** Parent region ID (from `regions.listParentRegions`). Changing replaces. */
+  parentRegionId: string;
+  /** Private IPv4 CIDR for sandbox addresses (prefix 12-20, default `10.213.0.0/16`). Changing replaces. */
+  sandboxCidr?: string;
+  /** Per-runner subnet prefix length (22-28, default 24). Changing replaces. */
+  subnetPrefixLength?: number;
+  /** Custom base domain for preview URLs in this region. Updated in place. */
+  previewDomain?: string;
+  /** Custom HTTPS base URL for this region's toolbox proxy. Updated in place. */
+  toolboxProxyUrl?: string;
 }
 
 export interface RegionAttributes {
-  /** Region ID; what runners, snapshots and sandboxes take. */
+  /** Generated region ID (pass as `regionId` on `Daytona.Sandbox`). */
   regionId: string;
-  /** Region name. */
+  /** Organization ID. */
+  orgId: string;
+  /** Display name. */
   name: string;
-  /** API key the region's proxy authenticates with. */
-  proxyApiKey: Redacted.Redacted<string> | undefined;
-  /** API key the region's SSH gateway authenticates with. */
-  sshGatewayApiKey: Redacted.Redacted<string> | undefined;
-  /** Snapshot manager user name. */
-  snapshotManagerUsername: string | undefined;
-  /** Snapshot manager password. */
-  snapshotManagerPassword: Redacted.Redacted<string> | undefined;
-  /** Rotation counters applied. */
-  rotated: { proxyApiKey: number; sshGatewayApiKey: number; snapshotManagerCredentials: number };
+  /** Parent region ID. */
+  parentRegionId: string;
+  /** Region status (`active` or `disabled`). */
+  status: regions.RegionStatus;
+  /** Private IPv4 CIDR allocated for sandboxes. */
+  sandboxCidr: string;
+  /** Per-runner subnet prefix length. */
+  subnetPrefixLength: number;
+  /** Custom preview base domain, if set. */
+  previewDomain: string | undefined;
+  /** Custom toolbox proxy URL, if set. */
+  toolboxProxyUrl: string | undefined;
+  /** Number of runners enrolled in this region. */
+  runnerCount: number;
+  /** When the region was created. */
+  createdAt: string;
 }
 
-export type Region = Resource<"Daytona.Region", RegionProps, RegionAttributes, never, Providers>;
+export type Region = Resource<
+  "Daytona.Region",
+  RegionProps,
+  RegionAttributes,
+  never,
+  Providers,
+  RegionLookup
+>;
+
+/** Props for {@link Region.lookup}: find an organization region by ID. */
+export interface RegionLookup {
+  /** Region ID. */
+  id: string;
+  /** Organization ID (defaults to credentials' org). */
+  orgId?: string;
+}
 
 /**
- * A custom region: your own compute (see {@link Runner}) registered with
- * Daytona, so sandboxes run on machines you operate while Daytona runs
- * the control plane. Needs an organization allowed to bring its own
- * compute.
+ * A self-hosted / private Daytona organization region for enrolling your
+ * own Kubernetes sandbox runners. Pair with {@link RegionRegistrationToken}
+ * and {@link RegionProxyToken} to bootstrap runners and custom proxies.
  *
- * Daytona shows the region's API keys only when they are created or
- * rotated, so alchemy keeps them in state as `Redacted` values. Bump a
- * `rotate` counter to rotate one.
- * @see https://www.daytona.io/docs/en/regions/
- *
- * ### Bringing Your Own Compute
- * **Example:** A region with its own proxy and SSH gateway
+ * ### Creating a Private Region
+ * **Example:** Dedicated private region under `us`
  * ```typescript
- * export const Home = Daytona.Region("Home", {
- *   proxyUrl: "https://proxy.daytona.example.com",
- *   sshGatewayUrl: "ssh.daytona.example.com:2222",
+ * export const PrivateUs = Daytona.Region("PrivateUs", {
+ *   name: "vpc-us-east",
+ *   parentRegionId: "us",
+ *   sandboxCidr: "10.214.0.0/16",
+ *   previewDomain: "preview.internal.acme.dev",
  * });
  * ```
  *
  * @resource
  * @product Region
  */
-export const Region = Resource<Region>("Daytona.Region");
+export const Region = declarable<Region>()(Resource<Region>("Daytona.Region"));
 
-const redact = (value: string | Redacted.Redacted<string> | null | undefined) =>
-  value === null || value === undefined
-    ? undefined
-    : Redacted.isRedacted(value)
-      ? value
-      : Redacted.make(value);
+const toAttributes = (orgId: string, r: regions.OrganizationRegion): RegionAttributes => ({
+  regionId: r.id,
+  orgId,
+  name: r.name,
+  parentRegionId: r.parent_region_id,
+  status: r.status,
+  sandboxCidr: r.sandbox_cidr,
+  subnetPrefixLength: r.subnet_prefix_length,
+  previewDomain: r.preview_domain ?? undefined,
+  toolboxProxyUrl: r.toolbox_proxy_url ?? undefined,
+  runnerCount: r.runner_count,
+  createdAt: r.created_at,
+});
 
-const getById = (id: string) =>
-  organizations.getRegion({ id }).pipe(Effect.catchTag("RegionNotFound", () => Effect.undefined));
+const cpAuth = withControlPlaneAuth("Daytona.Region", { allowOrgKey: true });
 
-const findByName = (name: string) =>
-  organizations
-    .listAvailableRegions({})
-    .pipe(Effect.map((all) => all.find((r) => r.name === name)));
+const getById = (orgId: string, regionId: string) =>
+  cpAuth(
+    regions
+      .getOrganizationRegion({ org_id: orgId, region_id: regionId })
+      .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
+  );
+
+const findByName = (orgId: string, name: string) =>
+  cpAuth(
+    regions.listOrganizationRegions.items({ org_id: orgId }).pipe(
+      Stream.filter((r) => r.name === name),
+      Stream.runHead,
+      Effect.map((opt) => (opt._tag === "Some" ? opt.value : undefined)),
+    ),
+  );
 
 export const RegionProvider = () =>
   Provider.effect(
     Region,
     Effect.succeed({
-      stables: ["regionId"],
+      stables: [
+        "regionId",
+        "orgId",
+        "parentRegionId",
+        "sandboxCidr",
+        "subnetPrefixLength",
+        "createdAt",
+      ],
       list: Effect.fn(function* () {
-        const all = yield* organizations.listAvailableRegions({});
-        return all
-          .filter((r) => r.organizationId)
-          .map((r) => ({
-            regionId: r.id,
-            name: r.name,
-            proxyApiKey: undefined,
-            sshGatewayApiKey: undefined,
-            snapshotManagerUsername: undefined,
-            snapshotManagerPassword: undefined,
-            rotated: { proxyApiKey: 0, sshGatewayApiKey: 0, snapshotManagerCredentials: 0 },
-          }));
-      }),
-      diff: Effect.fn(function* ({ id, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
-        const name = yield* resolveName(
-          id,
-          news.name,
-          news.name === undefined ? output.name : undefined,
+        const orgId = yield* organizationIdFor(undefined);
+        const all = yield* cpAuth(
+          regions.listOrganizationRegions.items({ org_id: orgId }).pipe(Stream.runCollect),
         );
-        if (name !== output.name) return { action: "replace", deleteFirst: true } as const;
+        return Array.from(all).map((r) => toAttributes(orgId, r));
       }),
-      read: Effect.fn(function* ({ id, olds, output }) {
-        const name = yield* resolveName(id, olds?.name, output?.name);
+      diff: Effect.fn(function* ({ news, output }) {
+        yield* rejectV0State("Daytona.Region", output, "orgId");
+        if (output === undefined) return undefined;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: move with it.
+        const props = news as RegionProps;
+        if (parentPending(props.organization)) return { action: "replace" } as const;
+        if (!isResolved(news)) return undefined;
+        if (
+          (yield* movesOrganization(news.organization, output)) ||
+          news.parentRegionId !== output.parentRegionId ||
+          (news.sandboxCidr !== undefined && news.sandboxCidr !== output.sandboxCidr) ||
+          (news.subnetPrefixLength !== undefined &&
+            news.subnetPrefixLength !== output.subnetPrefixLength)
+        ) {
+          return { action: "replace" } as const;
+        }
+      }),
+      lookup: Effect.fn(function* ({ id, orgId }) {
+        const resolvedOrgId = orgId ?? (yield* organizationIdFor(undefined));
+        const found = yield* getById(resolvedOrgId, id);
+        return found === undefined ? undefined : toAttributes(resolvedOrgId, found);
+      }),
+      read: Effect.fn(function* ({ id, olds, output, previous }) {
+        yield* rejectV0State("Daytona.Region", output, "orgId");
+        const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
+        const name = yield* resolveName(id, olds?.name, output?.name, 100);
         const found =
-          (output ? yield* getById(output.regionId) : undefined) ?? (yield* findByName(name));
+          (output ? yield* getById(orgId, output.regionId) : undefined) ??
+          (yield* findByName(orgId, name));
         if (found === undefined) return undefined;
-        const attrs: RegionAttributes = output ?? {
-          regionId: found.id,
-          name: found.name,
-          proxyApiKey: undefined,
-          sshGatewayApiKey: undefined,
-          snapshotManagerUsername: undefined,
-          snapshotManagerPassword: undefined,
-          rotated: { proxyApiKey: 0, sshGatewayApiKey: 0, snapshotManagerCredentials: 0 },
-        };
-        return (yield* isOwnedName(id, found.name, output !== undefined)) ? attrs : Unowned(attrs);
+        const attrs = toAttributes(orgId, found);
+        const isSameId = output !== undefined && found.id === output.regionId;
+        return (yield* isOwnedName(id, found.name, isSameId, 100))
+          ? attrs
+          : unownedUnlessPrevious(attrs, previous, "regionId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        const name = yield* resolveName(id, news.name, output?.name);
-        const settings = {
-          proxyUrl: news.proxyUrl ?? null,
-          sshGatewayUrl: news.sshGatewayUrl ?? null,
-          snapshotManagerUrl: news.snapshotManagerUrl ?? null,
-          otelEndpoint: news.otelEndpoint ?? null,
-          buildContextBucket: news.buildContextBucket ?? null,
-          buildContextBucketRegion: news.buildContextBucketRegion ?? null,
-          buildContextRoleArn: news.buildContextRoleArn ?? null,
-        };
-        // Observe
-        const current =
-          (output ? yield* getById(output.regionId) : undefined) ?? (yield* findByName(name));
-        let attrs: RegionAttributes;
-        // Ensure
+        yield* rejectV0State("Daytona.Region", output, "orgId");
+        const orgId = yield* organizationIdFor(news.organization);
+        const name = yield* resolveName(id, news.name, output?.name, 100);
+
+        const ownedByName = yield* isOwnedName(id, name, false, 100);
+        let current =
+          (output ? yield* getById(orgId, output.regionId) : undefined) ??
+          (ownedByName ? yield* findByName(orgId, name) : undefined);
         if (current === undefined) {
-          const created = yield* organizations.createRegion({ name, ...settings });
-          attrs = {
-            regionId: created.id,
-            name,
-            proxyApiKey: redact(created.proxyApiKey),
-            sshGatewayApiKey: redact(created.sshGatewayApiKey),
-            snapshotManagerUsername: created.snapshotManagerUsername ?? undefined,
-            snapshotManagerPassword: redact(created.snapshotManagerPassword),
-            rotated: {
-              proxyApiKey: news.rotate?.proxyApiKey ?? 0,
-              sshGatewayApiKey: news.rotate?.sshGatewayApiKey ?? 0,
-              snapshotManagerCredentials: news.rotate?.snapshotManagerCredentials ?? 0,
-            },
-          };
-        } else {
-          attrs = output ?? {
-            regionId: current.id,
-            name,
-            proxyApiKey: undefined,
-            sshGatewayApiKey: undefined,
-            snapshotManagerUsername: undefined,
-            snapshotManagerPassword: undefined,
-            rotated: { proxyApiKey: 0, sshGatewayApiKey: 0, snapshotManagerCredentials: 0 },
-          };
-          // Sync settings against the observed region.
-          const drift = (Object.keys(settings) as (keyof typeof settings)[]).some(
-            (k) => (current[k] ?? null) !== settings[k],
+          current = yield* cpAuth(
+            regions.createOrganizationRegion({
+              org_id: orgId,
+              name,
+              parent_region_id: news.parentRegionId,
+              sandbox_cidr: news.sandboxCidr,
+              subnet_prefix_length: news.subnetPrefixLength,
+            }),
           );
-          if (drift) yield* organizations.updateRegion({ id: current.id, ...settings });
         }
-        // Sync rotations.
-        const want = news.rotate ?? {};
-        if ((want.proxyApiKey ?? 0) !== attrs.rotated.proxyApiKey) {
-          const { apiKey } = yield* organizations.regenerateProxyApiKey({ id: attrs.regionId });
-          attrs = {
-            ...attrs,
-            proxyApiKey: redact(apiKey),
-            rotated: { ...attrs.rotated, proxyApiKey: want.proxyApiKey ?? 0 },
-          };
+
+        const nameChanged = current.name !== name;
+        const desiredDomain = news.previewDomain ?? null;
+        const desiredProxy = news.toolboxProxyUrl ?? null;
+        const domainChanged = desiredDomain !== (current.preview_domain ?? null);
+        const proxyChanged = desiredProxy !== (current.toolbox_proxy_url ?? null);
+        if (nameChanged || domainChanged || proxyChanged) {
+          current = yield* cpAuth(
+            regions.updateOrganizationRegion({
+              org_id: orgId,
+              region_id: current.id,
+              name: nameChanged ? name : undefined,
+              preview_domain: domainChanged ? desiredDomain : undefined,
+              toolbox_proxy_url: proxyChanged ? desiredProxy : undefined,
+            }),
+          );
         }
-        if ((want.sshGatewayApiKey ?? 0) !== attrs.rotated.sshGatewayApiKey) {
-          const { apiKey } = yield* organizations.regenerateSshGatewayApiKey({
-            id: attrs.regionId,
-          });
-          attrs = {
-            ...attrs,
-            sshGatewayApiKey: redact(apiKey),
-            rotated: { ...attrs.rotated, sshGatewayApiKey: want.sshGatewayApiKey ?? 0 },
-          };
-        }
-        if ((want.snapshotManagerCredentials ?? 0) !== attrs.rotated.snapshotManagerCredentials) {
-          const creds = yield* organizations.regenerateSnapshotManagerCredentials({
-            id: attrs.regionId,
-          });
-          attrs = {
-            ...attrs,
-            snapshotManagerUsername: creds.username,
-            snapshotManagerPassword: redact(creds.password),
-            rotated: {
-              ...attrs.rotated,
-              snapshotManagerCredentials: want.snapshotManagerCredentials ?? 0,
-            },
-          };
-        }
-        return attrs;
+
+        return toAttributes(orgId, current);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* organizations
-          .deleteRegion({ id: output.regionId })
-          .pipe(Effect.catchTag("RegionNotFound", () => Effect.void));
+        yield* rejectV0State("Daytona.Region", output, "orgId");
+        yield* cpAuth(
+          regions
+            .deleteOrganizationRegion({ org_id: output.orgId, region_id: output.regionId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
       }),
     }),
   );

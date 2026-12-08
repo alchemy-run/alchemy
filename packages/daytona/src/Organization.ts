@@ -1,28 +1,53 @@
-import * as organizations from "@distilled.cloud/daytona/organizations";
-import { isResolved } from "alchemy/Diff";
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { resolveName } from "./internal/Names.ts";
+import * as Stream from "effect/Stream";
+import { withControlPlaneAuth } from "./internal/Context.ts";
+import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { rejectV0State } from "./internal/V0State.ts";
+import { toSeconds } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationProps {
-  /** Organization name. If omitted, generated from the stack, stage and logical ID. */
+  /** Organization name (max 64 chars). If omitted, generated from stack, stage, and logical ID. Updated in place. */
   name?: string;
+  /** Maximum sandbox timeout cap for the organization (`null` clears to plan/platform max). Updated in place. */
+  maxSandboxTimeout?: Duration.Input | null;
   /**
-   * Region new sandboxes go to by default. Daytona sets it once, so changing
-   * it replaces the organization.
+   * Disable the preview warning page for every sandbox preview. Updated in
+   * place. Needs the plan's `preview_warning_opt_out` entitlement; without it
+   * the deploy fails with `EntitlementRequired`.
    */
-  defaultRegionId: string;
+  previewWarningDisabled?: boolean;
+  /** Disable audit log capture for the organization. Updated in place. */
+  auditDisabled?: boolean;
+  /** Whether macOS sandbox creates automatically reserve Macs when none are available. Updated in place. */
+  macosAutoReserve?: boolean;
+  /** Maximum auto-created Mac reservations held at once. Updated in place. */
+  macosAutoReserveMaxReservations?: number;
 }
 
 export interface OrganizationAttributes {
   /** Organization ID. */
-  organizationId: string;
-  /** Name. */
+  orgId: string;
+  /** Organization name. */
   name: string;
-  /** Default region. */
-  defaultRegionId: string | undefined;
+  /** Whether this is a personal organization. */
+  personal: boolean;
+  /** Organization data policy (`standard` or `zdr`). */
+  dataPolicy: organizations.DataPolicy | undefined;
+  /** Organization cap on sandbox timeout in seconds, or `undefined` when unset. */
+  maxSandboxTimeoutSeconds: number | undefined;
+  /** Whether sandbox previews skip the warning page. */
+  previewWarningDisabled: boolean;
+  /** When the organization was created. */
+  createdAt: string;
+  /** When the organization was last updated. */
+  updatedAt: string;
 }
 
 export type Organization = Resource<
@@ -30,19 +55,34 @@ export type Organization = Resource<
   OrganizationProps,
   OrganizationAttributes,
   never,
-  Providers
+  Providers,
+  OrganizationLookup
 >;
 
+/** Props for {@link Organization.lookup}: find an organization by ID. */
+export interface OrganizationLookup {
+  /** Organization ID. */
+  id: string;
+}
+
 /**
- * A new Daytona organization, owned by the signed-in user. Creating
- * organizations needs a user login, not an organization API key: an API
- * key already belongs to exactly one organization. To configure the
- * organization your key belongs to, use {@link OrganizationSettings}.
+ * A Daytona organization and its account-wide settings (sandbox timeout
+ * cap, preview warning opt-out, audit capture toggle, and macOS auto-reserve
+ * settings).
  *
  * ### Creating an Organization
- * **Example:** A separate organization for a team
+ * **Example:** Dedicated team organization
  * ```typescript
- * export const Team = Daytona.Organization("Team", { defaultRegionId: "us" });
+ * export const Team = Daytona.Organization("Team", {
+ *   name: "acme-platform",
+ *   maxSandboxTimeout: "4 hours",
+ * });
+ * ```
+ *
+ * ### Looking up an Existing Organization
+ * **Example:** Reference an organization managed outside this stack
+ * ```typescript
+ * const org = Daytona.Organization.lookup({ id: "org_123" });
  * ```
  *
  * @resource
@@ -51,71 +91,170 @@ export type Organization = Resource<
 export const Organization = Resource<Organization>("Daytona.Organization");
 
 const toAttributes = (o: organizations.Organization): OrganizationAttributes => ({
-  organizationId: o.id,
+  orgId: o.id,
   name: o.name,
-  defaultRegionId: o.defaultRegionId,
+  personal: o.personal,
+  dataPolicy: o.data_policy,
+  maxSandboxTimeoutSeconds: o.max_sandbox_timeout_seconds ?? undefined,
+  previewWarningDisabled: o.preview_warning_disabled,
+  createdAt: o.created_at,
+  updatedAt: o.updated_at,
+});
+
+const cpAuth = withControlPlaneAuth("Daytona.Organization");
+
+const getOrg = (orgId: string) =>
+  cpAuth(
+    organizations
+      .getOrg({ org_id: orgId })
+      .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
+  );
+
+/** Multiple Daytona organizations share the same display name. */
+export class AmbiguousOrganizationName extends Data.TaggedError(
+  "Daytona.AmbiguousOrganizationName",
+)<{
+  readonly organizationName: string;
+  readonly count: number;
+}> {
+  override get message() {
+    return `Found ${this.count} Daytona organizations named ${JSON.stringify(this.organizationName)}; look up or adopt by organization ID`;
+  }
+}
+
+const findOrgByName = Effect.fn(function* (name: string) {
+  const matches = yield* cpAuth(
+    organizations.listOrgs.items({}).pipe(
+      Stream.filter((o) => o.name === name),
+      Stream.take(2),
+      Stream.runCollect,
+    ),
+  );
+  const arr = Array.from(matches);
+  if (arr.length > 1) {
+    return yield* new AmbiguousOrganizationName({ organizationName: name, count: arr.length });
+  }
+  return arr[0];
 });
 
 export const OrganizationProvider = () =>
   Provider.effect(
     Organization,
     Effect.succeed({
-      stables: ["organizationId"],
+      stables: ["orgId", "personal", "createdAt"],
       nuke: { skip: true },
-      list: () => Effect.succeed([]),
-      diff: Effect.fn(function* ({ id, news, output }) {
-        if (!isResolved(news) || output === undefined) return undefined;
-        const name = yield* resolveName(
-          id,
-          news.name,
-          news.name === undefined ? output.name : undefined,
-        );
-        // Reconcile finds an organization by name, so the old one must go
-        // first or the replacement would adopt it.
-        if (
-          name !== output.name ||
-          (output.defaultRegionId !== undefined && news.defaultRegionId !== output.defaultRegionId)
-        ) {
-          return { action: "replace", deleteFirst: true } as const;
-        }
+      lookup: Effect.fn(function* ({ id }) {
+        const found = yield* getOrg(id);
+        return found === undefined ? undefined : toAttributes(found);
       }),
-      read: Effect.fn(function* ({ output }) {
-        if (output === undefined) return undefined;
-        return yield* organizations.getOrganization({ organizationId: output.organizationId }).pipe(
-          Effect.map(toAttributes),
-          Effect.catchTag("OrganizationNotFound", () => Effect.undefined),
-        );
+      read: Effect.fn(function* ({ id, olds, output, previous }) {
+        yield* rejectV0State("Daytona.Organization", output, "orgId");
+        const name = yield* resolveName(id, olds?.name, output?.name, 64);
+        const byId = output ? yield* getOrg(output.orgId) : undefined;
+        const found = byId ?? (yield* findOrgByName(name));
+        if (found === undefined) return undefined;
+        const attrs = toAttributes(found);
+        const isSameId = output !== undefined && found.id === output.orgId;
+        return (yield* isOwnedName(id, found.name, isSameId, 64))
+          ? attrs
+          : unownedUnlessPrevious(attrs, previous, "orgId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        const name = yield* resolveName(id, news.name, output?.name);
-        // Observe
-        let current = output
-          ? yield* organizations
-              .getOrganization({ organizationId: output.organizationId })
-              .pipe(Effect.catchTag("OrganizationNotFound", () => Effect.undefined))
-          : (yield* organizations.listOrganizations({})).find((o) => o.name === name);
+        yield* rejectV0State("Daytona.Organization", output, "orgId");
+        const name = yield* resolveName(id, news.name, output?.name, 64);
+
+        // Observe — reuse by saved/adopted ID, or by name only when generated by this stack.
+        const byId = output ? yield* getOrg(output.orgId) : undefined;
+        let current = byId;
+        if (current === undefined && (yield* isOwnedName(id, name, false, 64))) {
+          current = yield* findOrgByName(name);
+        }
+
         // Ensure
         if (current === undefined) {
-          current = yield* organizations.createOrganization({
-            name,
-            defaultRegionId: news.defaultRegionId,
-          });
+          current = yield* cpAuth(organizations.createOrg({ name }));
         }
-        // Sync: Daytona only accepts a default region while none is set
-        // (an adopted organization); changing one replaces (see diff).
-        if (current.defaultRegionId === undefined) {
-          yield* organizations.setOrganizationDefaultRegion({
-            organizationId: current.id,
-            defaultRegionId: news.defaultRegionId,
-          });
-          current = yield* organizations.getOrganization({ organizationId: current.id });
+
+        // Sync — name and max sandbox timeout
+        const desiredTimeout =
+          news.maxSandboxTimeout === undefined
+            ? undefined
+            : news.maxSandboxTimeout === null
+              ? null
+              : toSeconds(news.maxSandboxTimeout);
+        const nameChanged = current.name !== name;
+        const timeoutChanged =
+          desiredTimeout !== undefined && desiredTimeout !== current.max_sandbox_timeout_seconds;
+        if (nameChanged || timeoutChanged) {
+          current = yield* cpAuth(
+            organizations.updateOrg({
+              org_id: current.id,
+              name: nameChanged ? name : undefined,
+              max_sandbox_timeout_seconds: timeoutChanged ? desiredTimeout : undefined,
+            }),
+          );
         }
+
+        // Sync — preview warning
+        if (
+          news.previewWarningDisabled !== undefined &&
+          news.previewWarningDisabled !== current.preview_warning_disabled
+        ) {
+          yield* cpAuth(
+            organizations.updatePreviewWarning({
+              org_id: current.id,
+              disabled: news.previewWarningDisabled,
+            }),
+          );
+          current = yield* cpAuth(organizations.getOrg({ org_id: current.id }));
+        }
+
+        // Sync — audit capture toggle
+        if (news.auditDisabled !== undefined) {
+          const observedAudit = yield* cpAuth(organizations.getAuditConfig({ org_id: current.id }));
+          if (observedAudit.disabled !== news.auditDisabled) {
+            yield* cpAuth(
+              organizations.updateAuditConfig({
+                org_id: current.id,
+                disabled: news.auditDisabled,
+              }),
+            );
+          }
+        }
+
+        // Sync — macOS auto-reserve settings
+        if (
+          news.macosAutoReserve !== undefined ||
+          news.macosAutoReserveMaxReservations !== undefined
+        ) {
+          const observedMac = yield* cpAuth(organizations.getMacosSettings({ org_id: current.id }));
+          const autoChanged =
+            news.macosAutoReserve !== undefined &&
+            news.macosAutoReserve !== observedMac.macos_auto_reserve;
+          const maxChanged =
+            news.macosAutoReserveMaxReservations !== undefined &&
+            news.macosAutoReserveMaxReservations !==
+              observedMac.macos_auto_reserve_max_reservations;
+          if (autoChanged || maxChanged) {
+            yield* cpAuth(
+              organizations.updateMacosSettings({
+                org_id: current.id,
+                macos_auto_reserve: news.macosAutoReserve,
+                macos_auto_reserve_max_reservations: news.macosAutoReserveMaxReservations,
+              }),
+            );
+          }
+        }
+
         return toAttributes(current);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* organizations
-          .deleteOrganization({ organizationId: output.organizationId })
-          .pipe(Effect.catchTag("OrganizationNotFound", () => Effect.void));
+        yield* rejectV0State("Daytona.Organization", output, "orgId");
+        yield* cpAuth(
+          organizations
+            .deleteOrg({ org_id: output.orgId })
+            .pipe(Effect.catchTag("NotFound", () => Effect.void)),
+        );
       }),
     }),
   );

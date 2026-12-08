@@ -3,7 +3,7 @@ import type { Providers } from "../Providers.ts";
 
 /**
  * A prop that takes another resource, or a stub with the attributes it
- * needs (`{ name }`, `{ volumeId }`). Users pass the declaration itself.
+ * needs (`{ name }`, `{ volumeId }`, `{ projectId }`, `{ orgId }`).
  */
 export type Ref<T> = T | Effect.Effect<T, never, Providers>;
 

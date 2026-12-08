@@ -4,36 +4,38 @@
  * @module
  */
 import * as Daytona from "@alchemy.run/daytona";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import { Sandboxes as SandboxesService } from "../Sandbox.ts";
 
 /** Options of {@link Sandboxes}. */
 export interface SandboxesOptions {
   /**
-   * Minutes a sandbox may be idle before Daytona stops it, keeping its disk.
-   * @default 15
+   * How long a sandbox may be idle before Daytona stops it, keeping its disk.
+   * @default "15 minutes"
    */
-  readonly autoStopInterval?: number;
+  readonly idleTimeout?: Duration.Input;
   /**
-   * Minutes a sandbox may stay stopped before Daytona deletes it.
-   * @default 1440
+   * The longest a sandbox runs, counted from each start, before Daytona stops
+   * it. Daytona can't turn this off.
+   * @default "8 hours"
    */
-  readonly autoDeleteInterval?: number;
+  readonly timeout?: Duration.Input;
 }
 
 /**
- * Run a harness's sandboxes on Daytona, each started from `base`. A sandbox
- * is named by its key, and `suspend` stops it and keeps its disk.
+ * Run a harness's sandboxes on Daytona, each booted from `base`. A sandbox is
+ * found by its key (a `name` label), `open` starts a stopped one again, and
+ * `suspend` stops it and keeps its disk.
  *
- * **Example:** Sandboxes from a snapshot
+ * **Example:** Sandboxes from an image
  * ```typescript
  * import * as AIDaytona from "@alchemy.run/ai/Daytona";
  * import * as Daytona from "@alchemy.run/daytona";
  *
  * export const Sandbox = AIDaytona.Sandboxes(
- *   Daytona.Snapshot("Base", { image: "node:22-bookworm", cpu: 1, memory: 1, disk: 3 }),
+ *   Daytona.Image("Base", { image: "node:22-bookworm" }),
  * );
  * ```
  *
@@ -42,7 +44,7 @@ export interface SandboxesOptions {
  * @peer @alchemy.run/daytona
  */
 export const Sandboxes = <E, R>(
-  base: Effect.Effect<Daytona.Snapshot, E, R>,
+  base: Effect.Effect<Daytona.Image, E, R>,
   options: SandboxesOptions = {},
 ) =>
   Layer.effect(
@@ -50,35 +52,33 @@ export const Sandboxes = <E, R>(
     Effect.gen(function* () {
       const sandboxes = yield* Daytona.CreateSandbox(yield* base);
 
+      /** The sandbox `getOrCreate` named `key`, if any. */
+      const find = (key: string) =>
+        sandboxes
+          .search({ labels: { name: key } })
+          .pipe(Effect.map((page) => page.sandboxes.find((s) => s.status !== "deleted")));
+
       return {
         open: (key) =>
-          Effect.gen(function* () {
-            const existing = yield* sandboxes.get(key);
-            if (existing === undefined) {
-              return yield* sandboxes.create({
-                name: key,
-                autoStopInterval: options.autoStopInterval ?? 15,
-                autoDeleteInterval: options.autoDeleteInterval ?? 24 * 60,
-              });
-            }
-            yield* existing.startSandbox();
-            return existing;
-          }).pipe(
-            // A removed sandbox keeps its name until Daytona has destroyed it,
-            // and another caller may have just created it: look again.
-            Effect.retry({
-              while: (error) => error._tag === "SandboxAlreadyExists",
-              schedule: Schedule.spaced("1 second"),
-              times: 60,
-            }),
-          ),
+          sandboxes.getOrCreate(key, {
+            persistent: true,
+            lifecyclePolicy: {
+              idleExpiry: options.idleTimeout ?? "15 minutes",
+              onIdleTimeout: "stop",
+              timeout: options.timeout ?? "8 hours",
+              onTimeout: "stop",
+            },
+          }),
         suspend: Effect.fn(function* (key) {
-          const existing = yield* sandboxes.get(key);
-          if (existing === undefined) return;
-          const { state } = yield* existing.getSandbox();
-          if (state === "started") yield* existing.stopSandbox();
+          const found = yield* find(key);
+          if (found === undefined || found.status !== "running") return;
+          const sandbox = yield* sandboxes.get(found.id);
+          if (sandbox !== undefined) yield* sandbox.stopSandbox();
         }),
-        remove: (key) => sandboxes.delete(key),
+        remove: Effect.fn(function* (key) {
+          const found = yield* find(key);
+          if (found !== undefined) yield* sandboxes.delete(found.id);
+        }),
       };
     }),
   ).pipe(Layer.provide(Daytona.CreateSandboxHttp));

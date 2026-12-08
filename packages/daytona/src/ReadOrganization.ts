@@ -1,43 +1,89 @@
-import * as organizations from "@distilled.cloud/daytona/organizations";
-import * as regions from "@distilled.cloud/daytona/regions";
-import * as webhooks from "@distilled.cloud/daytona/webhooks";
+import * as audit from "@distilled.cloud/daytona/v2/audit";
+import * as billing from "@distilled.cloud/daytona/v2/billing";
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
+import * as regions from "@distilled.cloud/daytona/v2/regions";
+import * as roles from "@distilled.cloud/daytona/v2/roles";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeAccess } from "./DaytonaBindings.ts";
-import { pick, scopeModule, type ScopedModule } from "./internal/Scoped.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
+import { pick, scopeModule, type OrganizationFixed, type ScopedModule } from "./internal/Scoped.ts";
 
-const ORGANIZATION_READS = [
-  "getGpuCapacity",
-  "listAvailableSandboxClasses",
-  "getOrganizationUsageOverview",
+// Strictly limited to read-only endpoints that accept `org_key` authentication
+// in Daytona's OpenAPI specification.
+const ORG_AUDIT_OPS = ["listAuditLogs"] as const;
+const BILLING_READ_OPS = ["listRegionMultipliers"] as const;
+const ORG_REGION_READ_OPS = [
+  "listOrganizationRegions",
+  "getOrganizationRegion",
+  "getOrganizationRegionInstallation",
+  "listParentRegions",
+  "listRegionRunners",
+  "getRegionRunner",
 ] as const;
+const ROLE_READ_OPS = ["listPermissions", "listRoles"] as const;
 
-const WEBHOOK_READS = [
-  "getWebhookControllerAppPortalAccess",
-  "getWebhookControllerInitializationStatus",
-] as const;
+type OrgAuditOps = Pick<typeof organizations, (typeof ORG_AUDIT_OPS)[number]>;
+type BillingReadOps = Pick<typeof billing, (typeof BILLING_READ_OPS)[number]>;
+type OrgRegionReadOps = Pick<typeof regions, (typeof ORG_REGION_READ_OPS)[number]>;
+type RoleReadOps = Pick<typeof roles, (typeof ROLE_READ_OPS)[number]>;
 
-/** Read-only views of the organization: quotas, usage, GPU capacity, regions and the webhook portal. */
 export interface ReadOrganizationClient
   extends
-    ScopedModule<Pick<typeof organizations, (typeof ORGANIZATION_READS)[number]>>,
-    ScopedModule<typeof regions>,
-    ScopedModule<Pick<typeof webhooks, (typeof WEBHOOK_READS)[number]>> {}
+    ScopedModule<OrgAuditOps, OrganizationFixed>,
+    ScopedModule<BillingReadOps, OrganizationFixed>,
+    ScopedModule<OrgRegionReadOps, OrganizationFixed>,
+    ScopedModule<RoleReadOps, never>,
+    ScopedModule<typeof audit, never> {
+  /** The organization ID this client reads. */
+  readonly orgId: Effect.Effect<string, never, RuntimeContext>;
+}
 
 /**
- * Read the organization's limits and usage at runtime: current usage
- * against quotas, which sandbox classes and GPUs are available, and the
- * shared regions. Use it to pick a region or refuse work before hitting a
- * quota.
+ * Read organization-scoped Daytona telemetry and infrastructure metadata
+ * (audit logs & action vocabulary, region billing multipliers, private
+ * regions, runners, roles, and permissions) from any runtime host.
  *
- * The host gets its own Daytona API key with `read:limits`.
+ * Mints an {@link OrgApiKey} for the host with `read:audit`,
+ * `read:billing`, `read:regions`, and `read:runners`, bound into the host's
+ * env as `Redacted`. Daytona signs no workload identity a host could
+ * federate with, so a key is the only way in. For project-key reads (`catalog`,
+ * public `listRegions`, `getOrgLimits`, sandbox usage & budgets), use
+ * {@link ReadUsage}.
  *
- * ### Checking Capacity
- * **Example:** Refuse a GPU job when no GPUs are free
+ * Minting the organization key needs a signed-in Daytona session at
+ * deploy.
+ *
+ * ### Reading Audit Logs and Private Regions
+ * **Example:** A Worker that returns recent organization audit events
  * ```typescript
+ * export default class Audit extends Cloudflare.Worker<Audit>()(
+ *   "Audit",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     // init: mints the host's organization API key at deploy
+ *     const org = yield* Daytona.ReadOrganization();
+ *     return {
+ *       fetch: Effect.gen(function* () {
+ *         // runtime
+ *         const logs = yield* org.listAuditLogs({ limit: 20 });
+ *         const regions = yield* org.listOrganizationRegions();
+ *         return yield* HttpServerResponse.json({ logs, regions });
+ *       }).pipe(Effect.orDie),
+ *     };
+ *   }).pipe(Effect.provide(Daytona.ReadOrganizationHttp)),
+ * ) {}
+ * ```
+ *
+ * ### Roles and Permissions
+ * **Example:** List the organization's roles
+ * ```typescript
+ * // init
  * const org = yield* Daytona.ReadOrganization();
- * const capacity = yield* org.getGpuCapacity();
+ * // runtime
+ * const { roles } = yield* org.listRoles({});
+ * const permissions = yield* org.listPermissions({});
  * ```
  *
  * @binding
@@ -55,30 +101,33 @@ export const ReadOrganization = Binding.Service<ReadOrganization>("Daytona.ReadO
 export const ReadOrganizationHttp = Layer.effect(
   ReadOrganization,
   Effect.gen(function* () {
-    const access = yield* makeAccess;
+    const bind = yield* Bind;
     return Effect.fn(function* () {
-      const { authorize, organizationId } = yield* access("Organization", ["read:limits"]);
-      const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => authorize(effect);
-      return lazyScoped(organizationId, (id) => ({
-        ...scopeModule(pick(organizations, ORGANIZATION_READS), { organizationId: id }, run),
-        ...scopeModule(regions, {}, run),
-        ...scopeModule(pick(webhooks, WEBHOOK_READS), { organizationId: id }, run),
-      }));
+      const key = yield* bind`ReadOrg`({
+        orgPermissions: ["read:audit", "read:billing", "read:regions", "read:runners"],
+      });
+      const authorize = withCredentials(key);
+      const fixed = Effect.map(key.orgId, (org_id) => ({ org_id }));
+      return {
+        ...scopeModule<OrgAuditOps, OrganizationFixed>(
+          pick(organizations, ORG_AUDIT_OPS),
+          fixed,
+          authorize,
+        ),
+        ...scopeModule<BillingReadOps, OrganizationFixed>(
+          pick(billing, BILLING_READ_OPS),
+          fixed,
+          authorize,
+        ),
+        ...scopeModule<OrgRegionReadOps, OrganizationFixed>(
+          pick(regions, ORG_REGION_READ_OPS),
+          fixed,
+          authorize,
+        ),
+        ...scopeModule<RoleReadOps, never>(pick(roles, ROLE_READ_OPS), {}, authorize),
+        ...scopeModule<typeof audit, never>(audit, {}, authorize),
+        orgId: key.orgId,
+      } satisfies ReadOrganizationClient;
     });
   }),
 );
-
-/** Build a scoped client whose organization id resolves at runtime. */
-export const lazyScoped = <C extends object>(
-  organizationId: Effect.Effect<string, never, any>,
-  make: (organizationId: string) => C,
-): C =>
-  new Proxy({} as C, {
-    get:
-      (_t, key: string) =>
-      (...args: unknown[]) =>
-        // `key` is a property of C (the Proxy only sees C's members), but a
-        // Proxy trap types it as string, so the lookup is untyped here.
-        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- Proxy dispatch: C's method types are restored by the `C` return type
-        Effect.flatMap(organizationId, (id) => (make(id) as any)[key](...args)),
-  });
