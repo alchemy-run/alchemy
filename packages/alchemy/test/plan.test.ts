@@ -4619,6 +4619,29 @@ describe("retired types", { tags: ["unit", "local"] }, () => {
       }),
     ),
   );
+
+  test(
+    "Plan.make and Plan.destroy declare RetiredStateFound, so callers catch it by tag",
+    Effect.gen(function* () {
+      yield* seed(rows);
+      const { name, stage } = yield* resolveStackId;
+      const caught = <A>(plan: Effect.Effect<A, Plan.RetiredStateFound, State>) =>
+        plan.pipe(
+          Effect.map((): ReadonlyArray<string> => []),
+          Effect.catchTag("RetiredStateFound", (error) =>
+            Effect.succeed(error.rows.map((r) => r.fqn).sort()),
+          ),
+          Effect.provide(providers),
+        );
+      const retired = ["Attributed", "Attrless", "Incomplete"];
+      expect(
+        yield* caught(
+          Plan.make({ name, stage, resources: {}, bindings: {}, actions: {}, output: undefined }),
+        ),
+      ).toEqual(retired);
+      expect(yield* caught(Plan.destroy({ name, stage }))).toEqual(retired);
+    }),
+  );
 });
 
 describe("zombie rows", { tags: ["unit", "local"] }, () => {

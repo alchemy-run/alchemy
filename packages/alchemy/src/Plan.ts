@@ -384,7 +384,7 @@ type FullPlanCall = [options?: MakePlanOptions];
 export function make<A, Call extends [options?: FilteredPlanOptions] = FullPlanCall>(
   stack: StackSpec<A>,
   ...call: Call
-): Effect.Effect<Plan<SelectionOutput<A, Call[0]>>, never, State>;
+): Effect.Effect<Plan<SelectionOutput<A, Call[0]>>, RetiredStateFound, State>;
 export function make<A>(stack: StackSpec<A>, options: FilteredPlanOptions = {}) {
   return makePlan(stack, options);
 }
@@ -510,7 +510,7 @@ const pathWithin = (
 const makePlan = <A>(
   stack: StackSpec<A>,
   options: FilteredPlanOptions = {},
-): Effect.Effect<Plan<A | undefined>, never, State> =>
+): Effect.Effect<Plan<A | undefined>, RetiredStateFound, State> =>
   // @ts-expect-error
   Effect.gen(function* () {
     // Per-resource plan progress and phase markers are reported through
@@ -2857,7 +2857,7 @@ export const destroy = (stack: {
   stage: string;
   include?: never;
   exclude?: never;
-}): Effect.Effect<Plan<undefined>, never, State> =>
+}): Effect.Effect<Plan<undefined>, RetiredStateFound, State> =>
   stack.include !== undefined || stack.exclude !== undefined
     ? Effect.die(
         new InvalidResourceSelection({
