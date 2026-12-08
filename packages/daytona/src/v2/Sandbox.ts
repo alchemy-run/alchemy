@@ -321,6 +321,12 @@ export interface SandboxAttributes {
    * doesn't report them back, so this is what the sandbox actually mounts.
    */
   mounts?: SandboxVolumeBinding[] | undefined;
+  /**
+   * Create-only props (such as `env` from a replaced resource's output) that
+   * changed only once a deploy that kept this sandbox resolved them. The next
+   * deploy replaces the sandbox to apply them.
+   */
+  staleProps?: string[] | undefined;
 }
 
 export type Sandbox = Resource<
@@ -934,6 +940,7 @@ const toSandboxAttributes = (
     readonly program?: ProgramState | undefined;
     readonly derivedImage?: string | undefined;
     readonly mounts?: SandboxVolumeBinding[] | undefined;
+    readonly staleProps?: string[] | undefined;
   },
 ): SandboxAttributes => ({
   sandboxId: s.id,
@@ -959,6 +966,7 @@ const toSandboxAttributes = (
   program: extras?.program,
   derivedImage: extras?.derivedImage,
   mounts: extras?.mounts,
+  staleProps: extras?.staleProps,
 });
 
 /** Order- and shape-insensitive identity of a mount list, for comparing with saved state. */
@@ -1341,6 +1349,60 @@ const bootedImageOf = (olds: SandboxProps | undefined, output: SandboxAttributes
   return resolveImageName(olds?.image);
 };
 
+/** The id a resolved image ref carries (a `DaytonaV2.Image`), if any. */
+const imageIdOf = (ref: Ref<SandboxImageRef> | undefined): string | undefined => {
+  const val = ref === undefined ? undefined : resolved(ref);
+  return typeof val === "object" && "imageId" in val && typeof val.imageId === "string"
+    ? val.imageId
+    : undefined;
+};
+
+/** The id a resolved snapshot ref carries (a `DaytonaV2.Snapshot`), if any. */
+const snapshotIdOf = (ref: Ref<SandboxSnapshotRef> | undefined): string | undefined => {
+  const val = ref === undefined ? undefined : resolved(ref);
+  return typeof val === "object" && "snapshotId" in val && typeof val.snapshotId === "string"
+    ? val.snapshotId
+    : undefined;
+};
+
+/**
+ * Create-only props that differ from what the sandbox was created with, judged
+ * against `olds` (Daytona doesn't report them back). `regionId` falls back to
+ * the live region, which is a leaf when a group (`earth`) was asked for. A
+ * pending value is skipped, so reconcile checks again once it resolves.
+ */
+const changedCreateOnlyProps = (
+  props: SandboxProps,
+  olds: SandboxProps | undefined,
+  liveRegionId: string,
+): string[] => {
+  const changed: string[] = [];
+  if (
+    isResolved(props.regionId) &&
+    props.regionId !== undefined &&
+    props.regionId !== (olds?.regionId ?? liveRegionId)
+  ) {
+    changed.push("regionId");
+  }
+  if (olds === undefined) return changed;
+  const checks: ReadonlyArray<readonly [keyof SandboxProps, () => boolean]> = [
+    ["memoryMaxMib", () => props.memoryMaxMib !== olds.memoryMaxMib],
+    ["diskMaxMib", () => props.diskMaxMib !== olds.diskMaxMib],
+    ["cpuArch", () => props.cpuArch !== olds.cpuArch],
+    ["cpuType", () => props.cpuType !== olds.cpuType],
+    ["desktop", () => !deepEqual(props.desktop, olds.desktop)],
+    ["user", () => props.user !== olds.user],
+    // With `main`, env is the program's, restarted in place.
+    ["env", () => props.main === undefined && !deepEqual(props.env ?? {}, olds.env ?? {})],
+    ["spot", () => (props.spot ?? false) !== (olds.spot ?? false)],
+    ["autoRenew", () => (props.autoRenew ?? undefined) !== (olds.autoRenew ?? undefined)],
+  ];
+  for (const [key, differs] of checks) {
+    if (isResolved<unknown>(props[key]) && differs()) changed.push(key);
+  }
+  return changed;
+};
+
 export const SandboxProvider = () =>
   Provider.effect(
     Sandbox,
@@ -1396,14 +1458,23 @@ export const SandboxProvider = () =>
           const bootSourcePending =
             (props.image !== undefined && !known(props.image)) ||
             (props.snapshot !== undefined && !known(props.snapshot));
+          // An image or snapshot rebuilt under the same name has a new id (e.g.
+          // after a deploy failed between rebuilding it and replacing the sandbox).
+          const imageId = image !== undefined ? imageIdOf(props.image) : undefined;
+          const bootedImageId =
+            output.derivedImage === undefined ? output.imageId : imageIdOf(olds?.image);
           const imageChanged =
             image !== undefined &&
-            image !== bootedImageOf(olds, output) &&
-            (output.derivedImage !== undefined || image !== output.imageId);
+            ((image !== bootedImageOf(olds, output) &&
+              (output.derivedImage !== undefined || image !== output.imageId)) ||
+              (imageId !== undefined && bootedImageId !== undefined && imageId !== bootedImageId));
+          const snapshotId = snapshot !== undefined ? snapshotIdOf(props.snapshot) : undefined;
           const snapshotChanged =
             snapshot !== undefined &&
-            snapshot !== output.snapshot &&
-            snapshot !== output.snapshotId;
+            ((snapshot !== output.snapshot && snapshot !== output.snapshotId) ||
+              (snapshotId !== undefined &&
+                output.snapshotId !== undefined &&
+                snapshotId !== output.snapshotId));
           const reservation =
             props.reservation !== undefined && known(props.reservation)
               ? props.reservation
@@ -1467,39 +1538,16 @@ export const SandboxProvider = () =>
               known(props.memoryMib) &&
               props.memoryMib !== undefined &&
               props.memoryMib !== output.memoryMib) ||
-            (olds !== undefined &&
-              known(props.memoryMaxMib) &&
-              props.memoryMaxMib !== olds.memoryMaxMib) ||
             (!isSnapshotSandbox &&
               known(props.diskMib) &&
               props.diskMib !== undefined &&
               props.diskMib !== output.diskMib) ||
-            (olds !== undefined &&
-              known(props.diskMaxMib) &&
-              props.diskMaxMib !== olds.diskMaxMib) ||
-            (olds !== undefined && known(props.cpuArch) && props.cpuArch !== olds.cpuArch) ||
-            (olds !== undefined && known(props.cpuType) && props.cpuType !== olds.cpuType) ||
-            (olds !== undefined &&
-              known(props.desktop) &&
-              !deepEqual(props.desktop, olds.desktop)) ||
-            (olds !== undefined && known(props.user) && props.user !== olds.user) ||
             (olds !== undefined && (props.main === undefined) !== (olds.main === undefined)) ||
-            (olds !== undefined &&
-              props.main === undefined &&
-              known(props.env) &&
-              !deepEqual(props.env ?? {}, olds.env ?? {})) ||
             (!isSnapshotSandbox &&
               known(props.persistent) &&
               (props.persistent ?? false) !== (output.persistent ?? false)) ||
-            (olds !== undefined &&
-              known(props.spot) &&
-              (props.spot ?? false) !== (olds.spot ?? false)) ||
-            (olds !== undefined &&
-              known(props.autoRenew) &&
-              (props.autoRenew ?? undefined) !== (olds.autoRenew ?? undefined)) ||
-            (known(props.regionId) &&
-              props.regionId !== undefined &&
-              props.regionId !== output.regionId) ||
+            changedCreateOnlyProps(props, olds, output.regionId).length > 0 ||
+            (output.staleProps?.length ?? 0) > 0 ||
             reservationChanged ||
             mountsChanged;
           const caps = capabilitiesOf(
@@ -1539,6 +1587,10 @@ export const SandboxProvider = () =>
               deleteFirst: dead || (props.name !== undefined && name === output.name),
             } as const;
           }
+          // A declared run state the sandbox drifted from (e.g. started out of band).
+          if (known(props.state) && props.state !== undefined && liveStatus !== props.state) {
+            return { action: "update" } as const;
+          }
           if (typeof props.main === "string") {
             const { hash } = yield* bundleProgram({ ...props, main: props.main });
             if (output.program === undefined || hash !== output.program.codeHash) {
@@ -1569,6 +1621,7 @@ export const SandboxProvider = () =>
             program: isSameId ? output.program : undefined,
             derivedImage: isSameId ? output.derivedImage : undefined,
             mounts: isSameId ? output.mounts : undefined,
+            staleProps: isSameId ? output.staleProps : undefined,
           });
           return (yield* hasAlchemyLabels(id, found.labels))
             ? attrs
@@ -1650,6 +1703,26 @@ export const SandboxProvider = () =>
             !deepEqual(mountKeys(mounts), mountKeys(output.mounts))
           ) {
             return yield* new SandboxMountsChanged({ sandboxId: output.sandboxId });
+          }
+          // Create-only props still pending when diff kept the sandbox can't be
+          // applied to it: record them so the next deploy replaces it. (Failing
+          // instead loops: the upstream replacement this deploy can't finish is
+          // resumed, and so still pending, on every retry.)
+          const staleProps =
+            reused && current !== undefined
+              ? [
+                  ...new Set([
+                    ...(output?.staleProps ?? []),
+                    ...(olds !== undefined
+                      ? changedCreateOnlyProps(news, olds, current.region_id)
+                      : []),
+                  ]),
+                ]
+              : [];
+          if (staleProps.length > 0) {
+            yield* session.note(
+              `${staleProps.join(", ")} changed during this deploy and can't change on an existing sandbox: the next deploy replaces it`,
+            );
           }
 
           const recoverConflict = <E>(err: E) =>
@@ -2007,6 +2080,7 @@ export const SandboxProvider = () =>
             // A reused sandbox keeps the mounts it was created with (an adopted
             // one, whose mounts we never saw, is assumed to match).
             mounts: reused ? (output?.mounts ?? mounts) : mounts,
+            staleProps: staleProps.length > 0 ? staleProps : undefined,
           });
         }),
         delete: Effect.fn(function* ({ output }) {
