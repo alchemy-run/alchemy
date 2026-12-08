@@ -39,6 +39,8 @@ import { parseFqn } from "./FQN.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import * as Output from "./Output.ts";
 import {
+  refuseRetiredState,
+  RetiredStateFound,
   tryFindProviderRegistrationByType,
   missingProviderError,
   Provider,
@@ -635,16 +637,13 @@ const makePlan = <A>(
     // Rows whose type belongs to a `retired` provider (a type its package
     // replaced) stop the whole plan here, before any provider call, input
     // resolution, Action or orphan handling can read or change them.
-    const retiredRows: { fqn: string; resourceType: string }[] = [];
-    for (const [fqn, row] of persistedRows) {
-      if (row === undefined || isActionState(row)) continue;
-      const { resourceType } = row as ResourceState;
-      const owner = Option.getOrUndefined(yield* tryFindProviderRegistrationByType(resourceType));
-      if (owner?.retired === true) retiredRows.push({ fqn, resourceType });
-    }
-    if (retiredRows.length > 0) {
-      return yield* new RetiredStateFound({ rows: retiredRows });
-    }
+    yield* refuseRetiredState(
+      Array.from(persistedRows, ([fqn, row]) =>
+        row === undefined || isActionState(row)
+          ? []
+          : [{ fqn, resourceType: (row as ResourceState).resourceType }],
+      ).flat(),
+    );
 
     // Updating snapshots also retain prior bindings and downstream metadata.
     type DependencySnapshot = {
@@ -2911,23 +2910,8 @@ const providePlanScope =
       ),
     );
 
-/**
- * The state holds rows of resource types whose provider is `retired`: a type
- * its package replaced, which no resource may read, take over or delete.
- * Planning (deploy and destroy) stops before anything touches them: destroy
- * them with the version that deployed them, or remove their rows, first.
- */
-export class RetiredStateFound extends Data.TaggedError("RetiredStateFound")<{
-  rows: ReadonlyArray<{ readonly fqn: string; readonly resourceType: string }>;
-}> {
-  override get message(): string {
-    const rows = this.rows.map((r) => `${r.resourceType} '${r.fqn}'`).join(", ");
-    return (
-      `The state holds resources of retired types, which this version doesn't manage: ${rows}. ` +
-      `Destroy them with the version that deployed them, or remove their rows from the state, before planning this stack.`
-    );
-  }
-}
+/** Re-exported so callers of `Plan.make` and `Plan.destroy` can catch it from here. */
+export { RetiredStateFound };
 
 export class DeleteResourceHasDownstreamDependencies extends Data.TaggedError(
   "DeleteResourceHasDownstreamDependencies",

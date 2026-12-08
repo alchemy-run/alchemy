@@ -40,7 +40,7 @@ export const v0Resources = V0_TYPES.map((type) => Resource<V0Resource>(type));
 
 /**
  * `retired` providers for the v0 types: while the state holds a v0 row, the
- * engine fails every plan (deploy and destroy) with `RetiredStateFound`
+ * engine fails every plan (deploy and destroy) and drift check with `RetiredStateFound`
  * before any provider runs, so these operations are never called.
  */
 export const v0Providers = () => {

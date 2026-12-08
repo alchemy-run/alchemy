@@ -19,7 +19,12 @@ import { deepEqual } from "./Diff.ts";
 import { captureEmit, emit, failureMessage } from "./Events.ts";
 import type { Reference } from "./Output.ts";
 import type { Apply, Plan } from "./Plan.ts";
-import { findProviderByType, Provider } from "./Provider.ts";
+import {
+  findProviderByType,
+  Provider,
+  refuseRetiredState,
+  type RetiredStateFound,
+} from "./Provider.ts";
 import { stampedMode } from "./ProviderMode.ts";
 import { resourceSession } from "./Report.ts";
 import type { ResourceLike } from "./Resource.ts";
@@ -238,7 +243,7 @@ const runDrift = (
     /** Check and repair only these resources; the rest of the stage is untouched. */
     readonly only?: ReadonlyArray<string>;
   },
-): Effect.Effect<DriftResult, StateStoreError, State> =>
+): Effect.Effect<DriftResult, StateStoreError | RetiredStateFound, State> =>
   Effect.gen(function* () {
     // Phase markers and per-resource progress are emitted as events so
     // renderers can show the drift check as it runs.
@@ -504,6 +509,18 @@ const runDrift = (
     });
 
     const listed = yield* state.list({ stack: stackName, stage });
+    // A row of a `retired` type stops the whole check, as it stops a plan:
+    // nothing is observed or repaired while the stage holds one.
+    const rows = yield* Effect.forEach(listed, (fqn) =>
+      state.get({ stack: stackName, stage, fqn }),
+    );
+    yield* refuseRetiredState(
+      rows.flatMap((row, i) =>
+        row === undefined || isActionState(row)
+          ? []
+          : [{ fqn: listed[i]!, resourceType: row.resourceType }],
+      ),
+    );
     const fqns =
       options.only === undefined ? listed : listed.filter((fqn) => options.only!.includes(fqn));
     yield* emit({ type: "plan.phase", phase: "computing-plan" });
@@ -760,7 +777,7 @@ export interface DriftPlan {
 export const plan = (stack: {
   name: string;
   stage: string;
-}): Effect.Effect<DriftPlan, StateStoreError, State> =>
+}): Effect.Effect<DriftPlan, StateStoreError | RetiredStateFound, State> =>
   Effect.gen(function* () {
     const result = yield* detect(stack);
     const state = yield* yield* State;

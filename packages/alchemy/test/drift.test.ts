@@ -11,7 +11,9 @@ import * as Drift from "@/Drift";
 import { onEvent, type ApplyEvent, type Event } from "@/Events.ts";
 import * as Namespace from "@/Namespace.ts";
 import * as Output from "@/Output.ts";
+import * as Provider from "@/Provider.ts";
 import * as RemovalPolicy from "@/RemovalPolicy.ts";
+import { Resource } from "@/Resource";
 import { Stack } from "@/Stack";
 import { State, type ResourceState } from "@/State";
 import {
@@ -2398,5 +2400,71 @@ describe("Redacted props and attributes", { tags: ["unit", "local"] }, () => {
       expect(Redacted.value((state!.props as any).redacted)).toBe("hunter2");
       expect(Redacted.value((state!.attr as any).redacted)).toBe("hunter2");
     }),
+  );
+});
+
+describe("retired types", { tags: ["unit", "local"] }, () => {
+  // A row of a `retired` type stops drift detection and repair before any
+  // resource is observed or repaired, as it stops a plan.
+  interface Retired extends Resource<"Test.Retired", { name?: string }, { name: string }> {}
+  const Retired = Resource<Retired>("Test.Retired");
+  const ran = () => Effect.die("a provider ran");
+  const retired = Provider.succeed(Retired, {
+    retired: true,
+    read: ran,
+    diff: ran,
+    reconcile: ran,
+    delete: ran,
+  });
+
+  test.provider(
+    "a retired row stops detect and repair before anything is read, repaired or written",
+    (stack) => {
+      const cloud = makeTestCloud();
+      return Effect.gen(function* () {
+        const state = yield* yield* State;
+        const stk = yield* Stack;
+        const clearOld = state.delete({ stack: stk.name, stage: stk.stage, fqn: "Old" });
+        // A run that failed midway leaves its retired row, which every plan refuses.
+        yield* clearOld;
+        yield* stack.destroy();
+        yield* stack.deploy(DriftResource("A", { value: "a" }));
+        cloud.resources.get("A")!.value = "hijacked";
+        yield* seed({
+          Old: {
+            kind: "resource",
+            instanceId,
+            providerVersion: 0,
+            logicalId: "Old",
+            fqn: "Old",
+            namespace: undefined,
+            resourceType: "Test.Retired",
+            status: "created",
+            props: { name: "old" },
+            attr: { name: "old" },
+            bindings: [],
+            downstream: [],
+          },
+        });
+        const persisted = Effect.all([getState("A"), getState("Old")]).pipe(
+          Effect.map((rows) => JSON.stringify(rows)),
+        );
+        const before = yield* persisted;
+        cloud.calls.length = 0;
+
+        for (const dryRun of [true, false]) {
+          const error = yield* runDrift({ dryRun }).pipe(Effect.provide(retired), Effect.flip);
+          expect(error._tag).toBe("RetiredStateFound");
+          expect(String(error)).toContain("Test.Retired 'Old'");
+        }
+        // Nothing was read or repaired, and state is byte-for-byte the same.
+        expect(cloud.calls).toEqual([]);
+        expect(cloud.resources.get("A")).toMatchObject({ value: "hijacked" });
+        expect(yield* persisted).toBe(before);
+
+        yield* clearOld;
+        yield* stack.destroy();
+      }).pipe(withCloud(cloud));
+    },
   );
 });
