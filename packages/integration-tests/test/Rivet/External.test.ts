@@ -67,10 +67,11 @@ const program = (step: string) =>
     const imageActors = yield* Rivet.DurableObject("ImageActors", {
       image: appImage.imageRef,
     }).pipe(Effect.provide(ImagePool));
-    // The app's own Dockerfile, built by the pool.
+    // The app's own Dockerfile, built by the pool, its nodes given `STEP`.
     const dockerfileActors = yield* Rivet.DurableObject("DockerfileActors", {
       context: fixture("."),
       dockerfile: fixture("image.Dockerfile"),
+      env: { STEP: "3" },
     }).pipe(Effect.provide(DockerfilePool));
     const cluster = yield* Rivet.Cluster.pipe(Effect.provide(Cluster));
     return {
@@ -175,7 +176,7 @@ describe.skipIf(!!process.env.FAST)(
     );
 
     test(
-      "an app's own Dockerfile runs as it is",
+      "an app's own Dockerfile runs as it is, with the env it is given",
       Effect.gen(function* () {
         expect(deployed.dockerfilePool).toBeTruthy();
         const counter = clientFor(deployed.dockerfilePool).counter.getOrCreate([
@@ -183,7 +184,8 @@ describe.skipIf(!!process.env.FAST)(
         ]);
         const first = yield* call(() => counter.increment(3));
         const second = yield* call(() => counter.increment(4));
-        expect(second - first).toBe(4);
+        // Its nodes run with `STEP` 3, over the image's 1.
+        expect(second - first).toBe(12);
       }),
       { timeout: 300_000 },
     );

@@ -388,7 +388,7 @@ const makeHost = <Network, Req>(options: {
             crate,
           );
         }).pipe(Effect.provide(services), Effect.orDie) as Effect.Effect<void>,
-      deployDockerfile: ({ id, context, dockerfile, resource }) =>
+      deployDockerfile: ({ id, context, dockerfile, env, resource }) =>
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- `bind` is typed `any`; what it needs is the providers in `context`
         Effect.gen(function* () {
           // The Dockerfile's image is the node, built wherever the host builds images.
@@ -396,7 +396,10 @@ const makeHost = <Network, Req>(options: {
           const program = yield* stageDockerfileProgram(label, context, dockerfile);
           yield* deploy(
             { name: id, module: `dockerfile:${label}`, handler: "", external: true },
-            {},
+            // Its own program reads its env as it is: nothing packed, as a class's is for alchemy's runtime.
+            Object.fromEntries(
+              Object.entries(env ?? {}).map(([key, value]) => [key, output(value)]),
+            ),
             resource.bind`Pool`(caller),
             () => program,
             // An image brings its own RivetKit, as a Rust program does.
