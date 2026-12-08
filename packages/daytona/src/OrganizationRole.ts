@@ -14,7 +14,6 @@ import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationRoleProps {
@@ -50,7 +49,7 @@ export interface OrganizationRoleAttributes {
 }
 
 export type OrganizationRole = Resource<
-  "Daytona.OrganizationRole",
+  "Daytona.Roles.OrganizationRole",
   OrganizationRoleProps,
   OrganizationRoleAttributes,
   never,
@@ -78,7 +77,7 @@ export type OrganizationRole = Resource<
  * @product Organization
  */
 export const OrganizationRole = declarable<OrganizationRole>()(
-  Resource<OrganizationRole>("Daytona.OrganizationRole"),
+  Resource<OrganizationRole>("Daytona.Roles.OrganizationRole"),
 );
 
 const toAttributes = (orgId: string, r: roles.OrganizationRole): OrganizationRoleAttributes => ({
@@ -92,7 +91,7 @@ const toAttributes = (orgId: string, r: roles.OrganizationRole): OrganizationRol
   permissions: r.permissions,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.OrganizationRole");
+const cpAuth = withControlPlaneAuth("Daytona.Roles.OrganizationRole");
 
 const getById = (orgId: string, roleId: string) =>
   cpAuth(
@@ -125,7 +124,6 @@ export const OrganizationRoleProvider = () =>
         return res.roles.filter((r) => r.kind === "custom").map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
         if (output === undefined) return undefined;
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
@@ -137,7 +135,6 @@ export const OrganizationRoleProvider = () =>
         }
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         const name = yield* resolveName(id, olds?.name, output?.name, 64);
         const found =
@@ -151,7 +148,6 @@ export const OrganizationRoleProvider = () =>
           : unownedUnlessPrevious(attrs, previous, "roleId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
         const orgId = yield* organizationIdFor(news.organization);
         const name = yield* resolveName(id, news.name, output?.name, 64);
         const orgPerms = news.organizationPermissions ?? [];
@@ -196,7 +192,6 @@ export const OrganizationRoleProvider = () =>
         return toAttributes(orgId, current);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.OrganizationRole", output, "orgId");
         yield* cpAuth(
           roles
             .deleteOrganizationRole({ org_id: output.orgId, role_id: output.roleId })

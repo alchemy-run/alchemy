@@ -51,7 +51,6 @@ import {
   type ProgramState,
 } from "./internal/Program.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import { waitForStatus, waitUntilGone } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -337,7 +336,7 @@ export interface SandboxAttributes {
 }
 
 export type Sandbox = Resource<
-  "Daytona.Sandbox",
+  "Daytona.Sandboxes.Sandbox",
   SandboxProps,
   SandboxAttributes,
   SandboxBinding,
@@ -801,8 +800,8 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * @product Sandbox
  */
 export const Sandbox: Platform<Sandbox, SandboxServices, SandboxShape, SandboxRuntimeContext> &
-  LookupMethod<Sandbox> = Platform("Daytona.Sandbox", {
-  createRuntimeContext: createHostRuntimeContext("Daytona.Sandbox"),
+  LookupMethod<Sandbox> = Platform("Daytona.Sandboxes.Sandbox", {
+  createRuntimeContext: createHostRuntimeContext("Daytona.Sandboxes.Sandbox"),
   // A sandbox runs code that may not be yours: bindings keep their
   // credentials in a gateway, or need `Gateway.Unprotected`.
   sandbox: {},
@@ -1495,7 +1494,6 @@ export const SandboxProvider = () =>
             .map((s) => toSandboxAttributes(s));
         }),
         diff: Effect.fn(function* ({ id, olds, news, output, oldBindings, newBindings }) {
-          yield* rejectV0State("Daytona.Sandbox", output, "class");
           const props = news as SandboxProps;
           const known = isResolved;
           if (props.snapshot !== undefined && known(props.snapshot)) {
@@ -1681,7 +1679,6 @@ export const SandboxProvider = () =>
           return found === undefined ? undefined : toSandboxAttributes(found);
         }),
         read: Effect.fn(function* ({ id, olds, output, previous }) {
-          yield* rejectV0State("Daytona.Sandbox", output, "class");
           const name = yield* resolveName(id, olds?.name, output?.name);
           const byId = output ? yield* getSandbox(output.sandboxId) : undefined;
           const found = byId ?? (yield* findSandboxByName(name));
@@ -1710,7 +1707,6 @@ export const SandboxProvider = () =>
           session,
           protected: isProtected,
         }) {
-          yield* rejectV0State("Daytona.Sandbox", output, "class");
           const mounts = allMounts(news, bindings);
           for (const m of mounts) {
             const paths = mounts.filter((o) => o.volumeId === m.volumeId).map((o) => o.path);
@@ -2159,7 +2155,6 @@ export const SandboxProvider = () =>
           });
         }),
         delete: Effect.fn(function* ({ output }) {
-          yield* rejectV0State("Daytona.Sandbox", output, "class");
           yield* deleteSandboxById(output.sandboxId);
           if (output.derivedImage !== undefined) {
             yield* deleteImageById(output.derivedImage);

@@ -9,7 +9,6 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { ensureSecret, getSecretByName, toSecretAttributes } from "./internal/Secrets.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface SecretProps {
@@ -51,7 +50,7 @@ export interface SecretAttributes {
 }
 
 export type Secret = Resource<
-  "Daytona.Secret",
+  "Daytona.Secrets.Secret",
   SecretProps,
   SecretAttributes,
   never,
@@ -186,7 +185,7 @@ export interface SecretLookup {
  * @resource
  * @product Secret
  */
-export const Secret = Resource<Secret>("Daytona.Secret");
+export const Secret = Resource<Secret>("Daytona.Secrets.Secret");
 
 /** A same-name secret replaced ours out of band; refuse to overwrite it. */
 export class SecretReplacedOutOfBand extends Data.TaggedError("Daytona.SecretReplacedOutOfBand")<{
@@ -208,7 +207,6 @@ export const SecretProvider = () =>
         return Array.from(all).map((s) => toSecretAttributes(s, ""));
       }),
       diff: Effect.fn(function* ({ id, news, output }) {
-        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
         if (!isResolved(news) || output === undefined) return undefined;
         const name = yield* resolveName(
           id,
@@ -226,7 +224,6 @@ export const SecretProvider = () =>
         return found === undefined ? undefined : toSecretAttributes(found, "");
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
         const name = yield* resolveName(id, olds?.name, output?.name, undefined, "env");
         const found = yield* getSecretByName(name);
         if (found === undefined) return undefined;
@@ -244,7 +241,6 @@ export const SecretProvider = () =>
           : unownedUnlessPrevious(attrs, previous, "name");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
         const name = yield* resolveName(id, news.name, output?.name, undefined, "env");
         const existing = yield* getSecretByName(name);
         if (
@@ -276,7 +272,6 @@ export const SecretProvider = () =>
         });
       }),
       delete: Effect.fn(function* ({ id, output }) {
-        yield* rejectV0State("Daytona.Secret", output, "allowedDomains");
         // Leave a same-name secret someone created after ours was removed. A
         // generated name is ours either way, as reconcile treats it.
         const found = yield* getSecretByName(output.name);

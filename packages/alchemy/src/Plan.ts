@@ -1727,6 +1727,22 @@ const makePlan = <A>(
       // move. (A Task previously holding this FQN is treated as no
       // prior state — its row is reaped by `actionDeletions` below.)
       const { row: persistedRow, renamedFrom, renameMoved } = yield* getPersistedRow(resource);
+      // A row of a retired type at this FQN belongs to its own provider, which
+      // only guards it. This provider would misread it, and writing over it
+      // would abandon its cloud resource.
+      if (
+        persistedRow !== undefined &&
+        persistedRow.resourceType !== resource.Type &&
+        !(provider.aliases ?? []).includes(persistedRow.resourceType) &&
+        Option.getOrUndefined(yield* tryFindProviderRegistrationByType(persistedRow.resourceType))
+          ?.retired === true
+      ) {
+        return yield* new StateRowTypeMismatch({
+          fqn,
+          resourceType: resource.Type,
+          rowType: persistedRow.resourceType,
+        });
+      }
       let oldState: ResourceState | undefined = persistedRow;
 
       // Engine-level adoption. When there is no prior state, always
@@ -2896,6 +2912,27 @@ const providePlanScope =
         ),
       ),
     );
+
+/**
+ * The state holds a row of a retired resource type (its provider sets
+ * `retired`) at a declared resource's FQN, and the declared type's provider
+ * doesn't list it in `aliases`. The plan stops before either provider runs:
+ * destroy the old resource with the version that deployed it, or remove its
+ * row, first.
+ */
+export class StateRowTypeMismatch extends Data.TaggedError("StateRowTypeMismatch")<{
+  fqn: string;
+  resourceType: string;
+  rowType: string;
+}> {
+  override get message(): string {
+    return (
+      `'${this.fqn}' is declared as ${this.resourceType}, but the state holds a ${this.rowType} there. ` +
+      `Destroy that resource (with the version that deployed it) or remove its row before deploying this one; ` +
+      `if ${this.resourceType} renamed ${this.rowType}, list the old name in the provider's \`aliases\`.`
+    );
+  }
+}
 
 export class DeleteResourceHasDownstreamDependencies extends Data.TaggedError(
   "DeleteResourceHasDownstreamDependencies",

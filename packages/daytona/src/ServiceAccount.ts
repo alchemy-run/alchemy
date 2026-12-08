@@ -48,7 +48,7 @@ export interface ServiceAccountAttributes {
 }
 
 export type ServiceAccount = Resource<
-  "Daytona.ServiceAccount",
+  "Daytona.ServiceAccounts.ServiceAccount",
   ServiceAccountProps,
   ServiceAccountAttributes,
   never,
@@ -85,7 +85,7 @@ export interface ServiceAccountLookup {
  * @product Organization
  */
 export const ServiceAccount = declarable<ServiceAccount>()(
-  Resource<ServiceAccount>("Daytona.ServiceAccount"),
+  Resource<ServiceAccount>("Daytona.ServiceAccounts.ServiceAccount"),
 );
 
 const toAttributes = (
@@ -101,7 +101,7 @@ const toAttributes = (
   updatedAt: sa.updated_at,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.ServiceAccount");
+const cpAuth = withControlPlaneAuth("Daytona.ServiceAccounts.ServiceAccount");
 
 const getById = (orgId: string, serviceAccountId: string) =>
   cpAuth(

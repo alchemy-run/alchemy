@@ -57,7 +57,7 @@ export interface RegionRegistrationTokenAttributes {
 }
 
 export type RegionRegistrationToken = Resource<
-  "Daytona.RegionRegistrationToken",
+  "Daytona.Regions.RegionRegistrationToken",
   RegionRegistrationTokenProps,
   RegionRegistrationTokenAttributes,
   never,
@@ -85,7 +85,7 @@ export type RegionRegistrationToken = Resource<
  * @product Region
  */
 export const RegionRegistrationToken = declarable<RegionRegistrationToken>()(
-  Resource<RegionRegistrationToken>("Daytona.RegionRegistrationToken"),
+  Resource<RegionRegistrationToken>("Daytona.Regions.RegionRegistrationToken"),
 );
 
 const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
@@ -93,7 +93,7 @@ const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
   return typeof val === "string" ? val : val.regionId;
 };
 
-const cpAuth = withControlPlaneAuth("Daytona.RegionRegistrationToken", { allowOrgKey: true });
+const cpAuth = withControlPlaneAuth("Daytona.Regions.RegionRegistrationToken", { allowOrgKey: true });
 
 const findToken = (orgId: string, regionId: string, tokenId: string) =>
   cpAuth(

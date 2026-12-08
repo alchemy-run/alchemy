@@ -38,7 +38,7 @@ export const installLinesOf = (caps: ReadonlyArray<MountCapability>) =>
   caps.length === 0 ? [] : ["USER root", ...mountInstallLines(caps)];
 
 export const checkSupport = (caps: ReadonlyArray<MountCapability>) => {
-  const unsupported = checkMountSupport("Daytona.Sandbox", caps, MOUNT_SUPPORT);
+  const unsupported = checkMountSupport("Daytona.Sandboxes.Sandbox", caps, MOUNT_SUPPORT);
   return unsupported ? Effect.fail(unsupported) : Effect.void;
 };
 

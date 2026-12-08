@@ -34,7 +34,7 @@ export interface MountVolumeOptions {
 const isSandboxHost = (value: unknown): value is Sandbox =>
   typeof value === "object" &&
   value !== null &&
-  (value as { Type?: string }).Type === "Daytona.Sandbox";
+  (value as { Type?: string }).Type === "Daytona.Sandboxes.Sandbox";
 
 /**
  * Mount a {@link Volume} at a path.

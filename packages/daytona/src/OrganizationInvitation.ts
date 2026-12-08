@@ -15,7 +15,6 @@ import {
 import { declarable } from "./internal/Declared.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationInvitationProps {
@@ -47,7 +46,7 @@ export interface OrganizationInvitationAttributes {
 }
 
 export type OrganizationInvitation = Resource<
-  "Daytona.OrganizationInvitation",
+  "Daytona.Organizations.OrganizationInvitation",
   OrganizationInvitationProps,
   OrganizationInvitationAttributes,
   never,
@@ -71,7 +70,7 @@ export type OrganizationInvitation = Resource<
  * @product Organization
  */
 export const OrganizationInvitation = declarable<OrganizationInvitation>()(
-  Resource<OrganizationInvitation>("Daytona.OrganizationInvitation"),
+  Resource<OrganizationInvitation>("Daytona.Organizations.OrganizationInvitation"),
 );
 
 const toAttributes = (
@@ -87,7 +86,7 @@ const toAttributes = (
   createdAt: inv.created_at,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.OrganizationInvitation");
+const cpAuth = withControlPlaneAuth("Daytona.Organizations.OrganizationInvitation");
 
 const findInvitationById = (orgId: string, invitationId: string) =>
   cpAuth(
@@ -126,7 +125,6 @@ export const OrganizationInvitationProvider = () =>
           .map(toAttributes);
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
         if (output === undefined) return undefined;
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
@@ -145,7 +143,6 @@ export const OrganizationInvitationProvider = () =>
         }
       }),
       read: Effect.fn(function* ({ olds, output, previous }) {
-        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         const email = output?.email ?? olds?.email;
         const byId = output ? yield* findInvitationById(orgId, output.invitationId) : undefined;
@@ -160,7 +157,6 @@ export const OrganizationInvitationProvider = () =>
         return isSameId ? attrs : unownedUnlessPrevious(attrs, previous, "invitationId");
       }),
       reconcile: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
         const orgId = yield* organizationIdFor(news.organization);
         // Only reuse an invite whose ID is already tracked (prior state or explicit `--adopt`);
         // never silently adopt a racing foreign invite for the same email.
@@ -178,7 +174,6 @@ export const OrganizationInvitationProvider = () =>
         return toAttributes(created);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.OrganizationInvitation", output, "orgId");
         yield* cpAuth(
           organizations
             .revokeInvitation({ org_id: output.orgId, invitation_id: output.invitationId })

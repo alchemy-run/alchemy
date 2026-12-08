@@ -4495,6 +4495,31 @@ describe("type aliases", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  test(
+    "declared resource over a row of a retired type fails the plan",
+    Effect.gen(function* () {
+      yield* seed({ MyBucket: legacyWidgetState("MyBucket") });
+      // `Test.Widget` rows are guarded by a retired provider.
+      const retiredWidget = Provider.succeed(AliasedWidget, {
+        retired: true,
+        diff: () => Effect.die("never consulted"),
+        reconcile: () => Effect.die("never consulted"),
+        delete: () => Effect.die("never consulted"),
+      });
+      const error = yield* makePlan(
+        Effect.gen(function* () {
+          yield* Bucket("MyBucket", { name: "bucket" });
+        }),
+      ).pipe(Effect.provide(retiredWidget), Effect.flip);
+      expect(error).toBeInstanceOf(Plan.StateRowTypeMismatch);
+      expect(error).toMatchObject({
+        fqn: "MyBucket",
+        resourceType: "Test.Bucket",
+        rowType: "Test.Widget",
+      });
+    }),
+  );
+
   describe("via provider collection", () => {
     class AliasPlanProviders extends Provider.ProviderCollection<AliasPlanProviders>()(
       "Test.AliasPlanProviders",

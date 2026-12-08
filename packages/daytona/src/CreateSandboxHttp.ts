@@ -96,7 +96,7 @@ const isBaseResource = (
   value !== undefined &&
   typeof value === "object" &&
   "Type" in value &&
-  (value.Type === "Daytona.Image" || value.Type === "Daytona.Snapshot");
+  (value.Type === "Daytona.Images.Image" || value.Type === "Daytona.Snapshots.Snapshot");
 
 /**
  * {@link CreateSandbox} over Daytona's HTTP API; works on any host.
@@ -142,7 +142,7 @@ export const CreateSandboxHttp = Layer.effect(
       });
       const authorize = withCredentials(key);
       const ownerLabels = yield* makeOwnerLabels;
-      const isSnapshot = base?.Type === "Daytona.Snapshot";
+      const isSnapshot = base?.Type === "Daytona.Snapshots.Snapshot";
       const baseName = base ? yield* base.name : undefined;
 
       const enforceCreateName = (name: string | null | undefined) => {

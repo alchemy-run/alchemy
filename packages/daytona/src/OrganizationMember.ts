@@ -16,7 +16,6 @@ import {
 import { declarable } from "./internal/Declared.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationMemberProps {
@@ -57,7 +56,7 @@ export interface OrganizationMemberAttributes {
 }
 
 export type OrganizationMember = Resource<
-  "Daytona.OrganizationMember",
+  "Daytona.Organizations.OrganizationMember",
   OrganizationMemberProps,
   OrganizationMemberAttributes,
   never,
@@ -102,7 +101,7 @@ export class OrganizationMemberNotFound extends Data.TaggedError(
  * @product Organization
  */
 export const OrganizationMember = declarable<OrganizationMember>()(
-  Resource<OrganizationMember>("Daytona.OrganizationMember"),
+  Resource<OrganizationMember>("Daytona.Organizations.OrganizationMember"),
 );
 
 const sorted = (items: ReadonlyArray<string>) => [...new Set(items)].sort();
@@ -124,7 +123,7 @@ const toAttributes = (
   removeOnDestroy,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.OrganizationMember");
+const cpAuth = withControlPlaneAuth("Daytona.Organizations.OrganizationMember");
 
 const findMember = (orgId: string, userId: string) =>
   cpAuth(
@@ -142,7 +141,6 @@ export const OrganizationMemberProvider = () =>
       stables: ["orgId", "userId", "joinedAt", "originalRoles"],
       nuke: { skip: true },
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationMember", output, "orgId");
         if (output === undefined) return undefined;
         const props = news as OrganizationMemberProps;
         // An organization's ID is stable, so a pending one means it is being
@@ -167,7 +165,6 @@ export const OrganizationMemberProvider = () =>
         }
       }),
       read: Effect.fn(function* ({ olds, output, previous }) {
-        yield* rejectV0State("Daytona.OrganizationMember", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         const userId = output?.userId ?? olds?.userId;
         if (userId === undefined) return undefined;
@@ -201,7 +198,6 @@ export const OrganizationMemberProvider = () =>
         return removeOnDestroy ? Unowned(attrs) : attrs;
       }),
       reconcile: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationMember", output, "orgId");
         const orgId = yield* organizationIdFor(news.organization);
         let current = yield* findMember(orgId, news.userId);
         if (current === undefined) {
@@ -233,7 +229,6 @@ export const OrganizationMemberProvider = () =>
         return toAttributes(orgId, current, originalRoles, news.removeOnDestroy ?? false);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.OrganizationMember", output, "orgId");
         if (output.removeOnDestroy) {
           yield* cpAuth(
             organizations

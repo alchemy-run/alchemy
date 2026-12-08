@@ -39,7 +39,7 @@ export interface ProjectMemberAttributes {
 }
 
 export type ProjectMember = Resource<
-  "Daytona.ProjectMember",
+  "Daytona.Projects.ProjectMember",
   ProjectMemberProps,
   ProjectMemberAttributes,
   never,
@@ -64,7 +64,7 @@ export type ProjectMember = Resource<
  * @product Project
  */
 export const ProjectMember = declarable<ProjectMember>()(
-  Resource<ProjectMember>("Daytona.ProjectMember"),
+  Resource<ProjectMember>("Daytona.Projects.ProjectMember"),
 );
 
 const toAttributes = (projectId: string, m: projects.ProjectMember): ProjectMemberAttributes => ({
@@ -76,7 +76,7 @@ const toAttributes = (projectId: string, m: projects.ProjectMember): ProjectMemb
   addedAt: m.added_at ?? undefined,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.ProjectMember");
+const cpAuth = withControlPlaneAuth("Daytona.Projects.ProjectMember");
 
 const findMember = (projectId: string, userId: string) =>
   cpAuth(

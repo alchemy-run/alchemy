@@ -113,7 +113,7 @@ export interface ImageAttributes {
 }
 
 export type Image = Resource<
-  "Daytona.Image",
+  "Daytona.Images.Image",
   ImageProps,
   ImageAttributes,
   never,
@@ -187,7 +187,7 @@ export interface ImageLookup {
  * @resource
  * @product Image
  */
-export const Image = declarable<Image>()(Resource<Image>("Daytona.Image"));
+export const Image = declarable<Image>()(Resource<Image>("Daytona.Images.Image"));
 
 export { ImageContextUnsupported, ImageRunFailed };
 

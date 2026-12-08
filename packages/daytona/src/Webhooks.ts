@@ -12,7 +12,6 @@ import {
 import { declarable } from "./internal/Declared.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export {
@@ -46,7 +45,7 @@ export interface WebhooksAttributes {
 }
 
 export type Webhooks = Resource<
-  "Daytona.Webhooks",
+  "Daytona.Organizations.Webhooks",
   WebhooksProps,
   WebhooksAttributes,
   never,
@@ -104,7 +103,7 @@ export type Webhooks = Resource<
  * @resource
  * @product Organization
  */
-export const Webhooks = declarable<Webhooks>()(Resource<Webhooks>("Daytona.Webhooks"));
+export const Webhooks = declarable<Webhooks>()(Resource<Webhooks>("Daytona.Organizations.Webhooks"));
 
 const toAttributes = (w: organizations.WebhooksStatus): WebhooksAttributes => ({
   orgId: w.organization_id,
@@ -113,7 +112,7 @@ const toAttributes = (w: organizations.WebhooksStatus): WebhooksAttributes => ({
   svixApplicationId: w.svix_application_id ?? undefined,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.Webhooks");
+const cpAuth = withControlPlaneAuth("Daytona.Organizations.Webhooks");
 
 export const WebhooksProvider = () =>
   Provider.effect(
@@ -122,7 +121,6 @@ export const WebhooksProvider = () =>
       stables: ["orgId", "svixApplicationId"],
       nuke: { singleton: true },
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.Webhooks", output, "orgId");
         if (output === undefined) return undefined;
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
@@ -134,7 +132,6 @@ export const WebhooksProvider = () =>
         }
       }),
       read: Effect.fn(function* ({ olds, output }) {
-        yield* rejectV0State("Daytona.Webhooks", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         return yield* cpAuth(
           organizations.getOrganizationWebhooks({ org_id: orgId }).pipe(
@@ -143,8 +140,7 @@ export const WebhooksProvider = () =>
           ),
         );
       }),
-      reconcile: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.Webhooks", output, "orgId");
+      reconcile: Effect.fn(function* ({ news }) {
         const orgId = yield* organizationIdFor(news.organization);
         const current = yield* cpAuth(
           organizations

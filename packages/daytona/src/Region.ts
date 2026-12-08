@@ -15,7 +15,6 @@ import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface RegionProps {
@@ -61,7 +60,7 @@ export interface RegionAttributes {
 }
 
 export type Region = Resource<
-  "Daytona.Region",
+  "Daytona.Regions.Region",
   RegionProps,
   RegionAttributes,
   never,
@@ -96,7 +95,7 @@ export interface RegionLookup {
  * @resource
  * @product Region
  */
-export const Region = declarable<Region>()(Resource<Region>("Daytona.Region"));
+export const Region = declarable<Region>()(Resource<Region>("Daytona.Regions.Region"));
 
 const toAttributes = (orgId: string, r: regions.OrganizationRegion): RegionAttributes => ({
   regionId: r.id,
@@ -112,7 +111,7 @@ const toAttributes = (orgId: string, r: regions.OrganizationRegion): RegionAttri
   createdAt: r.created_at,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.Region", { allowOrgKey: true });
+const cpAuth = withControlPlaneAuth("Daytona.Regions.Region", { allowOrgKey: true });
 
 const getById = (orgId: string, regionId: string) =>
   cpAuth(
@@ -150,7 +149,6 @@ export const RegionProvider = () =>
         return Array.from(all).map((r) => toAttributes(orgId, r));
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.Region", output, "orgId");
         if (output === undefined) return undefined;
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
@@ -173,7 +171,6 @@ export const RegionProvider = () =>
         return found === undefined ? undefined : toAttributes(resolvedOrgId, found);
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        yield* rejectV0State("Daytona.Region", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         const name = yield* resolveName(id, olds?.name, output?.name, 100);
         const found =
@@ -187,7 +184,6 @@ export const RegionProvider = () =>
           : unownedUnlessPrevious(attrs, previous, "regionId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output }) {
-        yield* rejectV0State("Daytona.Region", output, "orgId");
         const orgId = yield* organizationIdFor(news.organization);
         const name = yield* resolveName(id, news.name, output?.name, 100);
 
@@ -227,7 +223,6 @@ export const RegionProvider = () =>
         return toAttributes(orgId, current);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.Region", output, "orgId");
         yield* cpAuth(
           regions
             .deleteOrganizationRegion({ org_id: output.orgId, region_id: output.regionId })

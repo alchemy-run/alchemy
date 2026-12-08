@@ -49,7 +49,7 @@ export interface RegionProxyTokenAttributes {
 }
 
 export type RegionProxyToken = Resource<
-  "Daytona.RegionProxyToken",
+  "Daytona.Regions.RegionProxyToken",
   RegionProxyTokenProps,
   RegionProxyTokenAttributes,
   never,
@@ -74,7 +74,7 @@ export type RegionProxyToken = Resource<
  * @product Region
  */
 export const RegionProxyToken = declarable<RegionProxyToken>()(
-  Resource<RegionProxyToken>("Daytona.RegionProxyToken"),
+  Resource<RegionProxyToken>("Daytona.Regions.RegionProxyToken"),
 );
 
 const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
@@ -82,7 +82,7 @@ const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
   return typeof val === "string" ? val : val.regionId;
 };
 
-const cpAuth = withControlPlaneAuth("Daytona.RegionProxyToken", { allowOrgKey: true });
+const cpAuth = withControlPlaneAuth("Daytona.Regions.RegionProxyToken", { allowOrgKey: true });
 
 const findProxyToken = (orgId: string, regionId: string, tokenId: string) =>
   cpAuth(

@@ -38,7 +38,7 @@ export interface SandboxPortAttributes {
 }
 
 export type SandboxPort = Resource<
-  "Daytona.SandboxPort",
+  "Daytona.Sandboxes.SandboxPort",
   SandboxPortProps,
   SandboxPortAttributes,
   never,
@@ -64,7 +64,7 @@ export type SandboxPort = Resource<
  * @resource
  * @product Sandbox
  */
-export const SandboxPort = declarable<SandboxPort>()(Resource<SandboxPort>("Daytona.SandboxPort"));
+export const SandboxPort = declarable<SandboxPort>()(Resource<SandboxPort>("Daytona.Sandboxes.SandboxPort"));
 
 /** The port is one a `Daytona.Sandbox`'s `ports` (or its program) claims. */
 export class PortClaimedBySandbox extends Data.TaggedError("Daytona.PortClaimedBySandbox")<{

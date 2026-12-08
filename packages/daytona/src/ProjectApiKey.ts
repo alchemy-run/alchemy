@@ -85,7 +85,7 @@ export interface ProjectApiKeyAttributes {
 }
 
 export type ProjectApiKey = Resource<
-  "Daytona.ProjectApiKey",
+  "Daytona.ApiKeys.ProjectApiKey",
   ProjectApiKeyProps,
   ProjectApiKeyAttributes,
   never,
@@ -181,7 +181,7 @@ export type ProjectApiKey = Resource<
  * @product API Key
  */
 export const ProjectApiKey = declarable<ProjectApiKey>()(
-  Resource<ProjectApiKey>("Daytona.ProjectApiKey"),
+  Resource<ProjectApiKey>("Daytona.ApiKeys.ProjectApiKey"),
 );
 
 /** Daytona created a project API key but returned an empty token. */
@@ -203,7 +203,7 @@ const resolveServiceAccountId = (
   return typeof val === "string" ? val : val.serviceAccountId;
 };
 
-const cpAuth = withControlPlaneAuth("Daytona.ProjectApiKey");
+const cpAuth = withControlPlaneAuth("Daytona.ApiKeys.ProjectApiKey");
 
 const currentEndpoints = cpAuth(
   Effect.gen(function* () {

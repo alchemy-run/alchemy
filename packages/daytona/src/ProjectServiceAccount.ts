@@ -40,7 +40,7 @@ export interface ProjectServiceAccountAttributes {
 }
 
 export type ProjectServiceAccount = Resource<
-  "Daytona.ProjectServiceAccount",
+  "Daytona.Projects.ProjectServiceAccount",
   ProjectServiceAccountProps,
   ProjectServiceAccountAttributes,
   never,
@@ -65,7 +65,7 @@ export type ProjectServiceAccount = Resource<
  * @product Project
  */
 export const ProjectServiceAccount = declarable<ProjectServiceAccount>()(
-  Resource<ProjectServiceAccount>("Daytona.ProjectServiceAccount"),
+  Resource<ProjectServiceAccount>("Daytona.Projects.ProjectServiceAccount"),
 );
 
 const resolveServiceAccountId = (ref: Ref<ProjectServiceAccountRef>): string => {
@@ -84,7 +84,7 @@ const toAttributes = (
   addedAt: sa.added_at ?? undefined,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.ProjectServiceAccount");
+const cpAuth = withControlPlaneAuth("Daytona.Projects.ProjectServiceAccount");
 
 const findProjectSa = (projectId: string, serviceAccountId: string) =>
   cpAuth(

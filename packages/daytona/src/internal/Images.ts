@@ -10,7 +10,7 @@ import { waitForStatus, waitUntilGone } from "./Wait.ts";
 
 /** Builder capabilities of Daytona's remote image builders. */
 export const capabilities: BuildPlan.Capabilities = {
-  target: "Daytona.Image",
+  target: "Daytona.Images.Image",
   buildArgs: false,
   secrets: false,
   platforms: ["linux/amd64", "linux/arm64"],

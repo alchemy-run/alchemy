@@ -134,6 +134,13 @@ export interface ProviderService<
    */
   aliases?: readonly string[];
   /**
+   * This provider only guards state rows of a type no resource uses any more
+   * (its lifecycle operations refuse them). The planner never hands such a
+   * row to a resource of another type declared at the same FQN: the plan
+   * fails with `StateRowTypeMismatch` instead.
+   */
+  retired?: boolean;
+  /**
    * The {@link ProviderMode} this service operates in.
    *
    * Set by `ProviderLayer.dual` registrations: the delegating service

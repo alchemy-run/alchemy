@@ -15,7 +15,6 @@ import {
   toSnapshotAttributes,
   waitForSnapshot,
 } from "./internal/Snapshots.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import { waitUntilGone } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -61,7 +60,7 @@ export interface SnapshotAttributes {
 }
 
 export type Snapshot = Resource<
-  "Daytona.Snapshot",
+  "Daytona.Snapshots.Snapshot",
   SnapshotProps,
   SnapshotAttributes,
   never,
@@ -183,7 +182,7 @@ export interface SnapshotLookup {
  * @resource
  * @product Snapshot
  */
-export const Snapshot = declarable<Snapshot>()(Resource<Snapshot>("Daytona.Snapshot"));
+export const Snapshot = declarable<Snapshot>()(Resource<Snapshot>("Daytona.Snapshots.Snapshot"));
 
 export const SnapshotProvider = () =>
   Provider.effect(
@@ -196,7 +195,6 @@ export const SnapshotProvider = () =>
         return Array.from(all).map(toSnapshotAttributes);
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        yield* rejectV0State("Daytona.Snapshot", output, "kind");
         if (output === undefined) return undefined;
         // A sandbox's ID is stable, so an unresolved source on an existing
         // snapshot means the sandbox is being created or replaced: capture it again.
@@ -246,7 +244,6 @@ export const SnapshotProvider = () =>
         return found === undefined ? undefined : toSnapshotAttributes(found);
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        yield* rejectV0State("Daytona.Snapshot", output, "kind");
         const name = yield* resolveName(id, olds?.name, output?.name);
         const byId = output ? yield* getSnapshot(output.snapshotId) : undefined;
         const found = byId ?? (yield* getSnapshot(name));
@@ -258,7 +255,6 @@ export const SnapshotProvider = () =>
           : unownedUnlessPrevious(attrs, previous, "snapshotId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output, session }) {
-        yield* rejectV0State("Daytona.Snapshot", output, "kind");
         const name = yield* resolveName(id, news.name, output?.name);
         const sandboxId = resolved(news.sandbox).sandboxId;
         const ownedByName = yield* isOwnedName(id, name, false);
@@ -312,7 +308,6 @@ export const SnapshotProvider = () =>
         return toSnapshotAttributes(ready);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.Snapshot", output, "kind");
         yield* deleteSnapshotById(output.snapshotId);
       }),
     }),

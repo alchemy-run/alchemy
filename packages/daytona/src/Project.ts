@@ -97,7 +97,7 @@ export interface ProjectAttributes {
 }
 
 export type Project = Resource<
-  "Daytona.Project",
+  "Daytona.Projects.Project",
   ProjectProps,
   ProjectAttributes,
   never,
@@ -222,7 +222,7 @@ export interface ProjectLookup {
  * @resource
  * @product Project
  */
-export const Project = declarable<Project>()(Resource<Project>("Daytona.Project"));
+export const Project = declarable<Project>()(Resource<Project>("Daytona.Projects.Project"));
 
 const toAttributes = (
   p: projects.Project,
@@ -238,7 +238,7 @@ const toAttributes = (
   updatedAt: p.updated_at,
 });
 
-const cpAuth = withControlPlaneAuth("Daytona.Project");
+const cpAuth = withControlPlaneAuth("Daytona.Projects.Project");
 
 const getProject = (projectId: string) =>
   cpAuth(

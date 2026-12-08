@@ -5,6 +5,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { DaytonaAuth } from "./AuthProvider.ts";
 import * as Credentials from "./Credentials.ts";
+import { v0Providers, v0Resources } from "./internal/V0State.ts";
 import { Image, ImageProvider } from "./Image.ts";
 import { Organization, OrganizationProvider } from "./Organization.ts";
 import {
@@ -71,6 +72,8 @@ export const providers = () =>
       Snapshot,
       Volume,
       Webhooks,
+      // State the v0 provider wrote under its own type ids: refused, never misread.
+      ...v0Resources,
     ]),
   ).pipe(
     Layer.provide(
@@ -97,6 +100,7 @@ export const providers = () =>
         SnapshotProvider(),
         VolumeProvider(),
         WebhooksProvider(),
+        v0Providers(),
       ),
     ),
     Layer.provideMerge(Credentials.fromAuthProvider()),

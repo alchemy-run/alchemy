@@ -11,7 +11,6 @@ import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import {
   deleteVolumeById,
   ensureVolume,
@@ -98,7 +97,7 @@ export interface VolumeAttributes {
 }
 
 export type Volume = Resource<
-  "Daytona.Volume",
+  "Daytona.Volumes.Volume",
   VolumeProps,
   VolumeAttributes,
   never,
@@ -279,7 +278,7 @@ export interface VolumeLookup {
  * @resource
  * @product Volume
  */
-export const Volume = declarable<Volume>()(Resource<Volume>("Daytona.Volume"));
+export const Volume = declarable<Volume>()(Resource<Volume>("Daytona.Volumes.Volume"));
 
 /** Like {@link getVolume}, but never falls back to a volume *named* after the id. */
 const getVolumeById = (id: string) =>
@@ -325,7 +324,6 @@ export const VolumeProvider = () =>
         return Array.from(all).filter(isLive).map(toVolumeAttributes);
       }),
       diff: Effect.fn(function* ({ id, olds, news, output }) {
-        yield* rejectV0State("Daytona.Volume", output, "type");
         if (output === undefined) return undefined;
         const props = news as VolumeProps;
         const name = isResolved(props.name)
@@ -366,7 +364,6 @@ export const VolumeProvider = () =>
         return found === undefined ? undefined : toVolumeAttributes(found);
       }),
       read: Effect.fn(function* ({ id, olds, output, previous }) {
-        yield* rejectV0State("Daytona.Volume", output, "type");
         const name = yield* resolveName(id, olds?.name, output?.name);
         const byId = output ? yield* getVolumeById(output.volumeId) : undefined;
         const found = byId ?? (yield* getVolume(name));
@@ -378,7 +375,6 @@ export const VolumeProvider = () =>
           : unownedUnlessPrevious(attrs, previous, "volumeId");
       }),
       reconcile: Effect.fn(function* ({ id, news, output, protected: isProtected }) {
-        yield* rejectV0State("Daytona.Volume", output, "type");
         const name = yield* resolveName(id, news.name, output?.name);
         let byId = output ? yield* getVolumeById(output.volumeId) : undefined;
         // A volume of ours in `error` never recovers: delete it and recreate.
@@ -411,7 +407,6 @@ export const VolumeProvider = () =>
         return toVolumeAttributes(volume);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.Volume", output, "type");
         yield* deleteVolumeById(output.volumeId);
       }),
     }),

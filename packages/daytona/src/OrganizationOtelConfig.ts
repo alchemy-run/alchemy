@@ -15,7 +15,6 @@ import {
 import { declarable } from "./internal/Declared.ts";
 import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface OrganizationOtelConfigProps {
@@ -41,7 +40,7 @@ export interface OrganizationOtelConfigAttributes {
 }
 
 export type OrganizationOtelConfig = Resource<
-  "Daytona.OrganizationOtelConfig",
+  "Daytona.Organizations.OrganizationOtelConfig",
   OrganizationOtelConfigProps,
   OrganizationOtelConfigAttributes,
   never,
@@ -68,7 +67,7 @@ export type OrganizationOtelConfig = Resource<
  * @product Organization
  */
 export const OrganizationOtelConfig = declarable<OrganizationOtelConfig>()(
-  Resource<OrganizationOtelConfig>("Daytona.OrganizationOtelConfig"),
+  Resource<OrganizationOtelConfig>("Daytona.Organizations.OrganizationOtelConfig"),
 );
 
 const unredactHeaders = (
@@ -82,7 +81,7 @@ const unredactHeaders = (
 
 const hashHeaders = (headers: Record<string, string>) => sha256Object(headers);
 
-const cpAuth = withControlPlaneAuth("Daytona.OrganizationOtelConfig");
+const cpAuth = withControlPlaneAuth("Daytona.Organizations.OrganizationOtelConfig");
 
 export const OrganizationOtelConfigProvider = () =>
   Provider.effect(
@@ -91,7 +90,6 @@ export const OrganizationOtelConfigProvider = () =>
       stables: ["orgId"],
       nuke: { singleton: true },
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationOtelConfig", output, "orgId");
         if (output === undefined) return undefined;
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
@@ -103,7 +101,6 @@ export const OrganizationOtelConfigProvider = () =>
         }
       }),
       read: Effect.fn(function* ({ olds, output, previous }) {
-        yield* rejectV0State("Daytona.OrganizationOtelConfig", output, "orgId");
         const orgId = output?.orgId ?? (yield* organizationIdFor(olds?.organization));
         const observed = yield* cpAuth(
           organizations
@@ -126,7 +123,6 @@ export const OrganizationOtelConfigProvider = () =>
         return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "orgId");
       }),
       reconcile: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.OrganizationOtelConfig", output, "orgId");
         const orgId = yield* organizationIdFor(news.organization);
         const plainHeaders = unredactHeaders(news.headers);
         const headersHash = yield* hashHeaders(plainHeaders);
@@ -170,7 +166,6 @@ export const OrganizationOtelConfigProvider = () =>
         };
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.OrganizationOtelConfig", output, "orgId");
         yield* cpAuth(
           organizations
             .deleteOtelConfig({ org_id: output.orgId })

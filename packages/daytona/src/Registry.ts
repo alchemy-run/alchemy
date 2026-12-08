@@ -6,7 +6,6 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { rejectV0State } from "./internal/V0State.ts";
 import type { Providers } from "./Providers.ts";
 
 export type RegistryKind = registries.RegistryKind;
@@ -50,7 +49,7 @@ export interface RegistryAttributes {
 }
 
 export type Registry = Resource<
-  "Daytona.Registry",
+  "Daytona.Registries.Registry",
   RegistryProps,
   RegistryAttributes,
   never,
@@ -151,7 +150,7 @@ export interface RegistryLookup {
  * @resource
  * @product Registry
  */
-export const Registry = Resource<Registry>("Daytona.Registry");
+export const Registry = Resource<Registry>("Daytona.Registries.Registry");
 
 const toAttributes = (r: registries.Registry): RegistryAttributes => ({
   host: r.host,
@@ -195,7 +194,6 @@ export const RegistryProvider = () =>
         return Array.from(all).map(toAttributes);
       }),
       diff: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.Registry", output, "host");
         if (!isResolved(news) || output === undefined) return undefined;
         if (normalizeRegistryHost(news.host) !== normalizeRegistryHost(output.host)) {
           return { action: "replace" } as const;
@@ -206,7 +204,6 @@ export const RegistryProvider = () =>
         return found === undefined ? undefined : toAttributes(found);
       }),
       read: Effect.fn(function* ({ olds, output, previous }) {
-        yield* rejectV0State("Daytona.Registry", output, "host");
         const host = output?.host ?? olds?.host;
         if (host === undefined) return undefined;
         const found = yield* getRegistryByHost(host);
@@ -215,8 +212,7 @@ export const RegistryProvider = () =>
         // Registries are keyed solely by host and have no labels or generated names.
         return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "host");
       }),
-      reconcile: Effect.fn(function* ({ news, output }) {
-        yield* rejectV0State("Daytona.Registry", output, "host");
+      reconcile: Effect.fn(function* ({ news }) {
         // `PUT /registries/{host}` is an idempotent upsert; password is write-only.
         const saved = yield* registries.setRegistry({
           host: normalizeRegistryHost(news.host),
@@ -228,7 +224,6 @@ export const RegistryProvider = () =>
         return toAttributes(saved);
       }),
       delete: Effect.fn(function* ({ output }) {
-        yield* rejectV0State("Daytona.Registry", output, "host");
         yield* registries
           .deleteRegistry({ host: output.host })
           .pipe(Effect.catchTag("NotFound", () => Effect.void));

@@ -52,7 +52,7 @@ export interface OrgApiKeyAttributes {
 }
 
 export type OrgApiKey = Resource<
-  "Daytona.OrgApiKey",
+  "Daytona.ApiKeys.OrgApiKey",
   OrgApiKeyProps,
   OrgApiKeyAttributes,
   never,
@@ -75,7 +75,7 @@ export type OrgApiKey = Resource<
  * @resource
  * @product API Key
  */
-export const OrgApiKey = declarable<OrgApiKey>()(Resource<OrgApiKey>("Daytona.OrgApiKey"));
+export const OrgApiKey = declarable<OrgApiKey>()(Resource<OrgApiKey>("Daytona.ApiKeys.OrgApiKey"));
 
 /** Daytona created an organization API key but returned an empty token. */
 export class OrgApiKeyTokenMissing extends Data.TaggedError("Daytona.OrgApiKeyTokenMissing")<{
@@ -88,7 +88,7 @@ export class OrgApiKeyTokenMissing extends Data.TaggedError("Daytona.OrgApiKeyTo
 
 const sorted = (items: ReadonlyArray<string>) => [...new Set(items)].sort();
 
-const cpAuth = withControlPlaneAuth("Daytona.OrgApiKey");
+const cpAuth = withControlPlaneAuth("Daytona.ApiKeys.OrgApiKey");
 
 const apiRoot = cpAuth(
   Effect.gen(function* () {
