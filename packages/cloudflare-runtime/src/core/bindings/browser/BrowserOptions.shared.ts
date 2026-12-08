@@ -13,14 +13,12 @@ export interface BrowserProps {
  * The Chrome browser version downloaded for the local Browser Rendering
  * simulator. Mirrors Miniflare's pin
  * (`workers-sdk/packages/miniflare/src/plugins/browser-rendering/browser-version.ts`):
- * it must match the supported Chrome version of the upstream puppeteer
- * release that `@cloudflare/puppeteer` branched from (puppeteer v22.13.1):
- * https://pptr.dev/supported-browsers
+ * it should match the Chrome version that Browser Run uses in production.
  *
  * Keeping the same pin as Miniflare also means the Chrome build is shared
  * with `wrangler dev` through the global wrangler cache directory.
  */
-export const BROWSER_VERSION = "126.0.6478.182";
+export const BROWSER_VERSION = "152.0.7977.64";
 
 /**
  * A launched Chrome session, as returned by the node-side `/browser/launch`
