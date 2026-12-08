@@ -10,12 +10,14 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { Railway as RailwayApi } from "@distilled.cloud/railway";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -1316,6 +1318,70 @@ test.provider.skipIf(triggerRepo === undefined)(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(api.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 300_000,
+  },
+);
+
+const createForeignService = Query.fn(
+  (input: { projectId: string; environmentId: string; name: string; image: string }) => ({
+    id: RailwayApi.serviceCreate({
+      input: {
+        projectId: input.projectId,
+        environmentId: input.environmentId,
+        name: input.name,
+        source: { image: input.image },
+      },
+    }).id,
+  }),
+);
+
+const readVariableNames = Query.fn((projectId: string, environmentId: string, serviceId: string) =>
+  RailwayApi.variables({ projectId, environmentId, serviceId, unrendered: true }),
+);
+
+test.provider(
+  "adopts an existing image service without minting an RPC token",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const name = `adopt-${environment.environmentId.slice(0, 8)}`;
+      const foreign = yield* createForeignService({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        name,
+        image: "hashicorp/http-echo",
+      });
+
+      const adopted = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Service("Adopted", {
+            project,
+            environment,
+            name,
+            image: "hashicorp/http-echo",
+            publicDomain: false,
+          }).pipe(adopt(true));
+        }),
+      );
+
+      expect(adopted.serviceId).toEqual(foreign.id);
+      expect(adopted.rpcToken).toEqual("");
+      const variables = yield* readVariableNames(
+        adopted.projectId,
+        adopted.environmentId,
+        adopted.serviceId,
+      );
+      expect(Object.keys(Redacted.value(variables) as Record<string, unknown>)).not.toContain(
+        "ALCHEMY_RPC_TOKEN",
+      );
+
+      yield* stack.destroy();
     }).pipe(logLevel),
   {
     tags: ["provider:railway", "provider:railway:service", "live"],
