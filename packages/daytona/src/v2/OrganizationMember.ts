@@ -14,6 +14,7 @@ import {
   type OrganizationRef,
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -142,7 +143,10 @@ export const OrganizationMemberProvider = () =>
       diff: Effect.fn(function* ({ news, output }) {
         if (output === undefined) return undefined;
         const props = news as OrganizationMemberProps;
+        // An organization's ID is stable, so a pending one means it is being
+        // created or replaced: join the new one, and leave (and restore) the old.
         if (
+          parentPending(props.organization) ||
           ((props.organization === undefined || isResolved(props.organization)) &&
             (yield* movesOrganization(props.organization, output))) ||
           (isResolved(props.userId) && props.userId !== output.userId)
