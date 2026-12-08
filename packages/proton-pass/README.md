@@ -31,8 +31,8 @@ ProtonPass.SecretReferences({
 });
 ```
 
-Every reference is read when the stack loads. A missing or malformed reference
-fails the whole load, naming its config key.
+All references are resolved in one `pass-cli inject` call when the stack loads.
+A missing or malformed reference fails the whole load, naming its config key.
 
 Locally, run `pass-cli login`. In CI, set `PROTON_PASS_PERSONAL_ACCESS_TOKEN` to
 a token with viewer access to the vaults you load. Alchemy logs it in to a
@@ -63,6 +63,7 @@ with these fields:
 | any | `ALCHEMY_PROTON_PASS_TEST` | `ready` |
 | any | `MULTILINE` | `line one` + newline + `line "two" = x` |
 | any | `EMPTY` | empty |
+| any | `TEMPLATE` | `{{ pass://alchemy-test/alchemy-fixture/EMPTY }}` |
 | `Staging` | `API_KEY` | `staging-ready` |
 
 Add a login item `alchemy-login` to the same vault, with any password and a

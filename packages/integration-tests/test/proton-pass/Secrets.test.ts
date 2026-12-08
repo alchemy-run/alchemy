@@ -159,6 +159,40 @@ describe("Proton Pass offline", { tags: ["unit", "local"] }, () => {
       ),
     { exclusive: true, retry: 0 },
   );
+
+  // Without a field the CLI would print the whole item as the value, so the
+  // reference is refused before the CLI runs: PATH has no `pass-cli` here.
+  it.effect(
+    "refuses a reference without a field before running the CLI",
+    () =>
+      withEnv(
+        { PATH: "/nonexistent", PROTON_PASS_PERSONAL_ACCESS_TOKEN: undefined },
+        Effect.gen(function* () {
+          for (const reference of [
+            "pass://vault/item",
+            "pass://vault/item/",
+            "op://vault/item/f",
+          ]) {
+            const result = yield* runStack(
+              [
+                ProtonPass.SecretReferences({
+                  references: { GOOD: "pass://vault/item/field", NO_FIELD: reference },
+                }),
+              ],
+              Effect.void,
+            ).pipe(Effect.result);
+            expect(Result.isFailure(result)).toBe(true);
+            if (Result.isFailure(result)) {
+              const error = providerError(result.failure);
+              expect(error).toBeInstanceOf(ProtonPass.ProtonPassReferenceError);
+              expect((error as ProtonPass.ProtonPassReferenceError).errorType).toBe("parsing");
+              expect(String(result.failure)).toContain("config key 'NO_FIELD'");
+            }
+          }
+        }),
+      ),
+    { exclusive: true, retry: 0 },
+  );
 });
 
 // Read-only fixtures. Enabling live tests requires a vault holding a custom
@@ -189,6 +223,11 @@ const roundTrip = Effect.gen(function* () {
           FROM_REFERENCE: `pass://${name}/${item}/ALCHEMY_PROTON_PASS_TEST`,
           ALIAS: `pass://${name}/${item}/ALCHEMY_PROTON_PASS_TEST`,
           SECTIONED: `pass://${name}/${item}/Staging.API_KEY`,
+          // Several references resolve in one CLI call, byte for byte. The keys
+          // can't be `MULTILINE_…`: a config key is a path split on `_`.
+          REFERENCE_MULTILINE: `pass://${name}/${item}/MULTILINE`,
+          REFERENCE_EMPTY: `pass://${name}/${item}/EMPTY`,
+          REFERENCE_TEMPLATE: `pass://${name}/${item}/TEMPLATE`,
         },
       }),
       Secrets.ProcessEnv({ disabled: true }),
@@ -203,6 +242,11 @@ const roundTrip = Effect.gen(function* () {
       yield* ready("FROM_REFERENCE");
       yield* ready("ALIAS");
       yield* ready("SECTIONED", "staging-ready");
+      yield* ready("REFERENCE_MULTILINE", 'line one\nline "two" = x');
+      yield* ready("REFERENCE_EMPTY", "");
+      // A value that looks like a reference is literal, not resolved again.
+      yield* ready("TEMPLATE", "{{ pass://alchemy-test/alchemy-fixture/EMPTY }}");
+      yield* ready("REFERENCE_TEMPLATE", "{{ pass://alchemy-test/alchemy-fixture/EMPTY }}");
     }),
     "audit",
   );
@@ -225,6 +269,11 @@ const failures = Effect.gen(function* () {
   for (const [reference, errorType] of [
     [`pass://${name}/${item}/alchemy-audit-missing-field`, "fieldNotFound"],
     [`pass://${name}/alchemy-audit-missing-item/x`, "itemNotFound"],
+    [`pass://alchemy-audit-missing-vault/${item}/x`, "vaultNotFound"],
+    // A template can't hold a brace, so this one is read on its own, and the
+    // CLI refuses it.
+    [`pass://${name}/alchemy-audit-missing}item/x`, "parsing"],
+    [`pass://${name}/${item}`, "parsing"],
     ["not-a-reference", "parsing"],
   ] as const) {
     let ran = false;

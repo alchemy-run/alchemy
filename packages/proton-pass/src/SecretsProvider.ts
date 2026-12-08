@@ -73,9 +73,9 @@ const provider = <E, R extends SecretsServices>(
  * ];
  * ```
  * References use `pass://vault/item/field`, where vault and item are names or
- * IDs and a field inside a custom section is `Section.field`. Every reference
- * is read when the stack loads; if any fails, the stack fails naming its
- * config key and nothing is loaded.
+ * IDs and a field inside a custom section is `Section.field`. All references
+ * are resolved in one CLI call when the stack loads; if any fails, the stack
+ * fails naming its config key and nothing is loaded.
  *
  * ### Choosing references per stage
  * **Example:** Different vaults for production and development

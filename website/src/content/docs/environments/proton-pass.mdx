@@ -97,12 +97,16 @@ References use `pass://vault/item/field`:
 - field is a built-in field (`username`, `password`, `email`, `url`, `note`, `totp`) or a custom field name
 - a field inside a custom section is `Section.field`
 
-Alchemy doesn't check references itself: `pass-cli` parses and resolves them
-when the stack loads. See
+Alchemy checks only that a reference names a field. `pass-cli` parses and
+resolves the rest when the stack loads. See
 [Proton's reference syntax](https://protonpass.github.io/pass-cli/commands/contents/secret-references).
 
-Each distinct reference is read once, four at a time. If a reference is
-malformed, missing or unreadable, the whole load fails with
+All references are resolved in one `pass-cli inject` call, each distinct one
+once, so forty references load about as fast as one. A value is loaded exactly
+as stored: one that itself looks like a reference is not resolved again. With a
+CLI older than 2.4.0, references are read one call each, four at a time.
+
+If a reference is malformed, missing or unreadable, the whole load fails with
 `ProtonPassReferenceError` and no partial config is installed. The error names
 the config key and the kind of failure (`parsing`, `vaultNotFound`,
 `itemNotFound` or `fieldNotFound`). It never includes the reference or the
@@ -148,6 +152,7 @@ Profiles are never consulted in CI. Set the token in
 `PROTON_PASS_PERSONAL_ACCESS_TOKEN`:
 
 ```yaml
+- uses: protonpass/install-cli-action@v1
 - run: bun alchemy deploy --stage prod --yes
   env:
     PROTON_PASS_PERSONAL_ACCESS_TOKEN: ${{ secrets.PROTON_PASS_PERSONAL_ACCESS_TOKEN }}
