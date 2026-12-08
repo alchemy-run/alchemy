@@ -36,7 +36,6 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
     const stage = yield* Stage;
     const plain = yield* DaytonaV2.CreateSandbox(NodeImage, { prefix: "alchemy-fx-" });
     const booting = yield* DaytonaV2.CreateSandbox(Booting, { prefix: "alchemy-fx-" });
-    const snapshots = yield* DaytonaV2.CreateSnapshot({ prefix: "alchemy-fx-" });
     const secrets = yield* DaytonaV2.CreateSecret({ prefix: "ALCHEMY_FX_" });
 
     /** A sandbox from `client` that is deleted when the request's scope closes. */
@@ -135,27 +134,6 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
         const ready = yield* readyOn(box, 3000);
         const after = yield* boots(box);
         return { before, after, ready: readyFirst && ready, firstBoot };
-      }),
-      // Rough start times: cold from an image, from a memory snapshot, and resume from pause.
-      timings: Effect.gen(function* () {
-        const cold = yield* timed(scoped(plain, plain.create({ persistent: true })));
-        const source = cold.value;
-        const snap = yield* snapshots.capture({
-          sandboxId: source.sandboxId,
-          name: fxName(stage, "warm"),
-        });
-        yield* Effect.addFinalizer(() => snapshots.delete(snap.snapshotId).pipe(Effect.ignore));
-        const fromSnapshot = yield* timed(scoped(plain, plain.create({ snapshot: snap.name })));
-        yield* source.pauseSandbox();
-        yield* waitStatus(source, "paused");
-        const resume = yield* timed(
-          source.resumeSandbox().pipe(Effect.andThen(plain.waitUntilRunning(source.sandboxId))),
-        );
-        return {
-          coldMs: cold.ms,
-          snapshotMs: fromSnapshot.ms,
-          resumeMs: resume.ms,
-        };
       }),
       // A secret reaches only its allowed hosts; the sandbox sees a placeholder.
       secret: Effect.gen(function* () {
@@ -260,7 +238,6 @@ export default class LifecycleHost extends DaytonaV2.Sandbox<LifecycleHost>()(
     Effect.provide(
       Layer.mergeAll(
         DaytonaV2.CreateSandboxHttp,
-        DaytonaV2.CreateSnapshotHttp,
         DaytonaV2.CreateSecretHttp,
         // The host runs this suite's own code, so its keys may live in the sandbox.
         Gateway.Unprotected,

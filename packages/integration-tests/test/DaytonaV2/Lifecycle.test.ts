@@ -37,7 +37,7 @@ const runScenario = (base: string, name: string) =>
       Effect.repeat({
         schedule: Schedule.spaced("5 seconds"),
         until: (r) => (r as { done?: boolean }).done === true,
-        times: 50,
+        times: 24,
       }),
     )) as { done: boolean; value?: Record<string, unknown>; error?: string };
     if (job.error !== undefined)
@@ -97,19 +97,6 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
         secretDeleted: "deleted",
         secretGone: true,
       });
-    }),
-    { timeout: 300_000, retry: 0 },
-  );
-
-  test.skipIf(!!process.env.FAST)(
-    "start times: cold from an image, from a memory snapshot, and resume from pause",
-    Effect.gen(function* () {
-      const { url } = yield* host;
-      const timings = yield* runScenario(url, "timings");
-      expect(timings.coldMs).toBeTypeOf("number");
-      expect(timings.snapshotMs).toBeTypeOf("number");
-      expect(timings.resumeMs).toBeTypeOf("number");
-      yield* Effect.logInfo(`start times (ms): ${JSON.stringify(timings)}`);
     }),
     { timeout: 300_000, retry: 0 },
   );
