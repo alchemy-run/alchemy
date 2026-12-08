@@ -75,6 +75,8 @@ export const CreateImageHttp = Layer.effect(
                 source: input,
                 labels,
                 note: () => Effect.void,
+                // A runtime build must not hand back someone else's image.
+                adoptOnConflict: false,
               }),
             );
             return toImageAttributes(built, "");
