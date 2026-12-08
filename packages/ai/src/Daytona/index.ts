@@ -54,7 +54,7 @@ export const Sandboxes = <E, R>(
 
       // `open` finds a key's sandbox through `getOrCreate`; `suspend` and
       // `remove` use the same lookup (`find`: the `name` label and the actual
-      // name, dead ones skipped, judged by the current record).
+      // name, judged by the current record).
       return {
         open: (key) =>
           sandboxes.getOrCreate(key, {

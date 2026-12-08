@@ -301,8 +301,8 @@ export const makeOwnerLabels = Effect.gen(function* () {
   const host = yield* Binding.Host;
   const id = host?.LogicalId ?? "";
   // `Output.bind` declares `RuntimeContext`, but a binding's init runs before
-  // the host provides it; v0's `makeOwnerLabels` erases it the same way. The
-  // returned effect is only run inside a deployed host, where it is provided.
+  // the host provides it, so the type is erased here. The returned effect is
+  // only run inside a deployed host, where it is provided.
   const owner = Output.fromEffect(createInternalTags(id)) as unknown as {
     bind(key: string): Effect.Effect<Effect.Effect<Record<string, string>, never, RuntimeContext>>;
   };
