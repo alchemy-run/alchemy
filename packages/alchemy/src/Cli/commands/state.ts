@@ -145,6 +145,16 @@ const normalizedPath = (path: string | undefined) => {
     : Effect.succeed(parts.join("/"));
 };
 
+/**
+ * The store a listing or a read opens: read-only, so it needs read access to
+ * the store alone, and a missing store fails instead of being provisioned.
+ */
+const readOnlyStore = (args: Parameters<typeof source>[0]) =>
+  source(args).pipe(
+    Effect.flatMap(Alchemist.State.store),
+    Effect.provideService(State.StateAccess, "read-only"),
+  );
+
 const provideStore =
   (store: State.StateService) =>
   <A, E>(operation: Effect.Effect<A, E, State.State>) =>
@@ -166,7 +176,7 @@ const listCommand = Command.make(
   { path: pathArgument, recursive, main: config, envFile, profile, backend },
   instrumentCommand("state.list")(
     Effect.fn(function* ({ path, recursive, ...args }) {
-      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
+      const store = yield* readOnlyStore(args);
       const items = yield* usingStore(store)(
         State.listState({
           path: yield* path.pipe(Option.getOrUndefined, normalizedPath),
@@ -183,7 +193,7 @@ const readCommand = Command.make(
   { path: pathArgument, recursive, reveal, main: config, envFile, profile, backend },
   instrumentCommand("state.read")(
     Effect.fn(function* ({ path, recursive, reveal, ...args }) {
-      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
+      const store = yield* readOnlyStore(args);
       const requested = yield* path.pipe(Option.getOrUndefined, normalizedPath);
       const entries = yield* usingStore(store)(State.readState({ path: requested, recursive }));
       const show = (value: unknown) => (reveal ? value : maskRedacted(value));
