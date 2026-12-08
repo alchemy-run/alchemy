@@ -327,9 +327,10 @@ export interface SandboxAttributes {
    * `memoryMaxMib`, `diskMaxMib`, `cpuArch`, `cpuType`, `desktop`, `user`,
    * `env` without `main`, `spot`, `autoRenew`) when the sandbox was created.
    * Daytona fixes these at create and doesn't report them back, so a change
-   * is judged against this. Absent on sandboxes deployed before it was added.
+   * is judged against this. The `env` digest is kept `Redacted`, so state
+   * encryption covers it. Absent on an adopted sandbox until it is reconciled.
    */
-  createOnly?: Record<string, string> | undefined;
+  createOnly?: Record<string, string | Redacted.Redacted<string>> | undefined;
 }
 
 export type Sandbox = Resource<
@@ -943,7 +944,7 @@ const toSandboxAttributes = (
     readonly program?: ProgramState | undefined;
     readonly derivedImage?: string | undefined;
     readonly mounts?: SandboxVolumeBinding[] | undefined;
-    readonly createOnly?: Record<string, string> | undefined;
+    readonly createOnly?: Record<string, string | Redacted.Redacted<string>> | undefined;
   },
 ): SandboxAttributes => ({
   sandboxId: s.id,
@@ -1415,31 +1416,43 @@ const unredacted = (value: unknown): unknown =>
 
 const createOnlyHash = (value: unknown) => sha256Object({ value: unredacted(value) });
 
-/** The `createOnly` attribute: each create-only prop's hash. */
+/**
+ * The `createOnly` attribute: each create-only prop's hash. The `env` digest
+ * is `Redacted`: unsalted, it would let anyone holding state check a guess at
+ * a low-entropy secret.
+ */
 const createOnlyFingerprint = (props: SandboxProps) =>
   Effect.forEach(Object.entries(createOnlyValues(props)), ([key, value]) =>
-    Effect.map(createOnlyHash(value), (hash) => [key, hash] as const),
+    Effect.map(
+      createOnlyHash(value),
+      (hash) => [key, key === "env" ? Redacted.make(hash) : hash] as const,
+    ),
   ).pipe(Effect.map((entries) => Object.fromEntries(entries)));
 
 /**
  * Create-only props whose desired value differs from the `baseline`
- * fingerprint. An undeclared `regionId` in the baseline falls back to the live
+ * fingerprint. Without a baseline (an adopted sandbox) nothing is known to
+ * differ. An undeclared `regionId` in the baseline falls back to the live
  * region (a leaf when a group such as `earth` was asked for); a prop the
  * baseline lacks is skipped. A pending value is skipped, so reconcile checks
  * again once it resolves.
  */
 const changedCreateOnlyProps = Effect.fn(function* (
   props: SandboxProps,
-  baseline: Record<string, string>,
+  baseline: Record<string, string | Redacted.Redacted<string>> | undefined,
   liveRegionId: string,
 ) {
   const changed: string[] = [];
+  if (baseline === undefined) return changed;
   for (const [key, value] of Object.entries(createOnlyValues(props))) {
     if (!isResolved<unknown>(value)) continue;
+    const saved = baseline[key];
     const was =
-      key === "regionId"
-        ? (baseline.regionId ?? (yield* createOnlyHash(liveRegionId)))
-        : baseline[key];
+      key === "regionId" && saved === undefined
+        ? yield* createOnlyHash(liveRegionId)
+        : saved === undefined || typeof saved === "string"
+          ? saved
+          : Redacted.value(saved);
     if (was !== undefined && (yield* createOnlyHash(value)) !== was) changed.push(key);
   }
   return changed;
@@ -1529,14 +1542,10 @@ export const SandboxProvider = () =>
               output.reservationId !== undefined
             ) &&
             reservation !== output.reservationId;
-          // Judge create-only props by the fingerprint saved at create; state
-          // from before it existed falls back to `olds`.
+          // Judge create-only props by the fingerprint saved at create (an
+          // adopted sandbox has none yet: nothing is known to differ).
           const createOnlyChanged =
-            (yield* changedCreateOnlyProps(
-              props,
-              output.createOnly ?? (olds !== undefined ? yield* createOnlyFingerprint(olds) : {}),
-              output.regionId,
-            )).length > 0;
+            (yield* changedCreateOnlyProps(props, output.createOnly, output.regionId)).length > 0;
           // Judge mounts by their own payload, so an unrelated binding still
           // waiting on an upstream output can't hide a mount change.
           const mountsResolved =
@@ -1769,12 +1778,11 @@ export const SandboxProvider = () =>
               });
             }
           }
-          // A sandbox saved before the fingerprint existed was created with
-          // `olds` as far as we know (an adopted one is assumed to match `news`).
+          // An adopted sandbox has no fingerprint yet; it is assumed to match `news`.
           const createOnly =
             reused && output?.createOnly !== undefined
               ? output.createOnly
-              : yield* createOnlyFingerprint(reused ? (olds ?? news) : news);
+              : yield* createOnlyFingerprint(news);
 
           const recoverConflict = <E>(err: E) =>
             findSandboxByName(name).pipe(
