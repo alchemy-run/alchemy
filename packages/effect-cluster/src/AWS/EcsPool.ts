@@ -3,6 +3,8 @@ import * as ECS from "@alchemy.run/aws/ECS";
 import * as SecretsManager from "@alchemy.run/aws/SecretsManager";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import { toWireSeconds } from "alchemy/Util/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { GATEWAY_PORT, RUNNER_PORT } from "../internal/Gateway.ts";
@@ -68,6 +70,18 @@ export interface EcsPoolOptions<R = never> extends PoolSettings {
    * database is in a VPC.
    */
   network?: NetworkInput<EcsPoolNetwork, never, R>;
+  /**
+   * How long ECS waits after `SIGTERM` before it kills a runner. Runners
+   * that need longer to drain their entities on a deploy also need an
+   * `ENTITY_TERMINATION_TIMEOUT` below it. At most 120 seconds on Fargate.
+   * @default "30 seconds"
+   */
+  stopTimeout?: Duration.Input;
+  /**
+   * The service's ECS deployment configuration: rolling update
+   * percentages, circuit breaker, alarms.
+   */
+  deploymentConfiguration?: ECS.ServiceProps["deploymentConfiguration"];
 }
 
 /** A security group for a pool's runners, which reach each other on the runner port. */
@@ -161,6 +175,15 @@ const runnerSecret = Effect.fn(function* (
  * }).pipe(Layer.provide(Database));
  * ```
  *
+ * ### Draining on deploy
+ * **Example:** Two minutes for runners to finish their work
+ * ```typescript
+ * export const Default = ClusterAWS.EcsPool("Default", {
+ *   stopTimeout: "120 seconds",
+ *   deploymentConfiguration: { minimumHealthyPercent: 100, maximumPercent: 200 },
+ * }).pipe(Layer.provide(Database));
+ * ```
+ *
  * ### Running beside a database by URL
  * Runners join the `securityGroupId`, which must reach the database; without
  * one, the pool creates a group the database must admit.
@@ -244,12 +267,14 @@ export const EcsPool = <R = never>(id: string, options: EcsPoolOptions<R> = {}) 
           // Other runners reach the runner port; the load balancer, the gateway.
           container: {
             name: "runner",
+            stopTimeout: toWireSeconds(options.stopTimeout),
             portMappings: [
               { containerPort: RUNNER_PORT, hostPort: RUNNER_PORT, protocol: "tcp" },
               { containerPort: GATEWAY_PORT, hostPort: GATEWAY_PORT, protocol: "tcp" },
             ],
           },
           desiredCount: options.replicas ?? 2,
+          deploymentConfiguration: options.deploymentConfiguration,
           cpu: options.cpu ?? 512,
           memory: options.memory ?? 1024,
           runtimePlatform: {
