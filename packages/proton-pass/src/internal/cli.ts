@@ -1,3 +1,4 @@
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Predicate from "effect/Predicate";
@@ -20,7 +21,13 @@ import {
 
 const COMMAND = "pass-cli";
 
-/** References resolved at once; each is one short CLI call. */
+/**
+ * `pass-cli inject` resolves a whole template in one call. Before 2.4.0 it
+ * could replace the wrong reference when a template held several.
+ */
+const INJECT_SINCE = [2, 4, 0] as const;
+
+/** References read at once when they can't go through `inject`; each is one CLI call. */
 const READ_CONCURRENCY = 4;
 
 interface CliResult {
@@ -37,13 +44,14 @@ const run = (
   operation: ProtonPassOperation,
   args: ReadonlyArray<string>,
   env: Record<string, string>,
+  stdin?: string,
 ) =>
   Effect.gen(function* () {
     const handle = yield* ChildProcess.make(COMMAND, [...args], {
       shell: false,
       env: { PROTON_PASS_NO_UPDATE_CHECK: "1", ...env },
       extendEnv: true,
-      stdin: "ignore",
+      stdin: stdin === undefined ? "ignore" : Stream.make(new TextEncoder().encode(stdin)),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -59,8 +67,8 @@ const run = (
   }).pipe(
     Effect.scoped,
     // The spawn error may carry the environment, so only its kind is kept.
-    Effect.mapError((cause: unknown) =>
-      isNotFound(cause)
+    Effect.mapError((cause) =>
+      cause.reason._tag === "NotFound"
         ? new ProtonPassCliNotFoundError({ command: COMMAND })
         : new ProtonPassCliError({ operation }),
     ),
@@ -70,26 +78,32 @@ const run = (
     }),
   );
 
-const isNotFound = (cause: unknown) =>
-  (Predicate.hasProperty(cause, "reason") &&
-    Predicate.hasProperty(cause.reason, "_tag") &&
-    cause.reason._tag === "NotFound") ||
-  String(Predicate.hasProperty(cause, "message") ? cause.message : cause).includes("ENOENT");
+/**
+ * The CLI's own message lines: `Error: …` and each numbered cause under it.
+ * Its log lines open with a timestamp, so no pattern below matches them, and
+ * every pattern is anchored because the messages quote vault, item and field
+ * names.
+ */
+const messagesOf = (stderr: string) =>
+  stderr.split(/\r?\n/).map((line) => line.replace(/^\s*(?:Error: |\d+: )?/, ""));
 
 const notLoggedIn = (stderr: string) =>
   /requires an authenticated client|there is no session|not logged in/i.test(stderr);
 
 /** Classify a failed read by the CLI's fixed phrases; the message itself is dropped. */
-const referenceErrorType = (stderr: string): ProtonPassReferenceErrorType | undefined =>
-  /invalid (item )?reference|invalid reference format/i.test(stderr)
-    ? "parsing"
-    : /could not find vault|vault .*not found/i.test(stderr)
-      ? "vaultNotFound"
-      : /could not find item|item .*not found/i.test(stderr)
-        ? "itemNotFound"
-        : /field does not exist|field .*not found/i.test(stderr)
-          ? "fieldNotFound"
+const referenceErrorType = (stderr: string): ProtonPassReferenceErrorType | undefined => {
+  const messages = messagesOf(stderr);
+  const says = (phrase: RegExp) => messages.some((message) => phrase.test(message));
+  return says(/^could not find vault\b/i)
+    ? "vaultNotFound"
+    : says(/^could not find item\b/i)
+      ? "itemNotFound"
+      : says(/^field (does not exist\b|'.*' not found\b)/i)
+        ? "fieldNotFound"
+        : says(/^invalid (item |secret )?reference/i)
+          ? "parsing"
           : undefined;
+};
 
 /** `item view` ends a field value with one newline of its own. */
 const stripTrailingNewline = (value: string) => value.replace(/\r?\n$/, "");
@@ -127,12 +141,78 @@ const readError = <E>(
   result: CliResult,
   onRead: (errorType: ProtonPassReferenceErrorType) => E,
 ): ProtonPassNotLoggedInError | ProtonPassCliError | E => {
-  if (notLoggedIn(result.stderr)) return new ProtonPassNotLoggedInError();
   const errorType = referenceErrorType(result.stderr);
-  return errorType === undefined
-    ? new ProtonPassCliError({ operation: "read", exitCode: result.exitCode })
-    : onRead(errorType);
+  if (errorType !== undefined) return onRead(errorType);
+  return notLoggedIn(result.stderr)
+    ? new ProtonPassNotLoggedInError()
+    : new ProtonPassCliError({ operation: "read", exitCode: result.exitCode });
 };
+
+/** `pass://vault/item/field`: without a field the CLI prints the whole item. */
+const hasField = (reference: string) => /^pass:\/\/[^/]+\/[^/]+\/./.test(reference);
+
+/**
+ * A template ends a reference at `}` and trims it, so a reference it can't
+ * hold exactly is left for `item view` to judge.
+ */
+const fitsTemplate = (reference: string) =>
+  !/[}\r\n]/.test(reference) && reference === reference.trim();
+
+const supportsInject = (env: Record<string, string>) =>
+  Effect.map(run("read", ["--version"], env), (result) => {
+    const version = /(\d+)\.(\d+)\.(\d+)/.exec(result.stdout)?.slice(1).map(Number);
+    if (version === undefined) return false;
+    for (const [index, since] of INJECT_SINCE.entries()) {
+      if (version[index] !== since) return version[index] > since;
+    }
+    return true;
+  });
+
+/**
+ * Resolve references through one `pass-cli inject` call: a template with one
+ * reference per line, each value framed by a random marker so values holding
+ * newlines or the template's own syntax come back byte for byte. Returns
+ * nothing when the output isn't framed as expected or the failure names no
+ * reference, so the caller reads them one by one instead.
+ */
+const injectReferences = Effect.fn("proton-pass.inject")(function* (
+  references: ReadonlyArray<string>,
+  keyOf: ReadonlyMap<string, string>,
+  env: Record<string, string>,
+) {
+  const values = new Map<string, string>();
+  if (references.length === 0) return values;
+  const random = yield* SecureRandom.SecureRandom;
+  const marker = yield* random.uuidV4();
+  const template = `${references.map((reference) => `${marker}{{${reference}}}\n`).join("")}${marker}`;
+  const result = yield* run("read", ["inject"], env, template);
+  if (result.exitCode !== 0) {
+    const errorType = referenceErrorType(result.stderr);
+    if (errorType === undefined) {
+      return yield* notLoggedIn(result.stderr)
+        ? new ProtonPassNotLoggedInError()
+        : new ProtonPassCliError({ operation: "read", exitCode: result.exitCode });
+    }
+    // `Failed to fetch secret for <reference>` or, for a malformed one, its template line.
+    for (const message of messagesOf(result.stderr)) {
+      const fetched = /^Failed to fetch secret for (.+)$/.exec(message)?.[1];
+      const line = /^line (\d+): /.exec(message)?.[1];
+      const configKey = keyOf.get(fetched ?? references[Number(line) - 1] ?? "");
+      if (configKey !== undefined) {
+        return yield* new ProtonPassReferenceError({ configKey, errorType });
+      }
+    }
+    return undefined;
+  }
+  const parts = result.stdout.split(marker);
+  if (parts.length !== references.length + 2 || parts[0] !== "") return undefined;
+  for (const [index, reference] of references.entries()) {
+    const framed = parts[index + 1];
+    if (!framed.endsWith("\n")) return undefined;
+    values.set(reference, framed.slice(0, -1));
+  }
+  return values;
+});
 
 /**
  * Resolve `pass://vault/item/field` references keyed by their config keys.
@@ -142,14 +222,18 @@ export const resolveReferences = Effect.fn("proton-pass.resolveReferences")(func
   references: Readonly<Record<string, string>>,
   credentials: ProtonPassResolvedCredentials,
 ) {
-  const env = yield* sessionEnv(credentials);
   const keyOf = new Map<string, string>();
   for (const [configKey, reference] of Object.entries(references)) {
+    if (!hasField(reference)) {
+      return yield* new ProtonPassReferenceError({ configKey, errorType: "parsing" });
+    }
     if (!keyOf.has(reference)) keyOf.set(reference, configKey);
   }
-  const values = new Map<string, string>();
+  const env = yield* sessionEnv(credentials);
+  const batch = (yield* supportsInject(env)) ? [...keyOf.keys()].filter(fitsTemplate) : [];
+  const values = (yield* injectReferences(batch, keyOf, env)) ?? new Map<string, string>();
   yield* Effect.forEach(
-    [...keyOf],
+    [...keyOf].filter(([reference]) => !values.has(reference)),
     ([reference, configKey]) =>
       Effect.gen(function* () {
         const result = yield* run("read", ["item", "view", reference], env);
