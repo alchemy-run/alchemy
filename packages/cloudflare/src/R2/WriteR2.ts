@@ -52,7 +52,8 @@ export interface WriteR2Client {
   ): Effect.Effect<R2BucketInfo, r2.CreateBucketError | SecretError, RuntimeContext>;
   /**
    * Delete a bucket. R2 refuses to delete a bucket that still holds objects
-   * (`BucketNotEmpty`). Deleting a missing bucket succeeds.
+   * (`BucketNotEmpty`), in-progress multipart uploads, or event notification
+   * rules. Deleting a missing bucket succeeds.
    */
   deleteBucket(
     name: string,

@@ -169,21 +169,6 @@ const ok = (method: "GET" | "POST" | "DELETE", url: string) =>
   );
 
 /**
- * Delete, through the Worker, any database left under `name` by an
- * interrupted run, so each case starts from none.
- */
-const deleteNamed = (url: string, name: string) =>
-  Effect.gen(function* () {
-    const found: { id: string; name: string }[] = yield* ok(
-      "GET",
-      `${url}/databases?name=${encodeURIComponent(name)}`,
-    );
-    for (const db of found.filter((db) => db.name === name)) {
-      yield* ok("DELETE", `${url}/databases/${db.id}`);
-    }
-  });
-
-/**
  * R2 blocks re-creating a bucket name for a minute after its delete
  * (`BucketRecreationBlocked`, measured: "same-name recreation is blocked
  * until" 60 s later). Each case deletes its bucket first, so a create retries
