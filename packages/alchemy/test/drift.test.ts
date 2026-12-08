@@ -2404,6 +2404,34 @@ describe("Redacted props and attributes", { tags: ["unit", "local"] }, () => {
 });
 
 describe("retired types", { tags: ["unit", "local"] }, () => {
+  test.provider("a drift check without retired rows reads each row once", (stack) => {
+    const cloud = makeTestCloud();
+    return Effect.gen(function* () {
+      yield* stack.destroy();
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* DriftResource("A", { value: "a" });
+          yield* DriftResource("B", { value: "b" });
+        }),
+      );
+      // Count the reads drift makes, through a store that wraps the real one.
+      const inner = yield* yield* State;
+      const reads: string[] = [];
+      const counting = Object.assign(Object.create(inner), {
+        get: (request: Parameters<typeof inner.get>[0]) => {
+          reads.push(request.fqn);
+          return inner.get(request);
+        },
+      }) as typeof inner;
+      for (const dryRun of [true, false]) {
+        reads.length = 0;
+        yield* runDrift({ dryRun }).pipe(Effect.provideService(State, Effect.succeed(counting)));
+        expect(reads.sort()).toEqual(["A", "B"]);
+      }
+      yield* stack.destroy();
+    }).pipe(withCloud(cloud));
+  });
+
   // A row of a `retired` type stops drift detection and repair before any
   // resource is observed or repaired, as it stops a plan.
   interface Retired extends Resource<"Test.Retired", { name?: string }, { name: string }> {}
