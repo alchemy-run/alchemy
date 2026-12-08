@@ -5,14 +5,14 @@ description: Push your Convex functions and schema on every deploy, with a key t
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
 
-A deployment runs the code last **pushed** to it. A push bundles your `convex/` folder, sends the functions and the schema, and Convex checks the existing documents against the new schema before it switches over. `Convex.Functions` pushes with your project's own `convex` CLI, and also sets the deployment's environment variables, since `auth.config.ts` may read them.
+A deployment runs the code last **pushed** to it. A push bundles your `convex/` folder, sends the functions and the schema, and Convex checks the existing documents against the new schema before it switches over. `Convex.Functions` bundles with the esbuild of your project's own `convex` package, as `convex deploy` does, and sends the push itself. It also sets the deployment's environment variables, since `auth.config.ts` may read them.
 
 <Timeline
   end={10}
   lanes={[
     { id: "vars", label: "variables" },
     { id: "key", label: "push key" },
-    { id: "cli", label: "convex deploy" },
+    { id: "cli", label: "push" },
   ]}
   bars={[
     { lane: "vars", start: 0, end: 1.6, label: "set new", tone: "accent" },
@@ -34,6 +34,8 @@ yield* Convex.Functions("Functions", {
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
 
+The push doesn't generate code or check types. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
+
 ## The key it pushes with
 
 On Convex Cloud, each push gets its own deploy key, limited to pushing and environment variables. It expires after two hours, and Alchemy deletes it once the push ends, so no key is kept in state. A self-hosted backend uses its admin key.
@@ -52,11 +54,18 @@ yield* Convex.Functions("Functions", {
 
 ## Push to the right deployment
 
-The CLI runs without any `CONVEX_*` variable or Convex login from your machine, and reads its key from a private file. A `.env.local` that selects another deployment can't redirect the push. If the CLI still reports a different deployment, the deploy fails with `PushTargetMismatch`.
+The push goes to the URL of the `deployment` or `backend` you pass, and nowhere else. No `convex` command runs, so a `CONVEX_*` variable, a Convex login or a `.env.local` on your machine can't redirect it.
 
 ## Handle a failed push
 
-A failed push fails the deploy with `CodePushFailed`, and shows the end of Convex's output with the key and your secret variables removed. Variables the deploy changed go back to their earlier values.
+Convex makes the new code live in one last request. A failure before that request leaves the earlier code running, and variables the deploy changed go back to their earlier values:
+
+- `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
+- `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.
+- `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
+- `ConcurrentPush`: another push kept changing the schema during this one.
+
+If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
 
 ## Bind resources from your functions
 
