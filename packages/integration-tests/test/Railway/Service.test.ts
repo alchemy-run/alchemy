@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
+import { serviceCheckSuites } from "@alchemy.run/railway/ServiceChecks";
 import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { serviceIpv6Egress } from "@alchemy.run/railway/ServiceIpv6Egress";
 import { serviceLimitsOf } from "@alchemy.run/railway/ServiceLimits";
@@ -743,6 +744,98 @@ test.provider.skipIf(!githubEntitled)(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+// Deploys a real repo, so it takes an explicit one instead of the first
+// repo the GitHub connection lists: RAILWAY_TEST_GITHUB_REPO=owner/name,
+// built from its `main` branch.
+const checksRepo = process.env.RAILWAY_TEST_GITHUB_REPO;
+
+test.provider.skipIf(checksRepo === undefined)(
+  "wait for checks on a github repo service",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (waitForChecks: boolean | undefined) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Checks", {
+            project,
+            environment,
+            repo: checksRepo!,
+            branch: "main",
+            waitForChecks,
+          });
+          return { api };
+        });
+      const observed = (api: { projectId: string; environmentId: string; serviceId: string }) =>
+        readEnvironmentConfig(api.environmentId, api.projectId).pipe(
+          Effect.flatMap((row) => serviceCheckSuites(row.config, api.serviceId)),
+        );
+
+      const enabled = program(true);
+      const on = yield* stack.deploy(enabled);
+      expect(on.api.waitForChecks).toBe(true);
+      expect(yield* observed(on.api)).toBe(true);
+
+      // Deploying the same setting again changes nothing.
+      expect((yield* stack.plan(enabled)).resources.Checks?.action).toEqual("noop");
+
+      // `read` agrees with what reconcile returned. Compare only this
+      // setting: `deploymentStatus` moves on while the GitHub build runs.
+      const target = { name: stack.name, stage: stack.stage };
+      const detectWaitForChecks = Drift.detect(target).pipe(
+        Effect.map((result) => result.resources.Checks?.attr?.waitForChecks),
+        Effect.provide(stack.state),
+      );
+      expect(yield* detectWaitForChecks).toBe(true);
+
+      // Turned off in the dashboard: drift reports it and repair restores it.
+      yield* withEnvironmentConfigLock(
+        on.api.environmentId,
+        environmentPatchCommit({
+          environmentId: on.api.environmentId,
+          commitMessage: "Disable wait for CI out of band",
+          patch: { services: { [on.api.serviceId]: { source: { checkSuites: false } } } },
+          skipDeploys: true,
+        }),
+      );
+      const drifted = yield* detectWaitForChecks.pipe(
+        Effect.repeat({
+          until: (value) => value === false,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(drifted).toBe(false);
+      yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+      expect(yield* observed(on.api)).toBe(true);
+
+      // Omitted leaves the setting as it is.
+      const kept = yield* stack.deploy(program(undefined));
+      expect(kept.api.serviceId).toEqual(on.api.serviceId);
+      expect(kept.api.waitForChecks).toBe(true);
+      expect(yield* observed(kept.api)).toBe(true);
+
+      const off = yield* stack.deploy(program(false));
+      expect(off.api.serviceId).toEqual(on.api.serviceId);
+      expect(off.api.waitForChecks).toBe(false);
+      expect(yield* observed(off.api)).toBe(false);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(on.api.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
   },
 );
 
