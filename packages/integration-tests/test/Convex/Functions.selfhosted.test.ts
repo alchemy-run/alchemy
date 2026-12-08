@@ -21,7 +21,7 @@ import { BACKEND_IMAGE } from "./aws/support.ts";
 import { scratchApp } from "./support.ts";
 
 // A self-hosted backend in Docker, so the push path runs on this machine with
-// no cloud account: the CLI runner, variable ordering, rollback and ownership.
+// no cloud account: the push requests, variable ordering, rollback and ownership.
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
@@ -60,6 +60,8 @@ const app = (
     rootDir: string;
     env?: Record<string, string | Redacted.Redacted<string>>;
     adopting?: boolean;
+    /** Another address of the same backend, such as a proxy in front of it. */
+    url?: string;
   },
 ) =>
   Effect.gen(function* () {
@@ -75,7 +77,7 @@ const app = (
         // Through the container, so the push waits for it and destroy removes
         // the variables before the container goes.
         backend: {
-          url: Output.map(container.id, () => backend.url),
+          url: Output.map(container.id, () => functions.url ?? backend.url),
           adminKey: backend.adminKey,
         },
         rootDir: functions.rootDir,
@@ -112,12 +114,62 @@ const hello = (backend: Backend) =>
 
 const READS_AUTH_DOMAIN = `export default { providers: [{ domain: process.env.AUTH_DOMAIN, applicationID: "convex" }] };\n`;
 
+/** Makes the backend refuse the app once TOKEN is set, with an error that repeats its value. */
 const breakApp = Effect.fn(function* (rootDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(rootDir, "convex/hello.ts");
-  yield* fs.writeFileString(file, `${yield* fs.readFileString(file)}import "./does-not-exist";\n`);
+  yield* fs.writeFileString(
+    file,
+    `${yield* fs.readFileString(file)}if (process.env.TOKEN !== undefined) throw new Error("refused with " + process.env.TOKEN);\n`,
+  );
 });
+
+const FINISH_PUSH = "/api/deploy2/finish_push";
+
+/**
+ * A proxy in front of the backend. After `loseCommitAnswer`, it still passes
+ * the commit of a push on, but answers 502 in place of the backend's answer.
+ */
+const lossyProxy = (backend: Backend) =>
+  Effect.gen(function* () {
+    const state = { loseCommitAnswer: false };
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch: async (request) => {
+            const { pathname, search } = new URL(request.url);
+            const headers = new Headers();
+            for (const name of ["content-type", "authorization"]) {
+              const value = request.headers.get(name);
+              if (value !== null) headers.set(name, value);
+            }
+            const answer = await fetch(`${backend.url}${pathname}${search}`, {
+              method: request.method,
+              headers,
+              body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+            });
+            const body = await answer.arrayBuffer();
+            return state.loseCommitAnswer && pathname === FINISH_PUSH && answer.ok
+              ? new Response("bad gateway", { status: 502 })
+              : new Response(body, {
+                  status: answer.status,
+                  headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
+                });
+          },
+        }),
+      ),
+      (server) => Effect.sync(() => void server.stop(true)),
+    );
+    return {
+      url: `http://127.0.0.1:${server.port}`,
+      loseCommitAnswer: Effect.sync(() => {
+        state.loseCommitAnswer = true;
+      }),
+    };
+  });
 
 test.provider(
   "pushes to a self-hosted backend and a query answers",
@@ -179,14 +231,84 @@ test.provider(
           }),
         )
         .pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       const text = `${String(failed)} ${JSON.stringify(failed)}`;
-      expect(text).toContain("does-not-exist");
+      // The backend's answer repeats the value, and the error text must not.
+      expect(text).toContain("refused with [REDACTED]");
       expect(text).not.toContain(secret);
       expect(text).not.toContain(Redacted.value(backend.adminKey).split("|")[1]);
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a schema that existing documents do not match fails the push and puts the variables back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-schema");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* startBackend(stack, "schema", backend);
+      yield* stack.deploy(app("schema", backend, { rootDir, env: { MODE: "one" } }));
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+      );
+
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(
+        schema,
+        (yield* fs.readFileString(schema)).replace("body: v.string()", "body: v.number()"),
+      );
+      const secret = "s3cr3t-value-456";
+      const failed = yield* stack
+        .deploy(
+          app("schema", backend, { rootDir, env: { MODE: "two", TOKEN: Redacted.make(secret) } }),
+        )
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "SchemaValidationFailed", tableName: "messages" });
+      expect(`${String(failed)} ${JSON.stringify(failed)}`).not.toContain(secret);
+      const after = yield* variables(backend);
+      expect(after.MODE).toBe("one");
+      expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a commit with a lost answer leaves the variables as they are",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-unknown");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "unknown", backend);
+      yield* stack.deploy(
+        app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+      );
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      yield* fs.writeFileString(
+        file,
+        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
+      );
+      yield* proxy.loseCommitAnswer;
+      const failed = yield* stack
+        .deploy(app("unknown", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
+      // The backend committed the push, so the new code needs the new value.
+      expect(yield* hello(backend)).toBe("hello again");
+      expect((yield* variables(backend)).MODE).toBe("two");
       yield* stack.destroy();
     }),
   options,
