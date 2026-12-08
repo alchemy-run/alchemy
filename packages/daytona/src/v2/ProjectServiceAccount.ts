@@ -12,6 +12,7 @@ import {
   type ProjectRef,
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -104,7 +105,7 @@ export const ProjectServiceAccountProvider = () =>
         // Project and service account IDs are stable, so a pending one means it
         // is being created or replaced: move with it.
         const props = news as ProjectServiceAccountProps;
-        if (!isResolved<unknown>(props.project) || !isResolved<unknown>(props.serviceAccount)) {
+        if (parentPending(props.project) || parentPending(props.serviceAccount)) {
           return { action: "replace" } as const;
         }
         if (!isResolved(news)) return undefined;

@@ -13,6 +13,7 @@ import {
   type OrganizationRef,
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -128,7 +129,7 @@ export const OrganizationInvitationProvider = () =>
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
         const props = news as OrganizationInvitationProps;
-        if (!isResolved<unknown>(props.organization)) {
+        if (parentPending(props.organization)) {
           return { action: "replace", deleteFirst: true } as const;
         }
         if (!isResolved(news)) return undefined;

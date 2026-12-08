@@ -12,6 +12,7 @@ import {
   type ProjectRef,
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -96,7 +97,7 @@ export const ProjectMemberProvider = () =>
         // A project's ID is stable, so a pending one means it is being created
         // or replaced: move with it.
         const props = news as ProjectMemberProps;
-        if (!isResolved<unknown>(props.project)) return { action: "replace" } as const;
+        if (parentPending(props.project)) return { action: "replace" } as const;
         if (!isResolved(news)) return undefined;
         if ((yield* movesProject(news.project, output)) || news.userId !== output.userId) {
           return { action: "replace" } as const;

@@ -24,6 +24,7 @@ import {
 } from "./internal/Images.ts";
 import { createInternalLabels } from "./internal/Labels.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import { waitUntilGone } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
@@ -284,10 +285,7 @@ export const ImageProvider = () =>
         // An upstream image's identity is stable, so an unresolved `baseImage` or
         // `from` on an existing image means it is being rebuilt: build again from it.
         const props = news as ImageProps;
-        if (
-          (props.baseImage !== undefined && !isResolved(props.baseImage)) ||
-          (props.from !== undefined && !isResolved<unknown>(props.from))
-        ) {
+        if (parentPending(props.baseImage) || parentPending(props.from)) {
           return {
             action: "replace",
             // Create first only with a generated name. An explicit name that is

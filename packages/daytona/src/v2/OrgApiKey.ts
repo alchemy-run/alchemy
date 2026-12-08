@@ -17,6 +17,7 @@ import {
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -143,7 +144,7 @@ export const OrgApiKeyProvider = () =>
         // An organization's ID is stable, so a pending one means it is being
         // created or replaced: move with it.
         const props = news as OrgApiKeyProps;
-        if (!isResolved<unknown>(props.organization)) {
+        if (parentPending(props.organization)) {
           return {
             action: "replace",
             deleteFirst:

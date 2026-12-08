@@ -14,6 +14,7 @@ import {
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import { toSeconds } from "./internal/Wait.ts";
 import type { Providers } from "./Providers.ts";
@@ -122,7 +123,7 @@ export const RegionRegistrationTokenProvider = () =>
         // Organization and region IDs are stable, so a pending one means it is
         // being created or replaced: mint the token again there.
         const props = news as RegionRegistrationTokenProps;
-        if (!isResolved<unknown>(props.organization) || !isResolved<unknown>(props.region)) {
+        if (parentPending(props.organization) || parentPending(props.region)) {
           return { action: "replace" } as const;
         }
         if (!isResolved(news)) return undefined;

@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import {
   deleteSnapshotById,
@@ -198,7 +199,7 @@ export const SnapshotProvider = () =>
         // A sandbox's ID is stable, so an unresolved source on an existing
         // snapshot means the sandbox is being created or replaced: capture it again.
         const props = news as SnapshotProps;
-        if (!isResolved(props.sandbox)) {
+        if (parentPending(props.sandbox)) {
           return {
             action: "replace",
             // Create first only with a generated name. An explicit name that is

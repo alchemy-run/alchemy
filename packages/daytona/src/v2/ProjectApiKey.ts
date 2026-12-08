@@ -18,6 +18,7 @@ import {
 } from "./internal/Context.ts";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import { resolved, type Ref } from "./internal/Ref.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -269,7 +270,7 @@ export const ProjectApiKeyProvider = () =>
         // Project and service account IDs are stable, so a pending one means it
         // is being created or replaced: mint the key again there.
         const props = news as ProjectApiKeyProps;
-        if (!isResolved<unknown>(props.project) || !isResolved<unknown>(props.serviceAccount)) {
+        if (parentPending(props.project) || parentPending(props.serviceAccount)) {
           return {
             action: "replace",
             deleteFirst:

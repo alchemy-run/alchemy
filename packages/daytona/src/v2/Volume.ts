@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { declarable } from "./internal/Declared.ts";
 import { isOwnedName, resolveName } from "./internal/Names.ts";
+import { parentPending } from "./internal/Pending.ts";
 import type { Ref } from "./internal/Ref.ts";
 import {
   deleteVolumeById,
@@ -341,8 +342,8 @@ export const VolumeProvider = () =>
           (isResolved(props.bucket)
             ? !deepEqual(comparableBucket(props.bucket), comparableBucket(olds.bucket))
             : credentials !== undefined &&
-              (!isResolved<unknown>(credentials.accessKeySecret) ||
-                !isResolved<unknown>(credentials.secretKeySecret)));
+              (parentPending(credentials.accessKeySecret) ||
+                parentPending(credentials.secretKeySecret)));
         // A volume in `error`, or gone, never comes back. Plan it as a replacement
         // so mounts pick up the new volume id instead of the dead one.
         const live = yield* getVolumeById(output.volumeId);
