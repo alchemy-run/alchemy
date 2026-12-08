@@ -265,8 +265,6 @@ export type Function<Env extends Record<string, any> = Record<string, any>> = Re
     domainId: string | undefined;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
     /** Next cron fire time, if scheduled. */
     nextCronRunAt: string | undefined;
     /** Content hash of the TypeScript source. */
@@ -900,7 +898,6 @@ const toAttrs = (input: {
   domain: input.domain?.domain,
   domainId: input.domain?.id,
   deploymentId: input.instance?.latestDeployment?.id,
-  deploymentStatus: input.instance?.latestDeployment?.status,
   nextCronRunAt: input.instance?.nextCronRunAt ?? undefined,
   code: { hash: input.codeHash },
 });
@@ -1124,7 +1121,6 @@ export const FunctionProvider = () =>
             domain: undefined,
             domainId: undefined,
             deploymentId: undefined,
-            deploymentStatus: undefined,
             nextCronRunAt: undefined,
             code: { hash: "" },
           } satisfies Function["Attributes"];

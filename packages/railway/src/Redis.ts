@@ -124,8 +124,6 @@ export type Redis = Resource<
     privateHost: string;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
   },
   never,
   Providers,
@@ -566,7 +564,6 @@ const toAttrs = (input: {
   port: REDIS_PORT,
   privateHost: privateHostOf(input.service.name),
   deploymentId: input.instance?.latestDeployment?.id,
-  deploymentStatus: input.instance?.latestDeployment?.status,
 });
 
 // Re-export from the defining module, not the `@alchemy.run/redis` barrel:

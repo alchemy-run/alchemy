@@ -353,8 +353,6 @@ export type Service = Resource<
     domainId: string | undefined;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
     /** Content hash of the bundled program (empty for public images). */
     code: {
       hash: string;
