@@ -125,14 +125,20 @@ export interface RegistryLookup {
  * ### Pulling a Private Image
  * **Example:** Boot a sandbox from an image on GHCR
  * ```typescript
- * export const Ghcr = DaytonaV2.Registry("Ghcr", {
+ * import * as Output from "alchemy/Output";
+ *
+ * // In the Stack: build the reference from the registry's `host`, so the
+ * // pull waits until the credentials exist.
+ * const ghcr = yield* DaytonaV2.Registry("Ghcr", {
  *   host: "ghcr.io",
  *   kind: "ghcr",
  *   username: "acme-org",
  *   password: Config.Redacted("GHCR_TOKEN"),
  * });
- * export const Agent = DaytonaV2.Image("Agent", { image: "ghcr.io/acme-org/agent:1.4.2" });
- * export const Runner = DaytonaV2.Sandbox("Runner", { image: Agent });
+ * const agent = yield* DaytonaV2.Image("Agent", {
+ *   image: Output.interpolate`${ghcr.host}/acme-org/agent:1.4.2`,
+ * });
+ * const runner = yield* DaytonaV2.Sandbox("Runner", { image: agent });
  * ```
  *
  * ### Looking up an Existing Registry

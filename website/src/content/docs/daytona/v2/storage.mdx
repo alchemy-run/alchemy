@@ -211,20 +211,24 @@ export default Alchemy.Stack(
 
 ## Pull from a private registry
 
-A `Registry` holds the credentials for one registry host. Daytona matches an image's host when it pulls, so nothing refers to the registry: declare it, and pull:
+A `Registry` holds the credentials for one registry host. Daytona matches an image's host when it pulls, so the image doesn't name the registry. Build its reference from the registry's `host` anyway: that makes the pull wait until the credentials exist.
 
-```typescript title="src/Images.ts"
+```typescript title="alchemy.run.ts"
 import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 
-export const Ghcr = DaytonaV2.Registry("Ghcr", {
+// inside the Stack's Effect.gen
+const ghcr = yield* DaytonaV2.Registry("Ghcr", {
   host: "ghcr.io",
   kind: "ghcr",
   username: "acme-org",
   password: Config.Redacted("GHCR_TOKEN"),
 });
 
-export const Agent = DaytonaV2.Image("Agent", { image: "ghcr.io/acme-org/agent:1.4.2" });
+const agent = yield* DaytonaV2.Image("Agent", {
+  image: Output.interpolate`${ghcr.host}/acme-org/agent:1.4.2`,
+});
 ```
 
 `kind: "ecr_role"` lets Daytona assume an IAM role for ECR instead, with the role's ARN as `username` and no password. A project holds one set of credentials per host, and Docker Hub's aliases are all `index.docker.io`.
