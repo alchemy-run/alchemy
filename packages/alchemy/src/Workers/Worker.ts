@@ -22,10 +22,11 @@ import * as Stream from "effect/Stream";
 import {
   ErrorTag,
   encodeRpcError,
-  toRpcStream,
+  isEffectStream,
   type RpcErrorEnvelope,
   type RpcStreamEnvelope,
-} from "../Rpc.ts";
+} from "../RpcEnvelope.ts";
+import { toRpcStream } from "../RpcStream.ts";
 import { makeEntrypointLayer, runtimeConfigProvider } from "../Runtime.ts";
 import type { BaseRuntimeContext } from "../RuntimeContext.ts";
 import { Self } from "../Self.ts";
@@ -265,7 +266,12 @@ export const handleRpcExit = async (
   lifetime?: EventLifetime["Service"],
 ) => {
   if (exit._tag === "Success") {
-    if (Stream.isStream(exit.value)) {
+    if (isEffectStream(exit.value)) {
+      if (globalThis.__ALCHEMY_WORKER_RPC_STREAM__ === false) {
+        throw new Error(
+          "RPC Stream responses are disabled by `build.runtimeServices.rpcStream: false`.",
+        );
+      }
       let stream = exit.value as Stream.Stream<any, any, any>;
       if (lifetime !== undefined) {
         // The RPC transport drains the encoded ReadableStream *after* this

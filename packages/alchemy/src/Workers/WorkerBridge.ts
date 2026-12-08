@@ -16,6 +16,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { isEffectStream } from "../RpcEnvelope.ts";
 import { buildEventTelemetry } from "../TelemetryRuntime.ts";
 import { EventLifetime, makeEventLifetime } from "./EventLifetime.ts";
 import type { Pin, WorkerBuild } from "./Worker.ts";
@@ -161,13 +162,14 @@ export const dispatchRpcMethod = (
 export const withEventContext = <E, R>(
   effect: Effect.Effect<unknown, E, R>,
 ): Effect.Effect<unknown, E, R> =>
-  effect.pipe(
-    Effect.flatMap((value) =>
-      Stream.isStream(value)
-        ? Effect.map(Effect.context<never>(), (context) =>
-            // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- an RPC Stream result needs no more than the call's context
-            Stream.provideContext(value as Stream.Stream<unknown, unknown, never>, context),
-          )
-        : Effect.succeed(value),
-    ),
-  );
+  globalThis.__ALCHEMY_WORKER_RPC_STREAM__ === false
+    ? effect
+    : effect.pipe(
+        Effect.flatMap((value) =>
+          isEffectStream(value)
+            ? Effect.map(Effect.context<never>(), (context) =>
+                Stream.provideContext(value as Stream.Stream<unknown, unknown, never>, context),
+              )
+            : Effect.succeed(value),
+        ),
+      );

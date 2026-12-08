@@ -5,6 +5,7 @@ import { CloudflareEnvironment as RuntimeCloudflareEnvironment } from "@alchemy.
 import {
   makeEffectVirtualEntry,
   WorkerBundle,
+  type WorkerBuildOptions,
 } from "@alchemy.run/cloudflare/Workers/Sources/Rolldown";
 import * as WorkerRuntime from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import * as WorkflowRuntime from "@alchemy.run/cloudflare/Workflows/WorkflowRuntime";
@@ -19,7 +20,9 @@ import * as TelemetryRuntime from "alchemy/TelemetryRuntime";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import { requestWorker } from "../Utils/WorkerRequest.ts";
+import SlimWorker from "./fixtures/runtime-entry/slim-worker.ts";
 import RuntimeEntryWorker from "./fixtures/runtime-entry/worker.ts";
 
 const plannerSources = [
@@ -140,7 +143,8 @@ const bundleWorkerEntry = Effect.fn(function* (entry: string, generated = false)
  */
 const renderShippedModules = Effect.fn(function* (
   fixture: string,
-  entry: { kind: "external" } | { kind: "effect"; exports: {} },
+  entry: { kind: "external" } | { kind: "effect"; exports: Record<string, any> },
+  runtimeServices?: WorkerBuildOptions["runtimeServices"],
 ) {
   const path = yield* Path.Path;
   const packagesDir = yield* path.fromFileUrl(new URL("../../../../", import.meta.url));
@@ -157,6 +161,7 @@ const renderShippedModules = Effect.fn(function* (
     entry,
     stack: { name: "runtime-entry", stage: "test" },
     extraOptions: {
+      runtimeServices,
       input: {
         plugins: {
           name: "collect-rendered-modules",
@@ -178,9 +183,27 @@ const renderShippedModules = Effect.fn(function* (
       },
     },
   });
+  const jsFiles = output.files.filter((file) => file.path.endsWith(".js"));
+  const code = jsFiles
+    .map((file) =>
+      typeof file.content === "string"
+        ? file.content
+        : new TextDecoder().decode(file.content as Uint8Array),
+    )
+    .join("\n");
+  const bytes = jsFiles.reduce(
+    (sum, file) =>
+      sum +
+      (typeof file.content === "string"
+        ? Buffer.byteLength(file.content)
+        : file.content.byteLength),
+    0,
+  );
   return {
     parsed: [...parsed],
     rendered: output.files.flatMap((file) => chunks.get(file.path) ?? []),
+    code,
+    bytes,
   };
 });
 
@@ -348,6 +371,146 @@ layer(NodeServices.layer)("@alchemy.run/cloudflare/Bridge (runtime-only entry)",
       }),
     { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
   );
+
+  it.effect(
+    "build.runtimeServices strips NodeServices, OTLP telemetry, FetchHttpClient, HttpServer, Socket, and RPC Stream on demand (#3051)",
+    () =>
+      Effect.gen(function* () {
+        const baseline = yield* renderShippedModules("queue-only-worker.ts", {
+          kind: "effect",
+          exports: {},
+        });
+        expect(baseline.rendered.some((id) => id.includes("@effect/platform-node"))).toBe(true);
+        expect(baseline.rendered.some((id) => id.includes("observability/Otlp"))).toBe(true);
+        expect(baseline.code).toContain("consolePretty");
+
+        const noNode = yield* renderShippedModules(
+          "queue-only-worker.ts",
+          { kind: "effect", exports: {} },
+          { node: false },
+        );
+        expect(noNode.rendered.filter((id) => id.includes("@effect/platform-node"))).toEqual([]);
+        expect(noNode.rendered.some((id) => id.includes("observability/Otlp"))).toBe(true);
+
+        const noTelemetry = yield* renderShippedModules(
+          "queue-only-worker.ts",
+          { kind: "effect", exports: {} },
+          { telemetry: false },
+        );
+        expect(noTelemetry.rendered.filter((id) => id.includes("observability/Otlp"))).toEqual([]);
+        expect(noTelemetry.rendered.some((id) => id.includes("@effect/platform-node"))).toBe(true);
+
+        const slim = yield* renderShippedModules(
+          "slim-worker.ts",
+          { kind: "effect", exports: {} },
+          { node: false, telemetry: false, logger: false, httpClient: false, rpcStream: false },
+        );
+        expect(slim.rendered.filter((id) => id.includes("@effect/platform-node"))).toEqual([]);
+        expect(slim.rendered.filter((id) => id.includes("observability/Otlp"))).toEqual([]);
+        expect(slim.rendered.filter((id) => id.includes("FetchHttpClient"))).toEqual([]);
+        expect(slim.rendered.filter((id) => id.includes("RpcStream.ts"))).toEqual([]);
+        expect(slim.code).not.toContain("consolePretty");
+        expect(slim.bytes).toBeLessThan(baseline.bytes - 150_000);
+
+        const bare = yield* renderShippedModules(
+          "queue-only-worker.ts",
+          { kind: "effect", exports: {} },
+          false,
+        );
+        expect(bare.rendered.filter((id) => id.includes("@effect/platform-node"))).toEqual([]);
+        expect(bare.rendered.filter((id) => id.includes("observability/Otlp"))).toEqual([]);
+        expect(bare.rendered.filter((id) => id.includes("FetchHttpClient"))).toEqual([]);
+        expect(bare.code).not.toContain("consolePretty");
+        expect(
+          bare.rendered.filter((id) =>
+            /HttpServerRequest|HttpServerResponse|Workerd\/HttpServer|Workerd\/Fetcher|Workerd\/Socket|socket\/Socket|\/Stream\.js|RpcStream\.ts/.test(
+              id,
+            ),
+          ),
+        ).toEqual([]);
+        expect(bare.bytes).toBeLessThan(baseline.bytes - 280_000);
+
+        const bareDo = yield* renderShippedModules(
+          "queue-only-worker.ts",
+          { kind: "effect", exports: { Counter: { kind: "durableObject" } } },
+          false,
+        );
+        expect(
+          bareDo.rendered.filter((id) =>
+            /@effect\/platform-node|observability\/Otlp|FetchHttpClient|HttpServerRequest|HttpServerResponse|Workerd\/HttpServer|Workerd\/Fetcher|alchemy\/src\/Rpc\.ts|RpcStream\.ts/.test(
+              id,
+            ),
+          ),
+        ).toEqual([]);
+
+        const bareWorkflow = yield* renderShippedModules(
+          "queue-only-worker.ts",
+          { kind: "effect", exports: { Flow: { kind: "workflow" } } },
+          false,
+        );
+        expect(
+          bareWorkflow.rendered.filter((id) =>
+            /@effect\/platform-node|observability\/Otlp|FetchHttpClient|HttpServerRequest|HttpServerResponse|Workerd\/HttpServer|Workerd\/Fetcher|Workerd\/Socket|socket\/Socket|alchemy\/src\/Rpc\.ts|RpcStream\.ts|\/Stream\.js/.test(
+              id,
+            ),
+          ),
+        ).toEqual([]);
+      }),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
+
+  it.effect(
+    "build.runtimeServices strips services in WorkerBundle.watch mode",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const packagesDir = yield* path.fromFileUrl(new URL("../../../../", import.meta.url));
+        const rendered = new Set<string>();
+        const events = yield* (yield* WorkerBundle)
+          .watch({
+            id: "runtime-entry-watch",
+            main: path.join(
+              packagesDir,
+              "integration-tests/test/Cloudflare/Workers/fixtures/runtime-entry/queue-only-worker.ts",
+            ),
+            compatibility: { date: "2025-04-01", flags: ["nodejs_compat"] },
+            entry: { kind: "effect", exports: {} },
+            stack: { name: "runtime-entry", stage: "test" },
+            extraOptions: {
+              runtimeServices: false,
+              input: {
+                plugins: {
+                  name: "collect-watch-modules",
+                  generateBundle: (_options, bundle) => {
+                    for (const chunk of Object.values(bundle)) {
+                      if (chunk.type !== "chunk") continue;
+                      for (const [id, mod] of Object.entries(chunk.modules)) {
+                        if (mod.renderedLength > 0) {
+                          rendered.add(path.relative(packagesDir, id).replaceAll("\\", "/"));
+                        }
+                      }
+                    }
+                  },
+                },
+              },
+            },
+          })
+          .pipe(
+            Stream.filter((event) => event._tag !== "Start"),
+            Stream.take(1),
+            Stream.runCollect,
+          );
+        expect(events[0]?._tag).toBe("Success");
+        expect(
+          [...rendered].filter((id) =>
+            /@effect\/platform-node|observability\/Otlp|FetchHttpClient|HttpServerRequest|HttpServerResponse|Workerd\/Socket|\/Stream\.js|RpcStream\.ts/.test(
+              id,
+            ),
+          ),
+        ).toEqual([]);
+      }),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
 });
 
 for (const dev of [false, true]) {
@@ -372,6 +535,29 @@ for (const dev of [false, true]) {
           }),
         { tags: [...(dev ? ["local"] : ["live"])] },
       );
+
+      if (dev) {
+        test.provider(
+          "Worker with build.runtimeServices stripped serves requests and runs custom Telemetry.layer",
+          (stack) =>
+            Effect.gen(function* () {
+              yield* stack.destroy();
+              const worker = yield* stack.deploy(SlimWorker);
+              const first = yield* requestWorker(HttpClientRequest.get(worker.url!), {
+                retryDelay: "3 seconds",
+              });
+              expect(first.status).toBe(200);
+              expect(yield* first.text).toBe(`slim:${stack.stage}:1`);
+              const second = yield* requestWorker(HttpClientRequest.get(worker.url!), {
+                retryDelay: "3 seconds",
+              });
+              expect(second.status).toBe(200);
+              expect(yield* second.text).toBe(`slim:${stack.stage}:2`);
+              yield* stack.destroy();
+            }),
+          { tags: ["local"] },
+        );
+      }
     },
   );
 }

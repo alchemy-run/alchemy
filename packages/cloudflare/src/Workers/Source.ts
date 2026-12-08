@@ -11,6 +11,7 @@ import type {
 import type { Artifacts } from "alchemy/Artifacts";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import { initialCwd } from "alchemy/Util/Node";
+import type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
 import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -108,7 +109,7 @@ export interface SourceContext {
    */
   readonly selfUrl: string | undefined;
   /** `props.build` passthrough for rolldown-based sources. */
-  readonly extraOptions: Bundle.BundleExtraOptions | undefined;
+  readonly extraOptions: WorkerBuildOptions | undefined;
   /**
    * Raw `props.assets`. Sources that own their assets (vite) merge its
    * routing config into the assets they read out of the build; sources

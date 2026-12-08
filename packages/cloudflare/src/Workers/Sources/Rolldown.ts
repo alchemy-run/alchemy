@@ -16,7 +16,10 @@ import type { WorkerExport } from "../WorkerRuntimeContext.ts";
 import type { ModuleRule } from "./Prebuilt.ts";
 import { bundleSource } from "./shared.ts";
 
-export type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
+export type {
+  WorkerBuildOptions,
+  WorkerRuntimeServicesOptions,
+} from "alchemy/Workers/Workerd/Bundle";
 
 export interface WorkerBundleOptions extends Omit<Shared.WorkerBundleOptions, "entry"> {
   entry:
@@ -209,11 +212,8 @@ export const makeEffectVirtualEntry = (
   const hasDoClasses = doClasses.length > 0;
   const hasWfClasses = wfClasses.length > 0;
   return (importPath: string) => `
-import * as Effect from "effect/Effect";
-
-import { env, DurableObject, WorkerEntrypoint${hasWfClasses ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";
-import { makeDurableObjectBridge, makeWorkerBridge${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
-import { makeEntrypointLayer } from "alchemy/Runtime";
+import { WorkerEntrypoint${hasDoClasses ? ", DurableObject" : ""}${hasWfClasses ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";
+import { makeWorkerBridge${hasDoClasses ? ", makeDurableObjectBridge" : ""}${hasWfClasses ? ", makeWorkflowBridge" : ""}${hasMigrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/cloudflare/Bridge";
 
 import entrypoint from ${JSON.stringify(importPath)};
 

@@ -22,7 +22,10 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Self, type Self as SelfService } from "alchemy/Self";
 import { Stack } from "alchemy/Stack";
 import { isDurableObjectExport } from "alchemy/Workers/DurableObject";
-import type { WorkerBuildOptions } from "alchemy/Workers/Workerd/Bundle";
+import type {
+  WorkerBuildOptions,
+  WorkerRuntimeServicesOptions,
+} from "alchemy/Workers/Workerd/Bundle";
 import { Request } from "alchemy/Workers/Workerd/Request";
 import type { TcpSocket } from "alchemy/Workers/Workerd/Socket";
 import type { ConfigError } from "effect/Config";
@@ -51,6 +54,7 @@ import { makeWorkerRuntimeContext, type WorkerRuntimeContext } from "./WorkerRun
 
 export * from "./WorkerRuntime.ts";
 export { Request } from "alchemy/Workers/Workerd/Request";
+export type { WorkerBuildOptions, WorkerRuntimeServicesOptions };
 
 export const isWorker = <T>(value: T): value is T & Worker => isResourceOfType(value, WorkerTypeId);
 

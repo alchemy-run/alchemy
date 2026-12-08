@@ -390,6 +390,39 @@ layer(NodeServices.layer)("WorkerBundle", (it) => {
       }),
     { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
   );
+
+  it.effect(
+    "does not leak parent build.runtimeServices defines into nested ?worker modules",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const root = yield* writeFixture({
+          "package.json": "{}",
+          "child.mjs": `export default { fetch: () => new Response(String(globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false)) };`,
+          "worker.mjs": [
+            `import child from "./child.mjs?worker";`,
+            `export default {`,
+            `  fetch: () => new Response(JSON.stringify({ parent: globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false, child })),`,
+            `};`,
+          ].join("\n"),
+        });
+        const bundler = yield* WorkerBundle;
+        const output = yield* bundler.build({
+          id: "worker-bundle-nested-runtime-services",
+          main: path.join(root, "worker.mjs"),
+          compatibility: { date: "2026-03-17", flags: ["nodejs_compat"] },
+          entry: { kind: "external" },
+          stack: { name: "worker-bundle-test", stage: "test" },
+          extraOptions: { runtimeServices: false },
+        });
+        const entry = decode(output.files[0].content);
+        // The parent's check folds to `true`, while the nested `?worker` module
+        // keeps its runtime check rather than inheriting the parent's `false`.
+        expect(entry).toContain("parent:!0");
+        expect(entry).toContain("__ALCHEMY_WORKER_HTTP_SERVER__");
+      }),
+    { tags: ["unit", "provider:cloudflare", "provider:cloudflare:worker", "local"] },
+  );
 });
 
 describe(

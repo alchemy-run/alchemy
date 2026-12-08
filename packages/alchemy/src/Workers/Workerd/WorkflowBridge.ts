@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { isScopeEjected } from "../../Http.ts";
+import { isScopeEjected } from "../../HttpEffect.ts";
 import { buildEventTelemetry } from "../../TelemetryRuntime.ts";
 import type { Pin, WorkerBuild } from "../Worker.ts";
 import {

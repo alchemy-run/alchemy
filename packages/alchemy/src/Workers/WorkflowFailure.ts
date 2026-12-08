@@ -14,7 +14,7 @@ import * as Exit from "effect/Exit";
 import * as FiberSet from "effect/FiberSet";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
-import { encodeRpcError } from "../Rpc.ts";
+import { encodeRpcError } from "../RpcEnvelope.ts";
 
 /** The raw value a native `step.do` rejected with, decoded back into a Cause below. */
 class NativeStepRejection extends Data.TaggedError("NativeStepRejection")<{

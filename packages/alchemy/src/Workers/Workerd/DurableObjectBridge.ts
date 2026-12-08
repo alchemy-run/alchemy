@@ -109,6 +109,11 @@ export const makeDurableObjectBridge =
       }
 
       async fetch(request: Request): Promise<any> {
+        if (globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false) {
+          throw new Error(
+            "HTTP fetch handling is disabled by `build.runtimeServices.httpServer: false`.",
+          );
+        }
         return this.#core.execute((instance) =>
           makeRequestEffect(request as any, this.#core.fetch(instance, request)),
         );
