@@ -16,7 +16,6 @@ export * as DaytonaBindings from "./DaytonaBindings.ts";
 export type { ExistingApiKey } from "./DaytonaBindings.ts";
 export * from "./Image.ts";
 export * from "./InferEnv.ts";
-export * from "./MigrateV0.ts";
 export * from "./MountVolume.ts";
 export * from "./OrgApiKey.ts";
 export * from "./Organization.ts";

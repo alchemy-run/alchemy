@@ -89,7 +89,7 @@ Both live in `@alchemy.run/daytona` and can sit in one Stack. Start new stacks o
 | `WarmPool` | none |
 | organization API key | project API key, organization API key, or a signed-in session |
 
-v2 has no warm pools: the closest are restoring a snapshot and forking a running sandbox. v2 also offers macOS sandboxes on reserved Macs, a paid rental these docs don't cover. A `MigrateV0` binding lists v0 sandboxes and imports them into v2.
+v2 has no warm pools: the closest are restoring a snapshot and forking a running sandbox. v2 also offers macOS sandboxes on reserved Macs, a paid rental these docs don't cover. To move existing v0 sandboxes across, run a one-off import with distilled's v2 migration API (`@distilled.cloud/daytona/v2/migration`: `listV0Sandboxes`, `getV0MigrationSummary`, `createV0SandboxImport`) or Daytona's own tooling; there is no runtime binding for it.
 
 ## Sign in
 
