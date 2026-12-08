@@ -149,14 +149,6 @@ export type Functions = Resource<
  * deploy can stop reading a variable and drop it. If the push fails, the
  * variables go back to their earlier values.
  *
- * ### Failed Pushes
- * Convex makes the new code live in one last request. A failure before it,
- * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
- * match the new schema, or `ConcurrentPush`, leaves the earlier code running
- * and puts the variables back. If that last request gets no clear answer,
- * the deploy fails with `PushOutcomeUnknown`: the new code may be live, so
- * the variables stay as they are. Deploy again.
- *
  * **Example:** Pass a secret
  * ```typescript
  * const secret = yield* Config.Redacted("RESEND_API_KEY");
@@ -166,6 +158,14 @@ export type Functions = Resource<
  *   env: { RESEND_API_KEY: secret },
  * });
  * ```
+ *
+ * ### Failed Pushes
+ * Convex makes the new code live in one last request. A failure before it,
+ * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
+ * match the new schema, or `ConcurrentPush`, leaves the earlier code running
+ * and puts the variables back. If that last request gets no clear answer,
+ * the deploy fails with `PushOutcomeUnknown`: the new code may be live, so
+ * the variables stay as they are. Deploy again.
  *
  * ### Variables Set by Hand
  * A name in `env` that already holds a different value, set by someone else,
