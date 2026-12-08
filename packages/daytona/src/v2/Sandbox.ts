@@ -324,7 +324,8 @@ export interface SandboxAttributes {
    */
   mounts?: SandboxVolumeBinding[] | undefined;
   /**
-   * SHA-256 of each create-only prop's value (`regionId` as declared,
+   * SHA-256 of each create-only prop's value (the boot `image` or `snapshot`
+   * as declared, `regionId` as declared,
    * `memoryMaxMib`, `diskMaxMib`, `cpuArch`, `cpuType`, `desktop`, `user`,
    * `env` without `main`, `spot`, `autoRenew`) when the sandbox was created.
    * Daytona fixes these at create and doesn't report them back, so a change
@@ -1387,6 +1388,14 @@ const snapshotIdOf = (ref: Ref<SandboxSnapshotRef> | undefined): string | undefi
     : undefined;
 };
 
+/** A boot source ref's identity; a pending ref is kept as is, so it is skipped. */
+const bootSourceIdentity = <R>(
+  ref: R | undefined,
+  idOf: (ref: R) => string | undefined,
+  nameOf: (ref: R) => string | undefined,
+): unknown =>
+  ref === undefined ? undefined : !isResolved<unknown>(ref) ? ref : (idOf(ref) ?? nameOf(ref));
+
 /**
  * The create-only props Daytona fixes at create and doesn't report back.
  * `regionId` counts only when declared; `env` only without `main` (a
@@ -1394,6 +1403,11 @@ const snapshotIdOf = (ref: Ref<SandboxSnapshotRef> | undefined): string | undefi
  */
 const createOnlyValues = (props: SandboxProps): Record<string, unknown> => ({
   ...(props.regionId !== undefined ? { regionId: props.regionId } : {}),
+  // The boot source as declared (a derived image's base, not the derived one):
+  // its id when the ref carries one, else its name. A computed ref can change
+  // it during an upstream's in-place update, which diff doesn't see.
+  image: bootSourceIdentity(props.image, imageIdOf, resolveImageName),
+  snapshot: bootSourceIdentity(props.snapshot, snapshotIdOf, resolveSnapshotName),
   memoryMaxMib: props.memoryMaxMib,
   diskMaxMib: props.diskMaxMib,
   cpuArch: props.cpuArch,
