@@ -11,6 +11,7 @@ import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 
@@ -189,6 +190,29 @@ describe("Proton Pass offline", { tags: ["unit", "local"] }, () => {
               expect(String(result.failure)).toContain("config key 'NO_FIELD'");
             }
           }
+        }),
+      ),
+    { exclusive: true, retry: 0 },
+  );
+
+  // A stage with no references of its own (a developer's stage, CI) must not
+  // need the CLI: PATH has no `pass-cli` here, and the token would log in.
+  it.effect(
+    "loads nothing, without the CLI, for a stage with no references",
+    () =>
+      withEnv(
+        { PATH: "/nonexistent", PROTON_PASS_PERSONAL_ACCESS_TOKEN: "pst_unused::unused" },
+        Effect.gen(function* () {
+          const byStage: Record<string, Record<string, string>> = {
+            prod: { KEY: "pass://vault/item/field" },
+          };
+          yield* runStack(
+            [ProtonPass.SecretReferences(({ stage }) => ({ references: byStage[stage] ?? {} }))],
+            Effect.gen(function* () {
+              const key = yield* Config.option(Config.String("KEY"));
+              expect(Option.isNone(key)).toBe(true);
+            }),
+          );
         }),
       ),
     { exclusive: true, retry: 0 },

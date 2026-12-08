@@ -73,6 +73,9 @@ ProtonPass.SecretReferences(({ stage }) => ({
 }));
 ```
 
+A stage whose callback returns no references loads nothing and never runs
+the CLI, so a developer's own stage needs neither `pass-cli` nor a login.
+
 Read these with `Config.Redacted("DATABASE_URL")` or `Config.Redacted("API_KEY")`.
 
 ## Use both
