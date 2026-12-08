@@ -375,10 +375,7 @@ export const CreateSandboxHttp = Layer.effect(
             yield* restore(Effect.void).pipe(Effect.onInterrupt(() => remove));
             if (!wait) return accepted(op);
             return yield* restore(waitAndWrap(op.id, input.createTimeout)).pipe(
-              Effect.catchTag(["DaytonaV2.StateTimeout", "DaytonaV2.StateFailed"], (e) =>
-                remove.pipe(Effect.andThen(Effect.fail(e))),
-              ),
-              Effect.onInterrupt(() => remove),
+              Effect.onError(() => remove),
             );
           }),
         );
