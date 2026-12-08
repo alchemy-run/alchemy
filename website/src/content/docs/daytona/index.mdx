@@ -1,16 +1,15 @@
 ---
-title: Daytona v2
-description: Daytona's project-scoped v2 API — projects inside organizations, images and memory snapshots, regions, the toolbox and how fast a sandbox starts — how it differs from v0, how to sign in, and a quick example.
+title: Daytona
+description: Run code you don't fully trust in Daytona sandboxes. Projects inside organizations, images and memory snapshots, regions, the toolbox and how fast a sandbox starts, how to sign in, and a quick example.
 ---
 
-import PackageManagers from "../../../../components/PackageManagers.astro";
-import Tree from "../../../../components/diagrams/Tree.astro";
+import HubMap from "../../../components/HubMap.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
 
-Daytona v2 is Daytona's newer API, at `api.daytona.com`. It runs the same kind of sandbox, an isolated Linux machine with its own filesystem, processes and network, and adds a layer v0 doesn't have: every sandbox, image, snapshot, volume, secret and project API key lives in a **project**, and every project in an organization. You import it from its own entry point, beside v0:
+Daytona runs sandboxes: isolated Linux machines for code you don't fully trust, like an agent's tool calls, a user's code or a test run. Each sandbox boots from an image in under a second, with its own filesystem, processes and network. Its toolbox API runs commands, edits files, drives git and terminals, and serves previews of its ports. A persistent sandbox can stop, keeping its disk, or pause, keeping its memory and running processes too, and come back later.
 
-```typescript
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
-```
+Daytona's API, at `api.daytona.com`, is organized by project: every sandbox, image, snapshot, volume, secret and project API key lives in a **project**, and every project in an **organization**.
 
 ## Projects hold everything a sandbox needs
 
@@ -43,15 +42,15 @@ Take one small app: a Worker gives each person their own sandbox, booted from th
   caption="The project holds the image and the sandboxes booted from it. The Worker outside Daytona creates a sandbox per person, with an API key that works in this project only. Another project in the organization would hold its own images, sandboxes and keys."
 />
 
-A project is where a sandbox's lifecycle defaults, concurrency limits, budget and data policy are set, and an API key belongs to one project. See [Projects and API keys](/daytona/v2/projects-and-keys).
+A project is where a sandbox's lifecycle defaults, concurrency limits, budget and data policy are set, and an API key belongs to one project. See [Projects and API keys](/daytona/projects-and-keys).
 
 ## Images, and snapshots of a running sandbox
 
-An **image** is the filesystem a sandbox boots from: a registry image, a Dockerfile Daytona builds, or a warm image captured after running commands in a sandbox. It's what v0 called a snapshot. In v2, a **snapshot** is something new: the memory and disk of a running sandbox, so a sandbox restored from one comes back with its processes running. See [Images and sandboxes](/daytona/v2/sandboxes) and [Snapshots, volumes and secrets](/daytona/v2/storage).
+An **image** is the filesystem a sandbox boots from: a registry image, a Dockerfile Daytona builds, or a warm image captured after running commands in a sandbox. A **snapshot** is the memory and disk of a running sandbox, so a sandbox restored from one comes back with its processes running. See [Images and sandboxes](/daytona/sandboxes) and [Snapshots, volumes and secrets](/daytona/storage).
 
 ## Regions
 
-A sandbox runs in a **region**, such as `us`, `eu`, or `earth`, which lets Daytona place it anywhere. Unless a sandbox sets `regionId`, Daytona picks the default. An organization on a plan with bring-your-own regions can add a private region and enroll its own runners in it. See [Previews, network and regions](/daytona/v2/networking).
+A sandbox runs in a **region**, such as `us`, `eu`, or `earth`, which lets Daytona place it anywhere. Unless a sandbox sets `regionId`, Daytona picks the default. An organization on a plan with bring-your-own regions can add a private region and enroll its own runners in it. See [Previews, network and regions](/daytona/networking).
 
 ## The toolbox
 
@@ -61,11 +60,11 @@ The **toolbox** is the API inside every sandbox: commands, processes, terminals,
 const out = yield* sandbox.exec("git log -1", { cwd: "/home/daytona/repo" });
 ```
 
-See [Toolbox](/daytona/v2/toolbox).
+See [Toolbox](/daytona/toolbox).
 
 ## How fast a sandbox starts
 
-A v2 sandbox stops, keeping its disk, or pauses, keeping its memory and processes too. Waking a stopped one is the fastest way to a sandbox that runs commands. Measured against a live project, with a small image and default resources:
+A sandbox stops, keeping its disk, or pauses, keeping its memory and processes too. Waking a stopped one is the fastest way to a sandbox that runs commands. Measured against a live project, with a small image and default resources:
 
 | Start | Time |
 | --- | --- |
@@ -76,45 +75,30 @@ A v2 sandbox stops, keeping its disk, or pauses, keeping its memory and processe
 
 Stop idle sandboxes unless their memory and running processes must survive. A resumed or restored sandbox has its server already running, so it can answer sooner than a cold boot whose server still has to start.
 
-## v0 or v2
-
-Both live in `@alchemy.run/daytona` and can sit in one Stack. Start new stacks on v2. Stay on [v0](/daytona) while you rely on what only v0 has: warm pools, and archiving stopped sandboxes.
-
-| v0 (`@alchemy.run/daytona`) | v2 (`@alchemy.run/daytona/v2`) |
-| --- | --- |
-| everything in the organization | everything in a project, projects in an organization |
-| `Snapshot`, the image a sandbox boots from | `Image` |
-| none | `Snapshot`, memory and disk of a running sandbox |
-| `autoStopInterval`, `autoArchiveInterval`, `autoDeleteInterval` | `lifecyclePolicy`: `idleExpiry` with `onIdleTimeout`, `timeout` with `onTimeout`; no archive |
-| `WarmPool` | none |
-| organization API key | project API key, organization API key, or a signed-in session |
-
-v2 has no warm pools: the closest are restoring a snapshot and forking a running sandbox. v2 also offers macOS sandboxes on reserved Macs, a paid rental these docs don't cover. To move existing v0 sandboxes across, run a one-off import with distilled's v2 migration API (`@distilled.cloud/daytona/v2/migration`: `listV0Sandboxes`, `getV0MigrationSummary`, `createV0SandboxImport`) or Daytona's own tooling; there is no runtime binding for it.
-
 ## Sign in
 
 Add the package:
 
 <PackageManagers add="@alchemy.run/daytona" />
 
-Then sign your profile in to Daytona v2:
+Then sign your profile in to Daytona:
 
-<PackageManagers run="alchemy profile edit --add DaytonaV2" />
+<PackageManagers run="alchemy profile edit --add Daytona" />
 
 Pick **Sign in** for most setups. Alchemy opens Daytona's device login and asks which organization and project to use if you have several. The profile stores that project, and every sandbox, image and volume you deploy with it goes there. The session refreshes itself, and it can do what an API key can't: create projects and manage the organization, and create the API key each binding's host gets.
 
-Pick **API key** to paste a project or organization key instead. A project key deploys into its own project. See [Projects and API keys](/daytona/v2/projects-and-keys) for what a key can't do and how to deploy from CI.
+Pick **API key** to paste a project or organization key instead. A project key deploys into its own project. In CI, set `DAYTONA_API_KEY`. See [Projects and API keys](/daytona/projects-and-keys) for what a key can't do and every variable CI reads.
 
 ## A quick example
 
 The image is built once, at deploy: a Node image, then a sandbox from it with a repository cloned, captured as `Warm`:
 
 ```typescript title="src/Images.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const Base = DaytonaV2.Image("Base", { image: "node:24-bookworm" });
+export const Base = Daytona.Image("Base", { image: "node:24-bookworm" });
 
-export const Warm = DaytonaV2.Image("Warm", {
+export const Warm = Daytona.Image("Warm", {
   from: Base,
   run: ["git clone --depth 1 https://github.com/sindresorhus/is /home/daytona/repo"],
 });
@@ -124,7 +108,7 @@ A Worker creates a sandbox from `Warm` per request, runs the command it was sent
 
 ```typescript title="src/Api.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -134,7 +118,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   { main: import.meta.url },
   Effect.gen(function* () {
-    const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
+    const sandboxes = yield* Daytona.CreateSandbox(Warm);
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -146,7 +130,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(result);
       }).pipe(Effect.scoped, Effect.orDie),
     };
-  }).pipe(Effect.provide(DaytonaV2.CreateSandboxHttp)),
+  }).pipe(Effect.provide(Daytona.CreateSandboxHttp)),
 ) {}
 ```
 
@@ -154,7 +138,7 @@ The Stack deploys both. At deploy, the Worker gets its own project API key that 
 
 ```typescript title="alchemy.run.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -164,7 +148,7 @@ import { Warm } from "./src/Images.ts";
 export default Alchemy.Stack(
   "MyApp",
   {
-    providers: Layer.mergeAll(Cloudflare.providers(), DaytonaV2.providers()),
+    providers: Layer.mergeAll(Cloudflare.providers(), Daytona.providers()),
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
@@ -175,15 +159,20 @@ export default Alchemy.Stack(
 );
 ```
 
-The whole app is in [`examples/daytona-v2-sandboxes`](https://github.com/alchemy-run/alchemy/tree/main/examples/daytona-v2-sandboxes).
+The whole app is in [`examples/daytona-sandboxes`](https://github.com/alchemy-run/alchemy/tree/main/examples/daytona-sandboxes).
 
-## The v2 pages
+## Coming from the previous `@alchemy.run/daytona`?
 
-- [Projects and API keys](/daytona/v2/projects-and-keys): organizations, projects, keys, members, and deploying from CI.
-- [Images and sandboxes](/daytona/v2/sandboxes): what a sandbox boots from, its lifecycle, and sandboxes declared in a Stack or created while your app runs.
-- [Programs in a sandbox](/daytona/v2/programs): a sandbox that runs your own program, with bindings.
-- [Toolbox](/daytona/v2/toolbox): commands, files, git, sessions, ports, previews and computer use from a sandbox handle.
-- [Snapshots, volumes and secrets](/daytona/v2/storage): memory snapshots, shared volumes, secrets a sandbox can't read, and private registries.
-- [Previews, network and regions](/daytona/v2/networking): reaching a sandbox's ports, limiting what it reaches, private regions, webhooks and telemetry.
+Earlier versions of the package used Daytona's v0 API, where everything lived in the organization. It now uses the project API above. A v0 `Snapshot`, what a sandbox boots from, is now an `Image`, and `Snapshot` now captures a running sandbox's memory and disk. `autoStopInterval` and `autoDeleteInterval` become a sandbox's `lifecyclePolicy`. Warm pools and archiving are gone, and private regions take the place of v0 runners.
 
-Every v2 resource and binding is in the generated [API reference](/providers).
+Resources deployed with the earlier version aren't carried over: a Stack whose state still holds one fails with `V0StateFound` until you destroy it with that version or remove it from the state. To move existing v0 sandboxes into a project, run a one-off import with distilled's `@distilled.cloud/daytona/v2/migration` (`listV0Sandboxes`, `getV0MigrationSummary`, `createV0SandboxImport`) or Daytona's own tooling. A v0 API key shows up in a project as "Imported from v0" and works as `DAYTONA_API_KEY`.
+
+## Where to start
+
+**Want to build?** Sign in as above, then read [Images and sandboxes](/daytona/sandboxes): build an image, declare a sandbox in your Stack, and create sandboxes while your app runs.
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

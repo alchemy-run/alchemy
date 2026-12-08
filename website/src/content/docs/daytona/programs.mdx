@@ -1,11 +1,11 @@
 ---
 title: Programs in a sandbox
-description: Run a program you write inside a Daytona v2 sandbox, as an Effect class with bindings or a plain async fetch handler, redeploy it without losing the sandbox, and keep binding keys out of a sandbox that runs code you don't trust.
+description: Run a program you write inside a Daytona sandbox, as an Effect class with bindings or a plain async fetch handler, redeploy it without losing the sandbox, and keep binding keys out of a sandbox that runs code you don't trust.
 ---
 
-import Timeline from "../../../../components/diagrams/Timeline.astro";
+import Timeline from "../../../components/diagrams/Timeline.astro";
 
-A Daytona v2 sandbox can host a program you write, the way a Worker or a Lambda does. Give a `DaytonaV2.Sandbox` a `main`, and Alchemy bundles the program, uploads it into the sandbox, and runs it with Node. It serves HTTP on `port`, and `url` is that port's preview URL.
+A Daytona sandbox can host a program you write, the way a Worker or a Lambda does. Give a `Daytona.Sandbox` a `main`, and Alchemy bundles the program, uploads it into the sandbox, and runs it with Node. It serves HTTP on `port`, and `url` is that port's preview URL.
 
 ## The sandbox outlives the program
 
@@ -32,12 +32,12 @@ A Daytona v2 sandbox can host a program you write, the way a Worker or a Lambda 
 ## Run a program
 
 ```typescript title="src/MySandbox.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Base } from "./Images.ts";
 
-export default class MySandbox extends DaytonaV2.Sandbox<MySandbox>()(
+export default class MySandbox extends Daytona.Sandbox<MySandbox>()(
   "MySandbox",
   { image: Base, main: import.meta.url, public: true },
   Effect.gen(function* () {
@@ -48,7 +48,7 @@ export default class MySandbox extends DaytonaV2.Sandbox<MySandbox>()(
 ) {}
 ```
 
-The program runs with the image's `node`, and Daytona's default image has none, so boot from one that has it, such as `node:22-bookworm`. `port` defaults to 3000 and reaches the program as `PORT`. `public` opens `url` to anyone; a private one needs the sandbox's preview token. See [Previews, network and regions](/daytona/v2/networking).
+The program runs with the image's `node`, and Daytona's default image has none, so boot from one that has it, such as `node:22-bookworm`. `port` defaults to 3000 and reaches the program as `PORT`. `public` opens `url` to anyone; a private one needs the sandbox's preview token. See [Previews, network and regions](/daytona/networking).
 
 The deploy fails with `ProgramStartFailed`, showing the end of the program's stderr, when the process exits or doesn't listen on its port within 60 seconds.
 
@@ -59,7 +59,7 @@ Every sandbox has a timeout. One that runs a program defaults to the longest tim
 For a server that should come back on traffic after that, make it persistent, pause it on its timeout, and wake it on requests:
 
 ```typescript
-export const Api = DaytonaV2.Sandbox("Api", {
+export const Api = Daytona.Sandbox("Api", {
   image: Base,
   main: "./src/api.ts",
   persistent: true,
@@ -72,7 +72,7 @@ export const Api = DaytonaV2.Sandbox("Api", {
 A program yields bindings like any other host. Here it creates sandboxes of its own and drives the `DevBox` your Stack declares:
 
 ```typescript title="src/Orchestrator.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Gateway from "alchemy/Gateway";
 import * as Effect from "effect/Effect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -80,12 +80,12 @@ import * as Layer from "effect/Layer";
 import { DevBox } from "./DevBox.ts";
 import { Base } from "./Images.ts";
 
-export default class Orchestrator extends DaytonaV2.Sandbox<Orchestrator>()(
+export default class Orchestrator extends Daytona.Sandbox<Orchestrator>()(
   "Orchestrator",
   { image: Base, main: import.meta.url, public: true },
   Effect.gen(function* () {
-    const sandboxes = yield* DaytonaV2.CreateSandbox(Base, { prefix: "job-" });
-    const devBox = yield* DaytonaV2.ConnectSandbox(DevBox);
+    const sandboxes = yield* Daytona.CreateSandbox(Base, { prefix: "job-" });
+    const devBox = yield* Daytona.ConnectSandbox(DevBox);
     return {
       fetch: Effect.gen(function* () {
         const job = yield* sandboxes.create({ name: "job-build" });
@@ -97,7 +97,7 @@ export default class Orchestrator extends DaytonaV2.Sandbox<Orchestrator>()(
     };
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(DaytonaV2.CreateSandboxHttp, DaytonaV2.ConnectSandboxHttp, Gateway.Unprotected),
+      Layer.mergeAll(Daytona.CreateSandboxHttp, Daytona.ConnectSandboxHttp, Gateway.Unprotected),
     ),
   ),
 ) {}
@@ -117,29 +117,29 @@ A sandbox can run code that isn't yours: an agent's shell, a user's script. Anyt
 ## Mount a volume
 
 ```typescript title="src/MySandbox.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Base } from "./Images.ts";
 import { Cache } from "./Storage.ts";
 
-export default class MySandbox extends DaytonaV2.Sandbox<MySandbox>()(
+export default class MySandbox extends Daytona.Sandbox<MySandbox>()(
   "MySandbox",
   { image: Base, main: import.meta.url },
   Effect.gen(function* () {
-    const cache = yield* DaytonaV2.MountVolume(Cache, { path: "/cache" });
+    const cache = yield* Daytona.MountVolume(Cache, { path: "/cache" });
     const fs = yield* FileSystem.FileSystem;
     return {
       fetch: Effect.gen(function* () {
         return yield* HttpServerResponse.json(yield* fs.readDirectory(cache.path));
       }).pipe(Effect.orDie),
     };
-  }).pipe(Effect.provide(DaytonaV2.MountVolumeLive)),
+  }).pipe(Effect.provide(Daytona.MountVolumeLive)),
 ) {}
 ```
 
-The volume joins the sandbox's mounts, so adding or removing one replaces the sandbox. Replacing the mounted volume itself takes two deploys: the first replaces the volume and fails with `SandboxMountsChanged`, and the next replaces the sandbox. A sandbox with a volume mounted can't pause or be snapshotted. See [Snapshots, volumes and secrets](/daytona/v2/storage#share-files-with-a-volume).
+The volume joins the sandbox's mounts, so adding or removing one replaces the sandbox. Replacing the mounted volume itself takes two deploys: the first replaces the volume and fails with `SandboxMountsChanged`, and the next replaces the sandbox. A sandbox with a volume mounted can't pause or be snapshotted. See [Snapshots, volumes and secrets](/daytona/storage#share-files-with-a-volume).
 
 ## Run work beside the server
 
@@ -157,16 +157,16 @@ yield* host.run(
 A program can also be an ordinary module with a `fetch(request, env)` handler. Nothing from Alchemy or Effect is bundled into it:
 
 ```typescript title="alchemy.run.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import { Base } from "./src/Images.ts";
 
-export const Ping = DaytonaV2.Sandbox("Ping", {
+export const Ping = Daytona.Sandbox("Ping", {
   image: Base,
   main: "./src/ping.ts",
   public: true,
   env: { GREETING: "hello" },
 });
-export type PingEnv = DaytonaV2.InferEnv<typeof Ping>;
+export type PingEnv = Daytona.InferEnv<typeof Ping>;
 ```
 
 ```typescript title="src/ping.ts"
@@ -186,12 +186,12 @@ export default {
 `main` is bundled into one ESM file for Node, and only the bundle is uploaded. Install system packages, and anything the program runs as a separate process, into its image with `run`:
 
 ```typescript
-export const Tools = DaytonaV2.Image("Tools", {
+export const Tools = Daytona.Image("Tools", {
   from: Base,
   run: ["apt-get update && apt-get install -y ffmpeg"],
 });
 
-export const Transcoder = DaytonaV2.Sandbox("Transcoder", { image: Tools, main: "./src/transcode.ts" });
+export const Transcoder = Daytona.Sandbox("Transcoder", { image: Tools, main: "./src/transcode.ts" });
 ```
 
 `build` passes options to the bundler, such as `{ output: { minify: true, sourcemap: true } }`.

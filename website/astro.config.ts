@@ -1576,54 +1576,24 @@ export default defineConfig({
           label: "Daytona",
           items: [
             { label: "Overview", link: "/daytona" },
-            { label: "What is Daytona?", link: "/daytona/what-is-daytona" },
-            { label: "Setup", link: "/daytona/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "daytona/tutorial" } }],
-            },
             {
               label: "Accounts & access",
-              items: [
-                { label: "Organizations & API keys", link: "/daytona/organizations-and-keys" },
-                { label: "Members & roles", link: "/daytona/organization/organization" },
-                { label: "Secrets", link: "/daytona/security/secrets" },
-              ],
+              items: [{ label: "Projects & API keys", link: "/daytona/projects-and-keys" }],
             },
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandboxes", link: "/daytona/sandboxes/sandboxes" },
-                { label: "Programs in a sandbox", link: "/daytona/sandboxes/programs" },
-                { label: "Snapshots", link: "/daytona/sandboxes/snapshots" },
-                { label: "Volumes", link: "/daytona/sandboxes/volumes" },
-                { label: "Toolbox", link: "/daytona/sandboxes/toolbox" },
-                { label: "Regions & runners", link: "/daytona/sandboxes/runners" },
+                { label: "Images & sandboxes", link: "/daytona/sandboxes" },
+                { label: "Programs in a sandbox", link: "/daytona/programs" },
+                { label: "Toolbox", link: "/daytona/toolbox" },
+                { label: "Snapshots, volumes & secrets", link: "/daytona/storage" },
               ],
             },
             {
               label: "Networking",
-              items: [{ label: "Network & previews", link: "/daytona/networking/network" }],
+              items: [{ label: "Previews, network & regions", link: "/daytona/networking" }],
             },
-            {
-              label: "Observability",
-              items: [
-                { label: "Telemetry, webhooks & audit", link: "/daytona/observability/telemetry" },
-              ],
-            },
-            {
-              label: "Daytona v2",
-              items: [
-                { label: "Overview", link: "/daytona/v2" },
-                { label: "Projects & API keys", link: "/daytona/v2/projects-and-keys" },
-                { label: "Images & sandboxes", link: "/daytona/v2/sandboxes" },
-                { label: "Programs in a sandbox", link: "/daytona/v2/programs" },
-                { label: "Toolbox", link: "/daytona/v2/toolbox" },
-                { label: "Snapshots, volumes & secrets", link: "/daytona/v2/storage" },
-                { label: "Previews, network & regions", link: "/daytona/v2/networking" },
-              ],
-            },
-            providerResourcesEntry("Daytona", "DaytonaV2"),
+            providerResourcesEntry("Daytona"),
           ],
         },
         {

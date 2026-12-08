@@ -1,11 +1,11 @@
 ---
 title: Toolbox
-description: Drive a Daytona v2 sandbox from its handle — commands, processes, terminals, files, git, code interpreter sessions, ports, a desktop for computer use, metrics and state events.
+description: Drive a Daytona sandbox from its handle — commands, processes, terminals, files, git, code interpreter sessions, ports, a desktop for computer use, metrics and state events.
 ---
 
-import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
 
-The **toolbox** is the API inside every Daytona v2 sandbox. A daemon in the sandbox runs your commands, processes, terminals and file operations. Your calls reach it through Daytona's toolbox proxy, which checks the key each call carries.
+The **toolbox** is the API inside every Daytona sandbox. A daemon in the sandbox runs your commands, processes, terminals and file operations. Your calls reach it through Daytona's toolbox proxy, which checks the key each call carries.
 
 ## Every call goes through the toolbox proxy
 
@@ -28,7 +28,7 @@ The **toolbox** is the API inside every Daytona v2 sandbox. A daemon in the sand
   caption="A toolbox call goes through Daytona's proxy with your key, and the daemon inside the sandbox runs it. A process it started keeps running between calls."
 />
 
-Get a handle from `CreateSandbox` (`create`, `getOrCreate`, `get`) or from `ConnectSandbox` for a sandbox your Stack declares. See [Images and sandboxes](/daytona/v2/sandboxes). The snippets below run inside a host's `fetch` or another Effect, with `sandbox` as the handle.
+Get a handle from `CreateSandbox` (`create`, `getOrCreate`, `get`) or from `ConnectSandbox` for a sandbox your Stack declares. See [Images and sandboxes](/daytona/sandboxes). The snippets below run inside a host's `fetch` or another Effect, with `sandbox` as the handle.
 
 ## Run a command
 
@@ -43,7 +43,7 @@ A non-zero exit comes back in `exitCode`; it doesn't fail the Effect. `result` i
 yield* sandbox.exec(["git", "commit", "-m", message], { cwd: "/home/daytona/repo" });
 ```
 
-With `timeout`, a command that runs too long fails with `DaytonaV2.ProcessTimedOut`.
+With `timeout`, a command that runs too long fails with `Daytona.ProcessTimedOut`.
 
 ## Start a process
 
@@ -54,7 +54,7 @@ const exit = yield* proc.wait;
 const output = yield* Stream.runCollect(proc.output);
 ```
 
-`start` returns while the process runs. `output` streams its chunks, each with its `fd` (`stdout` or `stderr`) and bytes, `write` types into its stdin, `wait` resolves with its exit code, and `kill("SIGKILL")` ends it, after which `wait` fails with `DaytonaV2.ProcessTerminated`.
+`start` returns while the process runs. `output` streams its chunks, each with its `fd` (`stdout` or `stderr`) and bytes, `write` types into its stdin, `wait` resolves with its exit code, and `kill("SIGKILL")` ends it, after which `wait` fails with `Daytona.ProcessTerminated`.
 
 `sandbox.processes` is Daytona's own process API. It names and tags processes, so you can list them and stop a group at once:
 
@@ -152,7 +152,7 @@ const port = yield* sandbox.getTcpPort(3000);
 const res = yield* port.fetch(HttpClientRequest.get("/health"));
 ```
 
-`getTcpPort` exposes the port on a preview URL and returns it with its token, and `fetch` sends the token for you. `sandbox.ports.listPorts({})` lists the ports something listens on. For URLs other people open, see [Previews, network and regions](/daytona/v2/networking).
+`getTcpPort` exposes the port on a preview URL and returns it with its token, and `fetch` sends the token for you. `sandbox.ports.listPorts({})` lists the ports something listens on. For URLs other people open, see [Previews, network and regions](/daytona/networking).
 
 ## Drive a desktop
 

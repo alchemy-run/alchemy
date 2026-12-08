@@ -1,16 +1,16 @@
 ---
 title: Projects and API keys
-description: How a Daytona v2 organization holds projects, how your profile picks the project a deploy goes to, the project API key each host gets, members, roles and service accounts, and deploying from CI.
+description: How a Daytona organization holds projects, how your profile picks the project a deploy goes to, the project API key each host gets, members, roles and service accounts, and deploying from CI.
 ---
 
-import PackageManagers from "../../../../components/PackageManagers.astro";
-import Tree from "../../../../components/diagrams/Tree.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+import Tree from "../../../components/diagrams/Tree.astro";
 
-A Daytona v2 **organization** holds your members, roles, private regions and bill. Inside it, **projects** hold the rest: sandboxes, images, snapshots, volumes, secrets, registry credentials and API keys. A project is the boundary for what a key can reach, and it's where sandbox defaults, concurrency limits and a monthly budget are set.
+A Daytona **organization** holds your members, roles, private regions and bill. Inside it, **projects** hold the rest: sandboxes, images, snapshots, volumes, secrets, registry credentials and API keys. A project is the boundary for what a key can reach, and it's where sandbox defaults, concurrency limits and a monthly budget are set.
 
 ## A key works in one project
 
-Every call to Daytona v2 carries a key. A **project API key** belongs to one project, and its permissions cover a kind of object in it: a key with `write:sandboxes` can create any sandbox in its project, and none in another.
+Every call to Daytona carries a key. A **project API key** belongs to one project, and its permissions cover a kind of object in it: a key with `write:sandboxes` can create any sandbox in its project, and none in another.
 
 <Tree
   nodes={[
@@ -36,7 +36,7 @@ An **organization API key** holds organization permissions instead, such as read
 
 ## Sign in with a profile
 
-<PackageManagers run="alchemy profile edit --add DaytonaV2" />
+<PackageManagers run="alchemy profile edit --add Daytona" />
 
 Pick **Sign in** for most setups. Alchemy opens Daytona's device login and asks which organization and project to use if you have several. The session refreshes itself.
 
@@ -51,11 +51,11 @@ With **Sign in**, the profile stores the project you chose, and every sandbox, i
 A few resources take the project as a prop, so one Stack can give another project its keys and members:
 
 ```typescript title="src/Staging.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const Staging = DaytonaV2.Project("Staging", { name: "staging" });
+export const Staging = Daytona.Project("Staging", { name: "staging" });
 
-export const Reader = DaytonaV2.ProjectApiKey("Reader", {
+export const Reader = Daytona.ProjectApiKey("Reader", {
   project: Staging,
   permissions: ["read:sandboxes", "read:images"],
 });
@@ -67,7 +67,7 @@ A [stage](/environments/stages) decides what you deploy. The profile decides whe
 
 <PackageManagers
   script={`{run} alchemy profile create prod
-{run} alchemy profile edit --profile prod --add DaytonaV2
+{run} alchemy profile edit --profile prod --add Daytona
 {run} alchemy deploy --stage prod --profile prod`}
 />
 
@@ -76,9 +76,9 @@ A [stage](/environments/stages) decides what you deploy. The profile decides whe
 A `Project` you declare carries the settings every sandbox in it shares:
 
 ```typescript title="src/Staging.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const Staging = DaytonaV2.Project("Staging", {
+export const Staging = Daytona.Project("Staging", {
   name: "staging",
   lifecyclePolicy: {
     ephemeral: { idleTimeout: "15 minutes", timeout: "2 hours" },
@@ -116,15 +116,15 @@ A binding creates a project API key for its host at deploy, named after the host
 
 `MountVolume` holds no credential and creates no key.
 
-The keys are project-wide. Daytona v2 can't limit a key to one sandbox, volume or secret, so `CreateSandbox(Warm, { prefix: "agent-" })` keeps the binding's own calls to sandboxes named `agent-*`, but the key itself could reach the rest of the project. Give hosts that must not see each other's sandboxes separate projects. Daytona issues no workload identity a host could exchange for access, so a key is the only way in.
+The keys are project-wide. Daytona can't limit a key to one sandbox, volume or secret, so `CreateSandbox(Warm, { prefix: "agent-" })` keeps the binding's own calls to sandboxes named `agent-*`, but the key itself could reach the rest of the project. Give hosts that must not see each other's sandboxes separate projects. Daytona issues no workload identity a host could exchange for access, so a key is the only way in.
 
 ## Use a key you already have
 
 Creating a host's key needs a signed-in session at deploy. To deploy a binding without one, give it an existing project key, read with `Config.Redacted` so it binds to the host as a secret:
 
 ```typescript
-const apiKey = yield* Config.Redacted("DAYTONA_V2_API_KEY");
-const sandboxes = yield* DaytonaV2.CreateSandbox(Warm, { apiKey });
+const apiKey = yield* Config.Redacted("DAYTONA_API_KEY");
+const sandboxes = yield* Daytona.CreateSandbox(Warm, { apiKey });
 ```
 
 The key needs the permissions the host uses.
@@ -134,11 +134,11 @@ The key needs the permissions the host uses.
 For code that calls Daytona without a binding, such as an async Worker using Daytona's own SDK, or a CI job, declare a key:
 
 ```typescript title="src/Keys.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const CiBot = DaytonaV2.ServiceAccount("CiBot", { roles: ["developer"] });
+export const CiBot = Daytona.ServiceAccount("CiBot", { roles: ["developer"] });
 
-export const CiKey = DaytonaV2.ProjectApiKey("CiKey", {
+export const CiKey = Daytona.ProjectApiKey("CiKey", {
   serviceAccount: CiBot,
   permissions: ["read:sandboxes", "write:sandboxes", "delete:sandboxes"],
   expiresAt: "2027-03-01T00:00:00Z",
@@ -147,24 +147,24 @@ export const CiKey = DaytonaV2.ProjectApiKey("CiKey", {
 
 `CiKey.token` is the key. Daytona shows it once, and Alchemy keeps it `Redacted` in state. Changing its permissions, expiry, project or owner creates a new key and deletes the old one, and destroying it deletes the key. A **service account** can own the key instead of you.
 
-Daytona copies eligible v2 keys to v0 by default, where the copy can read every sandbox, snapshot and registry in the organization. Alchemy's keys stay v2-only unless you set `syncToV0: true`.
+Daytona copies eligible keys to its older v0 API by default, where the copy can read every sandbox, snapshot and registry in the organization. Alchemy's keys aren't copied unless you set `syncToV0: true`, for example while you move off v0.
 
-`DaytonaV2.OrgApiKey` declares an organization key the same way, with organization permissions such as `read:audit`.
+`Daytona.OrgApiKey` declares an organization key the same way, with organization permissions such as `read:audit`.
 
 ## Members, roles and service accounts
 
 A person joins the organization through an invitation, and a project through a project member:
 
 ```typescript title="src/Team.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import { Staging } from "./Staging.ts";
 
-export const BobInvite = DaytonaV2.OrganizationInvitation("BobInvite", {
+export const BobInvite = Daytona.OrganizationInvitation("BobInvite", {
   email: "bob@acme.dev",
   roles: ["developer"],
 });
 
-export const AliceStaging = DaytonaV2.ProjectMember("AliceStaging", {
+export const AliceStaging = Daytona.ProjectMember("AliceStaging", {
   project: Staging,
   userId: "usr_123",
 });
@@ -175,14 +175,14 @@ export const AliceStaging = DaytonaV2.ProjectMember("AliceStaging", {
 `OrganizationRole` groups organization and project permissions into a custom role, and needs a plan with custom roles:
 
 ```typescript
-export const SandboxDev = DaytonaV2.OrganizationRole("SandboxDev", {
+export const SandboxDev = Daytona.OrganizationRole("SandboxDev", {
   description: "Manages sandboxes and volumes",
   organizationPermissions: [],
   projectPermissions: ["read:sandboxes", "write:sandboxes", "read:volumes"],
 });
 ```
 
-`DaytonaV2.Organization` creates an organization and sets its settings, such as `maxSandboxTimeout`, the longest timeout any of its sandboxes may set.
+`Daytona.Organization` creates an organization and sets its settings, such as `maxSandboxTimeout`, the longest timeout any of its sandboxes may set.
 
 ## Deploy from CI
 
@@ -190,11 +190,11 @@ With `CI=true`, Alchemy skips the profile and reads these instead:
 
 | Variable | What it holds |
 | --- | --- |
-| `DAYTONA_V2_API_KEY` | a project or organization key |
+| `DAYTONA_API_KEY` | a project or organization key |
 | `DAYTONA_JWT_TOKEN` with `DAYTONA_PROJECT_ID` | a signed-in user's token and the project it acts on; it doesn't refresh |
 | `DAYTONA_ORGANIZATION_ID` | the organization, for an organization key or a user's token |
 | `DAYTONA_REGION` | the default region |
 
-A key can't create the keys bindings need, so give each binding an `apiKey`, as above, for a Stack that deploys from CI with a key. `DAYTONA_V2_API_KEY` and `DAYTONA_JWT_TOKEN` can't both be set. See [CI](/environments/ci).
+A key can't create the keys bindings need, so give each binding an `apiKey`, as above, for a Stack that deploys from CI with a key. `DAYTONA_API_KEY` and `DAYTONA_JWT_TOKEN` can't both be set. See [CI](/environments/ci).
 
-Values a sandbox uses but can't read are in [Snapshots, volumes and secrets](/daytona/v2/storage#secrets-a-sandbox-cant-read).
+Values a sandbox uses but can't read are in [Snapshots, volumes and secrets](/daytona/storage#secrets-a-sandbox-cant-read).

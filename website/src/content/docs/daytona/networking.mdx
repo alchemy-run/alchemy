@@ -1,11 +1,11 @@
 ---
 title: Previews, network and regions
-description: Reach a port inside a Daytona v2 sandbox through a preview URL, limit what a sandbox can reach, run sandboxes in a region or a private region of your own, and follow your organization through webhooks, telemetry and audit logs.
+description: Reach a port inside a Daytona sandbox through a preview URL, limit what a sandbox can reach, run sandboxes in a region or a private region of your own, and follow your organization through webhooks, telemetry and audit logs.
 ---
 
-import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
 
-Daytona v2 sits between a sandbox and the network both ways. Requests in reach a sandbox's ports through Daytona's preview proxy, which checks a token unless the port is public. Requests out pass Daytona's egress, which applies the sandbox's network policy and swaps in [secrets](/daytona/v2/storage#secrets-a-sandbox-cant-read). Nothing inside the sandbox can turn either off.
+Daytona sits between a sandbox and the network both ways. Requests in reach a sandbox's ports through Daytona's preview proxy, which checks a token unless the port is public. Requests out pass Daytona's egress, which applies the sandbox's network policy and swaps in [secrets](/daytona/storage#secrets-a-sandbox-cant-read). Nothing inside the sandbox can turn either off.
 
 ## A preview URL reaches a port
 
@@ -33,7 +33,7 @@ Daytona v2 sits between a sandbox and the network both ways. Requests in reach a
 A declared sandbox lists its ports, and `previewUrls` maps each to its URL:
 
 ```typescript
-export const Preview = DaytonaV2.Sandbox("Preview", {
+export const Preview = Daytona.Sandbox("Preview", {
   image: Base,
   ports: [{ port: 8080, public: true }],
 });
@@ -42,10 +42,10 @@ export const Preview = DaytonaV2.Sandbox("Preview", {
 `SandboxPort` exposes a port on a sandbox declared elsewhere in your Stack:
 
 ```typescript
-export const WebPreview = DaytonaV2.SandboxPort("WebPreview", { sandbox: DevBox, port: 8080, public: true });
+export const WebPreview = Daytona.SandboxPort("WebPreview", { sandbox: DevBox, port: 8080, public: true });
 ```
 
-Both change `public` in place. From a host, `sandbox.getTcpPort(3000)` exposes the port and returns a `fetch` that sends the token for you. See [Toolbox](/daytona/v2/toolbox#reach-a-port).
+Both change `public` in place. From a host, `sandbox.getTcpPort(3000)` exposes the port and returns a `fetch` that sends the token for you. See [Toolbox](/daytona/toolbox#reach-a-port).
 
 ## Open a private port
 
@@ -64,18 +64,18 @@ yield* sandbox.previews.revokeSandboxSignedPreviewUrls();
 
 `revokeSandboxSignedPreviewUrls` stops every signed link to the sandbox at once. A sandbox access token that lists the port works as a bearer token too. `previews.setSandboxPort({ port, public: true })` makes a port public, and `deleteSandboxPort` closes it.
 
-Daytona shows a warning page before a preview. `previewWarningDisabled` on `DaytonaV2.Organization` turns it off for the whole organization, on a plan that allows it.
+Daytona shows a warning page before a preview. `previewWarningDisabled` on `Daytona.Organization` turns it off for the whole organization, on a plan that allows it.
 
 ## Wake a stopped sandbox on traffic
 
-`wakeOnRequest: true` in a persistent sandbox's `lifecyclePolicy` starts it when a request reaches its preview or toolbox, so a dev server that stopped when idle comes back on its next request. See [Images and sandboxes](/daytona/v2/sandboxes#set-its-lifetime).
+`wakeOnRequest: true` in a persistent sandbox's `lifecyclePolicy` starts it when a request reaches its preview or toolbox, so a dev server that stopped when idle comes back on its next request. See [Images and sandboxes](/daytona/sandboxes#set-its-lifetime).
 
 ## Limit what a sandbox reaches
 
 A sandbox reaches the whole internet unless its project's default or its own `networkPolicy` says otherwise:
 
 ```typescript
-export const Locked = DaytonaV2.Sandbox("Locked", {
+export const Locked = Daytona.Sandbox("Locked", {
   image: Base,
   networkPolicy: {
     blockAll: true,
@@ -97,7 +97,7 @@ networkPolicy: {
 },
 ```
 
-`outboundProxy` forwards the sandbox's HTTP and HTTPS traffic. `credentialsSecret` names a project [secret](/daytona/v2/storage#declare-a-secret) holding `username:password`.
+`outboundProxy` forwards the sandbox's HTTP and HTTPS traffic. `credentialsSecret` names a project [secret](/daytona/storage#declare-a-secret) holding `username:password`.
 
 ## Pick a region
 
@@ -110,22 +110,22 @@ An image is built in one region, `regionId` on the image, and lists every region
 A **private region** is one your organization runs its own Kubernetes runners in, under a parent region. It needs a plan with bring-your-own regions; without one, the deploy fails with `EntitlementRequired`.
 
 ```typescript title="src/Region.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const PrivateUs = DaytonaV2.Region("PrivateUs", {
+export const PrivateUs = Daytona.Region("PrivateUs", {
   name: "vpc-us-east",
   parentRegionId: "us",
   sandboxCidr: "10.214.0.0/16",
   previewDomain: "preview.internal.acme.dev",
 });
 
-export const RunnerToken = DaytonaV2.RegionRegistrationToken("RunnerToken", {
+export const RunnerToken = Daytona.RegionRegistrationToken("RunnerToken", {
   region: PrivateUs,
   maxUses: 10,
   expiresIn: "7 days",
 });
 
-export const ProxyToken = DaytonaV2.RegionProxyToken("ProxyToken", { region: PrivateUs, noExpiry: true });
+export const ProxyToken = Daytona.RegionProxyToken("ProxyToken", { region: PrivateUs, noExpiry: true });
 ```
 
 Pass `RunnerToken.token` to the runner installer to enroll up to 10 nodes, and `ProxyToken` to a custom proxy you run for the region. These three work with a signed-in session or an organization API key.
@@ -135,15 +135,15 @@ Pass `RunnerToken.token` to the runner installer to enroll up to 10 nodes, and `
 `Webhooks` turns on webhook delivery for the organization:
 
 ```typescript
-export const Events = DaytonaV2.Webhooks("Events", {});
+export const Events = Daytona.Webhooks("Events", {});
 ```
 
-Add endpoints and choose event types in Daytona's dashboard; the v2 API can't create endpoints. The API can't turn delivery off again, so destroying the resource leaves it on. Verify each delivery in a Worker with the endpoint's `whsec_` secret:
+Add endpoints and choose event types in Daytona's dashboard; the API can't create endpoints. The API can't turn delivery off again, so destroying the resource leaves it on. Verify each delivery in a Worker with the endpoint's `whsec_` secret:
 
 ```typescript
 const secret = yield* Config.Redacted("DAYTONA_WEBHOOK_SECRET");
 // in fetch:
-const event = yield* DaytonaV2.constructEvent({ payload: yield* request.text, headers: request.headers, secret });
+const event = yield* Daytona.constructEvent({ payload: yield* request.text, headers: request.headers, secret });
 if (Option.isSome(event) && event.value.type === "v2.sandbox.status_changed") {
   yield* Effect.logInfo(`${event.value.sandbox.id}: ${event.value.from_status} → ${event.value.sandbox.status}`);
 }
@@ -156,7 +156,7 @@ Events include `v2.sandbox.created`, `v2.sandbox.status_changed`, and status cha
 `OrganizationOtelConfig` sends your organization's sandbox telemetry to an OTLP/HTTP collector. It needs a plan with custom OpenTelemetry export; without one, the deploy fails with `EntitlementRequired`.
 
 ```typescript
-export const Telemetry = DaytonaV2.OrganizationOtelConfig("Telemetry", {
+export const Telemetry = Daytona.OrganizationOtelConfig("Telemetry", {
   endpoint: "https://api.axiom.co/v1/traces",
   headers: { Authorization: Config.Redacted("AXIOM_AUTHORIZATION"), "X-Axiom-Dataset": "daytona-traces" },
 });
@@ -169,11 +169,11 @@ Destroying it clears the exporter.
 `ReadOrganization` gives a host the organization's audit logs, roles, permissions and private regions, and `ReadUsage` the project's spend and budget, the organization's limits, and each sandbox's usage:
 
 ```typescript
-const org = yield* DaytonaV2.ReadOrganization();
-const usage = yield* DaytonaV2.ReadUsage();
+const org = yield* Daytona.ReadOrganization();
+const usage = yield* Daytona.ReadUsage();
 // in a request:
 const logs = yield* org.listAuditLogs({ limit: 20 });
 const budget = yield* usage.getUsageBudget();
 ```
 
-Provide `DaytonaV2.ReadOrganizationHttp` and `DaytonaV2.ReadUsageHttp`. `ReadOrganization` gets an organization key, which needs a signed-in session at deploy. `auditDisabled` on `DaytonaV2.Organization` stops audit capture.
+Provide `Daytona.ReadOrganizationHttp` and `Daytona.ReadUsageHttp`. `ReadOrganization` gets an organization key, which needs a signed-in session at deploy. `auditDisabled` on `Daytona.Organization` stops audit capture.

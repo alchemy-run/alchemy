@@ -1,58 +1,58 @@
 ---
 title: Snapshots, volumes and secrets
-description: Capture a Daytona v2 sandbox's memory and disk in a snapshot, share files through disk or bucket volumes, give sandboxes credentials they can use but not read, and pull images from a private registry.
+description: Capture a Daytona sandbox's memory and disk in a snapshot, share files through disk or bucket volumes, give sandboxes credentials they can use but not read, and pull images from a private registry.
 ---
 
-import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
 
-What a Daytona v2 sandbox keeps, and what it can use, lives beside it in the project. A **snapshot** keeps a sandbox's memory and disk, a **volume** keeps files that outlive any sandbox, a **secret** is a credential a sandbox uses without seeing it, and a **registry** holds the credentials Daytona pulls private images with.
+What a Daytona sandbox keeps, and what it can use, lives beside it in the project. A **snapshot** keeps a sandbox's memory and disk, a **volume** keeps files that outlive any sandbox, a **secret** is a credential a sandbox uses without seeing it, and a **registry** holds the credentials Daytona pulls private images with.
 
 ## Capture a sandbox's memory and disk
 
-A **snapshot** is the memory and disk of a running or paused persistent Linux sandbox. A sandbox restored from it comes back with its processes running, in about 2.7 seconds, so a server in it can answer sooner than one that has to start. Declare one from a persistent sandbox in your Stack, like the `DevBox` in [Images and sandboxes](/daytona/v2/sandboxes#declare-a-sandbox):
+A **snapshot** is the memory and disk of a running or paused persistent Linux sandbox. A sandbox restored from it comes back with its processes running, in about 2.7 seconds, so a server in it can answer sooner than one that has to start. Declare one from a persistent sandbox in your Stack, like the `DevBox` in [Images and sandboxes](/daytona/sandboxes#declare-a-sandbox):
 
 ```typescript title="src/Checkpoint.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import { DevBox } from "./DevBox.ts";
 
-export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", { sandbox: DevBox });
+export const Checkpoint = Daytona.Snapshot("Checkpoint", { sandbox: DevBox });
 
-export const Restored = DaytonaV2.Sandbox("Restored", { snapshot: Checkpoint });
+export const Restored = Daytona.Sandbox("Restored", { snapshot: Checkpoint });
 ```
 
 The snapshot is captured once, on the first deploy, and later deploys keep it while `DevBox` changes in place. When `DevBox` is replaced, the snapshot is captured again from the new sandbox: with a generated name the new snapshot is taken before the old one is deleted, with a `name` of your own the old one is deleted first. Change its `name` to capture again. A sandbox with a volume mounted can't be captured.
 
 A restored sandbox keeps the snapshot's size, env, secrets, network policy and volumes. Setting `image`, `cpu`, `memoryMib`, `diskMib`, `persistent`, `mounts`, or `env` on a sandbox with no program, beside `snapshot`, fails the deploy with `SnapshotRestoreUnsupportedProps`.
 
-When you don't need the memory, an [image](/daytona/v2/sandboxes#build-an-image) boots faster: about 0.75 seconds cold.
+When you don't need the memory, an [image](/daytona/sandboxes#build-an-image) boots faster: about 0.75 seconds cold.
 
 ## Capture while your app runs
 
 `CreateSnapshot` checkpoints sandboxes a host created, and `CreateSandbox` restores them:
 
 ```typescript
-const sandboxes = yield* DaytonaV2.CreateSandbox(Warm);
-const snaps = yield* DaytonaV2.CreateSnapshot({ prefix: "ckpt-" });
+const sandboxes = yield* Daytona.CreateSandbox(Warm);
+const snaps = yield* Daytona.CreateSnapshot({ prefix: "ckpt-" });
 // in a request:
 const sandbox = yield* sandboxes.getOrCreate("agent", { persistent: true });
 const saved = yield* snaps.capture({ sandboxId: sandbox.sandboxId, name: `ckpt-${runId}` });
 const restored = yield* sandboxes.create({ snapshot: saved.name });
 ```
 
-Provide `DaytonaV2.CreateSnapshotHttp` next to `DaytonaV2.CreateSandboxHttp`. `CreateImage`'s `capture` does the same for the disk only. Snapshots and images created while your app runs aren't part of the Stack, so destroying it leaves them: delete them with `snaps.delete(id)`.
+Provide `Daytona.CreateSnapshotHttp` next to `Daytona.CreateSandboxHttp`. `CreateImage`'s `capture` does the same for the disk only. Snapshots and images created while your app runs aren't part of the Stack, so destroying it leaves them: delete them with `snaps.delete(id)`.
 
 ## Share files with a volume
 
 A **volume** is storage that sandboxes mount at a path, and its files outlive every sandbox that mounts it. A `"disk"` volume is a persistent disk sized by `sizeGib`, and needs your organization's disk volumes feature; without it, the deploy fails with `FeatureNotEnabled`. A `"bucket"` volume is object storage, a bucket Daytona manages or your own S3-compatible one:
 
 ```typescript title="src/Storage.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 
-export const Cache = DaytonaV2.Volume("Cache", { type: "disk", sizeGib: 20 });
+export const Cache = Daytona.Volume("Cache", { type: "disk", sizeGib: 20 });
 
-export const Artifacts = DaytonaV2.Volume("Artifacts", { type: "bucket" });
+export const Artifacts = Daytona.Volume("Artifacts", { type: "bucket" });
 
-export const Datasets = DaytonaV2.Volume("Datasets", {
+export const Datasets = Daytona.Volume("Datasets", {
   type: "bucket",
   bucket: {
     name: "acme-ml-datasets",
@@ -67,7 +67,7 @@ For your own bucket, Daytona assumes `roleArn` with your organization ID as the 
 ## Mount a volume
 
 ```typescript
-export const Builder = DaytonaV2.Sandbox("Builder", {
+export const Builder = Daytona.Sandbox("Builder", {
   image: Base,
   mounts: [
     { volume: Cache, path: "/cache", subpath: "pnpm" },
@@ -95,29 +95,29 @@ A new sandbox may not see the latest writes yet. Don't keep a live SQLite databa
 `MountVolume` gives a Worker a mount for the sandboxes it creates, and `CreateVolume` creates volumes as it runs:
 
 ```typescript
-const cache = yield* DaytonaV2.MountVolume(Cache, { path: "/cache" });
-const volumes = yield* DaytonaV2.CreateVolume({ prefix: "user-" });
+const cache = yield* Daytona.MountVolume(Cache, { path: "/cache" });
+const volumes = yield* Daytona.CreateVolume({ prefix: "user-" });
 // in a request:
 const home = yield* volumes.getOrCreate({ name: `user-${user}`, sizeGib: 20 });
 const box = yield* sandboxes.create({ mounts: [cache, { volume: home, path: "/home/daytona/work" }] });
 ```
 
-Provide `DaytonaV2.MountVolumeLive` and `DaytonaV2.CreateVolumeHttp`. Volumes a host creates aren't deleted with the Stack.
+Provide `Daytona.MountVolumeLive` and `Daytona.CreateVolumeHttp`. Volumes a host creates aren't deleted with the Stack.
 
 ## Keep a volume's data
 
 Volumes can't change in Daytona: changing `name`, `type`, `sizeGib` or `bucket` replaces the volume, and a replaced disk volume's data is gone. Destroying the Stack deletes the volume, and deleting fails while a sandbox still mounts it. Keep one past the Stack, or refuse any deploy that would replace it:
 
 ```typescript
-const home = yield* DaytonaV2.Volume("Home", { sizeGib: 50 }).pipe(RemovalPolicy.retain());
-const data = yield* DaytonaV2.Volume("Data", { sizeGib: 50 }).pipe(RemovalPolicy.protect());
+const home = yield* Daytona.Volume("Home", { sizeGib: 50 }).pipe(RemovalPolicy.retain());
+const data = yield* Daytona.Volume("Data", { sizeGib: 50 }).pipe(RemovalPolicy.protect());
 ```
 
 `RemovalPolicy` is from `alchemy/RemovalPolicy`.
 
 ## Secrets a sandbox can't read
 
-Code in a sandbox, or an agent driving it, shouldn't be able to read your tokens. A Daytona v2 **secret** keeps the value out: the sandbox's variable holds a placeholder, and Daytona's egress proxy swaps in the real value only in HTTPS request headers sent to the secret's allowed domains.
+Code in a sandbox, or an agent driving it, shouldn't be able to read your tokens. A Daytona **secret** keeps the value out: the sandbox's variable holds a placeholder, and Daytona's egress proxy swaps in the real value only in HTTPS request headers sent to the secret's allowed domains.
 
 <Boundaries
   nodes={[
@@ -141,10 +141,10 @@ Code in a sandbox, or an agent driving it, shouldn't be able to read your tokens
 ## Declare a secret
 
 ```typescript title="src/Secrets.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Config from "effect/Config";
 
-export const NpmToken = DaytonaV2.Secret("NpmToken", {
+export const NpmToken = Daytona.Secret("NpmToken", {
   name: "NPM_TOKEN",
   value: Config.Redacted("NPM_TOKEN"),
   allowedDomains: ["registry.npmjs.org"],
@@ -156,27 +156,27 @@ The `name` is the environment variable the sandbox sees, so give it a variable's
 ## Give it to a sandbox
 
 ```typescript
-export const DevBox = DaytonaV2.Sandbox("DevBox", {
+export const DevBox = Daytona.Sandbox("DevBox", {
   image: Base,
   secrets: { NPM_TOKEN: NpmToken },
 });
 ```
 
-Daytona v2 can't yet put a secret under a variable of another name, so the key is the secret's `name`. Changing the value or the allowed domains updates the secret in place: running sandboxes get it without a restart, and others when they next start.
+Daytona can't yet put a secret under a variable of another name, so the key is the secret's `name`. Changing the value or the allowed domains updates the secret in place: running sandboxes get it without a restart, and others when they next start.
 
 ## Create a secret per person
 
 A host stores a secret per person or tenant, and attaches it to the sandbox it creates for them:
 
 ```typescript
-const secrets = yield* DaytonaV2.CreateSecret({ prefix: "TENANT_" });
+const secrets = yield* Daytona.CreateSecret({ prefix: "TENANT_" });
 // in a request:
 const name = `TENANT_${tenantId}_GH`;
 yield* secrets.set({ name, value: Redacted.make(token), allowedDomains: ["api.github.com"] });
 const sandbox = yield* sandboxes.create({ secrets: { [name]: name } });
 ```
 
-Provide `DaytonaV2.CreateSecretHttp`. `set` updates a secret that already exists, and secrets a host creates aren't deleted with the Stack: remove them with `secrets.delete(name)`.
+Provide `Daytona.CreateSecretHttp`. `set` updates a secret that already exists, and secrets a host creates aren't deleted with the Stack: remove them with `secrets.delete(name)`.
 
 ## Pull values from a secrets manager
 
@@ -184,7 +184,7 @@ Provide `DaytonaV2.CreateSecretHttp`. `set` updates a secret that already exists
 
 ```typescript title="alchemy.run.ts"
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Doppler from "@alchemy.run/doppler";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -194,7 +194,7 @@ import { NpmToken } from "./src/Secrets.ts";
 export default Alchemy.Stack(
   "Sandboxes",
   {
-    providers: Layer.mergeAll(Cloudflare.providers(), DaytonaV2.providers()),
+    providers: Layer.mergeAll(Cloudflare.providers(), Daytona.providers()),
     secrets: ({ stage }) =>
       stage === "prod"
         ? Doppler.Secrets({ project: "sandboxes", config: "prd" })
@@ -214,19 +214,19 @@ export default Alchemy.Stack(
 A `Registry` holds the credentials for one registry host. Daytona matches an image's host when it pulls, so the image doesn't name the registry. Build its reference from the registry's `host` anyway: that makes the pull wait until the credentials exist.
 
 ```typescript title="alchemy.run.ts"
-import * as DaytonaV2 from "@alchemy.run/daytona/v2";
+import * as Daytona from "@alchemy.run/daytona";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 
 // inside the Stack's Effect.gen
-const ghcr = yield* DaytonaV2.Registry("Ghcr", {
+const ghcr = yield* Daytona.Registry("Ghcr", {
   host: "ghcr.io",
   kind: "ghcr",
   username: "acme-org",
   password: Config.Redacted("GHCR_TOKEN"),
 });
 
-const agent = yield* DaytonaV2.Image("Agent", {
+const agent = yield* Daytona.Image("Agent", {
   image: Output.interpolate`${ghcr.host}/acme-org/agent:1.4.2`,
 });
 ```
