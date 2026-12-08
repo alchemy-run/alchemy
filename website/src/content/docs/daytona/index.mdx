@@ -165,7 +165,7 @@ The whole app is in [`examples/daytona-sandboxes`](https://github.com/alchemy-ru
 
 Earlier versions of the package used Daytona's v0 API, where everything lived in the organization. It now uses the project API above. A v0 `Snapshot`, what a sandbox boots from, is now an `Image`, and `Snapshot` now captures a running sandbox's memory and disk. `autoStopInterval` and `autoDeleteInterval` become a sandbox's `lifecyclePolicy`. Warm pools and archiving are gone, and private regions take the place of v0 runners.
 
-Resources deployed with the earlier version aren't carried over: a Stack whose state still holds one fails with `V0StateFound` (or `StateRowTypeMismatch` where you declare the same id again) until you destroy it with that version or remove it from the state.
+Resources deployed with the earlier version aren't carried over: while a Stack's state holds one, every deploy and destroy of that Stack fails with `RetiredStateFound`, naming the rows, before anything touches them. Destroy them with that version, or remove their rows from the state.
 
 Reconfigure your credentials too. Run `alchemy profile edit --add Daytona` again: a v0 sign-in doesn't carry over, and a profile or a `DAYTONA_API_URL` that still points at the v0 API (`https://app.daytona.io/api`) is refused. In CI, unset `DAYTONA_API_URL` and `DAYTONA_TOOLBOX_URL` if they name v0 endpoints, and set `DAYTONA_API_KEY` to a project or organization key. To move existing v0 sandboxes into a project, run a one-off import with distilled's `@distilled.cloud/daytona/v2/migration` (`listV0Sandboxes`, `getV0MigrationSummary`, `createV0SandboxImport`) or Daytona's own tooling. A v0 API key shows up in a project as "Imported from v0" and works as `DAYTONA_API_KEY`.
 

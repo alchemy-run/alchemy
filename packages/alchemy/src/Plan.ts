@@ -632,6 +632,20 @@ const makePlan = <A>(
     // snapshot cannot go stale within this run.
     const persistedRows = new Map(resourceFqns.map((fqn, i) => [fqn, oldResources[i]]));
 
+    // Rows whose type belongs to a `retired` provider (a type its package
+    // replaced) stop the whole plan here, before any provider call, input
+    // resolution, Action or orphan handling can read or change them.
+    const retiredRows: { fqn: string; resourceType: string }[] = [];
+    for (const [fqn, row] of persistedRows) {
+      if (row === undefined || isActionState(row)) continue;
+      const { resourceType } = row as ResourceState;
+      const owner = Option.getOrUndefined(yield* tryFindProviderRegistrationByType(resourceType));
+      if (owner?.retired === true) retiredRows.push({ fqn, resourceType });
+    }
+    if (retiredRows.length > 0) {
+      return yield* new RetiredStateFound({ rows: retiredRows });
+    }
+
     // Updating snapshots also retain prior bindings and downstream metadata.
     type DependencySnapshot = {
       downstream?: ReadonlyArray<string>;
@@ -1727,22 +1741,6 @@ const makePlan = <A>(
       // move. (A Task previously holding this FQN is treated as no
       // prior state — its row is reaped by `actionDeletions` below.)
       const { row: persistedRow, renamedFrom, renameMoved } = yield* getPersistedRow(resource);
-      // A row of a retired type at this FQN belongs to its own provider, which
-      // only guards it. This provider would misread it, and writing over it
-      // would abandon its cloud resource.
-      if (
-        persistedRow !== undefined &&
-        persistedRow.resourceType !== resource.Type &&
-        !(provider.aliases ?? []).includes(persistedRow.resourceType) &&
-        Option.getOrUndefined(yield* tryFindProviderRegistrationByType(persistedRow.resourceType))
-          ?.retired === true
-      ) {
-        return yield* new StateRowTypeMismatch({
-          fqn,
-          resourceType: resource.Type,
-          rowType: persistedRow.resourceType,
-        });
-      }
       let oldState: ResourceState | undefined = persistedRow;
 
       // Engine-level adoption. When there is no prior state, always
@@ -2914,22 +2912,19 @@ const providePlanScope =
     );
 
 /**
- * The state holds a row of a retired resource type (its provider sets
- * `retired`) at a declared resource's FQN, and the declared type's provider
- * doesn't list it in `aliases`. The plan stops before either provider runs:
- * destroy the old resource with the version that deployed it, or remove its
- * row, first.
+ * The state holds rows of resource types whose provider is `retired`: a type
+ * its package replaced, which no resource may read, take over or delete.
+ * Planning (deploy and destroy) stops before anything touches them: destroy
+ * them with the version that deployed them, or remove their rows, first.
  */
-export class StateRowTypeMismatch extends Data.TaggedError("StateRowTypeMismatch")<{
-  fqn: string;
-  resourceType: string;
-  rowType: string;
+export class RetiredStateFound extends Data.TaggedError("RetiredStateFound")<{
+  rows: ReadonlyArray<{ readonly fqn: string; readonly resourceType: string }>;
 }> {
   override get message(): string {
+    const rows = this.rows.map((r) => `${r.resourceType} '${r.fqn}'`).join(", ");
     return (
-      `'${this.fqn}' is declared as ${this.resourceType}, but the state holds a ${this.rowType} there. ` +
-      `Destroy that resource (with the version that deployed it) or remove its row before deploying this one; ` +
-      `if ${this.resourceType} renamed ${this.rowType}, list the old name in the provider's \`aliases\`.`
+      `The state holds resources of retired types, which this version doesn't manage: ${rows}. ` +
+      `Destroy them with the version that deployed them, or remove their rows from the state, before planning this stack.`
     );
   }
 }

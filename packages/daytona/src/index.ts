@@ -42,7 +42,6 @@ export * from "./Snapshot.ts";
 export * from "./Volume.ts";
 export * from "./Webhooks.ts";
 export { UserSessionRequired, withControlPlaneAuth } from "./internal/Context.ts";
-export { V0StateFound } from "./internal/V0State.ts";
 export { ProcessTerminated, ProcessTimedOut, SandboxNotReady } from "./SandboxClient.ts";
 export type {
   Command,

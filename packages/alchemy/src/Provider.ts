@@ -135,9 +135,8 @@ export interface ProviderService<
   aliases?: readonly string[];
   /**
    * This provider only guards state rows of a type no resource uses any more
-   * (its lifecycle operations refuse them). The planner never hands such a
-   * row to a resource of another type declared at the same FQN: the plan
-   * fails with `StateRowTypeMismatch` instead.
+   * (one its package replaced). Planning fails with `RetiredStateFound` while
+   * the state holds any such row, before any provider runs.
    */
   retired?: boolean;
   /**

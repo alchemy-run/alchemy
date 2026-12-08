@@ -4495,31 +4495,6 @@ describe("type aliases", { tags: ["unit", "local"] }, () => {
     }),
   );
 
-  test(
-    "declared resource over a row of a retired type fails the plan",
-    Effect.gen(function* () {
-      yield* seed({ MyBucket: legacyWidgetState("MyBucket") });
-      // `Test.Widget` rows are guarded by a retired provider.
-      const retiredWidget = Provider.succeed(AliasedWidget, {
-        retired: true,
-        diff: () => Effect.die("never consulted"),
-        reconcile: () => Effect.die("never consulted"),
-        delete: () => Effect.die("never consulted"),
-      });
-      const error = yield* makePlan(
-        Effect.gen(function* () {
-          yield* Bucket("MyBucket", { name: "bucket" });
-        }),
-      ).pipe(Effect.provide(retiredWidget), Effect.flip);
-      expect(error).toBeInstanceOf(Plan.StateRowTypeMismatch);
-      expect(error).toMatchObject({
-        fqn: "MyBucket",
-        resourceType: "Test.Bucket",
-        rowType: "Test.Widget",
-      });
-    }),
-  );
-
   describe("via provider collection", () => {
     class AliasPlanProviders extends Provider.ProviderCollection<AliasPlanProviders>()(
       "Test.AliasPlanProviders",
@@ -4549,6 +4524,101 @@ describe("type aliases", { tags: ["unit", "local"] }, () => {
       }),
     );
   });
+});
+
+describe("retired types", { tags: ["unit", "local"] }, () => {
+  // A `retired` provider guards rows of a type its package replaced. While the
+  // state holds one, every plan (deploy and destroy) fails before a provider,
+  // input resolution, Action or orphan delete runs, and the rows stay as they are.
+  interface Retired extends Resource<"Test.Retired", { name?: string }, { name: string }> {}
+  const Retired = Resource<Retired>("Test.Retired");
+  interface Probe extends Resource<"Test.RetiredProbe", { name: string }, { name: string }> {}
+  const Probe = Resource<Probe>("Test.RetiredProbe");
+  const ran = () => Effect.die("a provider ran");
+  const providers = Layer.mergeAll(
+    Provider.succeed(Retired, { retired: true, diff: ran, reconcile: ran, delete: ran }),
+    Provider.succeed(Probe, { read: ran, diff: ran, reconcile: ran, delete: ran }),
+  );
+  const row = (fqn: string, rest: Partial<ResourceState>) =>
+    ({
+      instanceId,
+      providerVersion: 0,
+      logicalId: fqn,
+      fqn,
+      namespace: undefined,
+      resourceType: "Test.Retired",
+      bindings: [],
+      downstream: [],
+      ...rest,
+    }) as ResourceState;
+  const rows = {
+    Attributed: row("Attributed", { status: "created", props: { name: "a" }, attr: { name: "a" } }),
+    Attrless: row("Attrless", { status: "creating", props: { name: "b" } }),
+    Incomplete: row("Incomplete", { status: "creating", props: {}, propsIncomplete: true }),
+  };
+  const persisted = Effect.gen(function* () {
+    const { name, stage } = yield* resolveStackId;
+    const state = yield* yield* State;
+    return JSON.stringify(
+      yield* Effect.forEach(Object.keys(rows), (fqn) => state.get({ stack: name, stage, fqn })),
+    );
+  });
+  const refused = <A>(plan: Effect.Effect<A, unknown, State>) =>
+    Effect.gen(function* () {
+      yield* seed(rows);
+      const before = yield* persisted;
+      const error = yield* plan.pipe(Effect.provide(providers), Effect.flip);
+      expect(error).toBeInstanceOf(Plan.RetiredStateFound);
+      expect((error as Plan.RetiredStateFound).rows.map((r) => r.fqn).sort()).toEqual([
+        "Attributed",
+        "Attrless",
+        "Incomplete",
+      ]);
+      expect(yield* persisted).toBe(before);
+    });
+
+  test(
+    "an empty plan over retired orphans, with and without attributes, fails",
+    refused(makePlan(Effect.void)),
+  );
+
+  test(
+    "a resource declared at a retired row's id fails",
+    refused(makePlan(Probe("Attributed", { name: "x" }))),
+  );
+
+  test(
+    "a resource depending on a declared name whose row is retired fails",
+    refused(
+      makePlan(
+        Effect.gen(function* () {
+          const upstream = yield* Probe("Attributed", { name: "x" });
+          yield* Probe("Dependent", { name: upstream.name });
+        }),
+      ),
+    ),
+  );
+
+  test(
+    "an Action at a retired row's id fails",
+    refused(
+      makePlan(
+        Effect.gen(function* () {
+          yield* Action("Attributed", (_: {}) => Effect.die("the Action ran"))({});
+        }),
+      ),
+    ),
+  );
+
+  test(
+    "destroy fails",
+    refused(
+      Effect.gen(function* () {
+        const { name, stage } = yield* resolveStackId;
+        return yield* Plan.destroy({ name, stage });
+      }),
+    ),
+  );
 });
 
 describe("zombie rows", { tags: ["unit", "local"] }, () => {
