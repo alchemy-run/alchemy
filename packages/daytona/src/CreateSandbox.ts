@@ -279,7 +279,7 @@ export interface CreateSandboxClient {
     name: string,
     options?: {
       readonly regionId?: string;
-      /** Also match a `failed` sandbox, e.g. to delete it. @default false */
+      /** Fall back to a `failed` sandbox when no live one matches, e.g. to delete it. @default false */
       readonly includeFailed?: boolean;
     },
   ): Effect.Effect<

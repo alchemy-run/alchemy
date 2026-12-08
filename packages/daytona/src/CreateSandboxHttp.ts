@@ -524,8 +524,8 @@ export const CreateSandboxHttp = Layer.effect(
 
       /**
        * The sandbox named `name`: labelled and actually named so, not deleted
-       * (nor failed, unless `includeFailed`), judged by its current record
-       * (search results can lag a change).
+       * or failed, judged by its current record (search results can lag a
+       * change). With `includeFailed`, a failed one when no live one exists.
        */
       const findLive = (name: string, regionId?: string, includeFailed = false) =>
         Effect.gen(function* () {
@@ -536,17 +536,20 @@ export const CreateSandboxHttp = Layer.effect(
               region_ids: regionId,
             }),
           );
-          const skip = includeFailed ? isGone : isDead;
+          let failed: sandboxes.Sandbox | undefined;
           for (const listed of page.sandboxes) {
-            if (listed.name !== name || skip(listed.status)) continue;
+            if (listed.name !== name || isGone(listed.status)) continue;
+            if (!includeFailed && isDead(listed.status)) continue;
             const existing = yield* authorize(
               sandboxes
                 .getSandbox({ sandbox_id: listed.id })
                 .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
             );
-            if (existing !== undefined && !skip(existing.status)) return existing;
+            if (existing === undefined || isGone(existing.status)) continue;
+            if (!isDead(existing.status)) return existing;
+            if (includeFailed) failed ??= existing;
           }
-          return undefined;
+          return failed;
         });
 
       const client: CreateSandboxClient = {
