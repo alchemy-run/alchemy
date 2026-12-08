@@ -14,9 +14,6 @@ export type SandboxFixed = "sandbox_id";
 /** Members an organization-scoped client fills in itself. */
 export type OrganizationFixed = "org_id";
 
-/** Members a project-scoped client fills in itself. */
-export type ProjectFixed = "project_id";
-
 /** One operation, with the fields the client fixes removed from its input. */
 export type ScopedOperation<I, O, E, F extends PropertyKey = SandboxFixed, ExtraE = never> =
   {} extends Omit<I, F>
