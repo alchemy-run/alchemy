@@ -46,7 +46,7 @@ import type { Providers } from "./Providers.ts";
 import { mintRpcToken, RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { ensureServiceDomain, type ServiceDomainRecord } from "./ServiceDomain.ts";
 import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egress.ts";
-import { readServiceRegion, syncServiceRegion } from "./ServiceRegion.ts";
+import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
 import { attachVolumeToService } from "./Volume.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -193,6 +193,12 @@ export interface FunctionProps<
    */
   ipv6Egress?: boolean;
   /**
+   * Number of replicas Railway runs in {@link region} (or in the region
+   * the function already runs in). Railway load-balances requests across
+   * them. Omit it and the current count is left alone.
+   */
+  replicas?: number;
+  /**
    * Port published on the generated service domain. Passed as
    * `serviceDomainCreate.targetPort`. Omit to let Railway detect it.
    */
@@ -244,6 +250,8 @@ export type Function<Env extends Record<string, any> = Record<string, any>> = Re
      * not stored a value.
      */
     ipv6Egress: boolean | undefined;
+    /** Replicas Railway runs, summed across `deploy.multiRegionConfig`. */
+    replicas: number | undefined;
     /** Port published on the generated service domain. */
     port: number | undefined;
     /**
@@ -882,6 +890,7 @@ const toAttrs = (input: {
   rpcToken: string;
   region: string | undefined;
   ipv6Egress: boolean | undefined;
+  replicas?: number | undefined;
 }): Function["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -893,6 +902,7 @@ const toAttrs = (input: {
   sleepApplication: input.instance?.sleepApplication ?? undefined,
   region: input.region,
   ipv6Egress: input.ipv6Egress,
+  replicas: input.replicas ?? input.instance?.numReplicas ?? undefined,
   port: input.port ?? input.domain?.targetPort,
   dnsName: `${input.service.name}.railway.internal`,
   rpcToken: input.rpcToken,
@@ -936,6 +946,11 @@ const instanceSettingsDelta = (input: {
   ) {
     delta.sleepApplication = input.props.sleepApplication;
     changed = true;
+  }
+  // `serviceInstanceUpdate` defaults `numReplicas` to 1 when omitted.
+  // Pass through the observed count so a code change does not reset it.
+  if (changed && instance?.numReplicas != null) {
+    delta.numReplicas = instance.numReplicas;
   }
   return changed ? delta : undefined;
 };
@@ -1011,9 +1026,9 @@ export const FunctionProvider = () =>
             environmentId ?? environmentIdOf(olds?.project) ?? output?.environmentId ?? "";
           const instance =
             resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
-          const region =
+          const placement =
             resolvedEnvId.length > 0
-              ? yield* readServiceRegion({
+              ? yield* readServicePlacement({
                   environmentId: resolvedEnvId,
                   projectId: resolvedProjectId,
                   serviceId: found.id,
@@ -1038,7 +1053,8 @@ export const FunctionProvider = () =>
             port: output?.port ?? olds?.port,
             codeHash: output?.code.hash ?? "",
             rpcToken: output?.rpcToken ?? "",
-            region,
+            region: placement?.region,
+            replicas: placement?.replicas,
             ipv6Egress,
           });
           if (output !== undefined) return attrs;
@@ -1117,6 +1133,7 @@ export const FunctionProvider = () =>
             sleepApplication: undefined,
             region: undefined,
             ipv6Egress: undefined,
+            replicas: undefined,
             port,
             dnsName: `${name}.railway.internal`,
             rpcToken: plainEnvValue(news.rpcToken) ?? "",
@@ -1232,16 +1249,16 @@ export const FunctionProvider = () =>
           // Pin `deploy.multiRegionConfig` before the build, then again after,
           // in case the deploy wrote the workspace default back.
           const serviceId = current.id;
-          const placeRegion = () =>
-            syncServiceRegion({
-              environmentId,
-              projectId,
-              serviceId,
-              region: props.region,
-              legacy: instance?.region,
-              fallbackReplicas: instance?.numReplicas,
-            });
-          let region = yield* placeRegion();
+          const placement = {
+            environmentId,
+            projectId,
+            serviceId,
+            region: props.region,
+            replicas: props.replicas,
+            legacy: instance?.region,
+            fallbackReplicas: instance?.numReplicas,
+          };
+          yield* syncServicePlacement(placement);
           const placeIpv6Egress = () =>
             syncServiceIpv6Egress({
               environmentId,
@@ -1301,7 +1318,7 @@ export const FunctionProvider = () =>
             }
           }
 
-          region = yield* placeRegion();
+          const placed = yield* syncServicePlacement(placement);
           ipv6Egress = yield* placeIpv6Egress();
 
           return toAttrs({
@@ -1314,7 +1331,8 @@ export const FunctionProvider = () =>
             port,
             codeHash,
             rpcToken,
-            region,
+            region: placed.region,
+            replicas: placed.replicas,
             ipv6Egress,
           });
         }),
