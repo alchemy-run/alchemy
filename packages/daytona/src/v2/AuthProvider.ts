@@ -16,6 +16,7 @@ import {
 } from "alchemy/Auth/AuthProvider";
 import { deviceOAuth } from "alchemy/Auth/BrowserOAuth";
 import { displayRedacted } from "alchemy/Auth/Credentials";
+import { CREDENTIAL_REFRESH_WINDOW } from "alchemy/Auth/CredentialsCache";
 import { getEnv, getEnvRedacted, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
 import { refreshAndSave } from "alchemy/Auth/Refresh";
@@ -315,11 +316,12 @@ export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2Res
                 message: `Daytona v2 credentials for profile '${profileName}' were issued to another OAuth client. ${reauth}`,
               });
             }
-            // Refresh within a minute of expiry and persist it: WorkOS
-            // refresh tokens are single-use.
+            // Refresh inside the credentials cache's window, so a token the
+            // cache let go is replaced, and persist it: WorkOS refresh tokens
+            // are single-use.
             const now = yield* Clock.currentTimeMillis;
             const fresh =
-              session.expires > now + 60_000
+              session.expires > now + Duration.toMillis(CREDENTIAL_REFRESH_WINDOW)
                 ? session
                 : yield* refreshAndSave(
                     OAuthClient.refresh(session).pipe(
