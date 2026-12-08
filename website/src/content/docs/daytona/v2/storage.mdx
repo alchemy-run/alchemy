@@ -20,7 +20,7 @@ export const Checkpoint = DaytonaV2.Snapshot("Checkpoint", { sandbox: DevBox });
 export const Restored = DaytonaV2.Sandbox("Restored", { snapshot: Checkpoint });
 ```
 
-The snapshot is captured once, on the first deploy, and later deploys keep it even when `DevBox` changes. Change its `name` to capture again. A sandbox with a volume mounted can't be captured.
+The snapshot is captured once, on the first deploy, and later deploys keep it while `DevBox` changes in place. When `DevBox` is replaced, the snapshot is captured again from the new sandbox: with a generated name the new snapshot is taken before the old one is deleted, with a `name` of your own the old one is deleted first. Change its `name` to capture again. A sandbox with a volume mounted can't be captured.
 
 A restored sandbox keeps the snapshot's size, env, secrets, network policy and volumes. Setting `image`, `cpu`, `memoryMib`, `diskMib`, `persistent`, `mounts`, or `env` on a sandbox with no program, beside `snapshot`, fails the deploy with `SnapshotRestoreUnsupportedProps`.
 

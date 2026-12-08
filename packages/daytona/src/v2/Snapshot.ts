@@ -201,8 +201,12 @@ export const SnapshotProvider = () =>
         if (!isResolved(props.sandbox)) {
           return {
             action: "replace",
-            // Create first only with a generated name; an explicit one that is
-            // pending may resolve back to the same name.
+            // Create first only with a generated name. An explicit name that is
+            // pending may resolve back to the same name: created first, the
+            // replacement would find and keep the old snapshot, which cleanup
+            // then deletes. Deleting first can leave no snapshot if the deploy
+            // fails before the rebuild; the next deploy then finds none and
+            // creates it again.
             deleteFirst:
               props.name !== undefined && (!isResolved(props.name) || props.name === output.name),
           } as const;

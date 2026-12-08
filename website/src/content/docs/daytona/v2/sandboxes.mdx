@@ -61,7 +61,7 @@ export const Warm = DaytonaV2.Image("Warm", {
 });
 ```
 
-A command that exits non-zero fails the deploy. Images can't change in Daytona, so changing what an image is built from replaces it. An image's `CMD` or `ENTRYPOINT` runs on every boot, including after a stop and start; `sandbox.getSandboxLogs()` reads its output.
+A command that exits non-zero fails the deploy. Images can't change in Daytona, so changing what an image is built from replaces it, including when the `baseImage` or `from` image it builds on is rebuilt. With a generated name the new image is built before the old one is deleted; with a `name` of your own the old one is deleted first. An image's `CMD` or `ENTRYPOINT` runs on every boot, including after a stop and start; `sandbox.getSandboxLogs()` reads its output.
 
 ## Declare a sandbox
 
