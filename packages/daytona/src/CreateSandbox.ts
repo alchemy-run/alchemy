@@ -272,7 +272,8 @@ export interface CreateSandboxClient {
   /**
    * The live sandbox `getOrCreate(name)` would return, without starting or
    * creating one: labelled and named `name`, not deleted or failed, with its
-   * current status. `undefined` when there is none.
+   * current status. `undefined` when there is none. It starts from search,
+   * which can lag a create by a few seconds.
    */
   find(
     name: string,

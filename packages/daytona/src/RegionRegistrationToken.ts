@@ -93,7 +93,9 @@ const resolveRegionId = (ref: Ref<RegionTokenTargetRef>): string => {
   return typeof val === "string" ? val : val.regionId;
 };
 
-const cpAuth = withControlPlaneAuth("Daytona.Regions.RegionRegistrationToken", { allowOrgKey: true });
+const cpAuth = withControlPlaneAuth("Daytona.Regions.RegionRegistrationToken", {
+  allowOrgKey: true,
+});
 
 const findToken = (orgId: string, regionId: string, tokenId: string) =>
   cpAuth(

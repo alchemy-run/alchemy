@@ -103,7 +103,9 @@ export type Webhooks = Resource<
  * @resource
  * @product Organization
  */
-export const Webhooks = declarable<Webhooks>()(Resource<Webhooks>("Daytona.Organizations.Webhooks"));
+export const Webhooks = declarable<Webhooks>()(
+  Resource<Webhooks>("Daytona.Organizations.Webhooks"),
+);
 
 const toAttributes = (w: organizations.WebhooksStatus): WebhooksAttributes => ({
   orgId: w.organization_id,

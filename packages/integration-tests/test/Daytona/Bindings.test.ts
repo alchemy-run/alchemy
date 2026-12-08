@@ -84,7 +84,11 @@ const stateKeys = (stack: {
     const keys: KeyRow[] = [];
     for (const fqn of yield* state.list(at)) {
       const row = yield* state.get({ ...at, fqn });
-      if (State.isResourceState(row) && row.resourceType === "Daytona.ApiKeys.ProjectApiKey" && row.attr) {
+      if (
+        State.isResourceState(row) &&
+        row.resourceType === "Daytona.ApiKeys.ProjectApiKey" &&
+        row.attr
+      ) {
         keys.push(row.attr as KeyRow);
       }
     }

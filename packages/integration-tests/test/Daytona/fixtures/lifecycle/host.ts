@@ -106,8 +106,15 @@ export default class LifecycleHost extends Daytona.Sandbox<LifecycleHost>()(
           Effect.map((page) => page.sandboxes.some((s) => s.id === a.sandboxId)),
           Effect.repeat({ schedule: Schedule.spaced("1 second"), until: (ok) => ok, times: 15 }),
         );
-        // `find` uses getOrCreate's lookup without starting anything.
-        const foundRunning = yield* plain.find(name);
+        // `find` uses getOrCreate's lookup without starting anything. Search
+        // lags a create by a few seconds, like `found` above.
+        const foundRunning = yield* plain.find(name).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("1 second"),
+            until: (f) => f !== undefined,
+            times: 15,
+          }),
+        );
         const missing = yield* plain.find(fxName(stage, "dev-nobody"));
         yield* a.stopSandbox();
         yield* waitStatus(a, "stopped");
