@@ -209,6 +209,40 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
     );
   });
 
+  describe("Errors", () => {
+    // `getOrCreate` fails with these when the sandbox is slow or failed: callers
+    // narrow them by class from the package, not by tag string.
+    type GetOrCreateError = Effect.Error<ReturnType<Daytona.CreateSandboxClient["getOrCreate"]>>;
+    const classify = (error: GetOrCreateError) =>
+      Effect.fail(error).pipe(
+        Effect.catchTag("Daytona.StateTimeout", (e) => Effect.succeed(`slow ${e.last}`)),
+        Effect.catchIf(
+          (e): e is Daytona.StateFailed => e instanceof Daytona.StateFailed,
+          (e) => Effect.succeed(`failed ${e.status}`),
+        ),
+        Effect.orElseSucceed(() => "other"),
+      );
+
+    it.effect("tells a slow sandbox from a failed one", () =>
+      Effect.gen(function* () {
+        const timeout = new Daytona.StateTimeout({
+          kind: "sandbox",
+          id: "sb",
+          want: ["running"],
+          last: "starting",
+        });
+        const failed = new Daytona.StateFailed({
+          kind: "sandbox",
+          id: "sb",
+          status: "failed",
+          reason: undefined,
+        });
+        expect(yield* classify(timeout)).toBe("slow starting");
+        expect(yield* classify(failed)).toBe("failed failed");
+      }),
+    );
+  });
+
   describe("Labels", () => {
     it("converts alchemy:: tags to Daytona labels and strips ownership keys", () => {
       expect(toLabelKey("alchemy::stack")).toBe("alchemy.stack");

@@ -43,6 +43,7 @@ export * from "./Volume.ts";
 export * from "./Webhooks.ts";
 export { UserSessionRequired, withControlPlaneAuth } from "./internal/Context.ts";
 export { ProcessTerminated, ProcessTimedOut, SandboxNotReady } from "./SandboxClient.ts";
+export { StateFailed, StateTimeout } from "./internal/Wait.ts";
 export type {
   Command,
   ConnectedSandbox,
