@@ -98,7 +98,7 @@ lifecyclePolicy: {
 },
 ```
 
-What you leave out comes from the project's [lifecycle defaults](/daytona/projects-and-keys#set-a-projects-defaults-and-limits), then from Daytona's: a 300 second timeout, after which an ephemeral sandbox is deleted and a persistent one paused. That's short, so set the timeout yourself. A sandbox that runs [a program](/daytona/programs#it-runs-until-its-timeout) gets a longer default. `wakeOnRequest` starts a stopped persistent sandbox when traffic reaches its toolbox or a preview.
+What you leave out comes from the project's [lifecycle defaults](/daytona/projects-and-keys#set-a-projects-defaults-and-limits), then from Daytona's: a 300 second timeout, after which an ephemeral sandbox is deleted and a persistent one paused. That's short, so set the timeout yourself. A sandbox that runs [a program](/daytona/programs#it-runs-until-its-timeout) gets a longer default. `wakeOnRequest` starts a stopped persistent sandbox when a request reaches one of its [signed preview URLs](/daytona/networking#wake-a-stopped-sandbox-on-traffic).
 
 ## Stop rather than pause
 

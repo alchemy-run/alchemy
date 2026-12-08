@@ -136,7 +136,14 @@ export interface SandboxLifecyclePolicy {
   timeout?: Duration.Input;
   /** Action on timeout (`stop`, `pause`, `delete`). */
   onTimeout?: LifecycleAction;
-  /** Wake a stopped persistent Linux sandbox on incoming preview/toolbox traffic. */
+  /**
+   * Start a stopped persistent Linux sandbox when a request reaches one of its
+   * signed preview URLs (`previews.createSandboxSignedPreviewUrl`). Until the
+   * app listens on the port, those requests get 502 (`BAD_GATEWAY` from
+   * `DAYTONA_PROXY`), the same answer a broken app gets: retry, or call
+   * `waitUntilReady({ port })` first. Public and token preview URLs answer 409
+   * `SANDBOX_NOT_RUNNING` and don't start it.
+   */
   wakeOnRequest?: boolean;
 }
 
@@ -604,7 +611,7 @@ export type SandboxRuntimeContext = HostRuntimeContext;
  * });
  * ```
  *
- * **Example:** A server that pauses on its timeout and wakes on traffic
+ * **Example:** A server that pauses on its timeout, with wake on request
  * ```typescript
  * import { Base } from "./images.ts";
  *

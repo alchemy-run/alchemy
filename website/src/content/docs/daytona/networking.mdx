@@ -68,7 +68,9 @@ Daytona shows a warning page before a preview. `previewWarningDisabled` on `Dayt
 
 ## Wake a stopped sandbox on traffic
 
-`wakeOnRequest: true` in a persistent sandbox's `lifecyclePolicy` starts it when a request reaches its preview or toolbox, so a dev server that stopped when idle comes back on its next request. See [Images and sandboxes](/daytona/sandboxes#set-its-lifetime).
+`wakeOnRequest: true` in a persistent sandbox's `lifecyclePolicy` starts a stopped sandbox when a request reaches one of its signed preview URLs, so a dev server that stopped when idle comes back on its next request. Public and token preview URLs answer 409 `SANDBOX_NOT_RUNNING` instead, and don't start it.
+
+Until the app listens on its port again, the waking request and the ones after it get 502 `BAD_GATEWAY` from `DAYTONA_PROXY`, the same answer a broken app gets. Retry, or call `waitUntilReady({ port })` on the sandbox first. An app that listened about 8 seconds after boot answered 200 about 9 seconds after the first request. See [Images and sandboxes](/daytona/sandboxes#set-its-lifetime).
 
 ## Limit what a sandbox reaches
 

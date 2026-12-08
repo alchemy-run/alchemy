@@ -156,7 +156,7 @@ export interface ProjectLookup {
  * sandbox starts in about 0.6–0.85 s, a paused one resumes in about 2.5 s, so
  * prefer `"stop"` unless memory and running processes must survive.
  *
- * **Example:** Stop idle persistent sandboxes and wake them on traffic
+ * **Example:** Stop idle persistent sandboxes and wake them from signed preview URLs
  * ```typescript
  * export const Staging = Daytona.Project("Staging", {
  *   name: "staging",

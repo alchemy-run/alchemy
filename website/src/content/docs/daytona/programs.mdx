@@ -56,7 +56,7 @@ The deploy fails with `ProgramStartFailed`, showing the end of the program's std
 
 Every sandbox has a timeout. One that runs a program defaults to the longest timeout your organization allows, such as 24 hours, read at deploy. That needs a signed-in session or a key with `read:limits`; without one, the deploy warns and keeps the project's or Daytona's timeout.
 
-For a server that should come back on traffic after that, make it persistent, pause it on its timeout, and wake it on requests:
+For a server that should come back after that, make it persistent, pause it on its timeout, and set `wakeOnRequest` (see [what wakes a sandbox](/daytona/networking#wake-a-stopped-sandbox-on-traffic)):
 
 ```typescript
 export const Api = Daytona.Sandbox("Api", {
