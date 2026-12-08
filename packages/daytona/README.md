@@ -78,4 +78,6 @@ const sandbox = yield* Effect.acquireRelease(sandboxes.create(), (s) =>
 const result = yield* sandbox.exec("node --version");
 ```
 
+For Daytona's project-scoped v2 API, import `@alchemy.run/daytona/v2` from the same package: see [alchemy.run/daytona/v2](https://alchemy.run/daytona/v2).
+
 Docs: [alchemy.run/daytona](https://alchemy.run/daytona) · [Setup](https://alchemy.run/daytona/setup) · [Tutorial](https://alchemy.run/daytona/tutorial/part-1). Reference: [alchemy.run/providers](https://alchemy.run/providers).
