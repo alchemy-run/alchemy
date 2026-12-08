@@ -38,6 +38,16 @@ declare global {
    * the top of the binding, so it is removed from every other bundle.
    */
   var __ALCHEMY_GATEWAY__: boolean | undefined;
+  /**
+   * Build-time flags controlled by `WorkerBuildOptions.runtimeServices` (see
+   * `Workers/Workerd/Bundle.ts`). Each defaults to `true` (and reads as
+   * `undefined` when unbundled); setting one to `false` lets rolldown
+   * dead-code-eliminate the corresponding bridge layer from the Worker
+   * bundle.
+   */
+  var __ALCHEMY_WORKER_NODE_SERVICES__: boolean | undefined;
+  var __ALCHEMY_WORKER_TELEMETRY__: boolean | undefined;
+  var __ALCHEMY_WORKER_LOGGER__: boolean | undefined;
 }
 
 export type AlchemyPhase = "plan" | "runtime";
