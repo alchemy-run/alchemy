@@ -4568,8 +4568,8 @@ describe("retired types", { tags: ["unit", "local"] }, () => {
       yield* seed(rows);
       const before = yield* persisted;
       const error = yield* plan.pipe(Effect.provide(providers), Effect.flip);
-      expect(error).toBeInstanceOf(Plan.RetiredStateFound);
-      expect((error as Plan.RetiredStateFound).rows.map((r) => r.fqn).sort()).toEqual([
+      expect(error).toBeInstanceOf(Provider.RetiredStateFound);
+      expect((error as Provider.RetiredStateFound).rows.map((r) => r.fqn).sort()).toEqual([
         "Attributed",
         "Attrless",
         "Incomplete",
@@ -4625,7 +4625,7 @@ describe("retired types", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       yield* seed(rows);
       const { name, stage } = yield* resolveStackId;
-      const caught = <A>(plan: Effect.Effect<A, Plan.RetiredStateFound, State>) =>
+      const caught = <A>(plan: Effect.Effect<A, Provider.RetiredStateFound, State>) =>
         plan.pipe(
           Effect.map((): ReadonlyArray<string> => []),
           Effect.catchTag("RetiredStateFound", (error) =>

@@ -40,7 +40,7 @@ import { generateInstanceId } from "./InstanceId.ts";
 import * as Output from "./Output.ts";
 import {
   refuseRetiredState,
-  RetiredStateFound,
+  type RetiredStateFound,
   tryFindProviderRegistrationByType,
   missingProviderError,
   Provider,
@@ -2903,9 +2903,6 @@ const providePlanScope =
         ),
       ),
     );
-
-/** Re-exported so callers of `Plan.make` and `Plan.destroy` can catch it from here. */
-export { RetiredStateFound };
 
 export class DeleteResourceHasDownstreamDependencies extends Data.TaggedError(
   "DeleteResourceHasDownstreamDependencies",
