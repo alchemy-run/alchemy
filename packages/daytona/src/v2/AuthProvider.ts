@@ -209,8 +209,8 @@ const selectProject = (accessToken: Redacted.Redacted<string>) =>
  *   organization and projects, and mints the project API keys bindings use.
  * - `stored`: a project or organization API key stored inline.
  *
- * In CI, set `DAYTONA_V2_API_KEY` (or `DAYTONA_API_KEY`), or
- * `DAYTONA_JWT_TOKEN` with `DAYTONA_PROJECT_ID`.
+ * In CI, set `DAYTONA_V2_API_KEY`, or `DAYTONA_JWT_TOKEN` with
+ * `DAYTONA_PROJECT_ID`. `DAYTONA_API_KEY` belongs to v0 and is not read.
  */
 export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2ResolvedCredentials>()(
   DAYTONA_V2_AUTH_PROVIDER_NAME,
@@ -443,13 +443,11 @@ export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2Res
 
     const readEnvironment = Effect.gen(function* () {
       const v2ApiKey = yield* getEnvRedacted("DAYTONA_V2_API_KEY");
-      const sharedApiKey = yield* getEnvRedacted("DAYTONA_API_KEY");
       const jwtToken = yield* getEnvRedacted("DAYTONA_JWT_TOKEN");
       const projectId = yield* getEnv("DAYTONA_PROJECT_ID");
       const orgId = yield* getEnv("DAYTONA_ORGANIZATION_ID");
       const apiBaseUrl = (yield* getEnv("DAYTONA_V2_API_URL")) ?? DEFAULT_API_BASE_URL;
-      const toolboxBaseUrl =
-        (yield* getEnv("DAYTONA_V2_TOOLBOX_URL")) ?? (yield* getEnv("DAYTONA_TOOLBOX_URL"));
+      const toolboxBaseUrl = yield* getEnv("DAYTONA_V2_TOOLBOX_URL");
       const region = yield* getEnv("DAYTONA_REGION");
 
       if (v2ApiKey && jwtToken) {
@@ -485,20 +483,9 @@ export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2Res
           source: { type: "env" as const },
         } satisfies DaytonaV2ResolvedCredentials;
       }
-      if (sharedApiKey) {
-        return {
-          type: "apiKey" as const,
-          apiKey: sharedApiKey,
-          orgId,
-          apiBaseUrl,
-          toolboxBaseUrl,
-          region,
-          source: { type: "env" as const },
-        } satisfies DaytonaV2ResolvedCredentials;
-      }
       return yield* AuthError.make({
         message:
-          "Daytona v2 CI credentials not found. Set DAYTONA_V2_API_KEY/DAYTONA_API_KEY, or DAYTONA_JWT_TOKEN and DAYTONA_PROJECT_ID.",
+          "Daytona v2 CI credentials not found. Set DAYTONA_V2_API_KEY, or DAYTONA_JWT_TOKEN and DAYTONA_PROJECT_ID.",
       });
     });
 
@@ -515,17 +502,11 @@ export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2Res
       environment: [
         {
           name: "DAYTONA_V2_API_KEY",
-          required: false,
+          required: true,
           secret: true,
+          alternatives: ["DAYTONA_JWT_TOKEN"],
           description:
-            "Project or organization API key for Daytona v2 (takes precedence over DAYTONA_API_KEY when both v0 and v2 are installed).",
-        },
-        {
-          name: "DAYTONA_API_KEY",
-          required: false,
-          secret: true,
-          description:
-            "Project or organization API key for Daytona v2, the variable Daytona's own v2 SDKs read (fallback when DAYTONA_V2_API_KEY is unset).",
+            "Project or organization API key for Daytona v2; or set DAYTONA_JWT_TOKEN and DAYTONA_PROJECT_ID instead.",
         },
         {
           name: "DAYTONA_JWT_TOKEN",
@@ -553,12 +534,7 @@ export const DaytonaV2Auth = AuthProviderLayer<DaytonaV2AuthConfig, DaytonaV2Res
         {
           name: "DAYTONA_V2_TOOLBOX_URL",
           required: false,
-          description: `Toolbox root (takes precedence over DAYTONA_TOOLBOX_URL; default ${DEFAULT_TOOLBOX_BASE_URL}).`,
-        },
-        {
-          name: "DAYTONA_TOOLBOX_URL",
-          required: false,
-          description: `Toolbox root fallback (default ${DEFAULT_TOOLBOX_BASE_URL}).`,
+          description: `Toolbox root (default ${DEFAULT_TOOLBOX_BASE_URL}).`,
         },
         {
           name: "DAYTONA_REGION",

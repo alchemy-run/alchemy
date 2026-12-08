@@ -51,7 +51,7 @@ describe("DaytonaV2 unit", { tags: ["unit", "provider:daytona-v2"] }, () => {
           DAYTONA_API_KEY: undefined,
           DAYTONA_JWT_TOKEN: undefined,
           DAYTONA_V2_API_URL: "https://api.staging.daytona.example",
-          DAYTONA_TOOLBOX_URL: "https://toolbox.staging.daytona.example",
+          DAYTONA_V2_TOOLBOX_URL: "https://toolbox.staging.daytona.example",
           DAYTONA_REGION: "us-east",
         },
         Effect.gen(function* () {
@@ -68,27 +68,37 @@ describe("DaytonaV2 unit", { tags: ["unit", "provider:daytona-v2"] }, () => {
       ),
     );
 
-    it.effect("falls back to DAYTONA_API_KEY and defaults apiBaseUrl", () =>
+    it.effect("ignores v0's DAYTONA_TOOLBOX_URL and defaults apiBaseUrl", () =>
       withEnv(
         {
-          DAYTONA_V2_API_KEY: undefined,
-          DAYTONA_API_KEY: "dtn_shared_key",
+          DAYTONA_V2_API_KEY: "dtn_v2_test_key",
           DAYTONA_JWT_TOKEN: undefined,
           DAYTONA_V2_API_URL: undefined,
-          DAYTONA_API_URL: undefined,
+          DAYTONA_API_URL: "https://api.v0.daytona.example",
           DAYTONA_V2_TOOLBOX_URL: undefined,
-          DAYTONA_TOOLBOX_URL: undefined,
+          DAYTONA_TOOLBOX_URL: "https://toolbox.v0.daytona.example",
           DAYTONA_REGION: undefined,
         },
         Effect.gen(function* () {
           const provider = yield* getProvider;
           const creds = yield* provider.readEnvironment!;
-          expect(creds.type).toBe("apiKey");
-          if (creds.type === "apiKey") {
-            expect(Redacted.value(creds.apiKey)).toBe("dtn_shared_key");
-            expect(creds.apiBaseUrl).toBe("https://api.daytona.com");
-            expect(creds.toolboxBaseUrl).toBeUndefined();
-          }
+          expect(creds.apiBaseUrl).toBe("https://api.daytona.com");
+          expect(creds.toolboxBaseUrl).toBeUndefined();
+        }),
+      ),
+    );
+
+    it.effect("does not read v0's DAYTONA_API_KEY", () =>
+      withEnv(
+        {
+          DAYTONA_V2_API_KEY: undefined,
+          DAYTONA_API_KEY: "dtn_v0_key",
+          DAYTONA_JWT_TOKEN: undefined,
+        },
+        Effect.gen(function* () {
+          const provider = yield* getProvider;
+          const exit = yield* Effect.exit(provider.readEnvironment!);
+          expect(Exit.isFailure(exit)).toBe(true);
         }),
       ),
     );
