@@ -637,13 +637,7 @@ const makePlan = <A>(
     // Rows whose type belongs to a `retired` provider (a type its package
     // replaced) stop the whole plan here, before any provider call, input
     // resolution, Action or orphan handling can read or change them.
-    yield* refuseRetiredState(
-      Array.from(persistedRows, ([fqn, row]) =>
-        row === undefined || isActionState(row)
-          ? []
-          : [{ fqn, resourceType: (row as ResourceState).resourceType }],
-      ).flat(),
-    );
+    yield* refuseRetiredState(persistedRows);
 
     // Updating snapshots also retain prior bindings and downstream metadata.
     type DependencySnapshot = {

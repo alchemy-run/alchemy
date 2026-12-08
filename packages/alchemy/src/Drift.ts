@@ -511,14 +511,9 @@ const runDrift = (
     const listed = yield* state.list({ stack: stackName, stage });
     // A row of a `retired` type stops the whole check, as it stops a plan:
     // nothing is observed or repaired while the stage holds one.
-    const rows = yield* Effect.forEach(listed, (fqn) =>
-      state.get({ stack: stackName, stage, fqn }),
-    );
     yield* refuseRetiredState(
-      rows.flatMap((row, i) =>
-        row === undefined || isActionState(row)
-          ? []
-          : [{ fqn: listed[i]!, resourceType: row.resourceType }],
+      yield* Effect.forEach(listed, (fqn) =>
+        state.get({ stack: stackName, stage, fqn }).pipe(Effect.map((row) => [fqn, row] as const)),
       ),
     );
     const fqns =

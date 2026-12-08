@@ -19,7 +19,7 @@ import type {
   ResourceLike,
 } from "./Resource.ts";
 import type { ResourceContext } from "./ResourceContext.ts";
-import type { State } from "./State/State.ts";
+import { isActionState, type PersistedState, type State } from "./State/State.ts";
 
 export interface Provider<R extends ResourceLike = ResourceLike> extends Effect.Effect<
   ProviderService<R>,
@@ -874,15 +874,17 @@ export class RetiredStateFound extends Data.TaggedError("RetiredStateFound")<{
 }
 
 /**
- * Fails with {@link RetiredStateFound} when any of a stage's resource rows
- * belongs to a `retired` provider. Run it on every row before any provider
- * runs, so a retired row stops the whole operation.
+ * Fails with {@link RetiredStateFound} when any of a stage's resource rows, by
+ * FQN, belongs to a `retired` provider. Run it on every row before any
+ * provider runs, so a retired row stops the whole operation.
  */
 export const refuseRetiredState = Effect.fn(function* (
-  rows: Iterable<{ readonly fqn: string; readonly resourceType: string }>,
+  rows: Iterable<readonly [fqn: string, row: PersistedState | undefined]>,
 ) {
   const retired: { fqn: string; resourceType: string }[] = [];
-  for (const { fqn, resourceType } of rows) {
+  for (const [fqn, row] of rows) {
+    if (row === undefined || isActionState(row)) continue;
+    const { resourceType } = row;
     const owner = Option.getOrUndefined(yield* tryFindProviderRegistrationByType(resourceType));
     if (owner?.retired === true) retired.push({ fqn, resourceType });
   }
