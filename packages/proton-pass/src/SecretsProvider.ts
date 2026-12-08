@@ -88,6 +88,8 @@ const provider = <E, R extends SecretsServices>(
  *   })),
  * ];
  * ```
+ * A stage that returns no references loads nothing and never runs the CLI,
+ * so a developer's own stage needs neither `pass-cli` nor a login.
  *
  * ### Authorizing locally
  * **Example:** Use the Proton Pass CLI's login
@@ -113,6 +115,8 @@ export const SecretReferences = (options: SecretsOption<SecretReferencesOptions>
     "Proton Pass (secret references)",
     Effect.gen(function* () {
       const { references } = yield* resolveSecretsOption(options);
+      // A stage with nothing to load needs neither the CLI nor a session.
+      if (Object.keys(references).length === 0) return {};
       const credentials = yield* resolveCredentials;
       return yield* resolveReferences(references, credentials);
     }),
