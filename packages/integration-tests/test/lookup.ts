@@ -2,6 +2,7 @@ import { expect } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { stageHash } from "./stageHash.ts";
 
 /**
  * Run a deploy that must fail, and check its cause names each of `needles`
@@ -25,5 +26,4 @@ export const expectDeployFails = Effect.fn(function* <A, E, R>(
  * A name derived from the test stage that no resource carries, for lookups
  * that must find nothing.
  */
-export const missingName = (stage: string, prefix = "missing") =>
-  `${prefix}-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
+export const missingName = (stage: string, prefix = "missing") => `${prefix}-${stageHash(stage)}`;

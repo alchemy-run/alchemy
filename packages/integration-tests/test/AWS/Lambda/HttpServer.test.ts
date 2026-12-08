@@ -2,6 +2,7 @@ import { makeFunctionHttpHandler } from "@alchemy.run/aws/Lambda/HttpServer";
 import { describe, expect, it } from "@alchemy.run/test";
 import type { LambdaFunctionURLEvent, LambdaFunctionURLResult } from "aws-lambda";
 import * as Effect from "effect/Effect";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import type { Scope } from "effect/Scope";
@@ -178,6 +179,65 @@ describe(
       expect(result.statusCode).toBe(500);
       expect(result.headers?.["content-type"]).toBeUndefined();
       expect(result.body).toBeUndefined();
+    });
+
+    // Middleware such as `HttpRouter.cors` changes the response through a
+    // pre-response handler, which only a request root runs (#4079).
+    const withPreResponseHeader = <E>(
+      handler: Effect.Effect<
+        HttpServerResponse.HttpServerResponse,
+        E,
+        HttpServerRequest.HttpServerRequest
+      >,
+    ) =>
+      handler.pipe(
+        HttpEffect.withPreResponseHandler((_, response) =>
+          Effect.succeed(HttpServerResponse.setHeader(response, "x-pre-response", "applied")),
+        ),
+      );
+
+    it("runs pre-response handlers on Function URL, ALB and API Gateway responses", async () => {
+      const handler = makeFunctionHttpHandler(withPreResponseHeader(TestHttpEffect));
+      const events = [
+        makeEvent({ rawPath: "/inspect" }),
+        {
+          httpMethod: "GET",
+          path: "/inspect",
+          headers: { host: "alb.example.com" },
+          body: null,
+          isBase64Encoded: false,
+          requestContext: { elb: { targetGroupArn: "arn:aws:elasticloadbalancing:tg" } },
+        },
+        {
+          httpMethod: "GET",
+          path: "/inspect",
+          headers: { host: "abc123.execute-api.us-east-1.amazonaws.com" },
+          body: null,
+          isBase64Encoded: false,
+          requestContext: { resourcePath: "/inspect", stage: "prod" },
+        },
+      ];
+      for (const event of events) {
+        const result = (await Effect.runPromise(handler(event)! as Effect.Effect<any>)) as {
+          statusCode: number;
+          headers?: Record<string, string>;
+        };
+        expect(result.statusCode).toBe(200);
+        expect(result.headers?.["x-pre-response"]).toBe("applied");
+      }
+    });
+
+    it("runs pre-response handlers on not-found and defect responses", async () => {
+      for (const [rawPath, handler, status] of [
+        ["/missing", TestHttpEffect, 404],
+        ["/boom", Effect.die(new Error("boom")), 500],
+      ] as const) {
+        const result = asStructuredResult(
+          await invoke(makeEvent({ rawPath }), withPreResponseHeader(handler)),
+        );
+        expect(result.statusCode).toBe(status);
+        expect(result.headers?.["x-pre-response"]).toBe("applied");
+      }
     });
   },
 );

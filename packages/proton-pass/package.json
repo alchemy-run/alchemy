@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/proton-pass",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Proton Pass vault references and items for Alchemy, read through the Proton Pass CLI.",
   "keywords": [
     "alchemy",

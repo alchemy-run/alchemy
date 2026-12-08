@@ -3,11 +3,17 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as sqladmin from "@distilled.cloud/gcp/sqladmin_v1";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { expectProbe } from "../bindingHost.ts";
 import SqlBindingsHost, { Db, USER_PASSWORD } from "./fixtures/bindings-host.ts";
+import SqlConnectJob from "./fixtures/connect-job.ts";
+
+class ExecutionNotDone extends Data.TaggedError("ExecutionNotDone")<{}> {}
 
 const testOptions = { providers: GCP.providers() };
 const { test, beforeAll, afterAll } = Test.make(testOptions);
@@ -16,6 +22,7 @@ const sharedStack = Core.scratchStack(testOptions, "SqlBindings");
 // Cloud SQL instances take well over 5 minutes to provision.
 const runLifecycle = !!process.env.GCP_TEST_SLOW && !process.env.FAST;
 
+let jobName: string;
 let baseUrl: string;
 let hostAccount: string;
 let project: string;
@@ -38,8 +45,8 @@ const instanceCondition = () => {
 const projectRoles = () =>
   resourcemanager
     .getIamPolicyProjects({
+      options: { requestedPolicyVersion: 3 },
       resource: `projects/${project}`,
-      body: { options: { requestedPolicyVersion: 3 } },
     })
     .pipe(
       Effect.map((policy) =>
@@ -73,11 +80,13 @@ describe.skipIf(!runLifecycle)(
         const out = yield* sharedStack.deploy(
           Effect.gen(function* () {
             const host = yield* SqlBindingsHost;
+            const job = yield* SqlConnectJob;
             const { instance, database, user, password } = yield* Db;
             return {
               uri: host.uri,
               serviceAccount: host.serviceAccount,
               project: host.project,
+              job: job.name,
               region: instance.region,
               instance: instance.instanceName,
               database: database.databaseName,
@@ -94,6 +103,7 @@ describe.skipIf(!runLifecycle)(
         databaseName = out.database;
         userName = out.user;
         secretName = out.secret;
+        jobName = out.job;
 
         // The user's password, where Connect and the Data API read it.
         const payload = yield* Effect.sync(() =>
@@ -101,8 +111,8 @@ describe.skipIf(!runLifecycle)(
         );
         yield* Core.withProviders(
           secretmanager.addVersionProjectsLocationsSecrets({
+            payload: { data: payload },
             parent: secretName,
-            body: { payload: { data: payload } },
           }),
           testOptions,
           "SqlBindings",
@@ -144,6 +154,46 @@ describe.skipIf(!runLifecycle)(
                 )
                 .map((binding) => binding.role),
             ).toEqual(["roles/secretmanager.secretAccessor"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:sql", "live"],
+          timeout: 900_000,
+        },
+      );
+    });
+
+    describe("Connect from a Job", () => {
+      test.provider(
+        "mounts the Cloud SQL socket on a job, whose execution queries over it",
+        (_stack) =>
+          Effect.gen(function* () {
+            const job = yield* cloudrun.getProjectsLocationsJobs({ name: jobName });
+            expect(job.template?.template?.volumes).toEqual([
+              {
+                name: "cloudsql",
+                cloudSqlInstance: { instances: [`${project}:${region}:${instanceName}`] },
+              },
+            ]);
+            expect(job.template?.template?.containers?.[0]?.volumeMounts).toEqual([
+              { name: "cloudsql", mountPath: "/cloudsql" },
+            ]);
+
+            const operation = yield* cloudrun.runProjectsLocationsJobs({ name: jobName });
+            const executionName = String(operation.metadata?.name);
+            const execution = yield* cloudrun
+              .getProjectsLocationsJobsExecutions({ name: executionName })
+              .pipe(
+                Effect.filterOrFail(
+                  (item) => (item.completionTime ?? "").length > 0,
+                  () => new ExecutionNotDone(),
+                ),
+                Effect.retry({
+                  while: (error) => error._tag === "ExecutionNotDone",
+                  schedule: Schedule.spaced("10 seconds"),
+                  times: 36,
+                }),
+              );
+            expect(execution.succeededCount).toEqual(1);
           }),
         {
           tags: ["provider:gcp", "provider:gcp:sql", "live"],

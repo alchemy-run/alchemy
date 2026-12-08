@@ -122,6 +122,7 @@ The Cloudflare hub: overview, What is Cloudflare? (accounts, zones, Workers, bin
 - [Accounts and API tokens](https://alchemy.run/cloudflare/accounts-and-tokens) — How a Cloudflare account holds your Workers, storage and zones, how Alchemy signs in to it with OAuth or an API token, and how your Stack mints scoped tokens for CI and runtimes.
 - [Setup](https://alchemy.run/cloudflare/setup) — Install Alchemy, create a Cloudflare account, and connect the two — OAuth or API token, saved to a local profile. No environment variables required.
 - [Local development](https://alchemy.run/cloudflare/local-development) — alchemy dev runs Workers in workerd with local simulators for KV, R2, D1, Queues, Hyperdrive, Workflows, Containers, and the Worker binding surface — browser rendering, images, email, cron, Stream, and more.
+- [Migrating from Wrangler](https://alchemy.run/cloudflare/migrating-from-wrangler) — Move a Worker deployed by Wrangler, with its Durable Objects and R2 Buckets, to Alchemy without recreating it.
 
 ## Cloudflare — tutorial
 
@@ -146,6 +147,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 - [Browser rendering](https://alchemy.run/cloudflare/compute/browser-rendering) — Attach Cloudflare Browser Rendering to a Worker — run quick actions like markdown and scrape, stream screenshots and PDFs, or drive the raw binding with puppeteer.
 - [Worker Loader](https://alchemy.run/cloudflare/compute/worker-loader) — Load and run ephemeral Workers at runtime from inline source — each in its own sandboxed isolate, with optional outbound-network control and typed RPC entrypoints.
 - [Workers for Platforms](https://alchemy.run/cloudflare/compute/workers-for-platforms) — Run your customers' Workers in your own account — create a dispatch namespace, upload user Workers into it, and route requests from a platform Worker with the Get binding.
+- [Accept TCP connections](https://alchemy.run/cloudflare/compute/tcp) — Serve raw TCP from a Worker's connect handler, expose it on a public port with Spectrum, and open TCP connections to it from other Workers.
 - [Code updates](https://alchemy.run/cloudflare/compute/code-updates) — What happens to running Workers and Durable Objects when you deploy, how to choose when Durable Objects pick up new code, and how to write tests that see the code you just deployed.
 - [Container lifecycle](https://alchemy.run/cloudflare/compute/container-lifecycle) — Start, stop, wait for, and restore a Cloudflare Container from its Durable Object — and save its filesystem as a snapshot to restore later.
 - [Containers](https://alchemy.run/cloudflare/compute/containers) — Cloudflare Containers run long-lived processes beside a Durable Object — declare a typed container class, implement its runtime in a separate file, and alchemy builds the image, pushes it, and wires the DO pairing.
@@ -158,7 +160,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 
 ## Cloudflare — Frontend
 
-- [Frontend frameworks](https://alchemy.run/cloudflare/frontend/frontends) — Deploy Vite, Foldkit, Astro, Next.js, vinext, Nuxt, SvelteKit, Waku, or any static build to Cloudflare Workers with first-class Website resources.
+- [Frontend frameworks](https://alchemy.run/cloudflare/frontend/frontends) — Deploy Vite, Foldkit, Effect UI, Astro, Next.js, vinext, Nuxt, SvelteKit, Waku, or any static build to Cloudflare Workers with first-class Website resources.
 - [Vite](https://alchemy.run/cloudflare/frontend/vite) — Deploy any pure-Vite app to Cloudflare Workers with a single resource.
 - [Static sites](https://alchemy.run/cloudflare/frontend/static-site) — Deploy any build command's output directory as Cloudflare Worker static assets with Cloudflare.Website.StaticSite — custom edge Workers, framework-native local dev, and memoized rebuilds.
 - [Add a React SPA](https://alchemy.run/cloudflare/frontend/vite-spa) — Ship a React single-page app from the same Stack as your Worker — built with Vite and deployed to Cloudflare in one command.
@@ -169,6 +171,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 - [Foldkit](https://alchemy.run/cloudflare/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Cloudflare Workers.
 - [SolidStart](https://alchemy.run/cloudflare/frontend/solidstart) — Deploy SolidStart to Cloudflare with Cloudflare.Website.Vite — plus the hand-rolled SolidJS SSR variant for full control over the server entry.
 - [Astro](https://alchemy.run/cloudflare/frontend/astro) — Deploy an Astro site to Cloudflare Workers with Cloudflare.Website.Astro — SSR in the Worker, prerendered pages as static assets, sessions backed by an auto-provisioned KV namespace, and route caching on Workers Cache.
+- [Effect UI](https://alchemy.run/cloudflare/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Cloudflare Workers.
 - [Next.js](https://alchemy.run/cloudflare/frontend/nextjs) — Deploy a Next.js app to Cloudflare Workers with Cloudflare.Website.Nextjs — the OpenNext pipeline, writable ISR, and wrangler-free local dev.
 - [Vinext](https://alchemy.run/cloudflare/frontend/vinext) — Deploy vinext to Cloudflare Workers with the shared Website API, native local development, and KV-backed caching.
 - [Nuxt](https://alchemy.run/cloudflare/frontend/nuxt) — Deploy a Nuxt app to Cloudflare Workers with Cloudflare.Website.Nuxt — nitro's cloudflare_module preset, native nuxt.config.ts loading, and wrangler-free local dev.
@@ -271,12 +274,13 @@ A four-part walkthrough: a Project, an Effect-native Compute API, Postgres, and 
 
 ## Prisma — Frontend
 
-- [Websites](https://alchemy.run/prisma/frontend/websites) — Deploy Vite, Astro, Next.js, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Vocs, or any static build to Prisma Compute.
+- [Websites](https://alchemy.run/prisma/frontend/websites) — Deploy Vite, Astro, Next.js, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Effect UI, Vocs, or any static build to Prisma Compute.
 - [Vite](https://alchemy.run/prisma/frontend/vite) — Deploy a Vite SPA to Prisma Compute with Prisma.Website.Vite — static files served on Bun and Vite's native dev server locally.
 - [Static sites](https://alchemy.run/prisma/frontend/static-site) — Deploy any static build to Prisma Compute with Prisma.Website.StaticSite — a shell command, output directory, and Bun static-file server.
 - [React Router](https://alchemy.run/prisma/frontend/react-router) — Deploy React Router v8 framework apps to Prisma Compute with Prisma.Website.ReactRouter — SSR on Bun and native Vite dev locally.
 - [Foldkit](https://alchemy.run/prisma/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Prisma Compute with native local development.
 - [TanStack Start](https://alchemy.run/prisma/frontend/tanstack-start) — Deploy TanStack Start to Prisma Compute with Prisma.Website.TanStackStart — React or Solid SSR on Bun, with native Vite dev locally.
+- [Effect UI](https://alchemy.run/prisma/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Prisma Compute with native local development.
 - [Next.js](https://alchemy.run/prisma/frontend/nextjs) — Deploy Next.js to Prisma Compute with Prisma.Website.Nextjs — a normal Next server on Bun, not OpenNext, and next dev locally.
 - [Vinext](https://alchemy.run/prisma/frontend/vinext) — Deploy vinext to Prisma Compute with the shared Website API, native local development, and traced runtime dependencies.
 - [Nuxt](https://alchemy.run/prisma/frontend/nuxt) — Deploy Nuxt to Prisma Compute with Prisma.Website.Nuxt — Nitro's Node target running on Bun and Nuxt's own dev server locally.
@@ -299,7 +303,7 @@ The AWS hub: overview, What is AWS? (accounts, regions, IAM, resources and ARNs,
 - [What is AWS?](https://alchemy.run/aws/what-is-aws) — The concepts behind AWS — accounts, regions, IAM identities and policies, resources and ARNs, runtimes, event sources, VPCs and the edge — and how @alchemy.run/aws models each of them.
 - [Accounts and regions](https://alchemy.run/aws/accounts-and-regions) — How AWS accounts isolate resources, how regions and Availability Zones place them, and how profiles and stages choose where each Alchemy deploy goes.
 - [IAM and bindings](https://alchemy.run/aws/iam) — How IAM identities, roles, trust, resource-based policies and tag-based access (ABAC) work on AWS, and how Alchemy bindings write each runtime's least-privilege policies from the calls its code makes.
-- [Setup](https://alchemy.run/aws/setup) — Connect Alchemy to AWS with SSO, console login, stored access keys, or CI environment credentials.
+- [Setup](https://alchemy.run/aws/setup) — Connect Alchemy to AWS with an AWS CLI profile (console login, SSO, credential_process, assumed roles), stored access keys, or CI environment credentials.
 - [Local development](https://alchemy.run/aws/local-development) — alchemy dev runs your AWS stack on your machine — Lambda in Docker containers, local S3/DynamoDB/SQS, event sources firing, hot reload — with no AWS account or credentials required.
 - [Choosing a runtime](https://alchemy.run/aws/compute/choosing-a-runtime) — How Lambda Functions, Lambda Web Functions, ECS, EKS and EC2 differ in how they run your code, scale and cost, and how to choose one for each part of an app.
 
@@ -331,6 +335,7 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 - [Websites](https://alchemy.run/aws/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SvelteKit, TanStack Start, Waku, Octane, or any static build to AWS with first-class Website resources.
 - [Vite](https://alchemy.run/aws/frontend/vite) — Deploy a plain Vite app to AWS with AWS.Website.Vite — the vite build output on S3 behind CloudFront, SPA fallback at the edge, and Vite's own dev server under alchemy dev.
 - [Foldkit](https://alchemy.run/aws/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to AWS with native local development.
+- [Effect UI](https://alchemy.run/aws/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to AWS with native local development.
 - [Static sites](https://alchemy.run/aws/frontend/static-site) — Ship a static site to S3 + CloudFront with AWS.Website.StaticSite — build-step support, Router composition, and cache invalidation on deploy.
 - [React SPA](https://alchemy.run/aws/frontend/vite-spa) — Deploy a React single-page app to AWS with AWS.Website.Vite — the Vite build on S3 + CloudFront, deep links answered by index.html out of the box, and Vite's own dev server under alchemy dev.
 - [Vue](https://alchemy.run/aws/frontend/vue) — Deploy a Vue single-page app to AWS with AWS.Website.Vite — S3 + CloudFront, deep links that work by default, and Vue's own Vite dev server under alchemy dev.
@@ -386,11 +391,20 @@ A linear five-part walkthrough from zero to a tested, CI-deployed AWS project. E
 
 ## AWS — Observability
 
-- [CloudWatch](https://alchemy.run/aws/observability/cloudwatch) — How CloudWatch collects logs and metrics from every AWS service, and how alarms and dashboards declared next to your resources watch them.
+- [Canaries & real-user monitoring](https://alchemy.run/aws/observability/canaries-and-rum) — Check that your site works with a scheduled Synthetics canary, and see how it performs for real visitors with a CloudWatch RUM app monitor.
+- [CloudWatch](https://alchemy.run/aws/observability/cloudwatch) — How CloudWatch collects metrics from every AWS service, how alarms and dashboards declared next to your resources watch them, and how one account sees every other account's telemetry.
+- [CloudWatch Omni](https://alchemy.run/aws/observability/omni) — CloudWatch Omni's domains and spaces, where people sign in and own SLOs over your telemetry, plus lookup tables for queries and experiments that score AI agents.
+- [Logs](https://alchemy.run/aws/observability/logs) — How CloudWatch Logs keeps what your Functions and Tasks write, how long it keeps it, and how to count, alert on and act on log lines.
+- [Observability on AWS](https://alchemy.run/aws/observability/overview) — Where logs, metrics and traces go on AWS, what watches them, and which page covers each.
+- [OpenTelemetry](https://alchemy.run/aws/observability/opentelemetry) — Send a runtime's own spans, metrics and logs to CloudWatch over OpenTelemetry, signed by the runtime's AWS identity, with no ingest token.
+- [Prometheus & Grafana](https://alchemy.run/aws/observability/prometheus-grafana) — Store Prometheus metrics in an Amazon Managed Service for Prometheus workspace, fill it from a scraper or your own code, and graph it in Amazon Managed Grafana.
+- [SLOs](https://alchemy.run/aws/observability/slos) — Set a reliability target for a service and track its error budget, with Application Signals over CloudWatch metrics or CloudWatch Omni over OpenTelemetry metrics.
+- [Traces](https://alchemy.run/aws/observability/traces) — Where AWS keeps the spans of a request's path through your services, how Transaction Search moves them into CloudWatch Logs, and how to turn it on from a Stack.
 
 ## AWS — Networking
 
 - [Custom domains](https://alchemy.run/aws/networking/custom-domains) — How a domain reaches a site or API on AWS through a hosted zone, a TLS certificate and DNS records, and how the domain prop sets them up on Websites, Lambda Functions and load balancers.
+- [EC2 at the edge](https://alchemy.run/aws/networking/edge) — How EC2 at the edge runs instances at AWS edge locations on Dedicated Hosts, with a virtual edge network of your own beside your VPC, and how to route, announce and peer its traffic.
 - [VPC & networking](https://alchemy.run/aws/networking) — How a VPC, its subnets, route tables, gateways and security groups decide what can reach what on AWS, which runtimes need one, and how to build one with the Network helper or by hand.
 
 ## GCP
@@ -427,6 +441,7 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 - [React SPA](https://alchemy.run/gcp/frontend/vite-spa) — Deploy a React single-page app to Cloud Run with GCP.Website.Vite — scaffold with Vite, deep links answered by index.html, Vite's dev server under alchemy dev.
 - [Vue](https://alchemy.run/gcp/frontend/vue) — Deploy a Vue single-page app to Cloud Run with GCP.Website.Vite — scaffold with create-vue, deep links answered by index.html.
 - [Foldkit](https://alchemy.run/gcp/frontend/foldkit) — Deploy a Foldkit app to Cloud Run with GCP.Website.Foldkit — a Vite build with deep links that boot the app.
+- [Effect UI](https://alchemy.run/gcp/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Cloud Run with GCP.Website.EffectUI.
 - [Astro](https://alchemy.run/gcp/frontend/astro) — Deploy an Astro site to Cloud Run with GCP.Website.Astro — server-rendered pages, prerendered pages, and Astro's own dev server under alchemy dev.
 - [Next.js](https://alchemy.run/gcp/frontend/nextjs) — Deploy a Next.js app to Cloud Run with GCP.Website.Nextjs — Next's own production server in a container, no OpenNext.
 - [Nuxt](https://alchemy.run/gcp/frontend/nuxt) — Deploy a Nuxt app to Cloud Run with GCP.Website.Nuxt — the nitro Node server in a container, prerendered pages served as static files.
@@ -479,6 +494,118 @@ Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/
 - [Private services](https://alchemy.run/gcp/networking/private-services) — Keep a Cloud Run service private and call it from another service with GCP.Run.InvokeService and Google-signed identity tokens.
 - [VPC & private networking](https://alchemy.run/gcp/networking/vpc) — Give Cloud Run services Direct VPC egress to reach private IPs like Memorystore, and create your own VPC networks and subnets.
 
+## Azure
+
+Azure as Stack resources — Azure Functions, Container Apps, AKS, Storage, Cosmos DB, Service Bus, Key Vault, Front Door websites. Bindings assign least-privilege RBAC roles to the host's managed identity.
+
+- [Azure](https://alchemy.run/azure) — Build on Microsoft Azure with Alchemy. Declare Functions, Container Apps, storage, databases and queues in TypeScript, and let bindings assign each runtime's managed identity the roles its code needs.
+- [What is Azure?](https://alchemy.run/azure/what-is-azure) — The concepts behind Microsoft Azure — tenants, subscriptions, resource groups, Microsoft Entra ID and role assignments, regions, runtimes, storage, messaging and networking — and how @alchemy.run/azure models each of them.
+- [Setup](https://alchemy.run/azure/setup) — Connect Alchemy to Azure — a subscription, a service principal, a profile, and the default location and resource group.
+- [Subscriptions and resource groups](https://alchemy.run/azure/subscriptions-and-resource-groups) — How Azure tenants, subscriptions and resource groups hold your resources, how a profile signs in with a service principal, and how stages and profiles choose where each Alchemy deploy goes.
+- [Local development](https://alchemy.run/azure/local-development) — Run Azure Functions and Azure Storage on your machine with alchemy dev — a local Node.js process, Azurite in Docker, restarts on save, and no Azure credentials.
+
+## Azure — Tutorial
+
+- [Part 1: Your First Stack](https://alchemy.run/azure/tutorial/part-1) — Install Alchemy, create a Stack with an Azure storage account and a blob container, and deploy it to your subscription.
+- [Part 2: Add an Azure Function](https://alchemy.run/azure/tutorial/part-2) — Put an HTTP API on Azure Functions, bind the blob container, and implement GET/PUT routes.
+- [Part 3: Testing](https://alchemy.run/azure/tutorial/part-3) — Write integration tests that deploy your stack and make HTTP requests against the live Azure Function.
+- [Part 4: Stages](https://alchemy.run/azure/tutorial/part-4) — Deploy isolated dev, staging, and prod copies of your stack with --stage, each in its own resource group, and tune the Function per stage.
+- [Part 5: CI/CD](https://alchemy.run/azure/tutorial/part-5) — Deploy from GitHub Actions — production on main, a preview stage per pull request — with a deployer service principal and its secret created as code.
+
+## Azure — Compute
+
+- [AKS](https://alchemy.run/azure/compute/aks) — Run Effect programs as Kubernetes Deployments on an Azure Kubernetes Service cluster, with images built without Docker and bindings granted through Microsoft Entra Workload ID.
+- [App Service](https://alchemy.run/azure/compute/app-service) — Run an Effect or plain fetch handler as an App Service Web App on a plan you size, keep it always on, scale its instances, stage releases in a slot, and bind Storage, Key Vault and Service Bus.
+- [Azure Functions](https://alchemy.run/azure/compute/functions) — Run an Effect HTTP handler on Azure Functions (Flex Consumption) with Azure.Functions.Function — bindings that grant roles to its managed identity, timers, event triggers, and scaling.
+- [Batch](https://alchemy.run/azure/compute/batch) — Run large parallel workloads on Azure Batch — declare an account and a pool of VMs that scales on pending tasks, then submit jobs and tasks and track them from a Function.
+- [Choosing a runtime](https://alchemy.run/azure/compute/choosing-a-runtime) — How Azure Functions, App Service, Container Apps, Container Instances, AKS and virtual machines differ in how they run your code, scale and cost, and how to choose one for each part of an app.
+- [Container Apps](https://alchemy.run/azure/compute/container-apps) — Run an Effect program as an Azure Container App or Container Apps job — no Docker, scale to zero, KEDA event sources, schedules, and bindings that grant roles to its managed identity.
+- [Container Instances](https://alchemy.run/azure/compute/container-instances) — Run your program or any image as an Azure Container Instances container group, billed per second, with sidecars, run-to-completion jobs, Spot capacity, a private subnet and bindings.
+- [Container Registry](https://alchemy.run/azure/compute/container-registry) — Keep container images in Azure Container Registry — create a registry, give CI a repository-scoped token, cache upstream images, build on a schedule with ACR Tasks, and read tags from a runtime.
+- [Effect workflows](https://alchemy.run/azure/compute/effect-workflows) — Host Effect workflows in an Azure.Functions.WorkflowFunction, start and read runs from another runtime, and let them sleep and wait for signals durably.
+- [Virtual machines](https://alchemy.run/azure/compute/vms) — Run an Effect program on an Azure Linux virtual machine as a systemd service, with its network, SSH key, background loops, and bindings that grant roles to the VM's managed identity.
+
+## Azure — Frontend
+
+- [Websites](https://alchemy.run/azure/frontend/websites) — Deploy Vite, Astro, Next.js, Nuxt, SvelteKit, TanStack Start, React Router, SolidStart, Waku, vinext, Octane, Foldkit, Vocs, or any static build to Azure with Azure.Website — assets on Blob Storage, server rendering on Azure Functions, both behind Azure Front Door.
+- [Vite](https://alchemy.run/azure/frontend/vite) — Deploy a Vite SPA to Blob Storage behind Azure Front Door with Azure.Website.Vite — no Docker, no server, and Vite's own dev server under alchemy dev.
+- [Static sites](https://alchemy.run/azure/frontend/static-site) — Deploy any build command's output to Blob Storage behind Azure Front Door with Azure.Website.StaticSite — no server, no Docker, and a purge of changed paths on every deploy.
+- [Astro](https://alchemy.run/azure/frontend/astro) — Deploy an Astro app to Azure with Azure.Website.Astro — on-demand pages on a Flex Consumption Function, assets and prerendered pages on Blob Storage, both behind Azure Front Door.
+- [Foldkit](https://alchemy.run/azure/frontend/foldkit) — Deploy a Foldkit app to Azure with Azure.Website.Foldkit — a browser-only SPA or prerendered pages on Blob Storage, SSR on a Flex Consumption Function, all behind Azure Front Door.
+- [Next.js](https://alchemy.run/azure/frontend/nextjs) — Deploy a Next.js app to Azure with Azure.Website.Nextjs — Next's standalone server on a Flex Consumption Function, hashed assets and public/ files on Blob Storage, both behind Azure Front Door.
+- [Vinext](https://alchemy.run/azure/frontend/vinext) — Deploy a vinext App Router app to Azure with Azure.Website.Vinext — rendering and route handlers on a Flex Consumption Function, assets on Blob Storage, both behind Azure Front Door.
+- [Nuxt](https://alchemy.run/azure/frontend/nuxt) — Deploy a Nuxt app to Azure with Azure.Website.Nuxt — nitro's server on a Flex Consumption Function, assets and prerendered routes on Blob Storage, both behind Azure Front Door.
+- [React Router](https://alchemy.run/azure/frontend/react-router) — Deploy a React Router v7 app in framework mode to Azure with Azure.Website.ReactRouter — loaders on a Flex Consumption Function, assets on Blob Storage, both behind Azure Front Door.
+- [SolidStart](https://alchemy.run/azure/frontend/solidstart) — Deploy a SolidStart app to Azure with Azure.Website.SolidStart — the nitro server on a Flex Consumption Function, .output/public on Blob Storage, both behind Azure Front Door.
+- [SvelteKit](https://alchemy.run/azure/frontend/sveltekit) — Deploy a SvelteKit app to Azure with Azure.Website.SvelteKit — kit's server on a Flex Consumption Function, client assets and prerendered pages on Blob Storage, both behind Azure Front Door.
+- [TanStack Start](https://alchemy.run/azure/frontend/tanstack-start) — Deploy a TanStack Start app to Azure with Azure.Website.TanStackStart — server rendering and server functions on a Flex Consumption Function, assets on Blob Storage, both behind Azure Front Door.
+- [Octane](https://alchemy.run/azure/frontend/octane) — Deploy an OctaneJS app to Azure with Azure.Website.Octane — SSR on a Flex Consumption Function, assets on Blob Storage, both behind Azure Front Door.
+- [Vocs](https://alchemy.run/azure/frontend/vocs) — Deploy a Vocs documentation site to Azure with Azure.Website.Vocs — pages on a Flex Consumption Function, assets on Blob Storage, both behind Azure Front Door.
+- [Waku](https://alchemy.run/azure/frontend/waku) — Deploy a Waku app to Azure with Azure.Website.Waku — React Server Components on a Flex Consumption Function, assets and prerendered pages on Blob Storage, both behind Azure Front Door.
+
+## Azure — Storage & databases
+
+- [Azure Managed Redis](https://alchemy.run/azure/data/redis) — Create an Azure Managed Redis cluster, grant an Azure Function access with an access policy, and run Redis commands with a Microsoft Entra token.
+- [Azure SQL](https://alchemy.run/azure/data/sql) — Create an Azure SQL server and database, query it from an Azure Function with @effect/sql-mssql, and apply migrations on the first request.
+- [Blob and Table storage](https://alchemy.run/azure/data/storage) — Create an Azure Storage account, read and write blobs from an Azure Function with Read, Write, and ReadWrite bindings, and keep key/value entities in Table storage.
+- [Cosmos DB](https://alchemy.run/azure/data/cosmos-db) — Create a serverless Cosmos DB for NoSQL account, read and write documents from an Azure Function with Read, Write, and ReadWrite container bindings, and react to the change feed.
+- [MySQL](https://alchemy.run/azure/data/mysql) — Run Azure Database for MySQL flexible server — a server, databases, firewall rules and migrations at deploy time — and connect to it from a Function.
+- [PostgreSQL](https://alchemy.run/azure/data/postgres) — Run Azure Database for PostgreSQL flexible server, apply Drizzle migrations at deploy time, and query it from an Azure Function.
+
+## Azure — AI
+
+- [Agents](https://alchemy.run/azure/ai/agents) — Run agents on the Azure AI Foundry Agent Service — a Foundry account and project, a model deployment, then create agents, start threads and runs, poll them, and answer tool calls from a Function.
+- [AI Search](https://alchemy.run/azure/ai/search) — Run Azure AI Search — a search service, an index schema with suggesters, scoring and vector fields — and load and query documents from a Function with Entra ID roles on the index.
+- [Azure OpenAI](https://alchemy.run/azure/ai/openai) — Deploy gpt-4.1-mini and an embeddings model on an Azure AI services account, and call them from a Function with its managed identity, with no API key.
+- [Content Safety](https://alchemy.run/azure/ai/content-safety) — Screen user input and model output with Azure AI Content Safety — score text and images for harm, catch prompt injection, match blocklists — and set content filters on your Azure OpenAI deployments.
+- [Document Intelligence](https://alchemy.run/azure/ai/document-intelligence) — Extract text, tables and fields from PDFs and images with Azure AI Document Intelligence — start an analysis from a Function with a prebuilt model, then read the result, with Entra roles on the account.
+- [Language, speech & vision](https://alchemy.run/azure/ai/language-speech-vision) — Call Azure AI Language, Translator, Speech and Vision from a Function — sentiment, entities and PII, translation, transcription and image analysis — each with one Entra role on your Azure AI services account.
+- [Machine Learning](https://alchemy.run/azure/ai/machine-learning) — Declare an Azure Machine Learning workspace, training compute that scales to zero, managed online endpoints with blue-green deployments, and pay-per-token serverless endpoints for catalog models.
+
+## Azure — Messaging & events
+
+- [Event Grid](https://alchemy.run/azure/messaging/event-grid) — Publish events to an Event Grid topic from an Azure Function, handle events from topics and Azure resources in a Function, route them to queues, and pull them from namespace topics.
+- [Event Hubs](https://alchemy.run/azure/messaging/event-hubs) — Send events to an Azure event hub from an Azure Function, route them with partition keys, and consume them in batches with a native Event Hubs trigger.
+- [IoT Hub](https://alchemy.run/azure/messaging/iot-hub) — Connect devices to Azure IoT Hub — create a hub, give each reading service its own consumer group on the built-in Event Hubs endpoint, tune cloud-to-device messaging, and export the device registry from a runtime.
+- [Service Bus](https://alchemy.run/azure/messaging/service-bus) — Send to Service Bus queues and topics from an Azure Function, consume them with native triggers or peek-lock receives, filter subscriptions, and dead-letter failures.
+- [Storage queues](https://alchemy.run/azure/messaging/storage-queues) — Create an Azure Storage queue, send messages from one Azure Function, and consume them in another with a queue trigger or your own receive loop.
+
+## Azure — APIs & realtime
+
+- [API Management](https://alchemy.run/azure/apis/api-management) — Put Azure API Management in front of your APIs — a gateway service, APIs imported from OpenAPI or defined by operation, policies, backends, products and subscription keys.
+- [Web PubSub & SignalR](https://alchemy.run/azure/apis/web-pubsub) — Push messages to browsers over WebSockets with Azure Web PubSub — a service and hubs, client tokens from a Function, groups, and sending from your code — and when to use Azure SignalR Service instead.
+
+## Azure — Email & SMS
+
+- [Sending email](https://alchemy.run/azure/email/email) — Send email with Azure Communication Services — an email service, an Azure-managed or custom sender domain, sender addresses, and SendEmail from a Function with an Entra role, no keys.
+- [SMS](https://alchemy.run/azure/email/sms) — Send text messages with Azure Communication Services — get a phone number, send from a Function with an Entra role, read delivery reports, and keep track of opt-outs.
+
+## Azure — Accounts & access
+
+- [App Configuration](https://alchemy.run/azure/security/app-configuration) — Keep settings and feature flags in an Azure App Configuration store — declare key-values per label, reference Key Vault secrets, snapshot a release, and read or change settings from a runtime with Entra ID.
+- [Key Vault](https://alchemy.run/azure/security/key-vault) — Keep secrets and keys in Azure Key Vault, read a secret on every request, rotate it from code, and encrypt and sign without ever holding key material.
+- [Managed identity & bindings](https://alchemy.run/azure/security/identity) — See which identity an Azure binding assigns its role to, which role it assigns on which resource, how hosts on AWS, Google Cloud and Cloudflare sign in, and how removing a binding revokes the role.
+
+## Azure — Observability
+
+- [Alerts](https://alchemy.run/azure/observability/alerts) — Alert when a KQL query over your logs crosses a threshold, notify people with an action group, mute alerts on a schedule, and watch Application Insights with smart detectors.
+- [Application Insights](https://alchemy.run/azure/observability/application-insights) — Trace your app with Application Insights — a component that stores telemetry in a Log Analytics workspace, a Function that sends it requests and traces, KQL over the App tables, and a smart detector that alerts on failure anomalies.
+- [Logs & queries](https://alchemy.run/azure/observability/monitor) — Declare a Log Analytics workspace and custom tables in the same Stack as your app, send Container Apps and resource logs to it, then query logs, send rows, and read metrics from a Function.
+- [Prometheus & Grafana](https://alchemy.run/azure/observability/prometheus-grafana) — Store Prometheus metrics in an Azure Monitor workspace, precompute series and alert with managed rule groups, and chart them in Azure Managed Grafana.
+
+## Azure — Networking & edge
+
+- [DNS & custom domains](https://alchemy.run/azure/networking/dns) — Serve a domain from an Azure DNS zone, point names at Azure resources with alias records, delegate a subdomain, and put a custom domain with TLS on a Web App.
+- [Front Door & CDN](https://alchemy.run/azure/networking/front-door) — Put Azure Front Door in front of a Web App, a Container App, or a static site — endpoints, origin groups, routes, edge caching, rules, a custom domain, a WAF policy — and fail over between regions with Traffic Manager.
+- [Private access](https://alchemy.run/azure/networking/private-access) — Close Storage and Key Vault to the internet and reach them over private endpoints, route a Web App's traffic through your network, and name your own hosts with private DNS.
+- [Virtual networks](https://alchemy.run/azure/networking) — Create a virtual network and subnets, filter traffic, put VMs and Container Apps in it, give outbound traffic a fixed IP, and peer two networks.
+
+## Azure — Analytics
+
+- [Data Explorer](https://alchemy.run/azure/analytics/data-explorer) — Run Azure Data Explorer — a Kusto cluster and database with retention and caching, tables and mappings from a KQL script, continuous ingestion from Event Hubs, and database roles.
+- [Stream Analytics](https://alchemy.run/azure/analytics/stream-analytics) — Query events as they arrive with Azure Stream Analytics — a streaming job, Event Hubs and Blob inputs, a SQL query with time windows, outputs to Storage and Event Hubs — and start it from a Function.
+- [Synapse & Data Factory](https://alchemy.run/azure/analytics/synapse) — Build a data platform on Azure — a Data Lake, a Synapse workspace with serverless SQL, a dedicated SQL pool and a Spark pool, and Data Factory pipelines on a schedule or started from a Function.
+
 ## Fly — start here
 
 The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the proxy, private networking, Volumes, managed data and how Alchemy models each), setup (org, API token, profile), and networking.
@@ -518,12 +645,13 @@ The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the
 
 ## Fly — Frontend
 
-- [Websites](https://alchemy.run/fly/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Vocs, or any static build to Fly with first-class Website resources.
+- [Websites](https://alchemy.run/fly/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Effect UI, Vocs, or any static build to Fly with first-class Website resources.
 - [Vite](https://alchemy.run/fly/frontend/vite) — Deploy a Vite SPA to Fly with Fly.Website.Vite — static assets on a Node Machine, fly.dev (or your domain) over HTTPS, and Vite's own dev server under alchemy dev.
 - [Static sites](https://alchemy.run/fly/frontend/static-site) — Deploy a static site to Fly with Fly.Website.StaticSite — a build command, a Node static-file server on a Machine, and https://{app}.fly.dev (or your hostname) on deploy.
 - [React Router](https://alchemy.run/fly/frontend/react-router) — Deploy React Router v8 (framework mode) to Fly with Fly.Website.ReactRouter — SSR on a Machine, client assets baked into the image, and React Router's own Vite dev server under alchemy dev.
 - [Foldkit](https://alchemy.run/fly/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Fly with native local development.
 - [TanStack Start](https://alchemy.run/fly/frontend/tanstack-start) — Deploy TanStack Start (React or Solid) to Fly with Fly.Website.TanStackStart — SSR on a Machine, client assets baked into the image, and TanStack Start's own Vite dev server under alchemy dev.
+- [Effect UI](https://alchemy.run/fly/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Fly with native local development.
 - [Next.js](https://alchemy.run/fly/frontend/nextjs) — Deploy a Next.js app to Fly with Fly.Website.Nextjs — next build plus a Node next({ dev: false }) Machine, and next dev under alchemy dev.
 - [Vinext](https://alchemy.run/fly/frontend/vinext) — Deploy vinext to Fly with the shared Website API, native local development, and a platform-specific data cache.
 - [Nuxt](https://alchemy.run/fly/frontend/nuxt) — Deploy a Nuxt app to Fly with Fly.Website.Nuxt — nitro's node preset on a Machine, assets baked into the image, and Nuxt's own dev server under alchemy dev.
@@ -567,12 +695,13 @@ The Hetzner hub: overview, What is Hetzner? (projects, locations, Servers, Servi
 
 ## Hetzner — Frontend
 
-- [Websites](https://alchemy.run/hetzner/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Vocs, or any static build to Hetzner with first-class Website resources.
+- [Websites](https://alchemy.run/hetzner/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Effect UI, Vocs, or any static build to Hetzner with first-class Website resources.
 - [Vite](https://alchemy.run/hetzner/frontend/vite) — Deploy a Vite SPA to Hetzner with Hetzner.Website.Vite — static assets as a systemd unit on a Server, http://{ipv4}:3000, and Vite's own dev server under alchemy dev.
 - [Static sites](https://alchemy.run/hetzner/frontend/static-site) — Deploy a static site to Hetzner with Hetzner.Website.StaticSite — a build command, a systemd unit on a Server, and http://{ipv4}:3000 (or your hostname) on deploy.
 - [React Router](https://alchemy.run/hetzner/frontend/react-router) — Deploy React Router v8 (framework mode) to Hetzner with Hetzner.Website.ReactRouter — SSR as a systemd unit on port 3000, client assets baked into the unit, and React Router's own Vite dev server under alchemy dev.
 - [Foldkit](https://alchemy.run/hetzner/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Hetzner with native local development.
 - [TanStack Start](https://alchemy.run/hetzner/frontend/tanstack-start) — Deploy TanStack Start (React or Solid) to Hetzner with Hetzner.Website.TanStackStart — SSR as a systemd unit on port 3000, client assets baked into the unit, and TanStack Start's own Vite dev server under alchemy dev.
+- [Effect UI](https://alchemy.run/hetzner/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Hetzner with native local development.
 - [Next.js](https://alchemy.run/hetzner/frontend/nextjs) — Deploy a Next.js app to Hetzner with Hetzner.Website.Nextjs — next build plus a Node next({ dev: false }) systemd unit, and next dev under alchemy dev.
 - [Vinext](https://alchemy.run/hetzner/frontend/vinext) — Deploy vinext to Hetzner with the shared Website API, native local development, and a platform-specific data cache.
 - [Nuxt](https://alchemy.run/hetzner/frontend/nuxt) — Deploy a Nuxt app to Hetzner with Hetzner.Website.Nuxt — nitro's node preset as a systemd unit on port 3000, and Nuxt's own dev server under alchemy dev.
@@ -622,12 +751,13 @@ The Railway hub: overview, What is Railway? (workspaces, projects, environments,
 
 ## Railway — Frontend
 
-- [Websites](https://alchemy.run/railway/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Vocs, or any static build to Railway with first-class Website resources.
+- [Websites](https://alchemy.run/railway/frontend/websites) — Deploy Vite, Astro, Next.js, vinext, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Effect UI, Vocs, or any static build to Railway with first-class Website resources.
 - [Vite](https://alchemy.run/railway/frontend/vite) — Deploy a Vite SPA to Railway with Railway.Website.Vite — static assets on a container Service, a *.up.railway.app URL (or your domain), and Vite's own dev server under alchemy dev.
 - [Static sites](https://alchemy.run/railway/frontend/static-site) — Deploy a static site to Railway with Railway.Website.StaticSite — a build command, a container Service.
 - [React Router](https://alchemy.run/railway/frontend/react-router) — Deploy React Router v8 (framework mode) to Railway with Railway.Website.ReactRouter — SSR on a container Service, client assets in the image, and React Router's own Vite dev server under alchemy dev.
 - [Foldkit](https://alchemy.run/railway/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Railway with native local development.
 - [TanStack Start](https://alchemy.run/railway/frontend/tanstack-start) — Deploy TanStack Start (React or Solid) to Railway with Railway.Website.TanStackStart — SSR on a container Service, client assets in the image, and TanStack Start's own Vite dev server under alchemy dev.
+- [Effect UI](https://alchemy.run/railway/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Railway with native local development.
 - [Next.js](https://alchemy.run/railway/frontend/nextjs) — Deploy a Next.js app to Railway with Railway.Website.Nextjs — next build plus a Node next({ dev: false }) container, and next dev under alchemy dev.
 - [Vinext](https://alchemy.run/railway/frontend/vinext) — Deploy vinext to Railway with the shared Website API, native local development, and a platform-specific data cache.
 - [Nuxt](https://alchemy.run/railway/frontend/nuxt) — Deploy a Nuxt app to Railway with Railway.Website.Nuxt — nitro's node preset on a Service, and Nuxt's own dev server under alchemy dev.
@@ -708,8 +838,9 @@ DigitalOcean: App Platform runtimes and Functions, Droplets, Kubernetes, MicroVM
 - [Vite](https://alchemy.run/digitalocean/frontend/vite) — Deploy a Vite app to DigitalOcean App Platform with DigitalOcean.Website.Vite, built on your machine and served by an App, with Vite's own dev server under alchemy dev.
 - [Vocs](https://alchemy.run/digitalocean/frontend/vocs) — Deploy a Vocs app to DigitalOcean App Platform with DigitalOcean.Website.Vocs, built on your machine and served by an App, with Vocs's own dev server under alchemy dev.
 - [Foldkit](https://alchemy.run/digitalocean/frontend/foldkit) — Deploy a Foldkit app to DigitalOcean App Platform with DigitalOcean.Website.Foldkit, built on your machine and served by an App, with Foldkit's own dev server under alchemy dev.
+- [Effect UI](https://alchemy.run/digitalocean/frontend/effect-ui) — Deploy an Effect UI app to DigitalOcean App Platform with DigitalOcean.Website.EffectUI, built on your machine and served by an App.
 - [Octane](https://alchemy.run/digitalocean/frontend/octane) — Deploy a Octane app to DigitalOcean App Platform with DigitalOcean.Website.Octane, built on your machine and served by an App, with Octane's own dev server under alchemy dev.
-- [Websites](https://alchemy.run/digitalocean/frontend/websites) — Deploy Astro, Next.js, Nuxt, SvelteKit, SolidStart, React Router, TanStack Start, Waku, Vinext, Vite, Vocs, Foldkit, Octane and static sites to DigitalOcean App Platform from one Stack.
+- [Websites](https://alchemy.run/digitalocean/frontend/websites) — Deploy Astro, Next.js, Nuxt, SvelteKit, SolidStart, React Router, TanStack Start, Waku, Vinext, Vite, Vocs, Foldkit, Effect UI, Octane and static sites to DigitalOcean App Platform from one Stack.
 
 ## PlanetScale
 
@@ -768,8 +899,39 @@ Neon backend resources: Postgres branches, Functions, private object storage, ma
 - [Waku](https://alchemy.run/neon/frontend/waku) — Package Waku RSC and static pages for Neon Functions, with native Waku development.
 - [Octane](https://alchemy.run/neon/frontend/octane) — Package Octane rendering and server routes as a Neon Function Fetch artifact.
 - [Foldkit](https://alchemy.run/neon/frontend/foldkit) — Deploy Foldkit SPA, SSR, SSG, and hybrid applications to Neon Functions with native local development.
+- [Effect UI](https://alchemy.run/neon/frontend/effect-ui) — Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Neon Functions with native local development.
 - [Vocs](https://alchemy.run/neon/frontend/vocs) — Package Vocs documentation and its Waku RSC handler for Neon Functions.
 - [Static Site](https://alchemy.run/neon/frontend/static-site) — Run a static-site build command and package its output for a Neon Function.
+
+## Convex
+
+Convex projects, deployments, keys and functions as Stack resources, with bindings that call functions from any host.
+
+- [Convex](https://alchemy.run/convex) — Build on Convex with Alchemy. Declare projects and deployments in TypeScript, write queries, mutations and actions with Effect, and call them typed from your Workers and Lambdas.
+- [What is Convex?](https://alchemy.run/convex/what-is-convex) — The concepts behind Convex — teams, projects, deployments, tables, queries, mutations and actions, and self-hosting — and how @alchemy.run/convex models each of them.
+- [Setup](https://alchemy.run/convex/setup) — Install @alchemy.run/convex, create a Convex team access token, and connect it with a profile or CI environment variables.
+- [Part 1: Your First Stack](https://alchemy.run/convex/tutorial/part-1) — Declare a Convex table, a query and a mutation with Effect, create a project and a deployment, and push your functions.
+- [Part 2: Add a Worker](https://alchemy.run/convex/tutorial/part-2) — Call your Convex functions from a Cloudflare Worker with the RunQuery and RunMutation bindings.
+- [Part 3: Testing](https://alchemy.run/convex/tutorial/part-3) — Deploy your Stack in a test, send it a request, and tear it down.
+- [Part 4: Stages](https://alchemy.run/convex/tutorial/part-4) — Give every developer and pull request their own Convex deployment.
+- [Part 5: CI/CD](https://alchemy.run/convex/tutorial/part-5) — Deploy from GitHub Actions with a Convex access token.
+- [Teams and tokens](https://alchemy.run/convex/teams-and-tokens) — How a Convex team holds your projects and deployments, how Alchemy signs in to it with a team access token, and the narrower keys your Stack creates for pushes, CI and runtimes.
+- [Deploy keys](https://alchemy.run/convex/deployments/deploy-keys) — Create deploy keys for CI, and preview keys that create previews.
+- [Projects](https://alchemy.run/convex/deployments/projects) — Create a Convex project, name it, tag it, and decide what happens on destroy.
+- [Deployments](https://alchemy.run/convex/deployments/deployments) — Create prod, dev and preview deployments, move them between projects, and pause them.
+- [Custom domains](https://alchemy.run/convex/deployments/custom-domains) — Serve a Convex deployment from your own domain.
+- [Canonical URLs](https://alchemy.run/convex/deployments/canonical-urls) — Set the URL a Convex deployment reports as its own.
+- [Usage limits](https://alchemy.run/convex/deployments/usage-limits) — Get warned, or pause a deployment, when it uses too much.
+- [Tables](https://alchemy.run/convex/functions/tables) — Declare Convex tables with Effect Schema, index them with Convex's own builder, and read and write documents from your functions.
+- [Queries, mutations and actions](https://alchemy.run/convex/functions/queries-mutations-actions) — Declare Convex queries, mutations and actions with Effect Schema, implement them as Layers, schedule work after a mutation commits, and bind other clouds from an action.
+- [Push functions](https://alchemy.run/convex/functions/functions) — Push your Convex functions and schema on every deploy, with a key that only lives for the push.
+- [Environment variables](https://alchemy.run/convex/functions/environment-variables) — Set a deployment's variables from your Stack, take over ones set by hand, set project defaults, and read secrets from a secrets manager.
+- [Calling functions](https://alchemy.run/convex/functions/calling-functions) — Call Convex queries, mutations and actions from a Worker or Lambda, typed by their declarations, and read usage, audit logs and data.
+- [Connect](https://alchemy.run/convex/functions/connect) — Give a Worker or Lambda your deployment's URLs for the convex client.
+- [Log streams](https://alchemy.run/convex/observability/log-streams) — Send a Convex deployment's logs to a webhook or another service.
+- [Backend](https://alchemy.run/convex/self-hosted/backend) — Run one self-hosted Convex backend on AWS, with its own network, buckets and TLS.
+- [Platform](https://alchemy.run/convex/self-hosted/platform) — Share one network, load balancer, database server and buckets between stages.
+- [Two AWS accounts](https://alchemy.run/convex/self-hosted/two-accounts) — Keep production in its own account and give every other stage a preview in a shared development account.
 
 ## Turso
 
@@ -849,6 +1011,47 @@ Archil runs commands, processes and programs against durable disks in Firecracke
 - [Branches and checkpoints](https://alchemy.run/archil/storage/branches) — Seed a disk once, checkpoint it at deploy time, and copy a writable branch per session in milliseconds.
 - [Your own bucket](https://alchemy.run/archil/storage/your-own-bucket) — Keep a disk's files as ordinary objects in your own S3, R2, GCS or Azure bucket, with no keys for S3.
 
+## AI
+
+Work described as processes that run on any agent harness: prose that mentions the models, tools, MCP servers and other processes it uses, the sandboxes tools work in, and where sessions run.
+
+- [AI](https://alchemy.run/ai) — Model agentic processes in code with @alchemy.run/ai. A process is prose that mentions the tools, models, other processes and business domain it works on, and runs on any agent harness.
+- [What is Alchemy AI?](https://alchemy.run/ai/what-is-alchemy-ai) — The concepts of Alchemy AI, from the top down. Processes describe agentic work in prose, mention the tools, models and business domain they work on, and deploy with their infrastructure as one type-checked program.
+- [Project layout](https://alchemy.run/ai/project-layout) — How to lay out an Alchemy AI project. One file per tool and per process, named after what it declares and its kind, with the contract and its Layer together.
+- [Part 1: A process](https://alchemy.run/ai/tutorial/part-1) — Start an issue board run by AI processes. Declare a model, describe the work as a process, host each of its sessions in a Durable Object, and ask a session from a Worker.
+- [Part 2: A board to report to](https://alchemy.run/ai/tutorial/part-2) — Declare a board of issues with an aggregate, two commands and a view, and mention the command and the view a Triage session may use, so it reports by sending a command.
+- [Part 3: Events start the work](https://alchemy.run/ai/tutorial/part-3) — Let the board decide when a session starts. A Domain policy hands each reported issue to its Triage session and passes replies on, and GitHub's events become commands.
+- [Part 4: The repository, and another harness](https://alchemy.run/ai/tutorial/part-4) — Give each session a sandbox with the repository, coding tools to read it, tools of your own to search and answer, and a process to follow. Then run the same sessions on OpenCode.
+- [Part 5: Prove what a session can't break](https://alchemy.run/ai/tutorial/part-5) — State the board's rules on its aggregate and verify them with Domain's prover, so no command a session sends can break them, whatever the model decides to do.
+- [Part 6: Act for a maintainer](https://alchemy.run/ai/tutorial/part-6) — Delegate to sessions. Guard labeling with Effect RPC middleware, run the triage sessions as the board's bot, let a signed-in maintainer ask a session that acts as them, and refuse anyone who is no longer a maintainer, on every call.
+- [Processes](https://alchemy.run/ai/processes) — Declare a process with AI.Process: prose that says how to do a piece of work with the tools, models and other processes it mentions. Reach sessions of it by key and talk to them.
+- [Processes that use processes](https://alchemy.run/ai/process-graphs) — A process that mentions another may follow it, reading its prose into its own conversation, or start it as a session of its own. Models are mentioned the same way.
+- [Models](https://alchemy.run/ai/models) — Name a model once with AI.Model and back it with any Effect AI LanguageModel Layer, so a harness changes LLM by changing one Layer.
+- [Tools](https://alchemy.run/ai/tools) — Declare a tool with AI.Tool — its parameters, what it returns and how it fails — and implement it as a Layer or on the class, on any harness.
+- [Delegation](https://alchemy.run/ai/delegation) — A user delegates work to a session, which then calls tools, models and commands as them, checked by your own Effect RPC middleware. Set it up step by step, then apply it to scoping data, revoking access, metering and Domain commands.
+- [Coding tools](https://alchemy.run/ai/coding-tools) — AI.Bash, AI.Read, AI.Edit, AI.Write, AI.Grep and AI.Glob are names every harness implements its own way. Use a harness's own tools, or replace any of them with yours.
+- [MCP servers](https://alchemy.run/ai/mcp-servers) — Name an MCP server once with AI.McpServer, reach it with an Effect AI McpClient Layer, and give its tools to any harness.
+- [Code mode](https://alchemy.run/ai/code-mode) — List tools inside AI.CodeMode and the model reaches them from a program it writes, against typed declarations of each tool, on any harness.
+- [Choose a harness](https://alchemy.run/ai/harnesses) — A process names no coding agent. Provide Pi.HarnessLive or OpenCode.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
+- [Pi](https://alchemy.run/ai/pi) — Run sessions on Pi Durable, the engine of the Pi coding agent. Conversations in a Durable Object's SQLite, tools and models as Layers, coding tools in a sandbox, extensions, and runs that resume after a crash.
+- [OpenCode](https://alchemy.run/ai/opencode) — Run sessions on OpenCode inside a Cloudflare Durable Object. Your models answer its requests and your tools run beside it, and a sandbox is only where tools find files and a shell.
+- [Sandboxes](https://alchemy.run/ai/sandboxes) — AI.Sandboxes maps each conversation to a sandbox on Boat, E2B, Daytona, Modal, Archil or Cloudflare Containers, and AI.Sandbox gives a tool that conversation's files and shell.
+- [Where sessions run](https://alchemy.run/ai/hosting) — Give a process's Layer to a host and each of its sessions runs in an object of its own. Policies, sagas and Workers hold a session by its key, send it work, and read where it stands and its transcript.
+- [Cloudflare](https://alchemy.run/ai/cloudflare) — Host a process on Cloudflare Durable Objects. Each session is one Durable Object of the Worker that provides the Layer, with its own storage and alarm.
+- [Rivet](https://alchemy.run/ai/rivet) — Host a process on Rivet Durable Objects. Each session is an actor with its own SQLite, on nodes in the pool you give it.
+- [Effect Cluster](https://alchemy.run/ai/effect-cluster) — Host a process on Effect Cluster entities. Each session is an entity id, with its state in the cluster's Postgres, on runners in the pool you give it.
+- [In memory](https://alchemy.run/ai/in-memory) — Host a process in one program's memory with AI.MemorySessions, and play it with AI.scripted in place of a model, for tests and single-process apps.
+- [Boat](https://alchemy.run/ai/boat) — Run a harness's sandboxes on Boat with AIBoat.Sandboxes, each started from a Boat snapshot, found by a key label and stopped with its disk kept.
+- [E2B](https://alchemy.run/ai/e2b) — Run a harness's sandboxes on E2B with AIE2B.Sandboxes, each started from an E2B template, found by its key metadata and paused with its memory and files kept.
+- [Daytona](https://alchemy.run/ai/daytona) — Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
+- [Modal](https://alchemy.run/ai/modal) — Run a harness's sandboxes on Modal with AIModal.Sandboxes, each started from a Modal image and named by its key. Modal has no pause, so an idle sandbox ends.
+- [Archil](https://alchemy.run/ai/archil) — Run a harness's sandboxes on Archil with AIArchil.Sandboxes, each started from an Archil image, named by its key and paused with its memory and files kept.
+- [Cloudflare Containers](https://alchemy.run/ai/cloudflare-containers) — Run a harness's sandboxes on Cloudflare Containers with AICloudflare.Sandboxes, each a container of its own Durable Object, saved in a snapshot when idle and optionally kept in Durable Object storage.
+- [Sandbox gateways](https://alchemy.run/ai/sandbox-gateway) — A sandbox runs code you don't trust. A gateway runs the sandbox's bindings outside it, so the program calls GitHub, S3 or any other binding without holding a credential.
+- [Build your own](https://alchemy.run/ai/custom-sandboxes) — Write an AI.Sandboxes Layer for a sandbox platform of your own, or one that finds, creates and suspends sandboxes differently from the Layers @alchemy.run/ai ships.
+- [Processes and Domain models](https://alchemy.run/ai/domain) — Mention a Domain model's commands and views in a process's prose, say who each session acts as, and let a policy hand it work. A process belongs to no model, can work with several, and reports by sending their commands.
+- [Connect a front end](https://alchemy.run/ai/front-end) — A front end sends commands and reads the board through your Domain model's Api, and reads an agent's status, transcript and answer as it is written from its session, polled or pushed over a socket.
+
 ## Boat
 
 Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any Worker and their lifecycle, programs served from a sandbox, snapshots and forks, environments, ports, and webhooks.
@@ -877,7 +1080,7 @@ Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any W
 
 Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, AWS, GCP, Kubernetes, Fly, Hetzner or Railway (or Rivet Cloud), with key-value storage, SQL and alarms, called by name from any runtime.
 
-- [Rivet](https://alchemy.run/rivet) — Build on Rivet with Alchemy. Declare Durable Objects and Durable Streams in TypeScript, run the control plane and its nodes on the cloud you choose or on Rivet Cloud, and call any instance by name from any runtime.
+- [Rivet](https://alchemy.run/rivet) — Build on Rivet with Alchemy. Declare Durable Objects, Durable Streams and agentOS sandboxes in TypeScript, run the control plane and its nodes on the cloud you choose or on Rivet Cloud, and call any instance by name from any runtime.
 - [What is Rivet?](https://alchemy.run/rivet/what-is-rivet) — The concepts behind Rivet — Actors, one instance per name, state that lives with it, sleeping and waking, calls, the control plane, namespaces, pools, the gateway, Rivet Services and Rivet Cloud — and how @alchemy.run/rivet models each of them.
 - [Setup](https://alchemy.run/rivet/setup) — Install the Rivet provider, the provider for the cloud you run it on, and get Docker ready to run Rivet on your machine.
 - [Control planes and namespaces](https://alchemy.run/rivet/namespaces) — What holds a Rivet app — a control plane you run or Rivet Cloud, divided into namespaces — how Alchemy gives each stage its own namespace, and when to give an environment a control plane of its own.
@@ -896,6 +1099,7 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [RivetKit Effect Actors](https://alchemy.run/rivet/rivetkit-effect) — Deploy Actors written with RivetKit's Effect SDK, unchanged, to a Rivet control plane and pool on any cloud.
 - [Rust Actors](https://alchemy.run/rivet/rivetkit-rust) — Deploy Actors written with RivetKit's Rust SDK, unchanged, to a Rivet control plane and pool. Alchemy compiles the crate into the pool's node image.
 - [Durable Streams](https://alchemy.run/rivet/durable-streams) — Append-only logs with a replayable history, one per key, served by Rivet Services — declare one with its message Schema, append, read from an offset, follow it live, and choose its wire format as a Layer.
+- [agentOS Sandboxes](https://alchemy.run/rivet/sandboxes) — agentOS VMs on Rivet Services as sandboxes — declare a base with its software and environment, get a VM by key, and run commands, read and write files, stream processes, open a terminal and reach servers inside it from any runtime.
 - [Control Plane](https://alchemy.run/rivet/control-planes) — What a Rivet control plane does, how to run one as a Layer on any cloud, how many engines it needs, and how to use one you already have.
 - [Pool](https://alchemy.run/rivet/pools) — How a Rivet pool decides which machines run your Durable Objects, and when to share a pool, split one, or scale it.
 - [Docker](https://alchemy.run/rivet/docker) — Run a Rivet control plane and pools of nodes on a Docker swarm, on your machine or a server.
@@ -904,14 +1108,48 @@ Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, 
 - [Kubernetes](https://alchemy.run/rivet/kubernetes) — Run a Rivet control plane and pools of nodes on any Kubernetes cluster — EKS, GKE, kind or your own.
 - [Fly](https://alchemy.run/rivet/fly) — Run a Rivet control plane on Fly Machines and pools of nodes on a Fly Service.
 - [Hetzner](https://alchemy.run/rivet/hetzner) — Run a Rivet control plane and pools of nodes on Hetzner Cloud Servers.
-- [Railway](https://alchemy.run/rivet/railway) — Run pools of Rivet nodes on Railway, on a control plane on another cloud.
+- [Railway](https://alchemy.run/rivet/railway) — Run a Rivet control plane and pools of nodes on Railway, all in one Railway project.
 - [Rivet Cloud](https://alchemy.run/rivet/rivet-cloud) — Use Rivet Cloud as the control plane, sign in to it from the alchemy CLI or CI, and run your nodes on Rivet Cloud or on any cloud.
+- [workerd](https://alchemy.run/workerd) — Build on workerd with Alchemy. Declare Workers, Durable Objects, KV, R2, D1 and Queues in TypeScript, and run them on a workerd cluster you host on Docker, Kubernetes or AWS.
+- [What is workerd?](https://alchemy.run/workerd/what-is-workerd) — The concepts behind workerd — instances, clusters, the bucket, leaders, Workers, Durable Objects and the services built on them — and how @alchemy.run/workerd models each of them.
+- [Setup](https://alchemy.run/workerd/setup) — Install the workerd provider and the provider for the platform you run it on, and get Docker ready to run a workerd cluster on your machine.
+- [Part 1: Your First Cluster](https://alchemy.run/workerd/tutorial/part-1) — Run a three-instance workerd cluster on Docker, and deploy a Worker to it.
+- [Part 2: A Room for Each Name](https://alchemy.run/workerd/tutorial/part-2) — Give each chat room a Durable Object with its own SQLite database, and call it from the Worker.
+- [Buckets and keys](https://alchemy.run/workerd/buckets-and-keys) — What holds a workerd cluster together — the bucket its instances share and the key they prove membership with — who can do what with each, and how to give a pool a bucket of your own.
+- [Networks](https://alchemy.run/workerd/networks) — The two ports of a workerd instance — the one that serves a Worker and the one instances reach each other on — and how each platform's pool exposes the first and protects the second.
+- [Secrets](https://alchemy.run/workerd/secrets) — How a secret reaches a Worker on a workerd pool — read with Config, kept out of the node image, and delivered through the platform's own secret store.
+- [Workers](https://alchemy.run/workerd/workers) — A Worker on a workerd pool is the same two-phase program it is on Cloudflare — declare it with its handler in one file, bind resources with full type safety, and give it a pool to run on.
+- [Durable Objects](https://alchemy.run/workerd/durable-objects) — A Durable Object on a workerd pool is one instance per name with its own SQLite database — define one as an Effect, persist state, expose typed RPC methods, and hold WebSockets.
+- [Calling a Worker](https://alchemy.run/workerd/calling) — How a Worker calls another Worker of its pool — typed RPC methods with bindWorker, plain HTTP with Fetch, and a Durable Object class another Worker hosts.
+- [Workflows](https://alchemy.run/workerd/native-workflows) — Run a native Workflow on a workerd pool — a class whose steps are recorded as they finish, with durable sleeps and events, on workerd's own Workflows engine.
+- [Effect Workflows](https://alchemy.run/workerd/workflows) — Run durable Effect workflows on a workerd pool — each run is a Durable Object that journals its steps, sleeps without compute, waits for signals, and survives its instance stopping.
+- [Dynamic Workers](https://alchemy.run/workerd/dynamic-workers) — Load and run a Worker at runtime from code held as a string on a workerd pool — code a customer uploads or a model writes — and what isolation it does and doesn't give you.
+- [Rate limiting](https://alchemy.run/workerd/rate-limiting) — Limit how often a key may call a Worker on a workerd pool, and what counting on each instance means for the limit you set.
+- [Secret keys and caches](https://alchemy.run/workerd/secret-keys) — Sign and encrypt with a key a Worker's code can't read, and cache computed values in an instance's memory.
+- [Tail Workers](https://alchemy.run/workerd/tail-workers) — Send a Worker's logs, exceptions and request outcomes to another Worker of the pool, and route its outbound requests through one.
+- [D1](https://alchemy.run/workerd/d1) — A D1 database on a workerd pool is a SQLite database in one Durable Object — declare it, query it with prepared statements or Effect SQL, and create its schema.
+- [R2](https://alchemy.run/workerd/r2) — An R2 bucket on a workerd pool stores each object in the pool's own bucket — declare it, bind it for reading or writing, and what the binding does and doesn't cover.
+- [KV](https://alchemy.run/workerd/kv) — A KV namespace on a workerd pool is a key-value store kept in Durable Objects — declare it, bind it for reading or writing, and what that makes different from Cloudflare KV.
+- [Databases and analytics](https://alchemy.run/workerd/databases) — Reach a database outside the pool through a Hyperdrive binding, and forward Analytics Engine data points to a Worker.
+- [Queues](https://alchemy.run/workerd/queues) — A queue on a workerd pool delivers messages from Workers that send them to the one Worker that consumes them — declare it, send to it, consume it, and retry what fails.
+- [Cron](https://alchemy.run/workerd/cron) — Run a Worker on a schedule on a workerd pool — declare the cron beside the code that handles it, and what the pool's one scheduler does when a run fails or overlaps.
+- [Pools](https://alchemy.run/workerd/pools) — A workerd pool is the group of instances that run your Workers — how to declare one, put Workers on it, scale it, split it, and choose the workerd release it runs.
+- [Leaders and durability](https://alchemy.run/workerd/leaders-and-durability) — The two promises a workerd cluster makes — one instance runs a Durable Object at a time, and no acknowledged write is lost — and what happens when an instance stops or fails.
+- [Rollouts](https://alchemy.run/workerd/rollouts) — What a deploy does to a running workerd pool — a new image rolled out instance by instance, objects handed over as each one stops, and what both versions must tolerate meanwhile.
+- [Differences from Cloudflare](https://alchemy.run/workerd/differences-from-cloudflare) — What a Worker written for Cloudflare finds different on a workerd pool — the services that aren't there, the ones that behave differently, and the props that have no meaning off Cloudflare's network.
+- [Docker](https://alchemy.run/workerd/docker) — Run a workerd pool on a Docker swarm — on your machine with a store of the pool's own, or on a remote swarm with a bucket you bring.
+- [Kubernetes](https://alchemy.run/workerd/kubernetes) — Run a workerd pool on Kubernetes — a Deployment of workerd pods and a Service with a port for each Worker, with the cluster's state in a bucket the pods' identity can write.
+- [AWS](https://alchemy.run/workerd/aws) — Run a workerd pool on ECS Fargate — tasks behind a Network Load Balancer, the cluster's state in an S3 bucket the tasks reach as their role, and its secrets in Secrets Manager.
+- [GCP](https://alchemy.run/workerd/gcp) — Run a workerd pool on Google Cloud — Compute Engine VMs behind a passthrough load balancer, or a Cloud Run worker pool with a public front per Worker, with the cluster's state in a Cloud Storage bucket the nodes reach as their service account.
+- [Fly](https://alchemy.run/workerd/fly) — Run a workerd pool on Fly Machines — one App whose Machines cluster over its private IPv6 network, with each Worker's port published with TLS on the App's hostname.
+- [Hetzner](https://alchemy.run/workerd/hetzner) — Run a workerd pool on Hetzner Cloud — Servers running workerd in Docker that cluster over a private Network, with each Worker's port open on the Servers' public addresses.
+- [Railway](https://alchemy.run/workerd/railway) — Run a workerd pool on a Railway Service — replicas that cluster over the project's private IPv6 network, with each Worker on a generated domain of its own.
 
 ## Effect Cluster
 
 Effect Cluster entities, workflows, singletons and crons, on a Postgres database and a pool of runners you run on Docker, AWS, GCP, Kubernetes, Fly or Hetzner, or on Cloudflare Durable Objects, called by id from any runtime.
 
-- [Effect Cluster](https://alchemy.run/cluster) — Run Effect Cluster entities, workflows, singletons and crons with Alchemy — a Postgres database and a pool of runners on Docker, AWS, GCP, Kubernetes, Fly or Hetzner, or Durable Objects on Cloudflare.
+- [Effect Cluster](https://alchemy.run/cluster) — Run Effect Cluster entities, workflows, singletons and crons with Alchemy — a Postgres database and a pool of runners on Docker, AWS, GCP, Kubernetes, Fly, Hetzner or Railway, or Durable Objects on Cloudflare.
 - [What is Effect Cluster?](https://alchemy.run/cluster/what-is-effect-cluster) — The concepts behind Effect Cluster — entities addressed by id, messages handled one at a time, shards, runners and pools, the database, workflows, singletons and crons — and how @alchemy.run/effect-cluster deploys them.
 - [Setup](https://alchemy.run/cluster/setup) — Install the Effect Cluster provider and get Docker ready to run a cluster on your machine.
 - [Part 1: Your First Entity](https://alchemy.run/cluster/tutorial/part-1) — Run an Effect Cluster database and runners on Docker, and deploy a chat room entity that tracks who's in it.
@@ -928,12 +1166,14 @@ Effect Cluster entities, workflows, singletons and crons, on a Postgres database
 - [Databases](https://alchemy.run/cluster/databases) — The Postgres an Effect Cluster coordinates through — what runners keep in it, and how to run one on any cloud or connect to one you have.
 - [Pools](https://alchemy.run/cluster/pools) — How a pool of Effect Cluster runners hosts your entities, workflows, singletons and crons — what's bundled together, shard groups, the gateway, and how to split work across pools.
 - [Docker](https://alchemy.run/cluster/docker) — Run an Effect Cluster's database and runners on a Docker swarm, on your machine or a server.
-- [AWS](https://alchemy.run/cluster/aws) — Run an Effect Cluster's database on RDS and its runners on ECS Fargate, called from Lambda or anywhere through a load balancer.
+- [AWS](https://alchemy.run/cluster/aws) — Run an Effect Cluster's database on RDS and its runners on ECS Fargate, in a VPC of its own or yours, called through a load balancer or CloudFront.
 - [GCP](https://alchemy.run/cluster/gcp) — Run an Effect Cluster's database and runners on Compute Engine, called from Cloud Run or anywhere through a regional load balancer.
 - [Kubernetes](https://alchemy.run/cluster/kubernetes) — Run an Effect Cluster's database and runners on any Kubernetes cluster — EKS, GKE, or kind on your machine.
 - [Fly](https://alchemy.run/cluster/fly) — Run an Effect Cluster's database and runners on Fly.io, on a private network, with the gateway at the pool's fly.dev address.
 - [Hetzner](https://alchemy.run/cluster/hetzner) — Run an Effect Cluster's database and runners on Hetzner Cloud Servers, on a private Network, behind a Load Balancer.
+- [Railway](https://alchemy.run/cluster/railway) — Run an Effect Cluster's database and runners in one Railway project, on its private network, with the gateway at the pool's up.railway.app address.
 - [Cloudflare](https://alchemy.run/cluster/cloudflare) — Run an Effect Cluster's entities, workflows, singletons and crons on Cloudflare Durable Objects, with no database and no servers to manage.
+- [workerd](https://alchemy.run/cluster/workerd) — Run an Effect Cluster's entities, workflows, singletons and crons on the Durable Objects of a workerd cluster you host yourself, with no database.
 
 ## Daytona
 
@@ -1243,13 +1483,13 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 - [Domain](https://alchemy.run/domain) — A domain-driven design framework for Effect. Model your business as commands, aggregates, decisions, events, views, projections and policies, test it in memory, and run it on Durable Objects on Cloudflare, Rivet or Effect Cluster.
 - [What is Domain-Driven Design?](https://alchemy.run/domain/what-is-ddd) — The concepts of Domain-Driven Design, event sourcing and CQRS, and how they fit together to model a business.
-- [Project layout](https://alchemy.run/domain/project-layout) — How to lay out an @alchemy.run/domain project. One file per building block, named after its noun and its kind; folders per subdomain; a pure domain package, a server package that hosts it, and a foldkit web package, wired in one stack.
-- [Part 1: Model an account](https://alchemy.run/domain/tutorial/part-1) — Declare events, commands and rejections, decide them in an aggregate, and check it with stories.
+- [Project layout](https://alchemy.run/domain/project-layout) — How to lay out an @alchemy.run/domain project. One file per building block, named after its noun and its kind; folders per subdomain; a pure domain package, a server package that hosts it, and an Effect UI web package, wired in one stack.
+- [Part 1: Model an account](https://alchemy.run/domain/tutorial/part-1) — Declare events, commands and rejections, decide them in an aggregate, check it with stories, and prove a rule about it.
 - [Part 2: Read it with a view](https://alchemy.run/domain/tutorial/part-2) — Show each account's balance and a statement of every movement, kept up to date as events arrive.
 - [Part 3: React with a policy](https://alchemy.run/domain/tutorial/part-3) — Register customers, and open a main account for each one with a policy.
-- [Part 4: Expose an Api](https://alchemy.run/domain/tutorial/part-4) — Authenticate requests, let customers act only on their own accounts, and expose the bank through a typed Api.
+- [Part 4: Expose an Api](https://alchemy.run/domain/tutorial/part-4) — Authenticate requests, let customers act only on their own accounts, expose the bank through a typed Api, and verify the whole bank.
 - [Part 5: Deploy to Cloudflare](https://alchemy.run/domain/tutorial/part-5) — Host the bank on Durable Objects behind a Worker, run it locally, deploy it, and watch a balance change live.
-- [Part 6: Build the UI with foldkit](https://alchemy.run/domain/tutorial/part-6) — A browser app that signs in with a cookie, opens an account, deposits, and watches its balance live.
+- [Part 6: Build the UI with Effect UI](https://alchemy.run/domain/tutorial/part-6) — A browser app that signs in with a cookie, opens an account, deposits, and shows its balance live.
 - [Part 7: Observe it](https://alchemy.run/domain/tutorial/part-7) — Send the bank's traces and logs to Axiom, follow a deposit through every Durable Object it reaches, and trace clicks from the browser.
 - [Part 8: Change a deployed model](https://alchemy.run/domain/tutorial/part-8) — Change what a view computes after it has data, add a view over every account, and follow what each deploy does with the events already recorded.
 - [Domain Model](https://alchemy.run/domain/model) — What a domain model contains, how it processes every command, and how you declare, run and use one.
@@ -1263,19 +1503,27 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 - [Query](https://alchemy.run/domain/query) — How a query serves a projection's store to clients across keys, typed, authorized by its handler, paged by cursor, and consistent with the caller's own writes.
 - [Policy](https://alchemy.run/domain/policy) — How a policy reacts to events with commands and calls to outside systems, and how to make it safe to run more than once.
 - [Saga](https://alchemy.run/domain/saga) — A process that spans several aggregates and takes time, run step by step as an Effect workflow, with steps that undo earlier ones when a later one fails.
+- [Rewrite](https://alchemy.run/domain/rewrite) — How a rewrite changes events an aggregate instance has already recorded, and how its state, views, projections and streams follow.
+- [Compaction](https://alchemy.run/domain/compaction) — How a compaction replaces an aggregate instance's history with a roll-up of its state, where the replaced events go, and when an instance compacts.
+- [Sealed Value](https://alchemy.run/domain/sealed-value) — How a sealed value keeps a field encrypted under one subject's key, what the model sees of it, how a handler opens it, and what opening returns once the key is shredded.
 - [External System](https://alchemy.run/domain/external-system) — Declare the outside systems your model calls in the model's own language, implement them with Layers, and turn their events into commands.
 - [Api](https://alchemy.run/domain/api) — How an Api publishes a model to one kind of client, how it's served, and how a typed client calls it.
 - [Annotations](https://alchemy.run/domain/annotations) — Describe every declaration in an @alchemy.run/domain model, show the descriptions in MCP tools, CLI help and OpenAPI, and add keys of your own for tooling built on the model.
 - [Cloudflare Durable Objects](https://alchemy.run/domain/cloudflare) — Host a domain model on Durable Objects behind a Worker, with live reads over WebSockets.
 - [Rivet](https://alchemy.run/domain/rivet) — Host a domain model on Rivet Durable Objects, on nodes in any cloud, and serve its Apis from any runtime.
+- [workerd](https://alchemy.run/domain/workerd) — Host a domain model on the Durable Objects of a workerd pool you run yourself, and serve its Apis from the Worker that hosts it.
 - [Effect Cluster](https://alchemy.run/domain/effect-cluster) — Host a domain model on Effect Cluster entities, with its state in Postgres and its runners on any cloud.
 - [In memory](https://alchemy.run/domain/in-memory) — Run a domain model in a single process, for tests and for apps that don't need Cloudflare.
 - [Story](https://alchemy.run/domain/story) — A specification you can run. Given some history, when a command is sent, then these events are recorded.
 - [Testing a model](https://alchemy.run/domain/testing-models) — Test your model's rules, views, policies and deadlines with stories that run it in memory.
+- [Verifying a model](https://alchemy.run/domain/verifying-models) — Write down what must always be true of your model, and have it proved, or searched for a sequence of commands that breaks it.
+- [What can be verified](https://alchemy.run/domain/verifiable-code) — The TypeScript, the Effect helpers and the schemas that Verify supports, and what happens to code outside that set.
 - [Testing an Api](https://alchemy.run/domain/testing-apis) — Test what each client may do and see, in process, over HTTP, and against a real deployment.
 - [Plain HTTP and OpenAPI](https://alchemy.run/domain/http-api) — Publish an Api as a plain HTTP JSON API, with an OpenAPI document, from the same Api.
 - [CLI](https://alchemy.run/domain/cli) — Run an Api's calls from a terminal, as a person or an agent, against the deployed Api.
 - [MCP](https://alchemy.run/domain/mcp) — Give an agent the commands and reads of an Api as tools, inside the app with Effect AI, or outside it over MCP.
+- [Frontends](https://alchemy.run/domain/frontends) — Drive a Domain Api from a browser app. Effect UI is recommended; Foldkit and any other framework work through the same typed client.
+- [Effect UI](https://alchemy.run/domain/effect-ui) — Derive Effect UI Command and Query services from an Api, read Views as stream query entries, and follow event feeds with Subscriptions.
 - [Integrate with Foldkit](https://alchemy.run/domain/foldkit) — Derive Foldkit Commands from an Api, ask its queries, follow View snapshots, and seed the Model from Flags.
 - [Optimistic updates](https://alchemy.run/domain/optimistic-updates) — Show pending intent, confirm it by commandId from a View feed, and retry an unknown outcome safely.
 - [Offline and local first](https://alchemy.run/domain/local-first) — Choose how local an app is, and keep it working offline by recording intents and sending them when the connection returns.
@@ -1284,6 +1532,10 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 - [Views as security boundaries](https://alchemy.run/domain/view-security) — Decide who may read each view, keep watches honest as data changes hands, and give each audience a view of its own.
 - [Unique values](https://alchemy.run/domain/unique-values) — Keep a value unique across every customer by giving the value an aggregate of its own, and deciding the claim together with what it's for.
 - [Deadlines](https://alchemy.run/domain/deadlines) — Give a waiting process a time limit with a scheduled command, and let the aggregate decide whether the deadline or the action wins.
+- [Correcting mistakes](https://alchemy.run/domain/correcting-mistakes) — Put right events that should never have been recorded by recording the facts that reverse them, so every view, projection, policy and saga follows, and know when a rewrite or a storage restore is the wrong tool.
+- [Erasing personal data](https://alchemy.run/domain/erasing-personal-data) — Remove a person's data from every aggregate that recorded it and everything built from those events, as one process that survives failures.
+- [Crypto-shredding](https://alchemy.run/domain/crypto-shredding) — Seal personal data under a key kept per person, and erase it everywhere at once by deleting the key, including the copies a rewrite can't reach.
+- [Closing the books](https://alchemy.run/domain/closing-the-books) — How to keep a long-lived record small by giving each period its own aggregate instance, and when to compact, archive or remove a period instead.
 - [History at scale](https://alchemy.run/domain/backfill) — How a deploy backfills new views and projections on Cloudflare, how long it takes, and how to run a large Domain within Cloudflare's limits.
 - [Observability](https://alchemy.run/domain/observability) — Trace how commands, events and reactions flow through an @alchemy.run/domain model, across Durable Objects and over hours. Automatic spans, correlation ids and metrics, plus the attributes your handlers record.
 
@@ -1291,4 +1543,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~273 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~225 KB) — only fetch it when you need to locate a specific resource's reference page.

@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Domain from "@alchemy.run/domain";
 import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import * as Stripe from "@alchemy.run/stripe";
 import { Bank, BankHandlers } from "@bank/domain/Bank.model";
@@ -14,9 +15,11 @@ import { SiftFraudCheck } from "./Fraud/SiftFraudCheck.ts";
 import { D1LedgerStore } from "./Ledger/D1LedgerStore.ts";
 import { MfaChallengeLive } from "./MfaChallenge.ts";
 import { Observability } from "./Observability.ts";
+import { ReceiptKeyLive } from "./Receipts.ts";
 import { actorOf, SessionKey, SessionKeyLive, SessionLive, sessionRoute } from "./Session.ts";
 import { StripePayments } from "./Settlement/StripePayments.ts";
 import { StripeSettlements } from "./Settlement/StripeSettlements.ts";
+import { RootKey } from "./Vault/RootKey.ts";
 
 /**
  * Everything the Worker serves: the middleware both Apis declare, and the
@@ -28,16 +31,25 @@ const BankLive = Layer.mergeAll(
   MfaChallengeLive,
   Stripe.ConsumeEventsLive,
   Observability,
+  ReceiptKeyLive,
 ).pipe(
   Layer.provideMerge(SessionKeyLive),
   Layer.provideMerge(Bank.layer(BankHandlers)),
   Layer.provideMerge(D1LedgerStore),
+  // What identifies a customer is sealed under a key of their own: each key lives in
+  // a Durable Object, wrapped under a root key in Secrets Store.
+  Layer.provideMerge(
+    Domain.VaultLive.pipe(
+      Layer.provide(Layer.merge(Domain.HostKeyStore, DomainCloudflare.SecretKeyWrap(RootKey))),
+    ),
+  ),
   Layer.provide(
     Layer.mergeAll(
       DomainCloudflare.layerDurableObjects(),
       SiftFraudCheck,
       StripePayments,
       Cloudflare.D1.QueryDatabaseBinding,
+      Cloudflare.SecretsStore.ReadSecretBinding,
     ),
   ),
 );
@@ -59,7 +71,7 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
     // Claims POST /webhooks/stripe and provisions the Stripe webhook endpoint.
     yield* StripeSettlements;
     return {
-      // The foldkit app reaches /api through its own Worker, on its own origin,
+      // The Effect UI app reaches /api through its own Worker, on its own origin,
       // so the session cookie needs no cross-origin allowances.
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;

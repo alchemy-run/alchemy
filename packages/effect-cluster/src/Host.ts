@@ -8,6 +8,7 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
+import type { SqlClient } from "effect/sql/SqlClient";
 import type { HostedEntity } from "./Entity.ts";
 
 export { type GatewayTarget, makeNamespace } from "./internal/Gateway.ts";
@@ -66,3 +67,67 @@ export class InstanceStorage extends Context.Service<
     transaction<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
   }
 >()("Cluster.InstanceStorage") {}
+
+/**
+ * The database behind an entity instance's storage, for platforms that keep
+ * their own tables beside its key-value storage (a Pi harness's
+ * conversations). On `ClusterCloudflare.DurableObjectPool` it is the
+ * instance's Durable Object, whose SQLite is the instance's alone. On other
+ * pools it is the cluster's Postgres, shared by every instance: each row
+ * names its `object`, and a transaction on those tables takes the object's
+ * lock (`pg_advisory_xact_lock(hashtextextended(object, 0))`), so two
+ * runners that both run the instance write them one at a time. `sql` is
+ * the runner's own client to the cluster's database: hold a connection of
+ * it only for as long as a transaction takes.
+ */
+export class InstanceDatabase extends Context.Service<
+  InstanceDatabase,
+  | {
+      readonly kind: "durable-object";
+      /** The Durable Object's own `DurableObjectStorage`. */
+      readonly storage: unknown;
+    }
+  | {
+      readonly kind: "postgres";
+      readonly sql: SqlClient;
+      /** The instance's name in the rows it shares the tables with. */
+      readonly object: string;
+    }
+>()("Cluster.InstanceDatabase") {}
+
+/**
+ * The header a call carries the id of a WebSocket under, when a caller
+ * opened one to the instance's object with `EntityNamespace.connect`. The
+ * call's handler takes the socket with {@link InstanceSockets}'s `accept`.
+ */
+export const SOCKET_HEADER = "x-cluster-socket";
+
+/** A WebSocket held by the object an entity instance runs on. */
+export interface InstanceSocket {
+  send(message: string): Effect.Effect<void>;
+  close(code: number, reason: string): Effect.Effect<void>;
+  /** Keep a value with the socket: it outlives the instance in memory, as the socket does. */
+  serializeAttachment(value: unknown): void;
+  deserializeAttachment<T>(): T | null;
+}
+
+/**
+ * The WebSockets of the object an entity instance runs on, on pools whose
+ * instances each have an object that holds them
+ * (`ClusterCloudflare.DurableObjectPool`: hibernatable WebSockets of the
+ * instance's Durable Object). A socket stays open while the object is
+ * evicted, and `all` finds it again once the instance runs. Messages from
+ * the client are ignored. On other pools, the service is absent.
+ */
+export class InstanceSockets extends Context.Service<
+  InstanceSockets,
+  {
+    /**
+     * Take the socket a call carries the id of under {@link SOCKET_HEADER}.
+     * A socket no handler takes is closed once its call ends.
+     */
+    readonly accept: (id: string) => Effect.Effect<InstanceSocket | undefined>;
+    /** Every socket the object holds. */
+    readonly all: Effect.Effect<ReadonlyArray<InstanceSocket>>;
+  }
+>()("Cluster.InstanceSockets") {}

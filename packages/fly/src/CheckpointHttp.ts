@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { Checkpoint, type CheckpointClient } from "./Checkpoint.ts";
-import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
+import { SpritesCredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { makeHttpSpriteBinding } from "./SpriteHttp.ts";
 
 /**
@@ -38,11 +38,13 @@ export const CheckpointHttp = Layer.effect(
           );
         }),
         list: Effect.fn("Fly.Checkpoint.list")(function* () {
-          return yield* auth.authorize(
+          // The API answers `null` when the sprite has no checkpoints.
+          const checkpoints = yield* auth.authorize(
             sprites.listCheckpoints({
               name: yield* spriteName,
             }),
           );
+          return checkpoints ?? [];
         }),
         get: Effect.fn("Fly.Checkpoint.get")(function* (checkpointId) {
           return yield* auth.authorize(
@@ -63,4 +65,4 @@ export const CheckpointHttp = Layer.effect(
       }),
     }),
   ),
-).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(CredentialsFromAmbientOrEnv));
+).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(SpritesCredentialsFromAmbientOrEnv));

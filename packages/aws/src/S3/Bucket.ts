@@ -21,11 +21,12 @@ import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { durationToDays } from "../IAM/common.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { dnsSuffixOf, type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
 export type BucketName = string;
-export type BucketArn = `arn:aws:s3:::${BucketName}`;
+export type BucketArn = `arn:${Partition}:s3:::${BucketName}`;
 
 /**
  * Server-side encryption configuration for a bucket.
@@ -200,6 +201,14 @@ export interface BucketProps {
    */
   requestPayer?: "BucketOwner" | "Requester";
   /**
+   * Storage class S3 gives a new object written without an
+   * `x-amz-storage-class` header. A class named on the write still wins, and
+   * objects already in the bucket keep theirs. S3 has no call that deletes
+   * the setting: removing this prop puts the bucket back to `STANDARD`.
+   * @default "STANDARD"
+   */
+  defaultStorageClass?: s3.BucketDefaultStorageClass;
+  /**
    * Static-website hosting configuration.
    */
   website?: BucketWebsite;
@@ -238,11 +247,11 @@ export interface Bucket extends Resource<
     /**
      * Domain name of the bucket (e.g., bucket-name.s3.amazonaws.com).
      */
-    bucketDomainName: `${BucketName}.s3.amazonaws.com`;
+    bucketDomainName: `${BucketName}.s3.${string}`;
     /**
      * Regional domain name of the bucket.
      */
-    bucketRegionalDomainName: `${BucketName}.s3.${RegionID}.amazonaws.com`;
+    bucketRegionalDomainName: `${BucketName}.s3.${RegionID}.${string}`;
     /**
      * AWS region where the bucket is located.
      */
@@ -307,6 +316,8 @@ export interface Bucket extends Resource<
     transferAcceleration?: string;
     /** Request payer, observed when `requestPayer` is set. */
     requestPayer?: string;
+    /** Default storage class, observed when `defaultStorageClass` is set. */
+    defaultStorageClass?: string;
     /** Website hosting configuration, observed when `website` is set. */
     website?: {
       indexDocument?: s3.IndexDocument;
@@ -441,6 +452,19 @@ export interface BucketLookup {
  *   },
  * });
  * ```
+ *
+ * ### Default Storage Class
+ * **Example:** Store new objects in Intelligent-Tiering
+ * ```typescript
+ * const bucket = yield* S3.Bucket("my-bucket", {
+ *   defaultStorageClass: "INTELLIGENT_TIERING",
+ * });
+ * ```
+ *
+ * S3 gives this class to every object written without an
+ * `x-amz-storage-class` header. Changing it updates the bucket in place and
+ * leaves the objects already there in their class; removing the prop puts the
+ * bucket back to `STANDARD`.
  *
  * ### Default Bucket Encryption
  * **Example:** Use the default encryption settings
@@ -771,9 +795,9 @@ export const BucketProvider = () =>
 
         return {
           bucketName,
-          bucketArn: `arn:aws:s3:::${bucketName}` as const,
-          bucketDomainName: `${bucketName}.s3.amazonaws.com` as const,
-          bucketRegionalDomainName: `${bucketName}.s3.${region}.amazonaws.com` as const,
+          bucketArn: `arn:${partitionOf(region)}:s3:::${bucketName}` as const,
+          bucketDomainName: `${bucketName}.s3.${dnsSuffixOf(region)}` as const,
+          bucketRegionalDomainName: `${bucketName}.s3.${region}.${dnsSuffixOf(region)}` as const,
           region,
           accountId,
         };
@@ -1633,6 +1657,41 @@ export const BucketProvider = () =>
         return yield* settle(read, (observed) => observed === requestPayer);
       });
 
+      const readDefaultStorageClass = (bucketName: string) =>
+        s3
+          .getBucketDefaultStorageClass({ Bucket: bucketName })
+          .pipe(Effect.map((r) => r.DefaultStorageClassConfiguration?.DefaultStorageClass));
+
+      const syncDefaultStorageClass = Effect.fn(function* ({
+        bucketName,
+        defaultStorageClass,
+        session,
+        previous,
+      }: {
+        bucketName: string;
+        defaultStorageClass?: s3.BucketDefaultStorageClass;
+        session: ScopedPlanStatusSession;
+        /** The last observed projection (`output`); a divergence forces the write. */
+        previous?: string;
+      }) {
+        // S3 has no delete for this setting and reports a bucket that never
+        // had one as STANDARD, so a removed prop is reverted by putting
+        // STANDARD once; after that the aspect is unmanaged again.
+        const desired = defaultStorageClass ?? (previous === undefined ? undefined : "STANDARD");
+        if (desired === undefined) return undefined;
+        const read = readDefaultStorageClass(bucketName);
+        const current = yield* read;
+        if (current !== desired || !settled(previous, current)) {
+          yield* s3.putBucketDefaultStorageClass({
+            Bucket: bucketName,
+            DefaultStorageClassConfiguration: { DefaultStorageClass: desired },
+          });
+          yield* session.note(`Updated default storage class: ${bucketName}`);
+          yield* settle(read, (observed) => observed === desired);
+        }
+        return defaultStorageClass === undefined ? undefined : desired;
+      });
+
       const projectWebsite = (
         w: s3.GetBucketWebsiteOutput | s3.WebsiteConfiguration | undefined,
       ) => ({
@@ -1915,6 +1974,9 @@ export const BucketProvider = () =>
             requestPayer: managed(props.requestPayer !== undefined, () =>
               readRequestPayment(bucketName),
             ),
+            defaultStorageClass: managed(props.defaultStorageClass !== undefined, () =>
+              readDefaultStorageClass(bucketName),
+            ),
             website: managed(props.website !== undefined, () => readBucketWebsite(bucketName)),
             replication: managed(props.replication !== undefined, () =>
               readBucketReplication(bucketName),
@@ -1959,10 +2021,10 @@ export const BucketProvider = () =>
                       const bucketRegion = (b.BucketRegion ?? region) as RegionID;
                       return {
                         bucketName: b.Name,
-                        bucketArn: `arn:aws:s3:::${b.Name}` as const,
-                        bucketDomainName: `${b.Name}.s3.amazonaws.com` as const,
+                        bucketArn: `arn:${partitionOf(bucketRegion)}:s3:::${b.Name}` as const,
+                        bucketDomainName: `${b.Name}.s3.${dnsSuffixOf(bucketRegion)}` as const,
                         bucketRegionalDomainName:
-                          `${b.Name}.s3.${bucketRegion}.amazonaws.com` as const,
+                          `${b.Name}.s3.${bucketRegion}.${dnsSuffixOf(bucketRegion)}` as const,
                         region: bucketRegion,
                         accountId,
                       };
@@ -1985,9 +2047,9 @@ export const BucketProvider = () =>
           ) as RegionID;
           return {
             bucketName,
-            bucketArn: `arn:aws:s3:::${bucketName}` as const,
-            bucketDomainName: `${bucketName}.s3.amazonaws.com` as const,
-            bucketRegionalDomainName: `${bucketName}.s3.${region}.amazonaws.com` as const,
+            bucketArn: `arn:${partitionOf(region)}:s3:::${bucketName}` as const,
+            bucketDomainName: `${bucketName}.s3.${dnsSuffixOf(region)}` as const,
+            bucketRegionalDomainName: `${bucketName}.s3.${region}.${dnsSuffixOf(region)}` as const,
             region,
             accountId,
           };
@@ -2007,9 +2069,9 @@ export const BucketProvider = () =>
           if (!exists) return undefined;
           return {
             bucketName,
-            bucketArn: `arn:aws:s3:::${bucketName}` as const,
-            bucketDomainName: `${bucketName}.s3.amazonaws.com` as const,
-            bucketRegionalDomainName: `${bucketName}.s3.${region}.amazonaws.com` as const,
+            bucketArn: `arn:${partitionOf(region)}:s3:::${bucketName}` as const,
+            bucketDomainName: `${bucketName}.s3.${dnsSuffixOf(region)}` as const,
+            bucketRegionalDomainName: `${bucketName}.s3.${region}.${dnsSuffixOf(region)}` as const,
             region,
             accountId,
             managedNotificationConfiguration: yield* readManagedNotifications(
@@ -2190,6 +2252,13 @@ export const BucketProvider = () =>
             session,
           });
 
+          const defaultStorageClass = yield* syncDefaultStorageClass({
+            bucketName: resolved.bucketName,
+            previous: output?.defaultStorageClass,
+            defaultStorageClass: news.defaultStorageClass,
+            session,
+          });
+
           const website = yield* syncBucketWebsite({
             bucketName: resolved.bucketName,
             previous: output?.website,
@@ -2264,6 +2333,7 @@ export const BucketProvider = () =>
             logging,
             transferAcceleration,
             requestPayer,
+            defaultStorageClass,
             website,
             replication,
             intelligentTiering,
@@ -2384,6 +2454,22 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   };
 };
 
+/**
+ * The headers that write an object encrypted as `encryption` encrypts it by
+ * default. Sent on each write, they hold whether or not S3 has applied a
+ * just-changed default yet.
+ */
+export const objectEncryption = (
+  encryption: BucketEncryption,
+): Pick<s3.PutObjectRequest, "ServerSideEncryption" | "SSEKMSKeyId" | "BucketKeyEnabled"> =>
+  encryption.sseAlgorithm === "AES256"
+    ? { ServerSideEncryption: "AES256" }
+    : {
+        ServerSideEncryption: encryption.sseAlgorithm,
+        SSEKMSKeyId: encryption.kmsMasterKeyId,
+        BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
+      };
+
 /** The default-encryption settings `alchemy drift` compares. */
 const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
@@ -2407,7 +2493,21 @@ const readBucketEncryption = (bucket: string) =>
     .getBucketEncryption({ Bucket: bucket })
     .pipe(Effect.map((result) => result.ServerSideEncryptionConfiguration?.Rules?.[0]));
 
-export const syncBucketEncryption = Effect.fn(function* (
+/** Whether the bucket's default encryption already is `encryption`. */
+export const bucketEncryptionMatches = (bucket: string, encryption?: BucketEncryption) =>
+  readBucketEncryption(bucket).pipe(
+    Effect.map(
+      (rule) =>
+        encryptionFingerprint(rule) === encryptionFingerprint(desiredEncryptionRule(encryption)),
+    ),
+  );
+
+/**
+ * Write `encryption` as the bucket's default unless S3 already reports it.
+ * Returns whether it wrote. S3 can go on reporting the old default for a
+ * while after a write; {@link syncBucketEncryption} waits for the new one.
+ */
+export const writeBucketEncryption = Effect.fn(function* (
   bucket: string,
   encryption?: BucketEncryption,
   /**
@@ -2417,11 +2517,9 @@ export const syncBucketEncryption = Effect.fn(function* (
   previous?: Bucket["Attributes"]["encryption"],
 ) {
   const desired = desiredEncryptionRule(encryption);
-  const matches = (rule: s3.ServerSideEncryptionRule | undefined) =>
-    encryptionFingerprint(rule) === encryptionFingerprint(desired);
   const current = yield* readBucketEncryption(bucket);
   if (
-    matches(current) &&
+    encryptionFingerprint(current) === encryptionFingerprint(desired) &&
     (previous === undefined || deepEqual(previous, projectEncryption(current)))
   ) {
     return false;
@@ -2430,17 +2528,20 @@ export const syncBucketEncryption = Effect.fn(function* (
     Bucket: bucket,
     ServerSideEncryptionConfiguration: { Rules: [desired] },
   });
+  return true;
+});
+
+/** {@link writeBucketEncryption}, then wait until S3 reports the new default. */
+export const syncBucketEncryption = Effect.fn(function* (
+  bucket: string,
+  encryption?: BucketEncryption,
+  previous?: Bucket["Attributes"]["encryption"],
+) {
+  if (!(yield* writeBucketEncryption(bucket, encryption, previous))) return false;
   // Encryption reads stay stale for well over 8s after a write, notably on a
   // re-created bucket name or right after a bucket-policy change.
-  const observed = yield* readBucketEncryption(bucket).pipe(
-    Effect.repeat({
-      until: matches,
-      schedule: Schedule.spaced("2 seconds"),
-      times: 15,
-    }),
+  const converged = yield* bucketEncryptionMatches(bucket, encryption).pipe(
+    Effect.repeat({ until: Boolean, schedule: Schedule.spaced("2 seconds"), times: 15 }),
   );
-  if (!matches(observed)) {
-    return yield* new BucketEncryptionNotConverged({ bucket });
-  }
-  return true;
+  return converged || (yield* new BucketEncryptionNotConverged({ bucket }));
 });

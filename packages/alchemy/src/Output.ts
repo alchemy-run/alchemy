@@ -1,10 +1,15 @@
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import { pipe } from "effect/Function";
+import * as Option from "effect/Option";
 import type { Pipeable } from "effect/Pipeable";
 import type * as Redacted from "effect/Redacted";
 import { SingleShotGen } from "effect/Utils";
+import { ArtifactStore } from "./Artifacts.ts";
 import { getRefMetadata, isRef, type Ref } from "./Ref.ts";
 import { isResource, type Resource, type ResourceLike } from "./Resource.ts";
 import { RuntimeContext, sanitizeKey } from "./RuntimeContext.ts";
@@ -325,6 +330,51 @@ export class EffectExpr<A, B, Req = never, Req2 = never> extends BaseExpr<B, Req
   }
 }
 
+/**
+ * The runs of each `mapEffect` in one deploy, by the store the deploy owns:
+ * a later deploy has a store of its own, so it runs every effect again.
+ */
+const effectRuns = new WeakMap<
+  object,
+  WeakMap<object, { input: unknown; result: Effect.Effect<any> }[]>
+>();
+
+/**
+ * Run a `mapEffect`'s effect on `input`, once per deploy for each input.
+ * Every Output derived from it (two props of one resource, or two
+ * resources) resolves it on its own, in the plan and again in apply, and
+ * the plan resolves props at the same time: they all share one run. A
+ * changed input (an upstream updated by apply) runs it again. A failed run
+ * is not kept, so a later read retries it.
+ */
+export const runEffectExpr = <A, B, Req, Req2>(
+  expr: EffectExpr<A, B, Req, Req2>,
+  input: A,
+): Effect.Effect<B, never, Req2> =>
+  Effect.serviceOption(ArtifactStore).pipe(
+    Effect.flatMap((store) => {
+      if (Option.isNone(store)) return expr.f(input);
+      let byExpr = effectRuns.get(store.value);
+      if (byExpr === undefined) effectRuns.set(store.value, (byExpr = new WeakMap()));
+      let runs = byExpr.get(expr);
+      if (runs === undefined) byExpr.set(expr, (runs = []));
+      const known = runs.find((run) => Equal.equals(run.input, input));
+      if (known !== undefined) return known.result as Effect.Effect<B>;
+      const deferred = Deferred.makeUnsafe<B>();
+      const run = { input, result: Deferred.await(deferred) };
+      runs.push(run);
+      return expr.f(input).pipe(
+        Effect.onExit((exit) =>
+          Effect.suspend(() => {
+            if (Exit.isSuccess(exit)) run.result = Effect.succeed(exit.value);
+            else runs.splice(runs.indexOf(run), 1);
+            return Deferred.done(deferred, exit);
+          }),
+        ),
+      );
+    }),
+  );
+
 export const isLookupExpr = <A = any>(node: any): node is LookupExpr<A> =>
   exprKind(node) === "EffectExpr" && (node?.[ExprSymbol] ?? node)?.lookupType !== undefined;
 
@@ -495,6 +545,37 @@ export const bindRef = (ref: RefExpr<any>, target: ResourceLike): void => {
 /** The declared resource a ref was bound to, if any. */
 export const refTarget = (ref: RefExpr<any>): ResourceLike | undefined =>
   boundRefs.get(rawExpr(ref));
+
+/**
+ * The Output a plan got by running a `flatMap`'s function on its resolved
+ * source. Until the source resolves, nothing can say what the `flatMap`
+ * reads; once the plan has run it, {@link upstream} and {@link references}
+ * look through the `flatMap` to what its function returned.
+ */
+const flatMapExpansions = new WeakMap<object, unknown>();
+
+/** Record what `expr`'s function returned for its resolved source. */
+export const expandFlatMap = (expr: FlatMapExpr<any, any, any, any>, output: unknown): void => {
+  flatMapExpansions.set(rawExpr(expr), output);
+};
+
+/** What `expr`'s function returned, once a plan has run it. */
+export const flatMapExpansion = (expr: FlatMapExpr<any, any, any, any>): unknown =>
+  flatMapExpansions.get(rawExpr(expr));
+
+/** Every `flatMap` in `value`, through the expressions and plain data {@link upstream} walks. */
+export const flatMapsIn = (
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): FlatMapExpr<any, any, any, any>[] =>
+  isExpr(value)
+    ? [
+        ...(isFlatMapExpr(value) ? [value] : []),
+        ...inputsOf(value).flatMap((input) => flatMapsIn(input, seen)),
+      ]
+    : isPlainData(value) && !alreadySeen(value, seen)
+      ? Object.values(value).flatMap((child) => flatMapsIn(child, seen))
+      : [];
 
 /**
  * Every {@link RefExpr} reachable from `value` through the same expression and
@@ -741,8 +822,7 @@ export const evaluate: <A, Req = never>(
       } else if (isApplyExpr(expr)) {
         return expr.f(yield* evaluate(expr.expr, upstream));
       } else if (isEffectExpr(expr)) {
-        // TODO(sam): the same effect shoudl be memoized so that it's not run multiple times
-        return yield* expr.f(yield* evaluate(expr.expr, upstream));
+        return yield* runEffectExpr(expr, yield* evaluate(expr.expr, upstream));
       } else if (isFlatMapExpr(expr)) {
         // Resolve the source, hand it to `f` to produce a new Output, then
         // recursively evaluate that Output (flattening one level).
@@ -866,6 +946,93 @@ export const evaluateAvailable = (
     return expr;
   });
 
+/**
+ * Where a value in a resource's props or binding data came from another
+ * resource. State records these beside the resolved value, so `drift` can
+ * resolve it again after that resource is recreated.
+ */
+export interface Reference {
+  /** Where the value sits in the props or binding data. */
+  readonly path: ReadonlyArray<string | number>;
+  /** The resource it came from. */
+  readonly fqn: string;
+  /** The attribute it reads, as a path into that resource's attributes (`[]` is all of them). */
+  readonly attr: ReadonlyArray<string | number>;
+  /**
+   * Set when the value is computed from the attribute (`Output.map`,
+   * `interpolate`) instead of being it. Only the program can compute it again.
+   */
+  readonly computed?: true;
+}
+
+type Attribute = Pick<Reference, "fqn" | "attr">;
+
+/** The attribute `value` is, when all it does is read one from a resource. */
+const attributeOf = (value: unknown): Attribute | undefined => {
+  if (isResource(value)) return { fqn: value.FQN, attr: [] };
+  if (isResourceExpr(value)) return { fqn: value.src.FQN, attr: [] };
+  if (isNamedExpr(value)) return attributeOf(value.expr);
+  if (isRefExpr(value)) {
+    // A ref to a resource of another stack or stage is not this stack's to repair.
+    const target = refTarget(value);
+    return target && { fqn: target.FQN, attr: [] };
+  }
+  if (isPropExpr(value)) {
+    const source = attributeOf(value.expr);
+    const key: unknown = value.identifier;
+    return source && (typeof key === "string" || typeof key === "number")
+      ? { fqn: source.fqn, attr: [...source.attr, key] }
+      : undefined;
+  }
+  return undefined;
+};
+
+/** What a computed `expr` is computed from: an `all`'s members, or the one value it wraps. */
+const inputsOf = (expr: any): ReadonlyArray<unknown> =>
+  isAllExpr(expr)
+    ? expr.outs
+    : isPropExpr(expr) ||
+        isApplyExpr(expr) ||
+        isEffectExpr(expr) ||
+        isFlatMapExpr(expr) ||
+        isNamedExpr(expr)
+      ? [expr.expr]
+      : [];
+
+/**
+ * Every {@link Reference} in `value`: a resource's unresolved props or binding
+ * data. A value that is an attribute gives one reference; a computed value
+ * gives one for each attribute it reads, marked `computed`.
+ */
+export const references = (
+  value: unknown,
+  path: ReadonlyArray<string | number> = [],
+  ancestors: ReadonlySet<object> = new Set(),
+): Reference[] => {
+  if (isResource(value) || isExpr(value)) {
+    const attribute = attributeOf(value);
+    if (attribute) return [{ path, ...attribute }];
+    const read = inputsOf(value)
+      .flatMap((input) => references(input))
+      .map(({ fqn, attr }): Reference => ({ path, fqn, attr, computed: true }));
+    // A `flatMap`'s value is what its function returned for its source.
+    const expansion = isFlatMapExpr(value) ? flatMapExpansion(value) : undefined;
+    const refs =
+      expansion === undefined ? read : [...read, ...references(expansion, path, ancestors)];
+    // An attribute read twice is one reference.
+    return [
+      ...new Map(
+        refs.map((ref) => [JSON.stringify([ref.fqn, ref.attr, ref.computed === true]), ref]),
+      ).values(),
+    ];
+  }
+  if (!isPlainData(value) || ancestors.has(value)) return [];
+  const nested = new Set(ancestors).add(value);
+  return Array.isArray(value)
+    ? value.flatMap((item, index) => references(item, [...path, index], nested))
+    : Object.entries(value).flatMap(([key, item]) => references(item, [...path, key], nested));
+};
+
 export const hasOutputs = (value: any): value is Output<any, any> =>
   Object.keys(upstreamAny(value)).length > 0;
 
@@ -928,7 +1095,13 @@ export const upstream = <E extends Output<any, any>>(
     return upstream(expr.expr, seen);
   } else if (isAllExpr(expr)) {
     return Object.assign({}, ...expr.outs.map((out) => upstream(out, seen)));
-  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isFlatMapExpr(expr) || isNamedExpr(expr)) {
+  } else if (isFlatMapExpr(expr)) {
+    const expansion = flatMapExpansion(expr);
+    return {
+      ...upstream(expr.expr, seen),
+      ...(expansion === undefined ? {} : resolveUpstream(expansion, seen)),
+    };
+  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isNamedExpr(expr)) {
     return upstream(expr.expr, seen);
   } else if (isPlainData(expr)) {
     if (alreadySeen(expr, seen)) {

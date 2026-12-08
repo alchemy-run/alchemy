@@ -13,6 +13,7 @@ import { DEFAULT_COMPATIBILITY_DATE, SOCKET_USER_ENTRY } from "../../internal/co
 import { formatInternalWorkerModules } from "../../internal/internal-modules.ts";
 import * as Plugin from "../../Plugin.ts";
 import { PluginContext, type BindingHook } from "../../PluginContext.ts";
+import * as SharedStorage from "../../registry/SharedStorage.ts";
 import { makeRemoteBinding } from "../../remote-bindings/RemoteBindings.ts";
 import { ConfigError } from "../../RuntimeError.shared.ts";
 import type * as WorkerdConfig from "../../workerd/Config.ts";
@@ -136,25 +137,51 @@ export const StreamLive = Layer.effect(
       Effect.gen(function* () {
         const { worker } = yield* PluginContext;
         let used = false;
+        let hosting = false;
         let loopbackService: WorkerdConfig.ServiceDesignator | undefined;
+        // The `StreamBinding` entrypoint, reached through the storage owner
+        // (see `SharedStorage`). `videos` and `watermarks` return RPC
+        // targets, which the registry proxy terminates and forwards.
+        // Preview URLs use the bound Worker's public URL when it has one,
+        // even when another runtime hosts the simulator.
+        const bindingProps = worker.publicUrl
+          ? { props: { json: JSON.stringify({ publicUrl: worker.publicUrl }) } }
+          : {};
+        let streamService: WorkerdConfig.ServiceDesignator = {
+          name: SERVICE_STREAM,
+          entrypoint: STREAM_BINDING_ENTRYPOINT,
+          ...bindingProps,
+        };
 
         return {
           api: {
             register: () =>
               Plugin.use(Loopback.Loopback, (loopback) =>
-                Effect.map(loopback.api.route(LOOPBACK_TARGET_STREAM, handler), (service) => {
-                  used = true;
-                  loopbackService = service;
-                  return {
-                    name: SERVICE_STREAM,
-                    entrypoint: STREAM_BINDING_ENTRYPOINT,
-                  };
-                }),
+                Effect.all([
+                  loopback.api.route(LOOPBACK_TARGET_STREAM, handler),
+                  SharedStorage.route(
+                    {
+                      name: SERVICE_STREAM,
+                      entrypoint: STREAM_BINDING_ENTRYPOINT,
+                      ...bindingProps,
+                    },
+                    {
+                      rpcProperties: ["videos", "watermarks"],
+                    },
+                  ),
+                ]).pipe(
+                  Effect.map(([service, stream]) => {
+                    used = true;
+                    loopbackService = service;
+                    streamService = stream;
+                    return stream;
+                  }),
+                ),
               ),
           },
           start: (ports) =>
             Effect.sync(() => {
-              if (!used) return;
+              if (!used && !hosting) return;
               const port = ports[SOCKET_USER_ENTRY];
               if (worker.publicUrl !== undefined) {
                 entryUrl = worker.publicUrl;
@@ -163,9 +190,43 @@ export const StreamLive = Layer.effect(
               }
             }),
           defer: Effect.gen(function* () {
-            if (!used || loopbackService === undefined) return {};
+            // The storage host serves every runtime's videos (see
+            // `SharedStorage`); the preview router stays with the binding.
+            hosting = yield* SharedStorage.hosts(used);
+            if (hosting && loopbackService === undefined) {
+              // The simulator resolves its public URL over the loopback. The
+              // Loopback plugin's services are static, so routing here is safe.
+              loopbackService = yield* PluginContext.use((context) =>
+                context.get(Loopback.Loopback),
+              ).pipe(
+                Effect.flatMap((loopback) => loopback.api.route(LOOPBACK_TARGET_STREAM, handler)),
+                Effect.orElseSucceed(() => undefined),
+              );
+            }
+            if (!used && !hosting) return {};
+            // The router serves preview URLs on this runtime's entry. The
+            // host needs it too: the simulator builds preview URLs from the
+            // owner's entry URL.
+            const router: Plugin.Middleware = {
+              name: "stream:router",
+              worker: {
+                compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
+                modules: [
+                  {
+                    name: "stream/router.worker.js",
+                    esModule: STREAM_ROUTER_SCRIPT,
+                  },
+                ],
+                bindings: [{ name: "STREAM", service: streamService }],
+              },
+              upstreamBindingName: "USER_WORKER",
+              // After the entry middleware (order 0), before the user worker.
+              order: 1,
+            };
+            if (!hosting) return { middlewares: [router] };
+            if (loopbackService === undefined) return {};
             const storageService = yield* makeStorageService;
-            const streamService: WorkerdConfig.Service = {
+            const streamSimulator: WorkerdConfig.Service = {
               name: SERVICE_STREAM,
               worker: {
                 compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
@@ -205,35 +266,7 @@ export const StreamLive = Layer.effect(
                 ],
               },
             };
-            return {
-              services: [storageService, streamService],
-              middlewares: [
-                {
-                  name: "stream:router",
-                  worker: {
-                    compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
-                    modules: [
-                      {
-                        name: "stream/router.worker.js",
-                        esModule: STREAM_ROUTER_SCRIPT,
-                      },
-                    ],
-                    bindings: [
-                      {
-                        name: "STREAM",
-                        service: {
-                          name: SERVICE_STREAM,
-                          entrypoint: STREAM_BINDING_ENTRYPOINT,
-                        },
-                      },
-                    ],
-                  },
-                  upstreamBindingName: "USER_WORKER",
-                  // After the entry middleware (order 0), before the user worker.
-                  order: 1,
-                },
-              ],
-            };
+            return { services: [storageService, streamSimulator], middlewares: [router] };
           }),
         };
       }),

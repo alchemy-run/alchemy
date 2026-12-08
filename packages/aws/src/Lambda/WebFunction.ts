@@ -3,7 +3,7 @@ import type { Credentials } from "@distilled.cloud/aws/Credentials";
 import * as iam from "@distilled.cloud/aws/iam";
 import * as LambdaWeb from "@distilled.cloud/aws/lambda-web";
 import type { Region } from "@distilled.cloud/aws/Region";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { Unowned, Unresolved, UnresolvedIdentity } from "alchemy/AdoptPolicy";
 import { deepEqual, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
 import * as Output from "alchemy/Output";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -13,6 +13,7 @@ import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { envStrings, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import {
   createInternalTags,
@@ -21,14 +22,18 @@ import {
   hasAlchemyTags,
   tagRecord,
 } from "alchemy/Tags";
+import { sha256 } from "alchemy/Util/sha256";
+import { zipCode } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { Assets, ensureLambdaWebCodeAccess } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   LambdaLiveTailError,
@@ -38,6 +43,15 @@ import {
 import { makeFunctionBundler, type FunctionBundleOptions } from "./FunctionBundle.ts";
 import type { NetworkConnectorProps } from "./NetworkConnector.ts";
 import { createConnector, getConnector, syncConnector } from "./NetworkConnectorLifecycle.ts";
+import {
+  deleteSecretEnv,
+  parameterArn,
+  SECRET_ENV,
+  secretEnvStatement,
+  splitSecretEnv,
+  syncSecretEnv,
+  webSecretEnvParameterName,
+} from "./SecretEnv.ts";
 import {
   connectorOfRevision,
   deleteConnectorAndRole,
@@ -83,6 +97,21 @@ const ENTRY_FILE = "index.mjs";
 
 /** Inline policy denying the execution role `logs:CreateLogGroup` on its own groups. */
 const LOG_GROUP_GUARD_POLICY = "AlchemyDenyLogGroupCreate";
+
+/**
+ * Description of the revision `precreate` serves until the first reconcile.
+ * It marks the stub, so a canary never keeps traffic on it.
+ */
+const STUB_REVISION_DESCRIPTION = "Alchemy placeholder: the function is initializing";
+
+/** The stub server: answers 503 on the address Lambda assigns. */
+const STUB_SERVER = `import { createServer } from "node:http";
+const [host, port] = (process.env.AWS_LAMBDA_HTTP_ENDPOINT ?? "127.0.0.1:8080").split(":");
+createServer((_req, res) => {
+  res.writeHead(503, { "content-type": "application/json" });
+  res.end(JSON.stringify({ error: "function initializing" }));
+}).listen(Number(port), host);
+`;
 
 const DEFAULT_TIMEOUT_SECONDS = 30;
 const DEFAULT_MAX_CONCURRENCY = 64;
@@ -140,7 +169,11 @@ export interface WebFunctionProps extends PlatformProps {
   runtime?: "nodejs24.x";
   /**
    * Environment variables available to the server. Each change creates a
-   * new revision.
+   * new revision. In the Effect form, a `Redacted` value (here, or bound by
+   * a capability) is kept out of the revision: it goes into an SSM
+   * SecureString parameter of the function's own, which the server reads
+   * into its environment as it starts. An async server ships as is, so its
+   * env is set as given.
    */
   env?: Record<string, any>;
   /**
@@ -532,6 +565,25 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  *
  * For a class-form Web Function, pass the class: `function: Api`.
  *
+ * ### Web Functions that call each other
+ * Two Web Functions can bind each other's URL. On the first deploy each is
+ * created with a placeholder that answers 503 and its endpoint, so both URLs
+ * exist before either is deployed; the placeholder is then replaced.
+ *
+ * **Example:** A front end and the API that allows it as a CORS origin
+ * ```typescript
+ * const api = yield* AWS.Lambda.WebFunction("Api", {
+ *   main: "./src/api.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * const web = yield* AWS.Lambda.WebFunction("Web", {
+ *   main: "./src/web.ts",
+ *   authType: "ApplicationManaged",
+ * });
+ * yield* web.bind`ApiUrl`({ env: { API_URL: api.url } });
+ * yield* api.bind`WebOrigin`({ env: { CORS_ORIGIN: web.url } });
+ * ```
+ *
  * @resource
  */
 /** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
@@ -595,7 +647,18 @@ export const WebFunction: Platform<
     // check and fails at plan instead of deploying a poller that silently
     // stops consuming.
     const { run: _run, ...context } = createHostRuntimeContext(WebFunctionTypeId)(id);
-    return context;
+    return {
+      ...context,
+      // `packEnvValueKeepRedacted` keeps a secret's `Redacted` on the
+      // outside, so the provider moves it to the function's secret
+      // parameter instead of its plain environment.
+      set: (bindingId: string, output: Output.Output) =>
+        Effect.sync(() => {
+          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
+          context.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
+          return key;
+        }),
+    };
   },
 });
 
@@ -683,9 +746,10 @@ export const WebFunctionProvider = () =>
                 iam.getRole({ RoleName: roleName }),
               ),
             ));
+        const { partition } = yield* AWSEnvironment.current;
         yield* iam.attachRolePolicy({
           RoleName: roleName,
-          PolicyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+          PolicyArn: managedPolicyArn(partition, "service-role/AWSLambdaBasicExecutionRole"),
         });
         return role.Role.Arn;
       });
@@ -694,25 +758,39 @@ export const WebFunctionProvider = () =>
         roleName,
         policyName,
         bindings,
+        userEnv,
+        secretParameterArn,
       }: {
         roleName: string;
         policyName: string;
         bindings: ResourceBinding<WebFunction["Binding"]>[];
+        /** The `env` prop, which joins the bindings' env. */
+        userEnv: Record<string, unknown> | undefined;
+        /** The function's secret parameter, when its bootstrap can read one. */
+        secretParameterArn: string | undefined;
       }) {
         const active = bindings.filter(
           (binding: ResourceBinding<WebFunction["Binding"]> & { action?: string }) =>
             binding.action !== "delete",
         );
-        const env = active
-          .map((binding) => binding?.data?.env)
-          .reduce((acc, env) => ({ ...acc, ...env }), {});
-        const policyStatements = active.flatMap(
+        const env: Record<string, unknown> = {
+          ...active
+            .map((binding) => binding?.data?.env)
+            .reduce((acc, env) => ({ ...acc, ...env }), {}),
+          ...userEnv,
+        };
+        const policyStatements: PolicyStatement[] = active.flatMap(
           (binding) =>
             binding?.data?.policyStatements?.map((stmt: PolicyStatement) => ({
               ...stmt,
               Sid: stmt.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
             })) ?? [],
         );
+        // A secret env value lives in the function's SSM parameter, which
+        // its role reads at start.
+        if (secretParameterArn !== undefined && Object.values(env).some(Redacted.isRedacted)) {
+          policyStatements.push(secretEnvStatement(secretParameterArn));
+        }
         const vpcRequests = active.flatMap((binding) =>
           binding?.data?.vpc ? [binding.data.vpc] : [],
         );
@@ -782,6 +860,7 @@ export const WebFunctionProvider = () =>
                 iam.getRole({ RoleName: roleName }),
               ),
             ));
+        const { partition } = yield* AWSEnvironment.current;
         yield* iam.putRolePolicy({
           RoleName: roleName,
           PolicyName: EGRESS_POLICY,
@@ -792,15 +871,15 @@ export const WebFunctionProvider = () =>
                 Effect: "Allow",
                 Action: ["ec2:CreateNetworkInterface"],
                 Resource: [
-                  "arn:aws:ec2:*:*:network-interface/*",
-                  "arn:aws:ec2:*:*:subnet/*",
-                  "arn:aws:ec2:*:*:security-group/*",
+                  `arn:${partition}:ec2:*:*:network-interface/*`,
+                  `arn:${partition}:ec2:*:*:subnet/*`,
+                  `arn:${partition}:ec2:*:*:security-group/*`,
                 ],
               },
               {
                 Effect: "Allow",
                 Action: ["ec2:CreateTags"],
-                Resource: "arn:aws:ec2:*:*:network-interface/*",
+                Resource: `arn:${partition}:ec2:*:*:network-interface/*`,
                 Condition: {
                   StringEquals: {
                     "ec2:ManagedResourceOperator": "network-connectors.lambda.amazonaws.com",
@@ -1086,7 +1165,8 @@ export const WebFunctionProvider = () =>
               Effect: "Deny",
               Action: "logs:CreateLogGroup",
               Resource: logGroupNames(functionName).map(
-                (name) => `arn:aws:logs:${region}:${accountId}:log-group:${name}:*`,
+                (name) =>
+                  `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:${name}:*`,
               ),
             },
           ],
@@ -1159,9 +1239,9 @@ export const WebFunctionProvider = () =>
             if (output !== undefined || role === undefined) return undefined;
             const attrs = {
               functionName,
-              functionArn: `arn:aws:lambda:${region}:${accountId}:web-function/${functionName}`,
+              functionArn: `arn:${partitionOf(region)}:lambda:${region}:${accountId}:web-function/${functionName}`,
               endpointName,
-              endpointArn: `arn:aws:lambda:${region}:${accountId}:web-function/${functionName}/endpoint/${endpointName}`,
+              endpointArn: `arn:${partitionOf(region)}:lambda:${region}:${accountId}:web-function/${functionName}/endpoint/${endpointName}`,
               domainName: "",
               url: "",
               authType: olds?.authType ?? "IamAuth",
@@ -1201,7 +1281,8 @@ export const WebFunctionProvider = () =>
             revisionId: endpoint ? latestRevisionId(endpoint, output?.revisionId) : "",
             revisionWeights: endpoint ? servedRevisions(endpoint) : [],
             roleName,
-            roleArn: output?.roleArn ?? `arn:aws:iam::${accountId}:role/${roleName}`,
+            roleArn:
+              output?.roleArn ?? `arn:${partitionOf(region)}:iam::${accountId}:role/${roleName}`,
             code: output?.code ?? { hash: "" },
             ...(endpoint
               ? endpointLimits(endpoint)
@@ -1209,6 +1290,125 @@ export const WebFunctionProvider = () =>
             ...extras,
           } satisfies WebFunction["Attributes"];
           return (yield* hasAlchemyTags(id, extras.tags)) ? attrs : Unowned(attrs);
+        }),
+        observe: Effect.fn(function* ({ id, news }) {
+          // Precreate creates the function named here; its execution role is
+          // named from the logical id alone.
+          if (!isResolved(news.functionName)) return Unresolved;
+          const { functionName } = yield* createNames(id, news.functionName);
+          const fn = yield* getFunction(functionName);
+          if (fn === undefined) return undefined;
+          const tags = yield* LambdaWeb.listTags({ resource: fn.functionArn }).pipe(
+            Effect.map((r) => tagRecord(r.tags)),
+            Effect.catchTag("ResourceNotFoundException", () =>
+              Effect.succeed({} as Record<string, string>),
+            ),
+          );
+          const observed = { functionArn: fn.functionArn, functionName: fn.functionName };
+          return (yield* hasAlchemyTags(id, tags)) ? observed : Unowned(observed);
+        }),
+        // A dependency cycle (two Web Functions bound to each other's URL)
+        // needs the URL before either reconciles: create the function with
+        // a stub revision that answers 503, and its built-in endpoint.
+        // Reconcile then publishes the real revision to the same endpoint.
+        precreate: Effect.fn(function* ({ id, news, session }) {
+          const unresolved = (prop: string) =>
+            new UnresolvedIdentity({
+              message:
+                `WebFunction(${id}): \`${prop}\` depends on a resource in this ` +
+                "Web Function's dependency cycle, so precreate cannot create its " +
+                "endpoint. Use a literal value, or one from outside the cycle.",
+              resourceType: WebFunctionTypeId,
+              logicalId: id,
+            });
+          if (!isResolved(news.functionName)) return yield* unresolved("functionName");
+          // The endpoint's name and Regions decide its URL.
+          if (!isResolved(news.endpointName)) return yield* unresolved("endpointName");
+          if (!isResolved(news.regions)) return yield* unresolved("regions");
+          const names = yield* createNames(id, news.functionName);
+          const { functionName, roleName } = names;
+          const roleArn = yield* ensureRole(id, roleName);
+          yield* syncLogGroups({ id, functionName, roleName });
+
+          const endpoint: WebFunctionEndpointSpec = {
+            endpointName: news.endpointName ?? DEFAULT_ENDPOINT_NAME,
+            // Reconcile applies the real auth type in place; until then the
+            // stub stays private.
+            authType: isResolved(news.authType) ? news.authType : "IamAuth",
+            regions: news.regions,
+          };
+
+          // Stub revisions run the same 503 server as the same config.
+          const createStubRevision = Effect.gen(function* () {
+            const code = new TextEncoder().encode(STUB_SERVER);
+            const archive = yield* zipCode(code);
+            const hash = yield* sha256(code);
+            const bucket = yield* assets.bucketName;
+            yield* ensureLambdaWebCodeAccess(bucket);
+            const key = yield* assets.uploadAsset(`web/${hash}`, archive);
+            return {
+              description: STUB_REVISION_DESCRIPTION,
+              buildConfig: {
+                codeConfig: { s3Object: { bucket, key } },
+                runtimeConfig: { runtime: "nodejs24.x" },
+              },
+              serviceConfig: {
+                executionRoleArn: roleArn,
+                timeoutSeconds: DEFAULT_TIMEOUT_SECONDS,
+                maxConcurrencyPerEnvironment: DEFAULT_MAX_CONCURRENCY,
+                environmentVariables: {
+                  ...alchemyEnv,
+                  AWS_LAMBDA_NODEJS_ENTRYPOINT: ENTRY_FILE,
+                },
+              },
+            } satisfies LambdaWeb.RevisionConfig;
+          });
+
+          // Observe → ensure the function. `observe` has already admitted an
+          // existing one, whose served code stays until reconcile.
+          let stubRevisionId: string | undefined;
+          if ((yield* getFunction(functionName)) === undefined) {
+            const created = yield* retryRolePropagation(
+              LambdaWeb.createWebFunction({
+                functionName,
+                revisionConfig: yield* createStubRevision,
+                endpointConfig: createEndpointConfig(endpoint),
+                tags: yield* createInternalTags(id),
+              }),
+              session,
+              functionName,
+            ).pipe(Effect.catchTag("ConflictException", () => Effect.undefined));
+            stubRevisionId = created?.revision?.revisionId;
+          }
+          const fn = yield* waitForFunctionActive(functionName, session);
+
+          // Ensure the endpoint serves a revision; the URL is its domain.
+          let settled = yield* getEndpoint(functionName, endpoint.endpointName);
+          if (settled === undefined || servedRevisions(settled).length === 0) {
+            if (stubRevisionId === undefined) {
+              const revision = yield* createStubRevision;
+              stubRevisionId = (yield* retryRolePropagation(
+                LambdaWeb.createWebFunctionRevision({
+                  functionName,
+                  description: revision.description,
+                  buildConfig: revision.buildConfig,
+                  serviceConfig: revision.serviceConfig,
+                }),
+                session,
+                functionName,
+              )).revisionId;
+            }
+            yield* waitForRevisionActive(functionName, stubRevisionId, session);
+            settled = yield* syncEndpoint({
+              functionName,
+              spec: endpoint,
+              revisionId: stubRevisionId,
+              session,
+            });
+          }
+          yield* session.note(`https://${settled.domainName}`);
+          // An empty hash and revision: nothing has been published yet.
+          return toAttributes(fn, settled, { roleName, roleArn }, { hash: "" }, "");
         }),
         reconcile: Effect.fn(function* ({ id, news, output, bindings, session }) {
           // Values that were Outputs at plan are resolved now.
@@ -1220,10 +1420,22 @@ export const WebFunctionProvider = () =>
 
           // Execution role + binding grants.
           const roleArn = yield* ensureRole(id, roleName);
-          const { env: bindingEnv, vpcRequests } = yield* syncBindings({
+          // The Effect form's bootstrap reads secrets from the function's
+          // SSM parameter; an async server ships as is, and reads its env.
+          const secretParameter =
+            news.isExternal || news.bundle === false
+              ? undefined
+              : webSecretEnvParameterName(functionName);
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const secretParameterArn =
+            secretParameter &&
+            parameterArn(partitionOf(region), region, accountId, secretParameter);
+          const { env: mergedEnv, vpcRequests } = yield* syncBindings({
             roleName,
             policyName: names.policyName,
             bindings,
+            userEnv: news.env,
+            secretParameterArn,
           });
           const vpc = mergeVpc(news.vpc, vpcRequests);
           yield* requireHomeRegion(id, vpc, news.regions);
@@ -1245,11 +1457,23 @@ export const WebFunctionProvider = () =>
             news.bundle !== false &&
             (sourcemap === "inline" ||
               ((news.uploadSourceMap ?? true) && (sourcemap === true || sourcemap === "hidden")));
-          const userEnv = Object.fromEntries(
-            Object.entries({ ...bindingEnv, ...news.env }).map(([k, v]) => [
-              k,
-              typeof v === "string" ? v : JSON.stringify(v),
-            ]),
+          // Endpoints may serve from other Regions, so the reference is the
+          // parameter's ARN, which names its Region.
+          const { plain, secret } =
+            secretParameter === undefined
+              ? { plain: mergedEnv, secret: {} }
+              : splitSecretEnv(mergedEnv);
+          const secretRef = secretParameter
+            ? yield* syncSecretEnv(
+                secretParameter,
+                secret,
+                `Secret environment of the Lambda Web Function ${functionName}`,
+              )
+            : undefined;
+          const userEnv = envStrings(
+            secretRef === undefined
+              ? plain
+              : { ...plain, [SECRET_ENV]: `${secretParameterArn}:${secretRef.split(":").at(-1)}` },
           );
           const nodeOptions = [
             userEnv.NODE_OPTIONS,
@@ -1345,11 +1569,19 @@ export const WebFunctionProvider = () =>
           }
           yield* waitForRevisionActive(functionName, revisionId, session);
 
+          // An endpoint that serves only precreate's stub has no stable
+          // revision to keep a canary's remaining traffic on.
+          const servesOnlyStub =
+            observedEndpoint !== undefined &&
+            (yield* Effect.forEach(servedRevisions(observedEndpoint), (w) =>
+              getRevision(functionName, w.revisionId),
+            )).every((revision) => revision?.description === STUB_REVISION_DESCRIPTION);
+
           // Sync the built-in endpoint onto the revision. A renamed endpoint is
           // a new endpoint: create it, then remove the previous one.
           const settled = yield* syncEndpoint({
             functionName,
-            spec: endpoint,
+            spec: servesOnlyStub ? { ...endpoint, canary: undefined } : endpoint,
             revisionId,
             published: output?.revisionId,
             session,
@@ -1450,6 +1682,7 @@ export const WebFunctionProvider = () =>
             }),
           );
           yield* waitForFunctionGone(output.functionName);
+          yield* deleteSecretEnv(webSecretEnvParameterName(output.functionName));
           // A connector still referenced at delete time (e.g. by an endpoint
           // that never moved off it) goes with the function.
           yield* deleteEgress(id, session);
@@ -1481,7 +1714,7 @@ export const WebFunctionProvider = () =>
             const { accountId, region } = yield* AWSEnvironment.current;
             const response = yield* logs.startLiveTail({
               logGroupIdentifiers: [
-                `arn:aws:logs:${region}:${accountId}:log-group:${logGroupNames(output.functionName)[0]}`,
+                `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:${logGroupNames(output.functionName)[0]}`,
               ],
             });
             if (!response.responseStream) {

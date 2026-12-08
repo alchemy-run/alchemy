@@ -1,9 +1,10 @@
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Formatter from "effect/Formatter";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -13,7 +14,6 @@ import * as OtlpMetrics from "effect/observability/OtlpMetrics";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import * as OtlpTracer from "effect/observability/OtlpTracer";
 import * as Predicate from "effect/Predicate";
-import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import type * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
@@ -28,13 +28,12 @@ import { unpackEnvValue } from "./RuntimeContext.ts";
 export type TelemetryLayer = Layer.Layer<never, any, any>;
 
 /**
- * Read one bound value back at runtime. `rc.set` packs values for the env
- * var wire (plain values JSON-stringified, `Redacted` as a marker routed
- * through the secret channel), so the raw env string must be unpacked with
- * {@link unpackEnvValue} — it handles all three shapes (packed JSON,
- * Redacted marker, and a raw string set directly in the environment).
+ * Read one string variable (`OTEL_*`, `ALCHEMY_*`) through the ambient
+ * `ConfigProvider` (`runtimeConfigProvider` on every runtime host), so a
+ * user's `OTEL_SERVICE_NAME=1.0` stays `"1.0"`. `undefined` when unset or
+ * empty.
  */
-const readBoundValue = (key: string): Effect.Effect<unknown> =>
+const readString = (key: string): Effect.Effect<string | undefined> =>
   Effect.flatMap(ConfigProvider.ConfigProvider, (provider) => provider.load([key])).pipe(
     // Missing optional bindings are normal on every event. Read their scalar
     // directly instead of constructing a Config/Schema error for each absence.
@@ -42,43 +41,42 @@ const readBoundValue = (key: string): Effect.Effect<unknown> =>
     Effect.catchDefect((defect) =>
       Predicate.isTagged(defect, "SourceError") ? Effect.undefined : Effect.die(defect),
     ),
-    Effect.map((node) => {
-      const raw = node?.value;
-      if (raw === undefined || raw === "") {
-        return undefined;
-      }
-      const value = unpackEnvValue<unknown>(raw);
-      return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-    }),
-  );
-
-const readBound = (key: string): Effect.Effect<string | undefined> =>
-  readBoundValue(key).pipe(
-    Effect.map((inner) =>
-      inner === undefined ? undefined : typeof inner === "string" ? inner : Formatter.format(inner),
-    ),
+    // Record and Array nodes can carry a scalar too (`A=x` beside `A_B=y`).
+    Effect.map((node) => (node?.value === undefined || node.value === "" ? undefined : node.value)),
   );
 
 /**
- * `service.name` fallback chain for the default exporter: the standard
- * OTEL variable, then the physical Function/Worker name, then the stack
- * name. `OtlpResource.fromConfig` dies without a service name, so the
- * chain must always produce one.
+ * Read a value `layerOtlp` bound with `rc.set` under an Alchemy-owned key.
+ * `rc.set` packs it, so it is unpacked with {@link unpackEnvValue}; no user
+ * sets these keys, so nothing verbatim is misread. A bound `Redacted` value
+ * arrives already unwrapped by the runtime provider.
+ */
+const readPackedValue = (key: string): Effect.Effect<unknown> =>
+  readString(key).pipe(Effect.map((raw) => unpackEnvValue<unknown>(raw)));
+
+/**
+ * `service.name` fallback chain for the default exporter: `layerOtlp`'s
+ * `serviceName`, the standard OTEL variable, then the physical
+ * Function/Worker name, then the stack name. `OtlpResource.fromConfig`
+ * dies without a service name, so the chain must always produce one.
  */
 const defaultServiceName = Effect.gen(function* () {
   return (
-    (yield* readBound("OTEL_SERVICE_NAME")) ??
-    (yield* readBound("ALCHEMY_WORKER_NAME")) ??
-    (yield* readBound("AWS_LAMBDA_FUNCTION_NAME")) ??
-    (yield* readBound("ALCHEMY_STACK_NAME")) ??
+    (yield* readPackedValue(SERVICE_NAME_KEY).pipe(
+      Effect.map((name) => (typeof name === "string" ? name : undefined)),
+    )) ??
+    (yield* readString("OTEL_SERVICE_NAME")) ??
+    (yield* readString("ALCHEMY_WORKER_NAME")) ??
+    (yield* readString("AWS_LAMBDA_FUNCTION_NAME")) ??
+    (yield* readString("ALCHEMY_STACK_NAME")) ??
     "alchemy"
   );
 });
 
 const defaultResource = Effect.gen(function* () {
   const serviceName = yield* defaultServiceName;
-  const stack = yield* readBound("ALCHEMY_STACK_NAME");
-  const stage = yield* readBound("ALCHEMY_STAGE");
+  const stack = yield* readString("ALCHEMY_STACK_NAME");
+  const stage = yield* readString("ALCHEMY_STAGE");
   return {
     serviceName,
     attributes: {
@@ -123,7 +121,43 @@ const parseOtlpHeaders = (raw: string | undefined): Record<string, string> | und
 export interface ResolvedSignal {
   url: string;
   headers?: Record<string, string> | undefined;
+  /**
+   * Name of the {@link RequestSigner} that signs each export request, as
+   * registered with {@link registerSigner} in the running Function/Worker.
+   */
+  signer?: string | undefined;
 }
+
+/**
+ * Signs one export request after its url and headers are set, for
+ * destinations that authenticate each request (AWS SigV4) instead of with a
+ * fixed header.
+ */
+export type RequestSigner = (
+  request: HttpClientRequest.HttpClientRequest,
+) => Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
+
+/**
+ * The signers registered in this process, by name. A signer closes over
+ * the running host's credentials, so it can't be bound at deploy like a
+ * header: the layer that names it registers it again when the
+ * Function/Worker starts.
+ */
+const signers = new Map<string, RequestSigner>();
+
+/**
+ * Register the {@link RequestSigner} a bound destination names in its
+ * `signer` field. Call it while the host's layers are built at runtime.
+ */
+export const registerSigner = (name: string, signer: RequestSigner): Effect.Effect<void> =>
+  Effect.sync(() => {
+    signers.set(name, signer);
+  });
+
+/** A bound destination names a signer that nothing registered at runtime. */
+export class TelemetrySignerNotRegistered extends Data.TaggedError("TelemetrySignerNotRegistered")<{
+  readonly signer: string;
+}> {}
 
 /**
  * One export destination in the bound list — the resolved form of one
@@ -144,6 +178,14 @@ export interface ResolvedDestination {
 export const EXPORTERS_KEY = "ALCHEMY_OTEL_EXPORTERS";
 
 /**
+ * The `service.name` `layerOtlp({ serviceName })` binds. It has its own
+ * Alchemy-owned key, not `OTEL_SERVICE_NAME`, so a value Alchemy packs never
+ * shares a key with a value a user set verbatim. It wins over
+ * `OTEL_SERVICE_NAME`.
+ */
+export const SERVICE_NAME_KEY = "ALCHEMY_OTEL_SERVICE_NAME";
+
+/**
  * Resolve one signal's endpoint + headers from the standard OpenTelemetry
  * env vars (`OTEL_EXPORTER_OTLP_{SIGNAL}_ENDPOINT` as-is, or the base
  * endpoint with `/v1/{signal}` appended; headers per-signal → base). This
@@ -152,7 +194,7 @@ export const EXPORTERS_KEY = "ALCHEMY_OTEL_EXPORTERS";
  */
 const signalConfig = (signal: "TRACES" | "LOGS" | "METRICS", base: string | undefined) =>
   Effect.gen(function* () {
-    const specific = yield* readBound(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`);
+    const specific = yield* readString(`OTEL_EXPORTER_OTLP_${signal}_ENDPOINT`);
     const url =
       specific !== undefined && specific !== ""
         ? specific
@@ -163,8 +205,8 @@ const signalConfig = (signal: "TRACES" | "LOGS" | "METRICS", base: string | unde
       return undefined;
     }
     const rawHeaders =
-      (yield* readBound(`OTEL_EXPORTER_OTLP_${signal}_HEADERS`)) ??
-      (yield* readBound("OTEL_EXPORTER_OTLP_HEADERS"));
+      (yield* readString(`OTEL_EXPORTER_OTLP_${signal}_HEADERS`)) ??
+      (yield* readString("OTEL_EXPORTER_OTLP_HEADERS"));
     return { url, headers: parseOtlpHeaders(rawHeaders) } as ResolvedSignal;
   });
 
@@ -203,15 +245,36 @@ const fanoutClient = (
         return Effect.gen(function* () {
           const results = yield* Effect.forEach(
             targets,
-            (target) =>
-              Effect.result(
-                base.execute(
-                  request.pipe(
-                    HttpClientRequest.setUrl(target.url),
-                    HttpClientRequest.setHeaders(target.headers ?? {}),
+            (target) => {
+              const outgoing = request.pipe(
+                HttpClientRequest.setUrl(target.url),
+                HttpClientRequest.setHeaders(target.headers ?? {}),
+              );
+              if (target.signer === undefined) {
+                return Effect.result(base.execute(outgoing));
+              }
+              const signer = signers.get(target.signer);
+              const signed =
+                signer === undefined
+                  ? Effect.fail(new TelemetrySignerNotRegistered({ signer: target.signer }))
+                  : signer(outgoing);
+              return Effect.result(
+                signed.pipe(
+                  // A request that can't be signed never leaves the host.
+                  Effect.mapError(
+                    (cause) =>
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.TransportError({
+                          request: outgoing,
+                          cause,
+                          description: "failed to sign the telemetry export request",
+                        }),
+                      }),
                   ),
+                  Effect.flatMap(base.execute),
                 ),
-              ),
+              );
+            },
             { concurrency: "unbounded" },
           );
           const healthy = results.find(
@@ -249,13 +312,13 @@ export const configuredDestinations: Effect.Effect<ResolvedDestination[]> = Effe
   function* () {
     // Depending on the secret/plain packing path, the bound list arrives
     // as a JSON string or already parsed into an array.
-    const rawList = yield* readBoundValue(EXPORTERS_KEY);
+    const rawList = yield* readPackedValue(EXPORTERS_KEY);
     const bound: ResolvedDestination[] = Array.isArray(rawList)
       ? (rawList as ResolvedDestination[])
       : typeof rawList === "string" && rawList !== ""
         ? yield* Effect.try(() => JSON.parse(rawList) as ResolvedDestination[]).pipe(Effect.orDie)
         : [];
-    const baseEndpoint = yield* readBound("OTEL_EXPORTER_OTLP_ENDPOINT");
+    const baseEndpoint = yield* readString("OTEL_EXPORTER_OTLP_ENDPOINT");
     const [stdTraces, stdLogs, stdMetrics] = yield* Effect.all([
       signalConfig("TRACES", baseEndpoint),
       signalConfig("LOGS", baseEndpoint),

@@ -143,8 +143,9 @@ export const FlociFunctionProvider = () =>
           const props = ctx.news;
           if (isFunctionImageProps(props)) {
             // Image functions are converged by the delegated live provider.
-            // There is no ZIP module graph to watch or hot-swap.
-            return;
+            // There is no ZIP module graph to watch or hot-swap. Park instead
+            // of returning: a watch loop that ends counts as dead.
+            return yield* Effect.never;
           }
           const functionName = ctx.attrs.functionName;
           const bundler = yield* makeFunctionBundler;
@@ -219,9 +220,16 @@ export const FlociFunctionProvider = () =>
             );
           } else {
             // The exact rolldown config the deploy used — incremental
-            // rebuilds produce the identical artifact shape.
+            // rebuilds produce the identical artifact shape. Source map paths
+            // are made stable as the deploy's are, so the first build of
+            // unchanged sources hashes as the deployed code and swaps nothing:
+            // a swap restarts the function under any request it is serving.
             const plan = yield* bundler.resolveBundlePlan(props);
-            yield* Bundle.watch(plan.inputOptions, plan.outputOptions, plan.extra).pipe(
+            yield* Bundle.watch(
+              plan.inputOptions,
+              Bundle.withStableSourcePaths(plan.inputOptions, plan.outputOptions),
+              plan.extra,
+            ).pipe(
               Stream.runForEach((event) =>
                 Effect.gen(function* () {
                   switch (event._tag) {

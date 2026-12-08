@@ -1,0 +1,124 @@
+---
+title: AWS
+description: Run a workerd pool on ECS Fargate — tasks behind a Network Load Balancer, the cluster's state in an S3 bucket the tasks reach as their role, and its secrets in Secrets Manager.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+`WorkerdAWS.EcsPool` runs a pool as an ECS service on Fargate. Each task is one workerd instance, behind a Network Load Balancer with a listener for each Worker.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdAWS from "@alchemy.run/workerd/AWS";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdAWS.S3Bucket("State");
+
+export const Default = WorkerdAWS.EcsPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+`WorkerdAWS.S3Bucket` declares the S3 bucket the tasks share. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+Install `@alchemy.run/aws`, finish [AWS setup](/aws/setup), and add its providers next to workerd's:
+
+```typescript title="alchemy.run.ts"
+import * as AWS from "@alchemy.run/aws";
+import * as Workerd from "@alchemy.run/workerd";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(AWS.providers(), Workerd.providers()),
+    state: AWS.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+## What the pool creates
+
+<Tree
+  nodes={[
+    { id: "caller", label: "callers", icon: "circle-user-round" },
+    { id: "vpc", label: "VPC", type: "10.47.0.0/16", areas: ["nlb service"], phoneAreas: ["nlb", "service"], colGap: 6 },
+    { id: "nlb", label: "Load balancer", type: "a listener each", parent: "vpc", icon: "brand:aws" },
+    { id: "service", label: "Default", type: "ECS service", parent: "vpc", dashed: true },
+    { id: "task", label: "task", type: "workerd", parent: "service", icon: "server" },
+    { id: "bucket", label: "DefaultState", type: "S3 bucket", icon: "database" },
+  ]}
+  areas={["caller vpc", "caller bucket"]}
+  phoneAreas={["caller", "vpc", "bucket"]}
+  colGap={6}
+  links={[
+    { from: "caller", to: "nlb", label: "TCP" },
+    { from: "nlb", to: "service", label: "port" },
+    { from: "service", to: "bucket", label: "writes" },
+  ]}
+  caption="The load balancer forwards each Worker's port to the tasks. The tasks write the cluster's state to S3 as their task role, and read the cluster's key from one Secrets Manager secret as they start."
+/>
+
+`api.url` is `http://<load balancer>:<port>`, on the port the pool chose for the Worker.
+
+## No key for the bucket
+
+The tasks reach S3 as their task role, which the pool grants the bucket and nothing else. No access key is created or stored.
+
+The cluster's key and the Workers' secrets are one Secrets Manager secret. The task definition names it, and ECS reads it into each task as it starts.
+
+## Your own VPC
+
+Given no network, the pool creates a VPC with public subnets in two zones. Pass your own to use private subnets and an internal load balancer:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdAWS.EcsPool("Default", {
+  network: {
+    vpcId: network.vpcId,
+    subnetIds: network.privateSubnetIds,
+    publicSubnetIds: network.publicSubnetIds,
+    assignPublicIp: false,
+  },
+  scheme: "internal",
+}).pipe(Layer.provide(Bucket));
+```
+
+Tasks in private subnets need a route to S3 and to the image registry: a NAT gateway, or VPC endpoints.
+
+## Size the tasks
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdAWS.EcsPool("Default", {
+  replicas: 4,
+  cpu: 1024,
+  memory: 2048,
+  architecture: "ARM64",
+}).pipe(Layer.provide(Bucket));
+```
+
+An instance runs JavaScript on one thread, so a task uses about one vCPU. Add tasks, not vCPUs.
+
+## EC2 instead of Fargate
+
+`WorkerdAWS.Ec2Pool` runs the same pool on EC2 instances you can size and reach yourself. Each instance runs workerd in Docker, behind the same load balancer, with a listener for each Worker.
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdAWS.Ec2Pool("Default", {
+  replicas: 3,
+  instanceType: "t3.small",
+}).pipe(Layer.provide(Bucket));
+```
+
+The instances reach the bucket as their instance role, and read the pool's secret with it as they start. A deploy uploads the node image and restarts workerd on each instance, without replacing it.
+
+## Who reaches what
+
+The tasks' security group admits port 7000 only from itself, so only the pool's tasks reach each other's cluster port. `ingressCidr` narrows who the load balancer admits to the Workers' ports.
+
+A listener passes TCP through, so a Worker serves plain HTTP. For TLS and a domain, put CloudFront or an Application Load Balancer in front.
