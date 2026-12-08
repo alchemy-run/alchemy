@@ -10,6 +10,7 @@ import type { LookupMethod, Resource, ResourceBinding } from "alchemy/Resource";
 import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import { type ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -322,11 +323,13 @@ export interface SandboxAttributes {
    */
   mounts?: SandboxVolumeBinding[] | undefined;
   /**
-   * Create-only props (such as `env` from a replaced resource's output) that
-   * changed only once a deploy that kept this sandbox resolved them. The next
-   * deploy replaces the sandbox to apply them.
+   * SHA-256 of each create-only prop's value (`regionId` as declared,
+   * `memoryMaxMib`, `diskMaxMib`, `cpuArch`, `cpuType`, `desktop`, `user`,
+   * `env` without `main`, `spot`, `autoRenew`) when the sandbox was created.
+   * Daytona fixes these at create and doesn't report them back, so a change
+   * is judged against this. Absent on sandboxes deployed before it was added.
    */
-  staleProps?: string[] | undefined;
+  createOnly?: Record<string, string> | undefined;
 }
 
 export type Sandbox = Resource<
@@ -940,7 +943,7 @@ const toSandboxAttributes = (
     readonly program?: ProgramState | undefined;
     readonly derivedImage?: string | undefined;
     readonly mounts?: SandboxVolumeBinding[] | undefined;
-    readonly staleProps?: string[] | undefined;
+    readonly createOnly?: Record<string, string> | undefined;
   },
 ): SandboxAttributes => ({
   sandboxId: s.id,
@@ -966,7 +969,7 @@ const toSandboxAttributes = (
   program: extras?.program,
   derivedImage: extras?.derivedImage,
   mounts: extras?.mounts,
-  staleProps: extras?.staleProps,
+  createOnly: extras?.createOnly,
 });
 
 /** Order- and shape-insensitive identity of a mount list, for comparing with saved state. */
@@ -986,6 +989,23 @@ export class SandboxMountsChanged extends Data.TaggedError("DaytonaV2.SandboxMou
 }> {
   override get message() {
     return `Daytona v2 sandbox ${this.sandboxId} mounts a volume that changed or was replaced. Mounts are fixed at create, so replacing a mounted volume takes two deploys: this one replaced the volume, and the next deploy replaces the sandbox`;
+  }
+}
+
+/**
+ * A reused sandbox's create-only props (e.g. `env` fed by a resource this
+ * deploy replaced) differ from those it was created with. Failing keeps the
+ * deploy from deleting what the running sandbox still uses; the next deploy
+ * replaces the sandbox.
+ */
+export class SandboxCreateOnlyPropsChanged extends Data.TaggedError(
+  "DaytonaV2.SandboxCreateOnlyPropsChanged",
+)<{
+  readonly sandboxId: string;
+  readonly props: ReadonlyArray<string>;
+}> {
+  override get message() {
+    return `Daytona v2 sandbox ${this.sandboxId}: ${this.props.join(", ")} changed during this deploy, but these props are fixed at create; deploy again to replace the sandbox`;
   }
 }
 
@@ -1366,42 +1386,64 @@ const snapshotIdOf = (ref: Ref<SandboxSnapshotRef> | undefined): string | undefi
 };
 
 /**
- * Create-only props that differ from what the sandbox was created with, judged
- * against `olds` (Daytona doesn't report them back). `regionId` falls back to
- * the live region, which is a leaf when a group (`earth`) was asked for. A
- * pending value is skipped, so reconcile checks again once it resolves.
+ * The create-only props Daytona fixes at create and doesn't report back.
+ * `regionId` counts only when declared; `env` only without `main` (a
+ * program's env is restarted in place).
  */
-const changedCreateOnlyProps = (
+const createOnlyValues = (props: SandboxProps): Record<string, unknown> => ({
+  ...(props.regionId !== undefined ? { regionId: props.regionId } : {}),
+  memoryMaxMib: props.memoryMaxMib,
+  diskMaxMib: props.diskMaxMib,
+  cpuArch: props.cpuArch,
+  cpuType: props.cpuType,
+  desktop: props.desktop,
+  user: props.user,
+  ...(props.main === undefined ? { env: props.env ?? {} } : {}),
+  spot: props.spot ?? false,
+  autoRenew: props.autoRenew,
+});
+
+/** A value with its `Redacted`s opened, so a changed secret hashes differently. */
+const unredacted = (value: unknown): unknown =>
+  Redacted.isRedacted(value)
+    ? { redacted: unredacted(Redacted.value(value)) }
+    : Array.isArray(value)
+      ? value.map(unredacted)
+      : isPlainObject(value)
+        ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, unredacted(v)]))
+        : value;
+
+const createOnlyHash = (value: unknown) => sha256Object({ value: unredacted(value) });
+
+/** The `createOnly` attribute: each create-only prop's hash. */
+const createOnlyFingerprint = (props: SandboxProps) =>
+  Effect.forEach(Object.entries(createOnlyValues(props)), ([key, value]) =>
+    Effect.map(createOnlyHash(value), (hash) => [key, hash] as const),
+  ).pipe(Effect.map((entries) => Object.fromEntries(entries)));
+
+/**
+ * Create-only props whose desired value differs from the `baseline`
+ * fingerprint. An undeclared `regionId` in the baseline falls back to the live
+ * region (a leaf when a group such as `earth` was asked for); a prop the
+ * baseline lacks is skipped. A pending value is skipped, so reconcile checks
+ * again once it resolves.
+ */
+const changedCreateOnlyProps = Effect.fn(function* (
   props: SandboxProps,
-  olds: SandboxProps | undefined,
+  baseline: Record<string, string>,
   liveRegionId: string,
-): string[] => {
+) {
   const changed: string[] = [];
-  if (
-    isResolved(props.regionId) &&
-    props.regionId !== undefined &&
-    props.regionId !== (olds?.regionId ?? liveRegionId)
-  ) {
-    changed.push("regionId");
-  }
-  if (olds === undefined) return changed;
-  const checks: ReadonlyArray<readonly [keyof SandboxProps, () => boolean]> = [
-    ["memoryMaxMib", () => props.memoryMaxMib !== olds.memoryMaxMib],
-    ["diskMaxMib", () => props.diskMaxMib !== olds.diskMaxMib],
-    ["cpuArch", () => props.cpuArch !== olds.cpuArch],
-    ["cpuType", () => props.cpuType !== olds.cpuType],
-    ["desktop", () => !deepEqual(props.desktop, olds.desktop)],
-    ["user", () => props.user !== olds.user],
-    // With `main`, env is the program's, restarted in place.
-    ["env", () => props.main === undefined && !deepEqual(props.env ?? {}, olds.env ?? {})],
-    ["spot", () => (props.spot ?? false) !== (olds.spot ?? false)],
-    ["autoRenew", () => (props.autoRenew ?? undefined) !== (olds.autoRenew ?? undefined)],
-  ];
-  for (const [key, differs] of checks) {
-    if (isResolved<unknown>(props[key]) && differs()) changed.push(key);
+  for (const [key, value] of Object.entries(createOnlyValues(props))) {
+    if (!isResolved<unknown>(value)) continue;
+    const was =
+      key === "regionId"
+        ? (baseline.regionId ?? (yield* createOnlyHash(liveRegionId)))
+        : baseline[key];
+    if (was !== undefined && (yield* createOnlyHash(value)) !== was) changed.push(key);
   }
   return changed;
-};
+});
 
 export const SandboxProvider = () =>
   Provider.effect(
@@ -1487,6 +1529,14 @@ export const SandboxProvider = () =>
               output.reservationId !== undefined
             ) &&
             reservation !== output.reservationId;
+          // Judge create-only props by the fingerprint saved at create; state
+          // from before it existed falls back to `olds`.
+          const createOnlyChanged =
+            (yield* changedCreateOnlyProps(
+              props,
+              output.createOnly ?? (olds !== undefined ? yield* createOnlyFingerprint(olds) : {}),
+              output.regionId,
+            )).length > 0;
           // Judge mounts by their own payload, so an unrelated binding still
           // waiting on an upstream output can't hide a mount change.
           const mountsResolved =
@@ -1546,8 +1596,7 @@ export const SandboxProvider = () =>
             (!isSnapshotSandbox &&
               known(props.persistent) &&
               (props.persistent ?? false) !== (output.persistent ?? false)) ||
-            changedCreateOnlyProps(props, olds, output.regionId).length > 0 ||
-            (output.staleProps?.length ?? 0) > 0 ||
+            createOnlyChanged ||
             reservationChanged ||
             mountsChanged;
           const caps = capabilitiesOf(
@@ -1621,7 +1670,7 @@ export const SandboxProvider = () =>
             program: isSameId ? output.program : undefined,
             derivedImage: isSameId ? output.derivedImage : undefined,
             mounts: isSameId ? output.mounts : undefined,
-            staleProps: isSameId ? output.staleProps : undefined,
+            createOnly: isSameId ? output.createOnly : undefined,
           });
           return (yield* hasAlchemyLabels(id, found.labels))
             ? attrs
@@ -1704,26 +1753,28 @@ export const SandboxProvider = () =>
           ) {
             return yield* new SandboxMountsChanged({ sandboxId: output.sandboxId });
           }
-          // Create-only props still pending when diff kept the sandbox can't be
-          // applied to it: record them so the next deploy replaces it. (Failing
-          // instead loops: the upstream replacement this deploy can't finish is
-          // resumed, and so still pending, on every retry.)
-          const staleProps =
-            reused && current !== undefined
-              ? [
-                  ...new Set([
-                    ...(output?.staleProps ?? []),
-                    ...(olds !== undefined
-                      ? changedCreateOnlyProps(news, olds, current.region_id)
-                      : []),
-                  ]),
-                ]
-              : [];
-          if (staleProps.length > 0) {
-            yield* session.note(
-              `${staleProps.join(", ")} changed during this deploy and can't change on an existing sandbox: the next deploy replaces it`,
+          // Likewise create-only props, which were still pending when diff kept
+          // the sandbox. They're judged against the fingerprint saved at create,
+          // never `olds`, so the next deploy's diff sees the change and replaces.
+          if (reused && current !== undefined && output?.createOnly !== undefined) {
+            const changed = yield* changedCreateOnlyProps(
+              news,
+              output.createOnly,
+              current.region_id,
             );
+            if (changed.length > 0) {
+              return yield* new SandboxCreateOnlyPropsChanged({
+                sandboxId: current.id,
+                props: changed,
+              });
+            }
           }
+          // A sandbox saved before the fingerprint existed was created with
+          // `olds` as far as we know (an adopted one is assumed to match `news`).
+          const createOnly =
+            reused && output?.createOnly !== undefined
+              ? output.createOnly
+              : yield* createOnlyFingerprint(reused ? (olds ?? news) : news);
 
           const recoverConflict = <E>(err: E) =>
             findSandboxByName(name).pipe(
@@ -2080,7 +2131,7 @@ export const SandboxProvider = () =>
             // A reused sandbox keeps the mounts it was created with (an adopted
             // one, whose mounts we never saw, is assumed to match).
             mounts: reused ? (output?.mounts ?? mounts) : mounts,
-            staleProps: staleProps.length > 0 ? staleProps : undefined,
+            createOnly,
           });
         }),
         delete: Effect.fn(function* ({ output }) {
