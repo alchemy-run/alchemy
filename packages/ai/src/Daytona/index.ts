@@ -71,7 +71,8 @@ export const Sandboxes = <E, R>(
           if (found?.status === "running") yield* found.sandbox.stopSandbox();
         }),
         remove: Effect.fn(function* (key) {
-          const found = yield* sandboxes.find(key);
+          // A failed sandbox never runs again, but it's still there to delete.
+          const found = yield* sandboxes.find(key, { includeFailed: true });
           if (found !== undefined) yield* sandboxes.delete(found.sandbox.sandboxId);
         }),
       };

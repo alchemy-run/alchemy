@@ -523,10 +523,11 @@ export const CreateSandboxHttp = Layer.effect(
         });
 
       /**
-       * The live sandbox named `name`: labelled and actually named so, not dead,
-       * judged by its current record (search results can lag a change).
+       * The sandbox named `name`: labelled and actually named so, not deleted
+       * (nor failed, unless `includeFailed`), judged by its current record
+       * (search results can lag a change).
        */
-      const findLive = (name: string, regionId?: string) =>
+      const findLive = (name: string, regionId?: string, includeFailed = false) =>
         Effect.gen(function* () {
           yield* checkPrefix(name);
           const page = yield* authorize(
@@ -535,14 +536,15 @@ export const CreateSandboxHttp = Layer.effect(
               region_ids: regionId,
             }),
           );
+          const skip = includeFailed ? isGone : isDead;
           for (const listed of page.sandboxes) {
-            if (listed.name !== name || isDead(listed.status)) continue;
+            if (listed.name !== name || skip(listed.status)) continue;
             const existing = yield* authorize(
               sandboxes
                 .getSandbox({ sandbox_id: listed.id })
                 .pipe(Effect.catchTag("NotFound", () => Effect.undefined)),
             );
-            if (existing !== undefined && !isDead(existing.status)) return existing;
+            if (existing !== undefined && !skip(existing.status)) return existing;
           }
           return undefined;
         });
@@ -550,7 +552,7 @@ export const CreateSandboxHttp = Layer.effect(
       const client: CreateSandboxClient = {
         create,
         find: (name, options) =>
-          findLive(name, options?.regionId).pipe(
+          findLive(name, options?.regionId, options?.includeFailed).pipe(
             Effect.map((found) =>
               found === undefined
                 ? undefined
