@@ -14837,6 +14837,22 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
+  submodules/distilled/packages/mcp-registry:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
   submodules/distilled/packages/meilisearch:
     dependencies:
       '@distilled.cloud/core':
@@ -15005,6 +15021,25 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
+
+  submodules/distilled/packages/multica:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
 
   submodules/distilled/packages/mux:
     dependencies:
@@ -15414,7 +15449,7 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
-  submodules/distilled/packages/reddit-ads:
+  submodules/distilled/packages/reddit:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*
