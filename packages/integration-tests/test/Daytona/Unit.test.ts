@@ -85,6 +85,38 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
       ),
     );
 
+    it.effect("refuses a DAYTONA_API_URL on Daytona's v0 API", () =>
+      withEnv(
+        {
+          DAYTONA_API_KEY: "dtn_test_key",
+          DAYTONA_JWT_TOKEN: undefined,
+          DAYTONA_API_URL: "https://app.daytona.io/api",
+        },
+        Effect.gen(function* () {
+          const provider = yield* getProvider;
+          const error = yield* Effect.flip(provider.readEnvironment!);
+          expect(String(error)).toContain("DAYTONA_API_URL is https://app.daytona.io/api");
+        }),
+      ),
+    );
+
+    it.live("refuses a stored profile whose apiBaseUrl is on Daytona's v0 API", () =>
+      Effect.gen(function* () {
+        const provider = yield* getProvider;
+        const error = yield* Effect.flip(
+          provider.read(
+            "v0-profile",
+            Effect.succeed({
+              method: "stored" as const,
+              apiKey: "dtn_test_key",
+              apiBaseUrl: "https://app.daytona.io/api",
+            }),
+          ),
+        );
+        expect(String(error)).toContain("alchemy profile edit --add Daytona");
+      }),
+    );
+
     it.effect("refuses DAYTONA_API_KEY and DAYTONA_JWT_TOKEN together", () =>
       withEnv(
         {

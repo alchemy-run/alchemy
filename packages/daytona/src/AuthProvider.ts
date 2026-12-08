@@ -155,6 +155,25 @@ const fromOAuthCredentials = (fresh: OAuthClient.OAuthCredentials) => ({
   scopes: fresh.scopes,
 });
 
+/**
+ * The API root a credential source names, defaulting to the project API. A
+ * root on Daytona's v0 host is refused: left over from the v0 provider, it
+ * would send every call to the wrong API.
+ */
+const resolveApiBaseUrl = (value: string | undefined, source: string, fix: string) =>
+  Effect.gen(function* () {
+    if (value === undefined) return DEFAULT_API_BASE_URL;
+    const host = URL.canParse(value) ? new URL(value).hostname : undefined;
+    if (host === "app.daytona.io") {
+      return yield* AuthError.make({
+        message: `Daytona: ${source} is ${value}, Daytona's v0 API. This provider uses the project API (${DEFAULT_API_BASE_URL}); ${fix}.`,
+      });
+    }
+    return value;
+  });
+
+const PROFILE_FIX = "run `alchemy profile edit --add Daytona` again to reconfigure the profile";
+
 const pick = <A>(
   noun: string,
   items: ReadonlyArray<A>,
@@ -296,15 +315,21 @@ export const DaytonaAuth = AuthProviderLayer<DaytonaAuthConfig, DaytonaResolvedC
     ) =>
       Match.value(config).pipe(
         Match.when({ method: "stored" }, (stored) =>
-          Effect.succeed({
-            type: "apiKey" as const,
-            apiKey: Redacted.make(stored.apiKey),
-            orgId: stored.orgId,
-            apiBaseUrl: stored.apiBaseUrl ?? DEFAULT_API_BASE_URL,
-            toolboxBaseUrl: stored.toolboxBaseUrl,
-            region: stored.region,
-            source: { type: "stored" as const },
-          } satisfies DaytonaResolvedCredentials),
+          Effect.gen(function* () {
+            return {
+              type: "apiKey" as const,
+              apiKey: Redacted.make(stored.apiKey),
+              orgId: stored.orgId,
+              apiBaseUrl: yield* resolveApiBaseUrl(
+                stored.apiBaseUrl,
+                `profile '${profileName}' stores an apiBaseUrl that`,
+                PROFILE_FIX,
+              ),
+              toolboxBaseUrl: stored.toolboxBaseUrl,
+              region: stored.region,
+              source: { type: "stored" as const },
+            } satisfies DaytonaResolvedCredentials;
+          }),
         ),
         Match.when({ method: "oauth" }, (oauth) =>
           Effect.gen(function* () {
@@ -343,7 +368,11 @@ export const DaytonaAuth = AuthProviderLayer<DaytonaAuthConfig, DaytonaResolvedC
               jwtToken: fresh.access,
               projectId: oauth.projectId,
               orgId: oauth.orgId,
-              apiBaseUrl: oauth.apiBaseUrl ?? DEFAULT_API_BASE_URL,
+              apiBaseUrl: yield* resolveApiBaseUrl(
+                oauth.apiBaseUrl,
+                `profile '${profileName}' stores an apiBaseUrl that`,
+                PROFILE_FIX,
+              ),
               toolboxBaseUrl: oauth.toolboxBaseUrl,
               region: oauth.region,
               expires: fresh.expires,
@@ -449,7 +478,11 @@ export const DaytonaAuth = AuthProviderLayer<DaytonaAuthConfig, DaytonaResolvedC
       const jwtToken = yield* getEnvRedacted("DAYTONA_JWT_TOKEN");
       const projectId = yield* getEnv("DAYTONA_PROJECT_ID");
       const orgId = yield* getEnv("DAYTONA_ORGANIZATION_ID");
-      const apiBaseUrl = (yield* getEnv("DAYTONA_API_URL")) ?? DEFAULT_API_BASE_URL;
+      const apiBaseUrl = yield* resolveApiBaseUrl(
+        yield* getEnv("DAYTONA_API_URL"),
+        "DAYTONA_API_URL",
+        "unset it, or set it to the project API",
+      );
       const toolboxBaseUrl = yield* getEnv("DAYTONA_TOOLBOX_URL");
       const region = yield* getEnv("DAYTONA_REGION");
 

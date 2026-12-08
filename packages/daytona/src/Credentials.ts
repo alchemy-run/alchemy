@@ -21,7 +21,6 @@ export {
   check,
   credentials,
   Credentials,
-  CredentialsFromEnv,
   DEFAULT_API_BASE_URL,
   DEFAULT_TOOLBOX_BASE_URL,
   fromApiKey,
