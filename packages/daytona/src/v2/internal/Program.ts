@@ -95,7 +95,11 @@ http
         duplex: hasBody ? "half" : undefined,
       });
       const response = await app.fetch(request, process.env);
-      res.writeHead(response.status, Object.fromEntries(response.headers));
+      const out = Object.fromEntries(response.headers);
+      // Joined into one value, several cookies would read as one.
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length > 0) out["set-cookie"] = cookies;
+      res.writeHead(response.status, out);
       if (response.body) Readable.fromWeb(response.body).pipe(res);
       else res.end();
     } catch (error) {
