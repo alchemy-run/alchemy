@@ -165,18 +165,40 @@ export default class LifecycleHost extends Daytona.Sandbox<LifecycleHost>()(
         const box = yield* scoped(
           plain,
           plain.create({
+            persistent: true,
             secrets: { [name]: name },
             networkPolicy: { allowDomains: ["httpbin.org"] },
           }),
         );
-        const seen = (yield* box.exec(`printenv ${name}`)).stdout.trim();
         // The proxy swaps the placeholder only in HTTPS request headers, and scrubs
         // the value from responses, so an echo can't show it. httpbin's
         // basic-auth endpoint answers 200 only when the password it received is
         // the real value (the proxy decodes Basic credentials before swapping).
-        const sent = yield* box.exec(
-          `node -e "fetch('https://httpbin.org/basic-auth/fx/${value}', { headers: { authorization: 'Basic ' + Buffer.from('fx:' + process.env.${name}).toString('base64') } }).then((r) => console.log(r.status), (e) => console.log('error', String(e)))"`,
-        );
+        const probe = Effect.gen(function* () {
+          const env = yield* box.exec(
+            `node -e "console.log(JSON.stringify([process.env.${name} ?? '', process.env.NODE_EXTRA_CA_CERTS ?? '', process.env.SSL_CERT_FILE ?? '']))"`,
+          );
+          const [seen = "", caCerts = "", sslCertFile = ""] = JSON.parse(
+            env.stdout.trim() || "[]",
+          ) as string[];
+          const sent = yield* box.exec(
+            `node -e "fetch('https://httpbin.org/basic-auth/fx/${value}', { headers: { authorization: 'Basic ' + Buffer.from('fx:' + process.env.${name}).toString('base64') } }).then((r) => console.log(r.status), (e) => console.log('error', String(e)))"`,
+          );
+          return {
+            placeholder: seen.length > 0 && seen !== value,
+            delivered: sent.stdout.trim() === "200",
+            caCerts: caCerts.length > 0,
+            sslCertFile: sslCertFile.length > 0,
+            sentOutput: `${sent.stdout}${sent.stderr}`.slice(0, 300),
+          };
+        });
+        const first = yield* probe;
+        // The secret, and the proxy's CA settings, must survive a stop and start.
+        yield* box.stopSandbox();
+        yield* waitStatus(box, "stopped");
+        yield* box.startSandbox();
+        yield* plain.waitUntilRunning(box.sandboxId);
+        const afterRestart = yield* probe;
         const blocked = yield* box.exec(
           `node -e "fetch('https://example.com').then(() => console.log('open'), () => console.log('blocked'))"`,
         );
@@ -189,9 +211,8 @@ export default class LifecycleHost extends Daytona.Sandbox<LifecycleHost>()(
           Effect.catch((e) => Effect.succeed(String(e))),
         );
         return {
-          placeholder: seen.length > 0 && seen !== value,
-          delivered: sent.stdout.trim() === "200",
-          sentOutput: `${sent.stdout}${sent.stderr}`.slice(0, 300),
+          ...first,
+          afterRestart,
           otherHostBlocked: blocked.stdout.trim() === "blocked",
           secretDeleted,
           secretGone: (yield* secrets.get(name)) === undefined,

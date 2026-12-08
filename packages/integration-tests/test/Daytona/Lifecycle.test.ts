@@ -91,12 +91,13 @@ describe("Daytona runtime lifecycle", { tags: ["provider:daytona", "live"] }, ()
   );
 
   test(
-    "a secret reaches only its allowed hosts, and the sandbox sees a placeholder",
+    "a secret reaches only its allowed hosts, the sandbox sees a placeholder, and both survive a stop and start",
     Effect.gen(function* () {
       const { url } = yield* host;
+      const proxied = { placeholder: true, delivered: true, caCerts: true, sslCertFile: true };
       expect(yield* runScenario(url, "secret")).toMatchObject({
-        placeholder: true,
-        delivered: true,
+        ...proxied,
+        afterRestart: proxied,
         otherHostBlocked: true,
         secretDeleted: "deleted",
         secretGone: true,
