@@ -63,11 +63,13 @@ export const EFFECT_BINDINGS_FIXTURE_DIR = NodePath.join(
 /** The fixture Convex app for self-hosted backends. */
 export const SELF_HOSTED_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/selfhosted");
 
+/** The Convex CLI that this package installs, for tests that compare with it. */
+export const CONVEX_CLI = NodePath.join(import.meta.dirname, "../../node_modules/.bin/convex");
+
 /** Run the Convex CLI in the fixture app. The key goes through the environment, never argv. */
 export const convexCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
   Effect.sync(() => {
-    const cli = NodePath.join(import.meta.dirname, "../../node_modules/.bin/convex");
-    const result = NodeChildProcess.spawnSync(cli, [...args], {
+    const result = NodeChildProcess.spawnSync(CONVEX_CLI, [...args], {
       cwd: FIXTURE_DIR,
       env: {
         NODE_ENV: "production",
@@ -82,7 +84,7 @@ export const convexCli = (args: ReadonlyArray<string>, env: Record<string, strin
 
 /**
  * A private copy of the fixture app, so a test can change files and push them.
- * It lives under this package so the app finds the `convex` CLI.
+ * It lives under this package so the app finds the `convex` package.
  */
 export const scratchApp = Effect.fn(function* (name: string, source: string = FIXTURE_DIR) {
   const fs = yield* FileSystem.FileSystem;

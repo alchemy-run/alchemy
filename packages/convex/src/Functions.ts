@@ -22,25 +22,36 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
-import { type PushTarget, runConvexDeploy } from "./internal/push.ts";
+import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import type { Providers } from "./Providers.ts";
 import type { DeclarationServices } from "./Serve.ts";
 
-export { CodePushFailed, PushTargetMismatch } from "./internal/push.ts";
-export { ConvexCliNotFound } from "./internal/cli.ts";
+export {
+  BundleFailed,
+  ConvexPackageNotFound,
+  EsbuildNotFound,
+  GeneratedCodeMissing,
+  InvalidConvexProject,
+  UnsupportedConvexVersion,
+} from "./internal/bundle/errors.ts";
+export {
+  CodePushFailed,
+  ConcurrentPush,
+  PushOutcomeUnknown,
+  SchemaValidationFailed,
+} from "./internal/push.ts";
 
 /** How long the key minted for one push works. Long enough for a slow push with index backfills. */
 export const PUSH_KEY_LIFETIME_MS = 2 * 60 * 60 * 1000;
 
-/** What `convex deploy` needs: the push, and reading and writing variables. */
+/** What one deploy needs: the push, and reading and writing variables. */
 const PUSH_ACTIONS = ["deployment:deploy", "deployment:env:view", "deployment:env:write"];
 
 /** A variable in `env` already holds another value that this resource never set. */
@@ -105,10 +116,12 @@ export type Functions = Resource<
 >;
 
 /**
- * Sets a deployment's environment variables, then pushes its Convex functions
- * with the project's own `convex` CLI. Skips the push when nothing changed.
+ * Sets a deployment's environment variables, then bundles and pushes its
+ * Convex functions. Skips the push when nothing changed.
  *
- * Needs `convex` installed in or above `rootDir`. Runs on the deploying machine.
+ * Needs `convex` installed in or above `rootDir`: the bundle is made with that
+ * package's esbuild, as `convex deploy` makes it. No `convex` command runs.
+ * Runs on the deploying machine.
  *
  * @see https://docs.convex.dev/production/hosting
  *
@@ -122,15 +135,27 @@ export type Functions = Resource<
  * });
  * ```
  *
- * The push fails with `PushTargetMismatch` if the CLI reports any other
- * deployment, and the CLI never sees a `CONVEX_*` variable or a Convex login
- * from the deploying machine, so `.env.local` can't redirect it.
+ * The push goes to the URL of `deployment` or `backend` and nowhere else. A
+ * `CONVEX_*` variable, a Convex login or `.env.local` on the deploying
+ * machine has no effect on it.
+ *
+ * The push does not generate code and does not check types. If the app
+ * imports from `convex/_generated`, run `convex codegen` before the deploy,
+ * or the push fails with `GeneratedCodeMissing`.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
  * may read them. A name you remove is deleted after the push succeeds, so one
  * deploy can stop reading a variable and drop it. If the push fails, the
  * variables go back to their earlier values.
+ *
+ * ### Failed Pushes
+ * Convex makes the new code live in one last request. A failure before it,
+ * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
+ * match the new schema, or `ConcurrentPush`, leaves the earlier code running
+ * and puts the variables back. If that last request gets no clear answer,
+ * the deploy fails with `PushOutcomeUnknown`: the new code may be live, so
+ * the variables stay as they are. Deploy again.
  *
  * **Example:** Pass a secret
  * ```typescript
@@ -341,9 +366,7 @@ export const FunctionsProvider = () =>
   Provider.effect(
     FunctionsResource,
     Effect.gen(function* () {
-      const services = yield* Effect.context<
-        FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-      >();
+      const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
       /** A key for one push, deleted afterwards whatever happens. */
       const withPushKey = <A, E, R>(
@@ -442,15 +465,13 @@ export const FunctionsProvider = () =>
               }
 
               yield* session.note("Pushing functions...");
-              const pushed = yield* runConvexDeploy({
+              yield* pushCode({
                 rootDir: news.rootDir,
                 target,
                 secrets: secretsOf(news.env),
-              }).pipe(
-                Effect.provide(services),
                 // Keep the deployment in step with state: the push error is
                 // the one to report, so a failed undo is only logged.
-                Effect.onError(() =>
+                undo:
                   plan.restore.length === 0
                     ? Effect.void
                     : write(plan.restore).pipe(
@@ -460,8 +481,7 @@ export const FunctionsProvider = () =>
                           ),
                         ),
                       ),
-                ),
-              );
+              }).pipe(Effect.provide(services));
 
               // The new code no longer needs these. If Convex refuses, state
               // keeps the old names and the next deploy tries again.
@@ -469,11 +489,11 @@ export const FunctionsProvider = () =>
                 yield* session.note(`Removing ${plan.after.length} environment variables...`);
                 yield* write(plan.after);
               }
-              return pushed;
+              return originOf(target.url);
             }),
           );
 
-          // Hashed after the push, so files the CLI regenerates don't push again.
+          // The push writes no file, so this is the content that was pushed.
           const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
           return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
         }),
