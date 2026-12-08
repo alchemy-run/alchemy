@@ -442,3 +442,75 @@ test.provider(
     timeout: 180_000,
   },
 );
+
+test.provider(
+  "set a function's replica count, with and without a region",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployReplicas = (props: { region?: string; replicas?: number; source?: string }) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            const ping = yield* Railway.Function("FnReplicas", {
+              project,
+              environment,
+              http: false,
+              ...props,
+              source: props.source ?? `console.log("tick");`,
+            });
+            return { ping };
+          }),
+        );
+      const placed = (fn: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(fn.environmentId, fn.projectId).pipe(
+          Effect.map((config) =>
+            activeReplicaRegions(serviceRegionPlacement(config.config, fn.serviceId)),
+          ),
+        );
+
+      // No `region`: the count runs in the region Railway placed the function in.
+      const created = yield* deployReplicas({ replicas: 2 });
+      expect(created.ping.replicas).toEqual(2);
+      const createdPlacement = yield* placed(created.ping);
+      expect(createdPlacement).toHaveLength(1);
+      expect(createdPlacement[0]?.replicas).toEqual(2);
+
+      // `region` alone: the replicas move there and keep their count.
+      const region = "europe-west4-drams3a";
+      const moved = yield* deployReplicas({ region });
+      expect(moved.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(moved.ping.region).toEqual(region);
+      expect(moved.ping.replicas).toEqual(2);
+      expect(yield* placed(moved.ping)).toEqual([{ region, replicas: 2 }]);
+
+      // `replicas` alone changes.
+      const scaled = yield* deployReplicas({ region, replicas: 3 });
+      expect(scaled.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(scaled.ping.replicas).toEqual(3);
+      expect(yield* placed(scaled.ping)).toEqual([{ region, replicas: 3 }]);
+
+      // New code with `replicas` omitted: the settings update keeps the count.
+      const kept = yield* deployReplicas({ region, source: `console.log("tock");` });
+      expect(kept.ping.code.hash).not.toEqual(scaled.ping.code.hash);
+      expect(kept.ping.replicas).toEqual(3);
+      expect(yield* placed(kept.ping)).toEqual([{ region, replicas: 3 }]);
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.ping.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:function",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 240_000,
+  },
+);
