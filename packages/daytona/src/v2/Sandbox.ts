@@ -1406,7 +1406,7 @@ const createOnlyValues = (props: SandboxProps): Record<string, unknown> => ({
 /** A value with its `Redacted`s opened, so a changed secret hashes differently. */
 const unredacted = (value: unknown): unknown =>
   Redacted.isRedacted(value)
-    ? { redacted: unredacted(Redacted.value(value)) }
+    ? { redacted: value.pipe(Redacted.value, unredacted) }
     : Array.isArray(value)
       ? value.map(unredacted)
       : isPlainObject(value)
