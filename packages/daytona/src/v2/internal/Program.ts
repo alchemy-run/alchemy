@@ -96,8 +96,9 @@ http
       });
       const response = await app.fetch(request, process.env);
       const out = Object.fromEntries(response.headers);
-      // Joined into one value, several cookies would read as one.
-      const cookies = response.headers.getSetCookie();
+      // Joined into one value, several cookies would read as one. Node < 19.7
+      // has no getSetCookie; the joined header above is all it can send.
+      const cookies = response.headers.getSetCookie?.() ?? [];
       if (cookies.length > 0) out["set-cookie"] = cookies;
       res.writeHead(response.status, out);
       if (response.body) Readable.fromWeb(response.body).pipe(res);
