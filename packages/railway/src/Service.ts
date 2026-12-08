@@ -167,6 +167,23 @@ export interface ServiceProps extends PlatformProps {
    */
   branch?: string;
   /**
+   * "Wait for CI": hold each deployment of a GitHub-sourced service in
+   * `WAITING` until every GitHub Actions check suite on the commit has
+   * finished, and skip it if one fails (`source.checkSuites` in the
+   * environment config). Omit to leave the current Railway setting
+   * unchanged. Needs a GitHub workflow that runs on `push`.
+   *
+   * A new service's first deployment starts when the service is created,
+   * before this is written, so it does not wait for CI.
+   *
+   * Only applies to a {@link repo} service. Setting it on an `image`,
+   * `main` or `context` service fails with `ServiceSourceInvalid` before
+   * any change is made.
+   *
+   * @see https://docs.railway.com/deployments/github-autodeploys#wait-for-ci
+   */
+  waitForChecks?: boolean;
+  /**
    * Monorepo subdirectory Railway builds from (`rootDirectory`).
    */
   rootDirectory?: string;
@@ -331,6 +348,11 @@ export type Service = Resource<
      * environment config could not be read.
      */
     imageUpdates: ObservedImageUpdates | undefined;
+    /**
+     * Observed "Wait for CI" (`source.checkSuites`). `false` when it is
+     * off; `undefined` when the environment config could not be read.
+     */
+    waitForChecks: boolean | undefined;
     /** Port published on the generated service domain. */
     port: number | undefined;
     /** Public `https://{domain}` URL (`*.up.railway.app`). */
@@ -553,6 +575,20 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   rootDirectory: "apps/api",
  *   buildCommand: "pnpm build",
  *   startCommand: "pnpm start",
+ * });
+ * ```
+ *
+ * ### Wait for CI
+ * `waitForChecks` holds each GitHub deployment until the commit's GitHub
+ * Actions checks pass. It applies to `repo` services only.
+ *
+ * **Example:** Deploy only green commits
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   waitForChecks: true,
  * });
  * ```
  *

@@ -45,6 +45,7 @@ import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service } from "./Service.ts";
+import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
@@ -69,6 +70,7 @@ export {
   ServiceImageUpdatesInvalid,
   ServiceImageUpdatesNotApplied,
 } from "./ServiceImageUpdates.ts";
+export { ServiceWaitForChecksNotApplied } from "./ServiceChecks.ts";
 export { ServiceRegionNotApplied } from "./ServiceRegion.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -858,6 +860,7 @@ const toAttrs = (input: {
   limits?: ServiceLimits | undefined;
   ipv6Egress: boolean | undefined;
   imageUpdates?: ObservedImageUpdates | undefined;
+  waitForChecks?: boolean | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -876,6 +879,7 @@ const toAttrs = (input: {
   region: input.region,
   ipv6Egress: input.ipv6Egress,
   imageUpdates: input.imageUpdates,
+  waitForChecks: input.waitForChecks,
   port: input.port,
   url: input.domain?.url,
   domain: input.domain?.domain,
@@ -1007,6 +1011,11 @@ export const ServiceProvider = () =>
             projectId: resolvedProjectId,
             serviceId: found.id,
           });
+          const waitForChecks = yield* readServiceCheckSuites({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const attrs = toAttrs({
             service: found,
             instance,
@@ -1021,6 +1030,7 @@ export const ServiceProvider = () =>
             limits,
             ipv6Egress,
             imageUpdates,
+            waitForChecks,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1092,6 +1102,7 @@ export const ServiceProvider = () =>
             region: undefined,
             ipv6Egress: undefined,
             imageUpdates: undefined,
+            waitForChecks: undefined,
             port,
             url: undefined,
             domain: undefined,
@@ -1135,6 +1146,15 @@ export const ServiceProvider = () =>
               });
             }
             yield* validateImageUpdates(props.imageUpdates);
+          }
+          // "Wait for CI" gates GitHub deploys. `image`, `main` and `context`
+          // services have none, so fail before any cloud call instead of
+          // ignoring the prop.
+          if (props.waitForChecks !== undefined && source.mode !== "repo") {
+            return yield* new ServiceSourceInvalid({
+              message:
+                "Railway.Service `waitForChecks` applies only to a `repo` service (Wait for CI gates GitHub deploys).",
+            });
           }
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
@@ -1354,6 +1374,7 @@ export const ServiceProvider = () =>
               enabled: props.ipv6Egress,
             });
           let ipv6Egress = yield* placeIpv6Egress();
+          let waitForChecks: boolean | undefined;
 
           if (sourceRepo !== undefined) {
             const branchChanged = yield* syncBranch({
@@ -1364,6 +1385,12 @@ export const ServiceProvider = () =>
               branch: props.branch,
             });
             if (branchChanged) needsDeploy = true;
+            waitForChecks = yield* syncCheckSuites({
+              environmentId,
+              projectId,
+              serviceId: current.id,
+              waitForChecks: props.waitForChecks,
+            });
           }
 
           if (localContext !== undefined) {
@@ -1488,6 +1515,7 @@ export const ServiceProvider = () =>
             projectId,
             serviceId,
           });
+          waitForChecks ??= yield* readServiceCheckSuites({ environmentId, projectId, serviceId });
 
           return toAttrs({
             service: current,
@@ -1503,6 +1531,7 @@ export const ServiceProvider = () =>
             limits,
             ipv6Egress,
             imageUpdates,
+            waitForChecks,
           });
         }),
 
