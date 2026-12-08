@@ -35,9 +35,10 @@ const runScenario = (base: string, name: string) =>
     const job = (yield* client.get(at(`/result/${name}`)).pipe(
       Effect.flatMap((r) => r.json),
       Effect.repeat({
+        // Scenarios finish in ~5-11 s; 50 s is the speed doctrine's ceiling.
         schedule: Schedule.spaced("5 seconds"),
         until: (r) => (r as { done?: boolean }).done === true,
-        times: 24,
+        times: 10,
       }),
     )) as { done: boolean; value?: Record<string, unknown>; error?: string };
     if (job.error !== undefined)
@@ -73,7 +74,7 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
       });
       yield* Effect.logInfo(`getOrCreate start after stop: ${result.startMs} ms`);
     }),
-    { timeout: 300_000, retry: 0 },
+    { timeout: 120_000, retry: 0 },
   );
 
   test(
@@ -83,7 +84,7 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
       const result = yield* runScenario(url, "entrypoint");
       expect(result).toMatchObject({ before: 1, after: 2, ready: true });
     }),
-    { timeout: 300_000, retry: 0 },
+    { timeout: 120_000, retry: 0 },
   );
 
   test(
@@ -98,6 +99,6 @@ describe("DaytonaV2 runtime lifecycle", { tags: ["provider:daytona-v2", "live"] 
         secretGone: true,
       });
     }),
-    { timeout: 300_000, retry: 0 },
+    { timeout: 120_000, retry: 0 },
   );
 });
