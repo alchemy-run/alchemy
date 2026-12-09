@@ -138,7 +138,18 @@ const post = (url: string, json: unknown) =>
       Effect.orElseSucceed(() => text),
     );
     return { status: res.status, body };
-  }).pipe(Effect.timeout("60 seconds"));
+  }).pipe(
+    Effect.timeout("60 seconds"),
+    Effect.flatMap((res) =>
+      res.status === 404 && typeof res.body === "string" && res.body.trimStart().startsWith("<")
+        ? Effect.fail(new NotServing({ url }))
+        : Effect.succeed(res),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "NotServing",
+      schedule: Schedule.max([Schedule.spaced("3 seconds"), Schedule.recurs(30)]),
+    }),
+  );
 
 /** The deployed Neon database as `createConfig`'s JSON origin. */
 const originJson = (origin: {
