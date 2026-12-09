@@ -16,6 +16,7 @@ import type { Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { serveRailwayRpc } from "./rpc-server.ts";
 import { mintRpcToken } from "./rpc-token.ts";
+import type { ImageUpdates, ObservedImageUpdates } from "./ServiceImageUpdates.ts";
 import type { ServiceLimits } from "./ServiceLimits.ts";
 
 /**
@@ -25,6 +26,12 @@ import type { ServiceLimits } from "./ServiceLimits.ts";
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
 export type { ExtraFile, RailwayBuildOptions, ServiceLimits };
+export type {
+  ImageUpdates,
+  ImageUpdateTagMode,
+  ImageUpdateType,
+  ImageUpdateWindow,
+} from "./ServiceImageUpdates.ts";
 
 /**
  * Environment identity a Service is deployed into. Accepts a
@@ -160,6 +167,23 @@ export interface ServiceProps extends PlatformProps {
    */
   branch?: string;
   /**
+   * "Wait for CI": hold each deployment of a GitHub-sourced service in
+   * `WAITING` until every GitHub Actions check suite on the commit has
+   * finished, and skip it if one fails (`source.checkSuites` in the
+   * environment config). Omit to leave the current Railway setting
+   * unchanged. Needs a GitHub workflow that runs on `push`.
+   *
+   * A new service's first deployment starts when the service is created,
+   * before this is written, so it does not wait for CI.
+   *
+   * Only applies to a {@link repo} service. Setting it on an `image`,
+   * `main` or `context` service fails with `ServiceSourceInvalid` before
+   * any change is made.
+   *
+   * @see https://docs.railway.com/deployments/github-autodeploys#wait-for-ci
+   */
+  waitForChecks?: boolean;
+  /**
    * Monorepo subdirectory Railway builds from (`rootDirectory`).
    */
   rootDirectory?: string;
@@ -231,10 +255,35 @@ export interface ServiceProps extends PlatformProps {
    */
   sleepApplication?: boolean;
   /**
-   * Auto-deploy on new commits / image tags
-   * (`serviceInstanceAutoDeployUpdate`).
+   * Whether the service may make outbound IPv6 connections. Written to
+   * `deploy.ipv6EgressEnabled` through `environmentPatchCommit`. Omit it
+   * and the current Railway setting is left alone.
+   */
+  ipv6Egress?: boolean;
+  /**
+   * Auto-deploy toggle (`serviceInstanceAutoDeployUpdate`): redeploy on
+   * new commits or image pushes. This is not the image update policy; to
+   * choose which image versions Railway takes and when, use
+   * {@link imageUpdates}.
    */
   autoUpdates?: boolean;
+  /**
+   * Image update policy (`source.autoUpdates`): which new versions of
+   * {@link image} Railway takes, how it compares tags, and the weekly UTC
+   * windows in which it may apply them. This is not the auto-deploy toggle;
+   * that is {@link autoUpdates}.
+   *
+   * Only for a service that runs a public image (`image` without `main`,
+   * `context` or `repo`); any other source fails with
+   * `Railway.ServiceSourceInvalid`. Railway supports it only for Docker
+   * Hub and GHCR images.
+   *
+   * Omit to leave the current policy alone. Fields you set are converged;
+   * fields you leave out keep Railway's value. To clear a schedule (apply
+   * updates at any time) pass `schedule: []`. Changing the policy does not
+   * redeploy the service.
+   */
+  imageUpdates?: ImageUpdates;
   /**
    * Dockerfile path relative to {@link rootDirectory}, or to {@link context}
    * for a local context.
@@ -288,6 +337,22 @@ export type Service = Resource<
      * `deploy.multiRegionConfig` has replicas in exactly one region.
      */
     region: string | undefined;
+    /**
+     * Observed `deploy.ipv6EgressEnabled`. `undefined` when Railway has
+     * not stored a value.
+     */
+    ipv6Egress: boolean | undefined;
+    /**
+     * Observed image update policy (`source.autoUpdates`), schedule sorted
+     * by day and hour. `{}` when Railway has none; `undefined` when the
+     * environment config could not be read.
+     */
+    imageUpdates: ObservedImageUpdates | undefined;
+    /**
+     * Observed "Wait for CI" (`source.checkSuites`). `false` when it is
+     * off; `undefined` when the environment config could not be read.
+     */
+    waitForChecks: boolean | undefined;
     /** Port published on the generated service domain. */
     port: number | undefined;
     /** Public `https://{domain}` URL (`*.up.railway.app`). */
@@ -310,8 +375,6 @@ export type Service = Resource<
     domainId: string | undefined;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
     /** Content hash of the bundled program (empty for public images). */
     code: {
       hash: string;
@@ -455,6 +518,28 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * });
  * ```
  *
+ * ### Image update policy
+ * `imageUpdates` sets which new versions of `image` Railway takes
+ * (`source.autoUpdates`): `type` is `disabled`, `patch` or `minor`,
+ * `tagMode` is `semver` or `sha`, and `schedule` lists the weekly UTC
+ * windows (`day` 0 is Sunday, `endHour` is exclusive) in which Railway may
+ * apply an update. It is separate from `autoUpdates`, the auto-deploy
+ * toggle. Docker Hub and GHCR images only. Omit it to leave the policy as
+ * it is.
+ *
+ * **Example:** Patch updates on Saturday mornings
+ * ```typescript
+ * const db = yield* Railway.Service("Db", {
+ *   project: site,
+ *   image: "ghcr.io/railwayapp-templates/postgres-ssl:18",
+ *   imageUpdates: {
+ *     type: "patch",
+ *     tagMode: "semver",
+ *     schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+ *   },
+ * });
+ * ```
+ *
  * ### Healthcheck
  * `healthcheckPath` (or `healthcheck`, matching Railway IaC) is the
  * HTTP path Railway probes. Railway load-balances public traffic
@@ -491,6 +576,20 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  * });
  * ```
  *
+ * ### Wait for CI
+ * `waitForChecks` holds each GitHub deployment until the commit's GitHub
+ * Actions checks pass. It applies to `repo` services only.
+ *
+ * **Example:** Deploy only green commits
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   repo: "acme/web",
+ *   branch: "main",
+ *   waitForChecks: true,
+ * });
+ * ```
+ *
  * ### Pre-deploy
  * Railway runs `preDeploy.command` after the image build and before
  * start — the same setting as the dashboard Pre-deploy Command.
@@ -501,6 +600,20 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
  *   project: site,
  *   image: "hashicorp/http-echo",
  *   preDeploy: { command: "bun --cwd apps/api migrate" },
+ * });
+ * ```
+ *
+ * ### IPv6 egress
+ * `ipv6Egress` turns outbound IPv6 on or off for the service
+ * (`deploy.ipv6EgressEnabled`). Omit it to leave the current setting.
+ *
+ * **Example:** Enable IPv6 egress
+ * ```typescript
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "hashicorp/http-echo",
+ *   port: 5678,
+ *   ipv6Egress: true,
  * });
  * ```
  *
