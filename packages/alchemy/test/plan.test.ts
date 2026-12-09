@@ -57,6 +57,7 @@ import {
   OptionalProps,
   optionalPropsReceived,
   lookupTargets,
+  DeletesResource,
   ModalResource,
   NoPrecreateBindingTarget,
   OverrideStablesResource,
@@ -2577,6 +2578,53 @@ describe("diff.stables overrides provider.stables", { tags: ["unit", "local"] },
       // ...while `providerStable` (omitted by the diff's stables) is left
       // for apply to re-evaluate against the forced reconcile's output.
       expect(Output.isExpr(bProps.stringArray[0])).toBe(true);
+    }),
+  );
+});
+
+describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
+  const seedStores = (stores: string[]) =>
+    seed({
+      A: {
+        instanceId,
+        providerVersion: 0,
+        logicalId: "A",
+        fqn: "A",
+        namespace: undefined,
+        resourceType: "Test.DeletesResource",
+        status: "created",
+        props: { stores },
+        attr: { stores },
+        downstream: [],
+        bindings: [],
+      },
+    });
+
+  test(
+    "an update carries what its diff says it deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a", "b"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toEqual([
+        { name: "store b", type: "Test.Store" },
+      ]);
+    }),
+  );
+
+  test(
+    "an update that deletes nothing carries no deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a", "b"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toBeUndefined();
     }),
   );
 });
