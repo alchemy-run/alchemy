@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import {
   makeLifecycle,
   type QuadletAttributes,
+  type QuadletLookup,
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
@@ -36,7 +37,8 @@ export interface Container extends Resource<
   ContainerProps,
   QuadletAttributes,
   never,
-  Providers
+  Providers,
+  QuadletLookup
 > {}
 
 /**
@@ -123,9 +125,9 @@ export const ContainerProvider = () =>
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<ContainerProps>({
         kind: "container",
-        specOf: (props) => ({
+        specOf: (props, name) => ({
           kind: "container",
-          name: props.name,
+          name,
           body: props.container ?? {},
           first: ["Image", props.image],
           unit: props.unit,
@@ -140,7 +142,6 @@ export const ContainerProvider = () =>
       });
 
       return Container.Provider.of({
-        list: () => Effect.succeed([]),
         stables: ["path", "name", "unitName", "scope", "ref"],
         ...lifecycle,
       });

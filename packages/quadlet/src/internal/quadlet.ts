@@ -1,6 +1,7 @@
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
+import { createPhysicalName } from "alchemy/PhysicalName";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
@@ -35,8 +36,9 @@ export interface QuadletProps {
   /**
    * Name of the file, without its extension. The file is `<name>.<kind>` and
    * changing it replaces the resource.
+   * @default Generated from the stack, stage and logical id, lowercase and at most 63 characters.
    */
-  name: string;
+  name?: string;
   /** Keys of the `[Unit]` section, such as `After` and `Requires`. */
   unit?: QuadletSection;
   /** Keys of the `[Service]` section, such as `Restart` and `TimeoutStartSec`. */
@@ -89,6 +91,18 @@ export interface QuadletAttributes {
   observedHash: string;
   /** What systemd reports about the unit. */
   unitState: UnitState | undefined;
+}
+
+/** Props for `lookup`: find a Quadlet file this stack does not manage by its name. */
+export interface QuadletLookup {
+  /** Name of the file, without its extension. */
+  name: string;
+  /** The machine the file is on. @default the machine that runs the deploy */
+  host?: HostInput;
+  /** @default "system" */
+  scope?: UnitScope;
+  /** Directory the file lives in. @default the scope's Quadlet directory */
+  directory?: string;
 }
 
 /** A unit's file could not be turned into a running unit. */
@@ -197,11 +211,28 @@ export const unitNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
 export const objectNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
   lastOf(spec.body[KINDS[spec.kind].object]) ?? `systemd-${spec.name}`;
 
+/** The name a resource's file is given: the `name` prop, else one generated from the stack, stage and logical id. */
+export const physicalNameOf = (
+  id: string,
+  props: Pick<QuadletProps, "name"> | undefined,
+  instanceId: string,
+) =>
+  props?.name !== undefined
+    ? Effect.succeed(props.name)
+    : createPhysicalName({ id, instanceId, maxLength: 63, lowercase: true });
+
+/** Last `key=` value in a file: how `lookup` recovers `ServiceName=` and the object name without the props. */
+const keyOf = (content: string, key: string) => {
+  const prefix = `${key}=`;
+  const lines = content.split("\n").filter((line) => line.startsWith(prefix));
+  return lines.length === 0 ? undefined : lines[lines.length - 1]!.slice(prefix.length).trim();
+};
+
 const posixJoin = (...parts: string[]) => parts.join("/").replace(/\/{2,}/g, "/");
 
 export interface LifecycleConfig<P extends QuadletProps> {
   readonly kind: Kind;
-  readonly specOf: (props: P) => FileSpec;
+  readonly specOf: (props: P, name: string) => FileSpec;
   /**
    * What "in sync" means for the unit. `service`: it runs, or is stopped when
    * `running` is `false`. `object`: it is a oneshot that creates a Podman
@@ -234,9 +265,13 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           ? transport.home.pipe(Effect.map((home) => posixJoin(home, ".config/containers/systemd")))
           : Effect.succeed(SYSTEM_DIRECTORY);
 
-    const fileOf = (transport: Transport, props: P) =>
+    const fileOf = (
+      transport: Transport,
+      props: Pick<QuadletProps, "directory" | "scope">,
+      name: string,
+    ) =>
       directoryOf(transport, props).pipe(
-        Effect.map((directory) => posixJoin(directory, `${props.name}.${config.kind}`)),
+        Effect.map((directory) => posixJoin(directory, `${name}.${config.kind}`)),
       );
 
     const attributesOf = (
@@ -258,26 +293,28 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
     });
 
     /** Whether the section this kind owns differs between two generations of the props. */
-    const sectionChanged = (olds: P, news: P) => {
-      const before = config.specOf(olds);
-      const after = config.specOf(news);
+    const sectionChanged = (olds: P, news: P, name: string) => {
+      const before = config.specOf(olds, name);
+      const after = config.specOf(news, name);
       return !deepEqual([before.first, before.body], [after.first, after.body]);
     };
 
     const read = Effect.fn("quadlet.read")(function* (input: {
       id: string;
+      instanceId: string;
       olds: P;
       output: QuadletAttributes | undefined;
       previous?: QuadletAttributes;
     }) {
-      const { id, olds, output, previous } = input;
+      const { id, instanceId, olds, output, previous } = input;
       // An interrupted create leaves no attributes: locate the file from the props alone.
-      if (olds?.name === undefined) return undefined;
+      if (olds === undefined) return undefined;
+      const name = output?.name ?? (yield* physicalNameOf(id, olds, instanceId));
       return yield* transports.use(olds.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
-          const spec = config.specOf(olds);
-          const file = output?.path ?? (yield* fileOf(transport, olds));
+          const spec = config.specOf(olds, name);
+          const file = output?.path ?? (yield* fileOf(transport, olds, name));
           const content = yield* transport.readFileIfPresent(file);
           if (content === undefined) return undefined;
 
@@ -307,33 +344,36 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
     }) {
       const { id, instanceId, olds, news, output } = input;
       if (!isResolved(news)) return undefined;
+      const name = yield* physicalNameOf(id, news, instanceId);
       // A different file, machine, unit or Podman object is a different physical
       // thing: `ServiceName=` and `VolumeName=` rename them without renaming the file.
-      if (
-        olds &&
-        (olds.name !== news.name ||
+      if (olds) {
+        const oldName = yield* physicalNameOf(id, olds, instanceId);
+        if (
+          oldName !== name ||
           (olds.scope ?? "system") !== (news.scope ?? "system") ||
           olds.directory !== news.directory ||
           hostIdentity(olds.host) !== hostIdentity(news.host) ||
-          unitNameOf(config.specOf(olds)) !== unitNameOf(config.specOf(news)) ||
-          objectNameOf(config.specOf(olds)) !== objectNameOf(config.specOf(news)))
-      ) {
-        return { action: "replace", deleteFirst: true } as const;
+          unitNameOf(config.specOf(olds, oldName)) !== unitNameOf(config.specOf(news, name)) ||
+          objectNameOf(config.specOf(olds, oldName)) !== objectNameOf(config.specOf(news, name))
+        ) {
+          return { action: "replace", deleteFirst: true } as const;
+        }
       }
       if (!output || !olds) return undefined;
 
-      const spec = config.specOf(news);
+      const spec = config.specOf(news, name);
       const marker = renderMarker(yield* createInternalTags(id), instanceId);
       const desiredHash = yield* sha256(renderFile(spec, marker));
       if (desiredHash !== output.contentHash) {
-        if (config.onSectionChange !== "update" && sectionChanged(olds, news)) {
+        if (config.onSectionChange !== "update" && sectionChanged(olds, news, name)) {
           if (config.onSectionChange === "replace") {
             return { action: "replace", deleteFirst: true } as const;
           }
           return yield* new QuadletVolumeChangeError({
-            name: news.name,
+            name,
             message:
-              `The options of volume '${news.name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
+              `The options of volume '${name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
               "Rename the volume, or set VolumeName to a new name, to get a new one; or remove the volume first.",
           });
         }
@@ -369,9 +409,10 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       return yield* transports.use(news.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
-          const spec = config.specOf(news);
+          const name = yield* physicalNameOf(id, news, instanceId);
+          const spec = config.specOf(news, name);
           const unitName = unitNameOf(spec);
-          const file = yield* fileOf(transport, news);
+          const file = yield* fileOf(transport, news, name);
           const desired = renderFile(spec, renderMarker(yield* createInternalTags(id), instanceId));
           const desiredHash = yield* sha256(desired);
 
@@ -380,7 +421,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           const changed = live === undefined || (yield* sha256(live)) !== desiredHash;
 
           // A user manager that stops with its last session takes the unit with it.
-          if (spec.scope === "user") yield* ensureLinger(transport, systemctl, news, session);
+          if (spec.scope === "user") yield* ensureLinger(transport, systemctl, news, file, session);
 
           // Ensure the file, then make systemd regenerate the unit from it.
           if (changed) {
@@ -455,7 +496,45 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       );
     });
 
-    return { read, diff, reconcile, delete: remove };
+    /** Observe a file this stack does not manage. Read-only: nothing is written and no state row exists. */
+    const lookup = Effect.fn("quadlet.lookup")(function* (input: QuadletLookup) {
+      const scope = input.scope ?? "system";
+      return yield* transports.use(input.host, (transport) =>
+        Effect.gen(function* () {
+          const file = yield* fileOf(transport, { directory: input.directory, scope }, input.name);
+          const content = yield* transport.readFileIfPresent(file);
+          if (content === undefined) return undefined;
+
+          const body = {
+            ServiceName: keyOf(content, "ServiceName") ?? [],
+            [KINDS[config.kind].object]: keyOf(content, KINDS[config.kind].object) ?? [],
+          };
+          const named = { kind: config.kind, name: input.name, body } satisfies Pick<
+            FileSpec,
+            "kind" | "name" | "body"
+          >;
+          const unitName = unitNameOf(named);
+          const hash = yield* sha256(content);
+          return {
+            path: file,
+            name: input.name,
+            unitName,
+            objectName: objectNameOf(named),
+            ref: `${input.name}.${config.kind}`,
+            scope,
+            host: normalizeHost(input.host),
+            contentHash: hash,
+            observedHash: hash,
+            unitState: yield* makeSystemctl(transport).show(scope, unitName),
+          } satisfies QuadletAttributes;
+        }),
+      );
+    });
+
+    // Nuke has no directory to enumerate: files live wherever `directory` and `host` point.
+    const list = () => Effect.succeed<QuadletAttributes[]>([]);
+
+    return { list, read, diff, reconcile, delete: remove, lookup };
   });
 
 /**
@@ -467,6 +546,7 @@ const ensureLinger = (
   transport: Transport,
   systemctl: ReturnType<typeof makeSystemctl>,
   props: QuadletProps,
+  file: string,
   session: { note: (message: string) => Effect.Effect<void> },
 ): Effect.Effect<void, HostError | SystemctlError | QuadletUnitError> =>
   Effect.gen(function* () {
@@ -479,7 +559,7 @@ const ensureLinger = (
             ? Effect.void
             : Effect.fail(
                 new QuadletUnitError({
-                  path: props.name,
+                  path: file,
                   message: `loginctl enable-linger ${user} exited ${result.exitCode}: ${result.stderr.trim()}`,
                 }),
               ),
@@ -496,5 +576,5 @@ const ensureLinger = (
       yield* session.note(`Warning: ${message}`);
       return;
     }
-    return yield* new QuadletUnitError({ path: props.name, message });
+    return yield* new QuadletUnitError({ path: file, message });
   });

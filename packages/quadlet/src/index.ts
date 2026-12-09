@@ -4,6 +4,7 @@ export {
   QuadletUnitError,
   QuadletVolumeChangeError,
   type QuadletAttributes,
+  type QuadletLookup,
   type QuadletProps,
   type QuadletSection,
   type QuadletValue,

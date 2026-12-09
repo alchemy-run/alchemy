@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { expectFound, planLookup } from "./lookup.ts";
 import {
   activeState,
   LONG_RUNNING,
@@ -148,6 +149,63 @@ test.provider(
       // Refused for the right reason, not for some unrelated failure.
       expect(refusal).toContain("OwnedBySomeoneElse");
       expect(yield* fs.readFileString(file)).toBe(foreign);
+    }),
+  { tags: tags("container"), timeout: 60_000 },
+);
+
+test.provider(
+  "generates the name of a container declared without one, and finds it by lookup",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* userDirectory;
+
+      const deploy = () =>
+        Quadlet.Container("bare", {
+          image: "docker.io/library/alpine:3",
+          container: { Exec: LONG_RUNNING },
+          scope: "user",
+          running: false,
+        });
+
+      yield* stack.destroy();
+
+      const first = yield* stack.deploy(deploy());
+      // A legal systemd unit and Podman object name: lowercase, within 63 characters,
+      // and starting with a letter. A long stack name truncates the readable prefix.
+      expect(first.name).toMatch(/^[a-z][a-z0-9-]{0,62}$/);
+      expect(first.unitName).toBe(`${first.name}.service`);
+      expect(first.path).toBe(path.join(directory, `${first.name}.container`));
+      expect(yield* fs.exists(first.path)).toBe(true);
+      expect(yield* loadState(first.unitName)).toBe("loaded");
+
+      // The generated name is stable: redeploying plans nothing, and keeps the file.
+      expect((yield* stack.plan(deploy())).resources.bare?.action).toBe("noop");
+      const second = yield* stack.deploy(deploy());
+      expect(second.name).toBe(first.name);
+
+      // A lookup reads the same file without owning it.
+      yield* expectFound(Quadlet.Container.lookup({ name: first.name, scope: "user" }), second);
+
+      yield* stack.destroy();
+      expect(yield* fs.exists(first.path)).toBe(false);
+      expect(yield* loadState(first.unitName)).toBe("not-found");
+    }),
+  { tags: tags("container"), timeout: 120_000 },
+);
+
+test.provider(
+  "fails the plan when a looked-up container does not exist",
+  () =>
+    Effect.gen(function* () {
+      const cause = yield* planLookup(
+        Quadlet.Container.lookup({ name: "alchemy-lookup-missing", scope: "user" }),
+      ).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((failure) => Effect.succeed(Cause.pretty(failure))),
+      );
+      expect(cause).toContain("LookupNotFoundError");
     }),
   { tags: tags("container"), timeout: 60_000 },
 );

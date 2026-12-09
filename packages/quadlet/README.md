@@ -40,6 +40,10 @@ export default Alchemy.Stack(
 | `Quadlet.Network`   | `x.network`   | `x-network.service`       |
 | `Quadlet.Volume`    | `x.volume`    | `x-volume.service`        |
 
+`name` is optional: leave it out and Alchemy generates one from the stack, stage and logical id (lowercase, at most 63 characters), which stays stable across redeploys. Set it when something outside the stack refers to the file by name.
+
+`Quadlet.Container.lookup({ name })` (and the same on `Pod`, `Network` and `Volume`) references a file the stack does not manage, read-only.
+
 `ServiceName=` renames a unit. Boot enablement is the `[Install]` section the resource renders: Quadlet units are generated, so `systemctl enable` does not apply to them. Another file refers to a resource by its `ref` (`x.volume`), which also orders the units.
 
 ## Remote hosts
