@@ -408,13 +408,6 @@ export interface PlatformOptions {
    * @default { receipts: "30 days", deliveries: "7 days", cancelled: "7 days" }
    */
   readonly retention?: Retention | false;
-  /**
-   * The most a call between objects carries, as JSON, unless one row alone
-   * is more. The receiving object commits a call's rows in one transaction,
-   * so a host whose storage keeps less in one commit sets less.
-   * @default 4 MiB
-   */
-  readonly callBytes?: number;
 }
 
 type AgedKind = keyof Retention;
@@ -687,27 +680,18 @@ const PASS_MS = 5_000;
  * chain of calls may go).
  */
 /** An outbox's lanes: one per target object, which takes its deliveries in order. */
-const deliveryLanes = (bytes: number) => ({
+const DELIVERY_LANES = {
   lane: (delivery: Delivery) => `${delivery.target.kind}\0${delivery.target.name}\0${delivery.key}`,
   batch: CALL_ROWS,
-  bytes,
-});
-
-type DeliveryLanes = ReturnType<typeof deliveryLanes>;
+};
 
 const queue = Effect.fn(function* <Row>(
   name: string,
   process: (rows: ReadonlyArray<Row>) => Effect.Effect<void>,
-  options?: {
-    readonly lane: (row: Row) => string;
-    readonly batch?: number;
-    /** The most a call carries, as JSON, unless one row alone is more. */
-    readonly bytes?: number;
-  },
+  options?: { readonly lane: (row: Row) => string; readonly batch?: number },
 ) {
   const laneOf = options?.lane ?? (() => "");
   const batch = Math.min(options?.batch ?? 1, CALL_ROWS);
-  const callBytes = options?.bytes ?? CALL_BYTES;
   const state = yield* ObjectState;
   const prefix = `${name}:`;
   const lease = yield* drainLease(state, `${name}-lease`);
@@ -749,7 +733,7 @@ const queue = Effect.fn(function* <Row>(
         let bytes = 0;
         while (take < listed.length && take < batch) {
           bytes += listed[take]![2];
-          if (take > 0 && bytes > callBytes) break;
+          if (take > 0 && bytes > CALL_BYTES) break;
           take += 1;
         }
         const rows = listed.splice(0, take);
@@ -1455,10 +1439,9 @@ const aggregateObject = Effect.fn(function* (
   peer: Peer,
   decisionOf: DecisionOf,
   aging: Aging,
-  lanes: DeliveryLanes,
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver, lanes);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
     Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
@@ -2574,11 +2557,10 @@ const viewObject = Effect.fn(function* (
   model: () => ReadonlyArray<string>,
   planOf: PlanOf,
   random: Random,
-  lanes: DeliveryLanes,
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver, lanes);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   const stored = state.storage
     .get<StoredViewSnapshot>("snapshot")
     .pipe(Effect.map((s) => s ?? emptySnapshot));
@@ -3883,7 +3865,6 @@ export const makePlatform = <R>(
     Platform,
     Effect.gen(function* () {
       const aging = makeAging(options.retention ?? {});
-      const lanes = deliveryLanes(options.callBytes ?? CALL_BYTES);
       // Factories run while the Domain's Layer is built, inside the host's
       // construction phase; declaring a class needs that context.
       const init = yield* captureContext<R>();
@@ -4182,7 +4163,6 @@ export const makePlatform = <R>(
                       )?.getByName(address.id),
                     (name) => decisions.get(name),
                     aging,
-                    lanes,
                   ),
                 );
                 sources.set(name, namespace);
@@ -4316,7 +4296,7 @@ export const makePlatform = <R>(
                 const cls = consumerClass("view", view.viewName, kit.classGeneration);
                 const namespace = yield* object(
                   cls,
-                  viewObject(kit, net, current, consumerPlans, random, lanes),
+                  viewObject(kit, net, current, consumerPlans, random),
                 );
                 sources.set(cls, namespace);
                 viewGenerations.set(view.viewName, kit.classGeneration);
@@ -4325,7 +4305,7 @@ export const makePlatform = <R>(
                   runClass(cls),
                   yield* object(
                     runClass(cls),
-                    viewObject(kit, net, current, consumerPlans, random, lanes),
+                    viewObject(kit, net, current, consumerPlans, random),
                   ),
                 );
                 const target = kit.target;

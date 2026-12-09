@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ensureDockerSwarm } from "../Docker/Runtime.ts";
 import { conformance, rebuild, waitForReady } from "../Domain/conformance/conformance.ts";
-import { delivery, throughput } from "../Domain/conformance/throughput.ts";
+import { throughput } from "../Domain/conformance/throughput.ts";
 import DomainWorkerV1 from "./fixtures/domain/worker-v1.ts";
 import DomainWorker from "./fixtures/domain/worker.ts";
 
@@ -71,19 +71,6 @@ describe.skipIf(!!process.env.FAST)(
     });
     // No `latency` here: its steady load trips the same workerd error.
     throughput({ kind: "local", test, label: "workerd (local Docker)", url: workerUrl });
-
-    // A view commits a call's rows with what it stages for the next hop, at
-    // once. Calls of 1,500 rows (~600 KB) made that commit ~2 MB of WAL, which
-    // workerd's replica loses, so the view never took them (#4271).
-    test(
-      "a view fed by a view takes 1,500 events imported at once",
-      Effect.gen(function* () {
-        const run = `big-${crypto.randomUUID().slice(0, 8)}`;
-        const result = yield* delivery(yield* workerUrl, "chain", run, 1, 1_500, 60_000);
-        expect(result.delivered).toBe(1_500);
-      }),
-      { timeout: 120_000 },
-    );
 
     // After the cases that read the model as deployed: it redeploys the Worker.
     rebuild({

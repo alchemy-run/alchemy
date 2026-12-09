@@ -48,14 +48,6 @@ const connectTo = (namespace: Namespace, key: string, subscription: Subscription
     return yield* stub.fetch(forwarded).pipe(Effect.orDie);
   }) as HttpEffect;
 
-/**
- * The most a call between objects carries, as JSON. The object that
- * receives a call commits its rows with what they stage for the next hop,
- * about 3.5 times the call, and workerd's replica loses a commit of about
- * 2 MB of WAL (https://github.com/cloudflare/workerd/issues/8275).
- */
-const CALL_BYTES = 128 * 1024;
-
 /** Options for {@link layerDurableObjects}. */
 export interface DurableObjectsOptions {
   /**
@@ -169,10 +161,7 @@ export const layerDurableObjects = (
           objects.declare(cls, Effect.flatten(impl) as unknown as ObjectImpl) as never,
         state: DurableObjectState,
       });
-      return Layer.merge(
-        makePlatform(host, { retention: options.retention ?? {}, callBytes: CALL_BYTES }),
-        engine,
-      ).pipe(
+      return Layer.merge(makePlatform(host, { retention: options.retention ?? {} }), engine).pipe(
         // The model's Layer needs it too.
         Layer.provideMerge(SecureRandom.layerWebCrypto),
       );
