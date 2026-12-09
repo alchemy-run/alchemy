@@ -3,9 +3,9 @@ title: Checkout
 description: Sell with Polar's hosted checkout, through permanent checkout links or a checkout per visitor, with discounts, custom fields and embedding.
 ---
 
-import Tree from "../../../components/diagrams/Tree.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
 
-A **checkout** is Polar's hosted payment page: it shows one or more products, takes the card, applies tax, and creates the order or subscription. You start one two ways. A **checkout link** is a permanent URL you declare in the Stack and share. A runtime can create a checkout per visitor, prefilled with who they are.
+A **checkout** is Polar's hosted payment page: it shows one or more products as alternatives, takes the card, adds tax, and on success creates the customer, the order, and the subscription for a recurring product. You start one two ways. A **checkout link** is a permanent URL you declare in the Stack and share. A **checkout session** is one purchase attempt a runtime creates per visitor, prefilled with who they are; it expires after 24 hours.
 
 <Tree
   nodes={[
@@ -58,21 +58,17 @@ const checkout = yield* createCheckout({
 // redirect to checkout.url
 ```
 
-## Discounts
+## Discounts and trials
 
-A discount takes a percentage (in basis points) or a fixed amount per currency off, for one payment, every payment, or some months:
+A link takes a `discountId` and `allowDiscountCodes`; a session takes `discount_id` and `allow_discount_codes`. See [Discounts](/polar/catalog/discounts). Both can override the product's trial with `trialInterval` and `trialIntervalCount`.
 
-```typescript
-const launch = yield* Polar.Discount("Launch", {
-  code: "LAUNCH25",
-  type: "percentage",
-  basisPoints: 2500,
-  duration: "repeating",
-  durationInMonths: 3,
-});
-```
+## Don't fulfil on the redirect
 
-Apply it to a link with `discountId: launch.id`, or let buyers type the code. Polar can't change a discount's `type` or `duration`, so changing either replaces it.
+The buyer lands on `success_url` after paying, but the redirect isn't proof of payment: a buyer can open the URL themselves, or close the tab before it loads. Grant access from Polar's `customer.state_changed` or `order.paid` [webhooks](/polar/webhooks), or by reading the customer's [state](/polar/customers/customers).
+
+## Seats, units and amounts
+
+A session can preselect what the buyer picks: `seats` (with `min_seats`/`max_seats`) for a [per-seat](/polar/customers/seats) product, `units` for a per-unit one, and `amount` for pay what you want. `metadata` is copied onto the order and subscription.
 
 ## Custom fields
 
@@ -96,11 +92,18 @@ Answers arrive on the checkout and order as `custom_field_data.company`.
 
 ## Embed checkout on your site
 
-Polar's embedded checkout opens the page in an iframe on your site. Allow each site with `EmbedHost`:
+Polar's embedded checkout opens the page as an overlay on your site. Add its script, and mark the links that should open it:
+
+```html
+<a href="https://buy.polar.sh/polar_cl_…" data-polar-checkout>Buy Pro</a>
+<script src="https://cdn.jsdelivr.net/npm/@polar-sh/checkout@latest/dist/embed.global.js" data-auto-init></script>
+```
+
+Polar refuses to render inside a site it doesn't know. Allow each site with `EmbedHost`:
 
 ```typescript
 yield* Polar.EmbedHost("Site", { host: "example.com" });
 yield* Polar.EmbedHost("Previews", { host: "*.preview.example.com" });
 ```
 
-HTTPS is always allowed; HTTP only for local hosts like `localhost`.
+A session made for an embed also needs `embed_origin`. HTTPS is always allowed; HTTP only for local hosts like `localhost`. Wallet payments need each exact host and a verified [domain](/polar/organizations-and-tokens#domains-and-embedded-checkout); a `*.` wildcard doesn't enable them.

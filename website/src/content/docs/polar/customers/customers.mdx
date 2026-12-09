@@ -3,9 +3,9 @@ title: Customers and entitlements
 description: Create Polar customers keyed by your user ids, check what they're entitled to, and send them to the customer portal, from a Worker or Lambda.
 ---
 
-import Tree from "../../../components/diagrams/Tree.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
 
-A Polar **customer** is whoever buys. Polar creates one at checkout, or your app creates it when a user signs up. Give every customer your own user id as its **external id**, and you never store Polar ids: every customer binding has a `…ByExternalId` form.
+A Polar **customer** is whoever buys. Polar creates one at checkout, or your app creates it when a user signs up. Give every customer your own user id as its **external id**, and you never store Polar ids: every customer binding has a `…ByExternalId` form. An external id is unique in the organization and can't change once set.
 
 A customer's **state** is what they have right now: their active subscriptions, the benefits granted to them, and their meter balances. It's the one call your app makes to decide what a user may do.
 
@@ -43,24 +43,17 @@ const state = yield* customerState({ external_id: userId });
 const hasSso = state.granted_benefits.some((grant) => grant.benefit_id === ssoId);
 ```
 
+## Teams
+
+A customer is an individual until its first [per-seat](/polar/customers/seats) purchase, which makes it a **team** for good. A team has **members**, each with a role (`owner`, `billing_manager` or `member`), and its benefits go to members as they claim seats. Calls that act for a person on a team name a `member_id` or `external_member_id`, like a portal session or a usage event.
+
 ## The customer portal
 
-Polar hosts a portal where customers update their card, change plans, download invoices and manage license keys. Send a signed-in user there with a session:
-
-```typescript
-const createSession = yield* Polar.CreateCustomerSession();
-
-const session = yield* createSession({
-  body: { external_customer_id: userId, return_url: "https://example.com/account" },
-});
-// redirect to session.customer_portal_url
-```
-
-A **team** customer (`type: "team"`) has members, each with their own portal access; its sessions name a `member_id`.
+Polar hosts a portal where customers manage their subscription and card. Send a user there with `Polar.CreateCustomerSession`. See [Customer portal](/polar/customers/customer-portal).
 
 ## Subscriptions and orders
 
-`Polar.ListSubscriptions`, `Polar.GetOrder`, `Polar.GetOrderInvoice` and the rest read and manage what customers bought. Paid subscriptions start at checkout; `Polar.CreateSubscription` only creates subscriptions to free products, and `Polar.CreateOrder` needs off-session charges, which Polar support enables per organization.
+`Polar.ListSubscriptions`, `Polar.GetOrder` and the rest read and change what customers bought. See [Subscriptions](/polar/billing/subscriptions) and [Orders, refunds and disputes](/polar/billing/orders-refunds-disputes).
 
 ## Every binding
 

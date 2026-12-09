@@ -3,7 +3,7 @@ title: Benefits
 description: Feature flags, meter credits, license keys, downloads and integrations that a Polar purchase grants and revokes.
 ---
 
-import Tree from "../../../components/diagrams/Tree.astro";
+import Tree from "../../../../components/diagrams/Tree.astro";
 
 A **benefit** is what a customer gets for buying a product. Polar keeps a **grant** per customer and benefit: it grants the benefit when an order is paid or a subscription starts, and revokes it when the subscription ends. Your app never tracks who paid for what; it asks Polar what a customer has.
 
@@ -37,7 +37,7 @@ const sso = yield* Polar.Benefit("Sso", {
 });
 ```
 
-Check it at runtime with a customer's state:
+Check it at runtime with a customer's [state](/polar/customers/customers):
 
 ```typescript
 const customerState = yield* Polar.GetCustomerStateByExternalId();
@@ -48,7 +48,7 @@ const hasSso = state.granted_benefits.some((grant) => grant.benefit_id === ssoId
 
 ## Meter credits
 
-`meter_credit` adds units to a [meter](/polar/usage-billing) each period, so a plan can include usage before metered prices charge for more:
+`meter_credit` adds units to a [meter](/polar/usage/meters) each period, so a plan can include usage before metered prices charge for more. See [Credits](/polar/usage/credits):
 
 ```typescript
 const credits = yield* Polar.Benefit("ApiCredits", {
@@ -74,12 +74,24 @@ const keys = yield* Polar.Benefit("LicenseKeys", {
 });
 ```
 
-Validate a key from your app with `Polar.ValidateLicenseKey`, and activate it on a machine with `Polar.ActivateLicenseKey`.
+Activating and validating keys from your app is its own chapter: [License keys](/polar/catalog/license-keys).
+
+## File downloads
+
+`downloadables` shares files customers download from the portal. Upload each file first (`Polar.CreateFile` returns upload URLs; `Polar.CompleteFileUpload` finishes it), then list the file ids:
+
+```typescript
+const files = yield* Polar.Benefit("Assets", {
+  type: "downloadables",
+  description: "Icon pack",
+  files: [iconPackFileId],
+});
+```
 
 ## Custom benefits and integrations
 
-A `custom` benefit is one you fulfil yourself, with a private `note` the customer sees. `downloadables` shares uploaded files, and `discord`, `github_repository` and `slack_shared_channel` grant a role, repository access or a channel once the matching Polar integration is installed in your organization.
+A `custom` benefit is one you fulfil yourself, with a private `note` the customer sees. `discord`, `github_repository` and `slack_shared_channel` grant a role, repository access or a channel once the matching Polar integration is installed in your organization.
 
 ## Changes
 
-Changing a benefit's `type` replaces it; everything else updates in place. Destroying a benefit revokes it from everyone who has it. See the [`Benefit` reference](/providers/polar/reference/benefit).
+Changing a benefit's `type` replaces it; everything else updates in place. Destroying a benefit revokes it from everyone who has it. Grant a benefit outside a purchase with `Polar.GrantBenefit`. See the [`Benefit` reference](/providers/polar/reference/benefit).

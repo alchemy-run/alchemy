@@ -513,10 +513,14 @@ export const ProductProvider = () =>
         const product = yield* getById(props.id);
         return product === undefined ? undefined : toAttrs(product);
       }
-      const product = yield* productsList
-        .items({ limit: 100, external_id: props.externalId })
-        .pipe(Stream.runHead);
-      return product._tag === "Some" ? toAttrs(product.value) : undefined;
+      // With Polar's Pricing as Code, every catalog version keeps the external
+      // id, so several products can match; the current version is the one
+      // checkouts sell. Products made through the API have one version.
+      const matches = yield* collectAll(
+        productsList.items({ limit: 100, external_id: props.externalId }),
+      );
+      const product = matches.find((p) => p.is_current) ?? matches[0];
+      return product === undefined ? undefined : toAttrs(product);
     }),
 
     read: Effect.fn(function* ({ id, instanceId, output }) {
