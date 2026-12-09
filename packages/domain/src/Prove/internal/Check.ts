@@ -755,10 +755,12 @@ const judged = (
   run: Run,
   condition: string,
   replay: (model: Model) => Effect.Effect<Verdict, Verdict>,
+  /** Terms to read back with the inputs, for the replay. */
+  reads: ReadonlyArray<Smt.Term> = [],
 ): Effect.Effect<Verdict, Smt.SolverError> =>
   condition === "true"
     ? Effect.succeed<Verdict>({ _tag: "Proved" })
-    : solve(solver, run, condition).pipe(
+    : solve(solver, run, condition, reads).pipe(
         Effect.flatMap((answer): Effect.Effect<Verdict> =>
           answer._tag === "Unsat"
             ? Effect.succeed({ _tag: "Proved" })
@@ -866,6 +868,22 @@ interface DecisionInputs {
   readonly now: DateTime.Utc;
   readonly commandId: string;
 }
+
+/**
+ * The terms of the id `keyOf` gives each instance a decision reads. An id it
+ * computes from the command is a term of its own, not an input: read back with
+ * the inputs, it names the stream the real `keyOf` reads. Left out, the id is
+ * built as empty, and the real code runs on an instance the prover never read.
+ */
+const slotIds = (run: Run, step: DecisionStep): Map<string, Smt.Term> => {
+  const ids = new Map<string, Smt.Term>();
+  for (const slot of step.slots) computed(slot.id, ids, run.lists);
+  return ids;
+};
+
+/** The terms among `terms` the solver has to work out: an input is in the model already. */
+const worked = (run: Run, terms: ReadonlyMap<string, Smt.Term>): ReadonlyArray<Smt.Term> =>
+  [...terms.values()].filter((term) => !run.declarations.has(term.text));
 
 /**
  * Build the states, command and context of one path of a decision from the
@@ -1042,18 +1060,14 @@ export const agreeDecision = Effect.fn(function* (
     read._tag === "Changed"
       ? (read.parts.find((part) => part.slot === index)?.state ?? step.slots[index]!.state)
       : step.slots[index]!.state;
-  const outputs = new Map<string, Smt.Term>();
+  // The ids are read back with the outputs: the real code then reads the instances the prover read.
+  const outputs = slotIds(run, step);
   if (read._tag === "Rejected") computed(read.rejection, outputs, run.lists);
   if (read._tag === "Changed") {
     for (const part of read.parts) computed(part.state, outputs, run.lists);
     for (const event of read.events) computed(event, outputs, run.lists);
   }
-  const answer = yield* solve(
-    solver,
-    run,
-    "false",
-    [...outputs.values()].filter((term) => !run.declarations.has(term.text)),
-  );
+  const answer = yield* solve(solver, run, "false", worked(run, outputs));
   if (answer._tag !== "Sat") return { _tag: "Skipped", taken: false } as const;
   const model = answer.model;
   const build = (value: V) => {
@@ -1177,6 +1191,10 @@ export const checkDecision = (
   step: DecisionStep,
   condition: string,
 ): Effect.Effect<Verdict, Smt.SolverError> =>
-  judged(solver, run, condition, (model) =>
-    replayDecision(decision, aggregates, kept, run, step, model),
+  judged(
+    solver,
+    run,
+    condition,
+    (model) => replayDecision(decision, aggregates, kept, run, step, model),
+    worked(run, slotIds(run, step)),
   );
