@@ -12,16 +12,20 @@ import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
+import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
+import { AuditedModule } from "./fixtures/effect-modules/src/audited.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, HitsModule } from "./fixtures/effect-modules/src/hits.ts";
@@ -29,6 +33,7 @@ import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
 import { IdentityModule } from "./fixtures/effect-modules/src/identity.ts";
 import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
 import { ImplementsAnotherModule } from "./fixtures/effect-modules/src/invalid.ts";
+import { MarksModule } from "./fixtures/effect-modules/src/marks.ts";
 import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
@@ -747,6 +752,213 @@ test.provider(
       const unmounted = yield* hit("home").pipe(Effect.flip);
       yield* Effect.sync(() => console.log(`WITHOUT COMPONENT ${JSON.stringify(unmounted)}`));
       expect(unmounted).toContain("shardedCounter");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+interface AuditEntry {
+  readonly action: string;
+  readonly detail: string;
+  readonly at: number;
+}
+
+/** The functions of the fixture's module `audited`, which call the component `audit`. */
+const audited = (backend: Backend, client = new ConvexHttpClient(backend.url)) => ({
+  record: (action: string, detail: string) =>
+    Effect.tryPromise({
+      try: (): Promise<null> => client.mutation(anyApi.audited!.record!, { action, detail }),
+      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+    }),
+  recent: Effect.tryPromise((): Promise<ReadonlyArray<AuditEntry>> =>
+    client.query(anyApi.audited!.recent!, { limit: 100 }),
+  ),
+  direct: Effect.tryPromise((): Promise<number> => client.query(anyApi.audited!.direct!, {})),
+  variables: (name: string) =>
+    Effect.tryPromise((): Promise<{ app: string | null; component: string | null }> =>
+      client.query(anyApi.audited!.variables!, { name }),
+    ),
+  caller: Effect.tryPromise((): Promise<string | null> =>
+    client.query(anyApi.audited!.caller!, {}),
+  ),
+  fromAction: (detail: string) =>
+    Effect.tryPromise((): Promise<number> =>
+      client.action(anyApi.audited!.fromAction!, { detail }),
+    ),
+});
+
+test.provider(
+  "a component that the app defines has its own table, and the app writes and reads it only through the declared functions of the component (rolldown and folder)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("local-component", backend));
+      yield* ready(backend);
+      const calls = audited(backend);
+      const keys = makeKeys("test-key");
+      const issuer = "https://tokens.example.com";
+      const token = keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE });
+      const signedIn = new ConvexHttpClient(backend.url);
+      signedIn.setAuth(token);
+
+      for (const [index, via] of WAYS.entries()) {
+        yield* stack.deploy(
+          app("local-component", backend, {
+            modules: { audited: AuditedModule, identity: IdentityModule },
+            components: { audit: Audit },
+            auth: {
+              providers: [
+                {
+                  type: "customJwt",
+                  issuer,
+                  jwks: Convex.environmentVariable("AUTH_JWKS"),
+                  algorithm: "RS256",
+                  applicationID: AUDIENCE,
+                },
+              ],
+            },
+            env: { AUDIT_PROBE: via, AUTH_JWKS: keys.jwks },
+            via,
+          }),
+        );
+        // A mutation of the app appends through the component, in its own transaction.
+        expect(yield* calls.record(via, "hello")).toBeNull();
+        const entries = yield* calls.recent;
+        // The second push kept what the first one wrote: the component is the same one for both builders.
+        expect(entries.map((entry) => entry.action).toSorted()).toEqual(
+          WAYS.slice(0, index + 1)
+            // Each earlier way also wrote one entry from its action, below.
+            .flatMap((way) => (way === via ? [way] : [way, "action"]))
+            .toSorted(),
+        );
+        expect(entries.find((entry) => entry.action === via)).toMatchObject({ detail: "hello" });
+        // The app has no such table: the rows are in the database of the component.
+        expect(yield* calls.direct).toBe(0);
+        // A typed failure of the component reaches the caller of the app's function.
+        expect(yield* calls.record("", "never stored").pipe(Effect.flip)).toContain("EmptyAction");
+        expect((yield* calls.recent).length).toBe(entries.length);
+        // An action of the app calls the mutation and the query of the component.
+        expect(yield* calls.fromAction(via)).toBe(entries.length + 1);
+        // A component gets no variable of the deployment.
+        expect(yield* calls.variables("AUDIT_PROBE")).toEqual({ app: via, component: null });
+        // The component knows the caller of the app's function, as the app does.
+        expect(yield* whoami(backend, token)).toMatchObject({ subject: "user-1" });
+        expect(yield* audited(backend, signedIn).caller).toBe("user-1");
+        expect(yield* calls.caller).toBeNull();
+        // Nobody outside calls a function of the component.
+        const outside = yield* Effect.tryPromise({
+          try: () => new ConvexHttpClient(backend.url).query(anyApi.log!.latest!, { limit: 1 }),
+          catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+        }).pipe(Effect.flip);
+        expect(outside).toContain("log:latest");
+        // What the backend says it has mounted.
+        const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
+        yield* Effect.sync(() => console.log(`LOCAL COMPONENT ${via} ${JSON.stringify(mounted)}`));
+        expect(JSON.stringify(mounted)).toContain('"audit"');
+      }
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together through the generated folder, with a warning",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("mixed-components", backend));
+      yield* ready(backend);
+      const warnings: Array<string> = [];
+      const capture = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(JSON.stringify(message));
+      });
+      // No `via`: the component from npm needs Convex's bundler.
+      yield* stack
+        .deploy(
+          app("mixed-components", backend, {
+            modules: { audited: AuditedModule, marks: MarksModule, hits: HitsModule },
+            components: { audit: Audit, auditWithJob: AuditWithJob, shardedCounter: Counter },
+          }),
+        )
+        .pipe(Effect.provide(Logger.layer([capture], { mergeWithExisting: true })));
+      expect(warnings.join("\n")).toContain(
+        "Functions-mixed-components: `components` from a package need Convex's bundler, so this push goes through a generated folder and not through Alchemy's bundler.",
+      );
+
+      const client = new ConvexHttpClient(backend.url);
+      const calls = audited(backend, client);
+      // The component from npm and the one of the app answer in one deployment.
+      expect(
+        yield* Effect.tryPromise((): Promise<number> =>
+          client.mutation(anyApi.hits!.hit!, { name: "home" }),
+        ),
+      ).toBe(1);
+      expect(yield* calls.record("mixed", "hello")).toBeNull();
+      expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
+      // The job of the second mount runs in that mount: it writes to its own table.
+      const marks = yield* Effect.tryPromise((): Promise<number> =>
+        client.query(anyApi.marks!.count!, {}),
+      ).pipe(
+        Effect.flatMap((count) =>
+          count >= 2 ? Effect.succeed(count) : Effect.fail(new Error(`${count}`)),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+      );
+      expect(marks).toBeGreaterThanOrEqual(2);
+      // The two mounts of one definition do not share rows.
+      expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
+      const mounted = JSON.stringify(
+        yield* adminQuery(backend, "_system/frontend/components:list"),
+      );
+      for (const name of ["audit", "auditWithJob", "shardedCounter"]) {
+        expect(mounted).toContain(`"${name}"`);
+      }
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a module of a component whose Layer reads `Config` at deploy, and a Node.js module in a component, stop the deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      // The constructor of this Layer reads MESSAGE_PREFIX, which Alchemy would set on the deployment.
+      const bound = yield* stack
+        .deploy(
+          Convex.Functions("Functions-invalid-component", {
+            backend: NOWHERE,
+            components: {
+              bound: Convex.Component()("bound", { modules: { messages: DeclaredModule } }),
+            },
+          }),
+        )
+        .pipe(
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ MESSAGE_PREFIX: "> " }),
+          ),
+          Effect.exit,
+        );
+      expect(Exit.isFailure(bound) ? Cause.pretty(bound.cause) : "").toContain(
+        'The Layer of the module "messages" of the component "bound" reads `Config` or binds a resource at deploy (MESSAGE_PREFIX).',
+      );
+
+      const node = yield* stack
+        .deploy(
+          Convex.Functions("Functions-invalid-component", {
+            backend: NOWHERE,
+            components: {
+              names: Convex.Component()("names", { modules: { names: NamesModule } }),
+            },
+          }),
+        )
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(node) ? Cause.pretty(node.cause) : "").toContain(
+        'the module "names" of the component "names" runs in Node.js, and Convex runs no Node.js code in a component.',
+      );
       yield* stack.destroy();
     }),
   options,
