@@ -630,8 +630,8 @@ export const slides: Slide[] = [
   {
     id: "api-worker",
     act: "Infrastructure",
-    title: "A Worker is the next constructor: it picks the Layers",
-    heading: "A Worker is the next constructor: it picks the Layers",
+    title: "A Worker picks the Layers and returns fetch",
+    heading: "A Worker picks the Layers and returns fetch",
     notes:
       "So far those are components. Now we wrap them in something that runs. A Worker is an effectful constructor too: its body yields Storage, the interface, and it returns fetch, which closes over it. Then at the bottom, one line provides the Layers: Storage on R2, and the implementation of the read binding it asked for. That line is the only place that knows which cloud. Swap it for the S3 Layer and this Worker reads from AWS. One requirement is still left over: the providers. Those go one level up.",
     body: () => (
@@ -657,8 +657,8 @@ export const slides: Slide[] = [
   {
     id: "stack",
     act: "Infrastructure",
-    title: "The Stack is the last constructor: it provides the providers",
-    heading: "The Stack is the last constructor: it provides the providers",
+    title: "The Stack provides the providers",
+    heading: "The Stack provides the providers",
     notes:
       "And the top level is one more effectful constructor: the Stack. It yields the Worker. What's still unsatisfied at this point is the providers: the code that creates a Worker, that creates a bucket. The Stack provides them, and now nothing is left. If I'd used the S3 Layer and only provided Cloudflare here, this wouldn't compile. So the type checker verifies the infrastructure is complete before anything deploys. Same shape three times now: a service, a program that runs, and the whole stack.",
     body: () => (
