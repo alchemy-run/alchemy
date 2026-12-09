@@ -2,6 +2,7 @@ import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as iam from "@distilled.cloud/gcp/iam_v1";
 import type * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import type { ResourceBinding } from "alchemy/Resource";
+import { fnv1a64Hex } from "alchemy/Util/fnv1a";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -148,14 +149,7 @@ export const defaultComputeServiceAccount = (project: string) =>
   );
 
 /** 64-bit FNV-1a, hex. Deterministic and dependency-free. */
-export const fnv1a64 = (input: string): string => {
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < input.length; index++) {
-    hash ^= BigInt(input.charCodeAt(index));
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, "0");
-};
+export const fnv1a64 = (input: string): string => fnv1a64Hex(input);
 
 /**
  * RFC1035 account id (6–30 chars) for the runtime service account Alchemy

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -116,12 +117,9 @@ export class BackfillFailed extends Data.TaggedError("BackfillFailed")<{
 
 /** The Workflow instance for one deploy's wait: named after the targets, and new each time. */
 const instanceIdOf = (targets: ReadonlyArray<string>, resource: string, attempt: string) => {
-  let hash = 0x811c9dc5;
-  for (const char of [...targets].sort().join("|")) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return `backfill-${resource.slice(0, 12)}-${hash.toString(16).padStart(8, "0")}-${attempt}`;
+  // Over each code point's first UTF-16 unit, as the instance ids already used were.
+  const hash = fnv1a32Hex(Array.from([...targets].sort().join("|"), (char) => char.charCodeAt(0)));
+  return `backfill-${resource.slice(0, 12)}-${hash}-${attempt}`;
 };
 
 const POLL = "1 second";

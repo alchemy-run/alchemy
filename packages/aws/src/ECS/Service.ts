@@ -16,6 +16,7 @@ import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toMillis, toWireSeconds } from "alchemy/Util/Duration";
+import { fnv1a32 } from "alchemy/Util/fnv1a";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -371,14 +372,8 @@ export class ServiceDidNotStabilize extends Data.TaggedError("ServiceDidNotStabi
  * id and distinct for distinct ids; on a live `PriorityInUse` collision the
  * deploy fails with a typed error rather than probing for a free slot.
  */
-export const deriveRulePriority = (namespacedLogicalId: string): number => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < namespacedLogicalId.length; i++) {
-    hash ^= namespacedLogicalId.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return (hash % 50000) + 1;
-};
+export const deriveRulePriority = (namespacedLogicalId: string): number =>
+  (fnv1a32(namespacedLogicalId) % 50000) + 1;
 
 /**
  * Autoscaling configuration for the service's desired count. Composes an

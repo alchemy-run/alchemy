@@ -1,5 +1,6 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { fnv1a64Hex } from "alchemy/Util/fnv1a";
 import * as Effect from "effect/Effect";
 import {
   alchemyLabelKeys,
@@ -137,14 +138,7 @@ const markerOf = (labels: Record<string, string>) =>
   `[alchemy ${alchemyLabelKeys.stack}=${labels[alchemyLabelKeys.stack]} ${alchemyLabelKeys.stage}=${labels[alchemyLabelKeys.stage]} ${alchemyLabelKeys.id}=${labels[alchemyLabelKeys.id]}]`;
 
 /** 64-bit FNV-1a, hex. Deterministic and dependency-free. */
-const fnv1a64 = (input: string): string => {
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < input.length; index++) {
-    hash ^= BigInt(input.charCodeAt(index));
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, "0");
-};
+const fnv1a64 = (input: string): string => fnv1a64Hex(input);
 
 const HASH_KEY = "alchemy-hash";
 

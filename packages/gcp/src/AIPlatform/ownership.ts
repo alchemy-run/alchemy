@@ -1,4 +1,5 @@
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Effect from "effect/Effect";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 
@@ -57,14 +58,7 @@ export const encodeOwnership = (
 const HASH_KEY = "alchemy-hash";
 
 // FNV-1a, twice with different seeds: deterministic and dependency-free.
-const fnv = (value: string, seed: number) => {
-  let hash = seed;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-};
+const fnv = (value: string, seed: number) => fnv1a32Hex(value, seed);
 
 const ownershipHash = (labels: Record<string, string>) => {
   const key = [alchemyLabelKeys.stack, alchemyLabelKeys.stage, alchemyLabelKeys.id]

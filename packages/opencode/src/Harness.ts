@@ -34,6 +34,7 @@ import type { Plugin } from "@opencode/plugin";
 import * as Alchemy from "alchemy";
 import type { Callback } from "alchemy/Callback";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import { InstanceSetup } from "alchemy/Workers/InstanceSetup";
 import { LanguageModel, McpClient, Tool as AiToolSchema } from "effect/ai";
 import * as Cause from "effect/Cause";
@@ -41,6 +42,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
@@ -313,22 +315,9 @@ export const sandboxKey = (instanceId: string, session: string): string => {
       .slice(-length)
       .replace(/^-+/, "");
   // Two names that shorten to the same slug still get sandboxes of their own.
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < session.length; i++) {
-    hash = Math.imul(hash ^ session.charCodeAt(i), 0x01000193);
-  }
-  return ["oc", slug(instanceId, 20), slug(session, 12), (hash >>> 0).toString(16).padStart(8, "0")]
+  return ["oc", slug(instanceId, 20), slug(session, 12), fnv1a32Hex(session)]
     .filter((part) => part.length > 0)
     .join("-");
-};
-
-const hex = (text: string) =>
-  [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-
-const fnv = (text: string) => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
-  return (hash >>> 0).toString(16).padStart(8, "0");
 };
 
 /** A name as the tail of an OpenCode id: itself when it is short and plain, its bytes otherwise. */
@@ -336,8 +325,8 @@ const idTail = (name: string) =>
   /^[A-Za-z0-9._~-]{1,48}$/.test(name)
     ? name
     : name.length <= 24
-      ? `x${hex(name)}`
-      : `x${hex(name.slice(0, 16))}${fnv(name)}`;
+      ? `x${Hex.encode(name)}`
+      : `x${Hex.encode(name.slice(0, 16))}${fnv1a32Hex(name)}`;
 
 /** OpenCode's id for the session with this name. */
 const sessionIdFor = (name: string) => `ses_${idTail(name)}`;

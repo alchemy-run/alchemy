@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import { CurrentRuntimeContext } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -37,14 +38,7 @@ const toLabel = (value: string) =>
     .replace(/^-|-$/g, "");
 
 /** FNV-1a, 32 bits: a short, stable digest of the full identity. */
-const digest = (value: string) => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-};
+const digest = (value: string) => fnv1a32Hex(value);
 
 /**
  * The name prefix of objects that carry only a name:
