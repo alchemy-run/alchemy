@@ -8,7 +8,9 @@ import { Send, SendEmailError, type SendClient, type SendEmailMessage } from "./
 import type { SendEmail } from "./SendEmail.ts";
 
 /** An address as the Email Sending API takes it: a string, or `{ address, name }`. */
-const toApiAddress = (address: string | runtime.EmailAddress) =>
+const toApiAddress = (
+  address: string | runtime.EmailAddress,
+): emailSending.SendEmailSendingMailbox =>
   typeof address === "string" ? address : { address: address.email, name: address.name };
 
 const toBase64 = (content: string | ArrayBuffer | ArrayBufferView) => {
@@ -24,7 +26,9 @@ const toBase64 = (content: string | ArrayBuffer | ArrayBufferView) => {
 };
 
 /** The builder-form message as the Email Sending API's request body. */
-const toApiMessage = (message: SendEmailMessage) => ({
+const toApiMessage = (
+  message: SendEmailMessage,
+): Omit<emailSending.SendEmailSendingRequest, "accountId"> => ({
   from: toApiAddress(message.from),
   to: message.to,
   subject: message.subject,
@@ -39,7 +43,7 @@ const toApiMessage = (message: SendEmailMessage) => ({
     disposition: attachment.disposition,
     filename: attachment.filename,
     type: attachment.type,
-    ...("contentId" in attachment ? { content_id: attachment.contentId } : {}),
+    ...("contentId" in attachment ? { contentId: attachment.contentId } : {}),
   })),
 });
 
