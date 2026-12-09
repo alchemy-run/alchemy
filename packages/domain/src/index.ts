@@ -390,6 +390,8 @@ export const KeyWrap = KeyWrapModule.KeyWrap;
 export type KeyWrap = KeyWrapModule.KeyWrap;
 /** A Vault that encrypts with AES-256-GCM. See {@link VaultLiveLayer}. */
 export const VaultLive = VaultLiveLayer;
+/** What a key store keeps for a destroyed subject. See {@link KeyStoreModule.DestroyedKey}. */
+export const DestroyedKey = KeyStoreModule.DestroyedKey;
 /** Keys kept in memory. See {@link MemoryKeyStoreLayer}. */
 export const MemoryKeyStore = MemoryKeyStoreLayer;
 /** Keys kept on the model's own host. See {@link HostKeyStoreLayer}. */
@@ -410,6 +412,11 @@ export type ReceiptKeyError = ReceiptKeyModule.ReceiptKeyError;
 export const VaultTest = VaultModule.VaultTest;
 /** A sealed value as the test Vault seals it. See {@link VaultModule.sealedInTest}. */
 export const sealedInTest = VaultModule.sealedInTest;
+/** A value was to be sealed for a shredded subject. See {@link VaultModule.SubjectShredded}. */
+export const SubjectShredded = VaultModule.SubjectShredded;
+export type SubjectShredded = VaultModule.SubjectShredded;
+/** How a Vault shreds a subject. See {@link VaultModule.ShredOptions}. */
+export type ShredOptions = VaultModule.ShredOptions;
 /** The Vault or its key store failed. See {@link VaultModule.VaultError}. */
 export const VaultError = VaultModule.VaultError;
 export type VaultError = VaultModule.VaultError;

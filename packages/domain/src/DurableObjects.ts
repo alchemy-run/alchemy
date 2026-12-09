@@ -65,7 +65,7 @@ import {
   unpackRow,
   viewInputBase,
 } from "./internal/Rows.ts";
-import type { KeyStore } from "./KeyStore.ts";
+import { DestroyedKey, type KeyStore } from "./KeyStore.ts";
 import {
   type Accepted,
   type AggregateKit,
@@ -3708,7 +3708,8 @@ const VAULT: HostedModel = { modelName: "Domain", id: {}, sagas: [], legacyData:
 
 /**
  * One subject's key, in its object's own storage. The first key stored
- * wins, as `KeyStore.create` says.
+ * wins, as `KeyStore.create` says, and a destroyed subject keeps
+ * `DestroyedKey` in its place.
  */
 const keyObject: ObjectImpl = Effect.succeed({
   keyGet: () =>
@@ -3728,6 +3729,12 @@ const keyObject: ObjectImpl = Effect.succeed({
             return key;
           }),
         ),
+      ),
+    ),
+  keyDestroy: () =>
+    reportDefects(
+      Effect.flatMap(ObjectState, ({ storage }) =>
+        Effect.as(storage.put("key", DestroyedKey), null),
       ),
     ),
   keyDelete: () =>
@@ -4481,6 +4488,7 @@ export const makePlatform = <R>(
               ),
             create: (subject, key) =>
               unwrapDefects<string>(namespace.getByName(subject).keyCreate(key)),
+            destroy: (subject) => unwrapDefects<void>(namespace.getByName(subject).keyDestroy()),
             delete: (subject) => unwrapDefects<void>(namespace.getByName(subject).keyDelete()),
           }),
         ),

@@ -5,7 +5,7 @@ import { PatchDocument } from "@alchemy.run/gcp/Firestore/PatchDocument";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { KeyStore } from "../KeyStore.ts";
+import { DestroyedKey, KeyStore } from "../KeyStore.ts";
 import { VaultError } from "../VaultError.ts";
 
 /** Options for {@link FirestoreKeyStore}. */
@@ -25,9 +25,10 @@ const documentId = (subject: string) => {
 };
 
 /**
- * A Vault's keys in a Firestore database, one document per subject. Leave
- * point-in-time recovery and backup schedules off for it: a restored
- * database brings shredded keys back.
+ * A Vault's keys in a Firestore database, one document per subject. A
+ * shredded subject's document stays, holding no key. Leave point-in-time
+ * recovery and backup schedules off for it: a database restored in its
+ * place brings shredded keys back.
  *
  * ### Keeping keys in Firestore
  * **Example:** A database for the Vault's keys, wrapped under Cloud KMS
@@ -104,6 +105,11 @@ export const FirestoreKeyStore = <E = never, R = never>(
             ),
             Effect.mapError(failed(subject)),
           ),
+        destroy: (subject) =>
+          patchDocument({
+            documentPath: pathOf(subject),
+            fields: { key: { stringValue: DestroyedKey } },
+          }).pipe(Effect.asVoid, Effect.mapError(failed(subject))),
         delete: (subject) =>
           deleteDocument({ documentPath: pathOf(subject) }).pipe(
             Effect.asVoid,
