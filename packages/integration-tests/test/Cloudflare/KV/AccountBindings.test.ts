@@ -4,6 +4,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as accounts from "@distilled.cloud/cloudflare/accounts";
+import * as kv from "@distilled.cloud/cloudflare/kv";
 import * as Alchemy from "alchemy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Data from "effect/Data";
@@ -198,6 +199,24 @@ describe.sequential("KV account bindings", () => {
       // Deleting a missing namespace succeeds.
       yield* ok("DELETE", `${url}/namespaces/${made.id}`);
     }),
+    { tags, timeout: 180_000 },
+  );
+
+  test.provider(
+    "WriteStorage createNamespace in the us jurisdiction",
+    () =>
+      Effect.gen(function* () {
+        const { url, stage } = yield* stack;
+        const { accountId } = yield* yield* CloudflareEnvironment;
+        const title = yield* namespaceTitle(stage, "us");
+        yield* deleteTitled(url, title);
+        const made = yield* ok("POST", `${url}/namespaces/${title}?jurisdiction=us`);
+        expect(made.title).toBe(title);
+        const live = yield* kv.getNamespace({ accountId, namespaceId: made.id });
+        expect(live.jurisdiction).toBe("us");
+        yield* ok("DELETE", `${url}/namespaces/${made.id}`);
+        expect(yield* ok("GET", `${url}/namespaces/${made.id}`)).toBeNull();
+      }),
     { tags, timeout: 180_000 },
   );
 
