@@ -105,7 +105,7 @@ export interface ContainerProps
   runtime?: ContainerRuntime;
   /**
    * The port a bundled `main` listens on, written to the image's `ENV PORT` and
-   * `EXPOSE`. Publish it with `publishPort`.
+   * `EXPOSE`. Publish it with `ports`.
    */
   port?: number;
   /**

@@ -1,0 +1,95 @@
+---
+title: Limits & security
+description: Restrict what a container may do: capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
+---
+
+A container is a process with a fresh view of the machine. Each prop below narrows that view. Rootless Podman, a container under `scope: "user"`, already runs without root on the machine, and these settings narrow it further.
+
+## Privileges
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Api", {
+  image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+  user: "1000",
+  noNewPrivileges: true,
+  capabilities: { drop: ["ALL"], add: ["NET_BIND_SERVICE"] },
+  seccompProfile: "/etc/containers/seccomp.json",
+});
+```
+
+`noNewPrivileges` forbids gaining privileges through setuid binaries or capabilities. `capabilities` adds or drops Linux capabilities, and `seccompProfile` names a JSON profile of allowed system calls, or `unconfined`. `devices` passes host devices in.
+
+## The filesystem
+
+`readOnly` makes the container's root filesystem read-only. Podman still mounts a writable tmpfs on `/dev`, `/dev/shm`, `/run`, `/tmp` and `/var/tmp`. Turn that off with `readOnlyTmpfs: false`, and add the writable paths you need as `tmpfs` entries.
+
+```typescript
+yield* Quadlet.Container("Api", {
+  image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+  readOnly: true,
+  readOnlyTmpfs: false,
+  tmpfs: [{ path: "/tmp", size: "16m", mode: "1777" }],
+  umask: "0077",
+});
+```
+
+`umask` is the file creation mask inside the container, `0022` by default.
+
+## Hidden paths
+
+Podman masks some paths of `/proc` and `/sys` by default. `mask` hides more, and `unmask` shows paths that are hidden, or `"ALL"` of them.
+
+```typescript
+yield* Quadlet.Container("Probe", {
+  image: "docker.io/library/alpine:3",
+  mask: ["/proc/kcore", "/proc/keys"],
+});
+```
+
+A masked path reads as an empty file.
+
+## User namespaces
+
+`userns` picks the user namespace: `keep-id` maps your user to itself, `auto` gives the container its own range. `uidMap` and `gidMap` set the mapping by hand, as `container_id:host_id:amount`, and `subUidMap` and `subGidMap` use a named map from `/etc/subuid` and `/etc/subgid`.
+
+```typescript
+yield* Quadlet.Container("Build", {
+  image: "docker.io/library/alpine:3",
+  uidMap: ["0:1:1", "1:2:65535"],
+  gidMap: ["0:1:1"],
+});
+```
+
+## SELinux and AppArmor
+
+`securityLabel` sets the SELinux label of the container's processes and files, or turns separation off. `appArmor` names an AppArmor profile, or `unconfined`.
+
+```typescript
+yield* Quadlet.Container("Agent", {
+  image: "ghcr.io/acme/agent@sha256:0123456789abcdef",
+  securityLabel: { type: "container_t", level: "s0:c1,c2", nested: true },
+});
+```
+
+`nested: true` lets labels work inside the container, so it can separate the containers it creates.
+
+## Resources
+
+```typescript
+yield* Quadlet.Container("Worker", {
+  image: "ghcr.io/acme/worker@sha256:0123456789abcdef",
+  memory: "512m",
+  pidsLimit: 256,
+  shmSize: "128m",
+  ulimits: { nofile: "4096:8192" },
+  sysctls: { "net.core.somaxconn": "1024" },
+});
+```
+
+`pidsLimit: -1` removes the limit.
+
+## Other settings
+
+`cgroupsMode` is `split` for a Quadlet unit, where Podman's own default is `enabled`. `environmentHost` passes the host's environment into the container, `httpProxy` passes the proxy variables of the Podman process, and `imageVolume` says what to do with the volumes an image declares. `exposeHostPorts` lists ports, or ranges like `"50-59"`, to expose without publishing them.
+
+See [Containers](/quadlet/containers) and [Raw keys](/quadlet/raw-keys).

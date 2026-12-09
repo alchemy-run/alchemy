@@ -1176,6 +1176,31 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Quadlet",
+    intro:
+      "Podman containers run by systemd — Quadlet unit files for containers, pods, networks, volumes, images, builds, Kubernetes YAML and Podman secrets, on the machine that deploys or any machine reached over SSH, as system or rootless user services.",
+    pages: {
+      slugs: [
+        "quadlet/index",
+        "quadlet/what-is-quadlet",
+        "quadlet/setup",
+        "quadlet/hosts",
+        "quadlet/registries",
+        "quadlet/secrets",
+        "quadlet/images",
+        "quadlet/build-images",
+        "quadlet/containers",
+        "quadlet/pods",
+        "quadlet/kube",
+        "quadlet/networks",
+        "quadlet/volumes",
+        "quadlet/limits-and-security",
+        "quadlet/boot-and-ordering",
+        "quadlet/raw-keys",
+      ],
+    },
+  },
+  {
     heading: "Kubernetes",
     intro:
       "Cluster-agnostic Kubernetes workloads — Deployments, Jobs and CronJobs (as images or Effect programs), raw manifests, and Helm charts — on a local cluster or any cluster reachable through a kubeconfig, token, client certificate, or exec plugin.",

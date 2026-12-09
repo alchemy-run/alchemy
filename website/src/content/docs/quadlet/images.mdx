@@ -1,0 +1,66 @@
+---
+title: Pull images
+description: Pull an image or an OCI artifact ahead of the containers that run it, with Quadlet.Image and Quadlet.Artifact.
+---
+
+A container pulls its image inside its own start, so a slow pull counts against the container's start timeout, and two containers on one image each wait for it. An **image unit** pulls the image first. `Quadlet.Image` writes an `.image` file that becomes `<name>-image.service`, a oneshot that pulls the image if the machine lacks it.
+
+```typescript title="alchemy.run.ts"
+const image = yield* Quadlet.Image("Nginx", {
+  image: "docker.io/library/nginx:1",
+});
+
+yield* Quadlet.Container("A", { image });
+yield* Quadlet.Container("B", { image });
+```
+
+Pass the resource itself as `image`. Each container then starts after the pull and runs the image it fetched, and restarts when the image unit changes.
+
+## Pin a digest
+
+A tag is resolved once on each machine, when the image is first pulled, and never again. A deploy that changes nothing does not pull `nginx:1` a second time, even if the tag has moved. Pin a digest to control what runs:
+
+```typescript
+yield* Quadlet.Image("Api", {
+  image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+});
+```
+
+## Pull policy and platform
+
+`pull` is `always`, `missing`, `never` or `newer`. `arch`, `os` and `variant` pick a platform other than the machine's. `allTags: true` pulls every tag of a repository, and `retry` and `retryDelay` retry a flaky registry.
+
+```typescript
+yield* Quadlet.Image("Api", {
+  image: "ghcr.io/acme/api:1",
+  pull: "newer",
+  arch: "arm64",
+  retry: 3,
+  retryDelay: "5s",
+});
+```
+
+Private registries and certificates are on [Registries & credentials](/quadlet/registries). Destroying the resource leaves the pulled image in Podman's store, because other containers may use it. Remove it with `podman image rm`.
+
+## Artifacts
+
+An **OCI artifact** is registry content that is not an image: a configuration bundle, a model, a signature. `Quadlet.Artifact` pulls one the same way.
+
+```typescript
+yield* Quadlet.Artifact("Config", {
+  artifact: "ghcr.io/acme/config@sha256:0123456789abcdef",
+});
+```
+
+Podman marks `.artifact` files experimental, and they need Podman 5.7 or newer. On an older machine the generator drops the file and the deploy fails with the unit that did not appear. Remove a pulled artifact with `podman artifact rm`.
+
+## Encrypted images
+
+`decryptionKey` names a key file on the machine that decrypts an encrypted image or artifact:
+
+```typescript
+yield* Quadlet.Image("Secret", {
+  image: "registry.internal/acme/secret:1",
+  decryptionKey: "/etc/keys/image.pem",
+});
+```
