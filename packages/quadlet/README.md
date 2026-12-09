@@ -12,33 +12,37 @@ import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
 import * as Quadlet from "@alchemy.run/quadlet";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 export default Alchemy.Stack(
   "MyApp",
   { providers: Quadlet.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    const data = yield* Quadlet.Volume("Data", { name: "pg-data" });
-    const net = yield* Quadlet.Network("Backend", { name: "backend" });
+    const data = yield* Quadlet.Volume("Data");
+    const net = yield* Quadlet.Network("Backend");
+    const password = yield* Quadlet.Secret("DbPassword", { value: Redacted.make("hunter2") });
     yield* Quadlet.Container("Postgres", {
-      name: "postgres",
       image: "docker.io/library/postgres:17",
-      container: {
-        Environment: ["POSTGRES_PASSWORD=secret"],
-        Volume: [Output.interpolate`${data.ref}:/var/lib/postgresql/data`],
-        Network: net.ref,
-      },
-      service: { Restart: "always" },
+      volumes: [{ source: data, target: "/var/lib/postgresql/data" }],
+      networks: [net],
+      secrets: [{ secret: password, type: "env", target: "POSTGRES_PASSWORD" }],
+      restart: "always",
     });
   }),
 );
 ```
 
-| Resource           | File         | Generated unit            |
-| ------------------ | ------------ | ------------------------- |
-| `Quadlet.Container` | `x.container` | `x.service`               |
-| `Quadlet.Pod`       | `x.pod`       | `x-pod.service`           |
-| `Quadlet.Network`   | `x.network`   | `x-network.service`       |
-| `Quadlet.Volume`    | `x.volume`    | `x-volume.service`        |
+| Resource            | File          | Generated unit      |
+| ------------------- | ------------- | ------------------- |
+| `Quadlet.Container` | `x.container` | `x.service`         |
+| `Quadlet.Pod`       | `x.pod`       | `x-pod.service`     |
+| `Quadlet.Network`   | `x.network`   | `x-network.service` |
+| `Quadlet.Volume`    | `x.volume`    | `x-volume.service`  |
+| `Quadlet.Secret`    | none          | a Podman secret     |
+
+Typed props cover the common keys: `environment`, `secrets`, `ports`, `volumes`, `networks`, `pod`, `healthCheck`, `restart` and more. The `container`, `pod`, `unit` and `service` sections take any other Quadlet key, and a key set there replaces the typed one of the same name.
+
+Never put a credential in `environment`: it is written to the unit file and shows in `systemctl show`. A `Quadlet.Secret` is stored by Podman and handed to the container at start, and a container that is given the whole secret restarts when its value is rotated.
 
 `name` is optional: leave it out and Alchemy generates one from the stack, stage and logical id (lowercase, at most 63 characters), which stays stable across redeploys. Set it when something outside the stack refers to the file by name.
 

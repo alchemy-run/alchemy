@@ -8,12 +8,14 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import { mergeSections, renderPod, type SharedTypedProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface PodProps extends QuadletProps {
+export interface PodProps extends QuadletProps, SharedTypedProps {
   /**
-   * Keys of the `[Pod]` section, such as `PublishPort`, `Network` and `Volume`.
-   * Ports published here are shared by every container in the pod.
+   * Further keys of the `[Pod]` section, for anything the typed props do not
+   * cover. A key set here replaces the typed one of the same name, whole.
+   * Ports published on the pod are shared by every container in it.
    */
   pod?: QuadletSection;
   /**
@@ -46,18 +48,15 @@ export interface Pod extends Resource<
  * **Example:** Two containers in one pod
  * ```typescript
  * const pod = yield* Quadlet.Pod("App", {
- *   name: "app",
- *   pod: { PublishPort: "8080:80" },
+ *   ports: [{ external: 8080, internal: 80 }],
  * });
  * const web = yield* Quadlet.Container("Web", {
- *   name: "app-web",
  *   image: "docker.io/library/nginx:1",
- *   container: { Pod: pod.ref },
+ *   pod,
  * });
  * const cache = yield* Quadlet.Container("Cache", {
- *   name: "app-cache",
  *   image: "docker.io/library/redis:7",
- *   container: { Pod: pod.ref },
+ *   pod,
  * });
  * ```
  *
@@ -75,7 +74,7 @@ export const PodProvider = () =>
         specOf: (props, name) => ({
           kind: "pod",
           name,
-          body: props.pod ?? {},
+          body: mergeSections(renderPod(props), props.pod),
           unit: props.unit,
           service: props.service,
           install: props.enabled !== false,

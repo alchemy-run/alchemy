@@ -8,16 +8,38 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import { mergeSections, renderContainer, type TypedContainerProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface ContainerProps extends QuadletProps {
-  /** The container image, rendered as `Image=` in `[Container]`. */
+/** What systemd does when the container exits: the values of `Restart=`. */
+export type RestartPolicy =
+  | "no"
+  | "on-success"
+  | "on-failure"
+  | "on-abnormal"
+  | "on-abort"
+  | "always";
+
+export interface ContainerProps extends QuadletProps, TypedContainerProps {
+  /**
+   * The container image, rendered as `Image=` in `[Container]`: a registry
+   * reference, or the `ref` of a `Quadlet.Image` or `Quadlet.Build` file.
+   *
+   * A tag is resolved once on each host, when the image is first pulled, so
+   * pin a digest (`image@sha256:…`) to control what runs.
+   */
   image: string;
   /**
-   * Further keys of the `[Container]` section, such as `Exec`, `Environment`,
-   * `PublishPort`, `Volume`, `Network` and `Pod`. `Image` is set by `image`.
+   * Further keys of the `[Container]` section, for anything the typed props do
+   * not cover. A key set here replaces the typed one of the same name, whole.
+   * `Image` is set by `image`.
    */
   container?: QuadletSection;
+  /**
+   * Restart policy, rendered as `Restart=` in `[Service]`.
+   * @default systemd's default: the container is not restarted
+   */
+  restart?: RestartPolicy;
   /**
    * Start the unit at boot. Renders `[Install] WantedBy=`: Quadlet units are
    * generated, so systemd enables them from that section and `systemctl enable`
@@ -54,41 +76,87 @@ export interface Container extends Resource<
  * to overwrite it unless adoption is enabled, and a file edited by hand is
  * rewritten on the next deploy.
  *
+ * Typed props cover the common keys. The `container`, `unit` and `service`
+ * sections take any other Quadlet key, and win over a typed prop that sets the
+ * same one.
+ *
  * ### Declaring a container
- * **Example:** A Postgres container
+ * **Example:** A web server
  * ```typescript
- * const db = yield* Quadlet.Container("Postgres", {
- *   name: "postgres",
- *   image: "docker.io/library/postgres:17",
- *   container: {
- *     Environment: ["POSTGRES_PASSWORD=secret"],
- *     PublishPort: "5432:5432",
- *   },
- *   service: { Restart: "always" },
+ * const web = yield* Quadlet.Container("Web", {
+ *   image: "docker.io/library/nginx:1",
+ *   ports: [{ external: 8080, internal: 80 }],
+ *   environment: { NGINX_HOST: "example.com" },
+ *   restart: "always",
  * });
  * ```
  *
  * **Example:** Declared but stopped
  * ```typescript
  * const job = yield* Quadlet.Container("Job", {
- *   name: "job",
  *   image: "docker.io/library/alpine:3",
- *   container: { Exec: "echo hello" },
+ *   exec: ["echo", "hello"],
  *   running: false,
+ * });
+ * ```
+ *
+ * **Example:** Any other Quadlet key
+ * ```typescript
+ * const web = yield* Quadlet.Container("Web", {
+ *   image: "docker.io/library/nginx:1",
+ *   container: { PodmanArgs: "--cpus=2", Timezone: "local" },
+ *   service: { TimeoutStartSec: "300" },
+ *   unit: { After: "network-online.target" },
+ * });
+ * ```
+ *
+ * ### Secrets
+ * Anything in `environment` is written to the unit file and shows in
+ * `systemctl show`. Put credentials in a `Quadlet.Secret`: Podman stores the
+ * value and hands it to the container at start. Passing the whole secret
+ * restarts the container when its value is rotated.
+ *
+ * **Example:** A database password as an environment variable
+ * ```typescript
+ * const password = yield* Quadlet.Secret("DbPassword", {
+ *   value: Redacted.make("hunter2"),
+ * });
+ * const db = yield* Quadlet.Container("Postgres", {
+ *   image: "docker.io/library/postgres:17",
+ *   secrets: [{ secret: password, type: "env", target: "POSTGRES_PASSWORD" }],
  * });
  * ```
  *
  * ### Wiring volumes, networks and pods
  * **Example:** A container on a network, with a volume
  * ```typescript
- * const data = yield* Quadlet.Volume("Data", { name: "pg-data" });
- * const net = yield* Quadlet.Network("Net", { name: "backend" });
+ * const data = yield* Quadlet.Volume("Data");
+ * const net = yield* Quadlet.Network("Net");
  * const db = yield* Quadlet.Container("Postgres", {
- *   name: "postgres",
  *   image: "docker.io/library/postgres:17",
- *   container: {
- *     Volume: [Output.interpolate`${data.ref}:/var/lib/postgresql/data`],
- *     Network: net.ref,
+ *   volumes: [{ source: data, target: "/var/lib/postgresql/data" }],
+ *   networks: [net],
+ * });
+ * ```
+ *
+ * **Example:** A container with a static address and an alias
+ * ```typescript
+ * const web = yield* Quadlet.Container("Web", {
+ *   image: "docker.io/library/nginx:1",
+ *   networks: [{ network: net, aliases: ["www"], ip: "10.89.0.20" }],
+ * });
+ * ```
+ *
+ * ### Health checks
+ * **Example:** Restart the container when it turns unhealthy
+ * ```typescript
+ * const api = yield* Quadlet.Container("Api", {
+ *   image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+ *   healthCheck: {
+ *     command: ["curl", "-f", "http://localhost:8080/health"],
+ *     interval: "30s",
+ *     retries: 3,
+ *     onFailure: "restart",
  *   },
  * });
  * ```
@@ -97,7 +165,6 @@ export interface Container extends Resource<
  * **Example:** Run the container on another machine over SSH
  * ```typescript
  * const web = yield* Quadlet.Container("Web", {
- *   name: "web",
  *   image: "docker.io/library/nginx:1",
  *   host: "ssh://deploy@example.com",
  * });
@@ -106,12 +173,17 @@ export interface Container extends Resource<
  * **Example:** A rootless container that survives logout
  * ```typescript
  * const web = yield* Quadlet.Container("Web", {
- *   name: "web",
  *   image: "docker.io/library/nginx:1",
  *   host: "deploy@example.com",
  *   scope: "user",
  *   linger: true,
  * });
+ * ```
+ *
+ * ### Looking up a container
+ * **Example:** Reference a file the stack does not manage
+ * ```typescript
+ * const existing = Quadlet.Container.lookup({ name: "legacy-web" });
  * ```
  *
  * @resource
@@ -128,10 +200,10 @@ export const ContainerProvider = () =>
         specOf: (props, name) => ({
           kind: "container",
           name,
-          body: props.container ?? {},
+          body: mergeSections(renderContainer(props), props.container),
           first: ["Image", props.image],
           unit: props.unit,
-          service: props.service,
+          service: mergeSections(props.restart ? { Restart: props.restart } : {}, props.service),
           install: props.enabled !== false,
           scope: props.scope ?? "system",
         }),

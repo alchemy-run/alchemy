@@ -1,0 +1,124 @@
+import * as Quadlet from "@alchemy.run/quadlet";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import { inMemoryState } from "alchemy/State";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Redacted from "effect/Redacted";
+import { activeState, podmanInspect, run, tags } from "./systemd.ts";
+
+const { test } = Test.make({ providers: Quadlet.providers(), state: inMemoryState() });
+
+const STAYS_UP = ["sh", "-c", "trap 'exit 0' TERM; sleep 300 & wait"];
+
+test.provider(
+  "applies typed props to the container, and lets a raw key replace a typed one",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const name = `alchemy-test-quadlet-typed-${stack.stage}`.toLowerCase();
+
+      const deploy = (raw?: Record<string, string[]>) =>
+        Effect.gen(function* () {
+          const data = yield* Quadlet.Volume("Data", { scope: "user" });
+          const app = yield* Quadlet.Container("app", {
+            image: "docker.io/library/alpine:3",
+            exec: STAYS_UP,
+            // Values systemd would split or expand are written literally.
+            environment: { GREETING: "hello world", PRICE: "100%", HOME_DIR: "$HOME" },
+            labels: { "acme.owner": "team a" },
+            volumes: [
+              { source: data, target: "/data" },
+              { source: "/tmp", target: "/host-tmp", readOnly: true },
+            ],
+            tmpfs: [{ path: "/scratch", size: "16m" }],
+            workdir: "/data",
+            user: "1000",
+            healthCheck: { command: ["echo", "hello world"], interval: "30s" },
+            restart: "on-failure",
+            container: { ContainerName: name, ...raw },
+            service: { TimeoutStartSec: "120" },
+            scope: "user",
+          });
+          return { data, app };
+        });
+
+      yield* stack.destroy();
+
+      const { data, app } = yield* stack.deploy(deploy());
+      expect(yield* activeState(app.unitName)).toBe("active");
+
+      // What the engine applied, not what the file says.
+      const inspected = yield* podmanInspect(name);
+      expect(inspected.Config.Env).toContain("GREETING=hello world");
+      expect(inspected.Config.Env).toContain("PRICE=100%");
+      expect(inspected.Config.Env).toContain("HOME_DIR=$HOME");
+      expect(inspected.Config.Labels["acme.owner"]).toBe("team a");
+      expect(inspected.Config.WorkingDir).toBe("/data");
+      expect(inspected.Config.User).toBe("1000");
+      expect(inspected.Config.Healthcheck?.Test).toEqual(["CMD-SHELL", "echo 'hello world'"]);
+      expect(inspected.HostConfig.Tmpfs?.["/scratch"]).toContain("size=16m");
+      const volume = inspected.Mounts.find((mount) => mount.Destination === "/data");
+      expect(volume?.Type).toBe("volume");
+      expect(volume?.Name).toBe(data.objectName);
+      const bind = inspected.Mounts.find((mount) => mount.Destination === "/host-tmp");
+      expect(bind?.Type).toBe("bind");
+      expect(bind?.RW).toBe(false);
+      expect(
+        (yield* run(["systemctl", "--user", "show", app.unitName, "-p", "Restart", "--value"]))
+          .stdout,
+      ).toBe("on-failure");
+
+      // Unchanged props plan nothing.
+      expect((yield* stack.plan(deploy())).resources.app?.action).toBe("noop");
+
+      // A key set in the raw section replaces the typed one of the same name, whole.
+      yield* stack.deploy(deploy({ Environment: ["ONLY=raw"] }));
+      const replaced = yield* podmanInspect(name);
+      expect(replaced.Config.Env).toContain("ONLY=raw");
+      expect(replaced.Config.Env).not.toContain("GREETING=hello world");
+      expect(yield* fs.readFileString(app.path)).toContain("Environment=ONLY=raw");
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);
+
+test.provider(
+  "restarts a container that reads a secret when the secret is rotated",
+  (stack) =>
+    Effect.gen(function* () {
+      const name = `alchemy-test-quadlet-rotate-${stack.stage}`.toLowerCase();
+
+      const deploy = (value: string) =>
+        Effect.gen(function* () {
+          const password = yield* Quadlet.Secret("pw", { value: Redacted.make(value) });
+          const app = yield* Quadlet.Container("app", {
+            image: "docker.io/library/alpine:3",
+            exec: STAYS_UP,
+            secrets: [{ secret: password, type: "env", target: "DB_PASSWORD" }],
+            container: { ContainerName: name },
+            service: { TimeoutStartSec: "120" },
+            scope: "user",
+          });
+          return { password, app };
+        });
+
+      yield* stack.destroy();
+
+      yield* stack.deploy(deploy("one"));
+      const before = yield* podmanInspect(name);
+      expect((yield* run(["podman", "exec", name, "printenv", "DB_PASSWORD"])).stdout).toBe("one");
+      expect((yield* stack.plan(deploy("one"))).resources.app?.action).toBe("noop");
+
+      // The container only reads its secrets at start: a new value must restart it.
+      expect((yield* stack.plan(deploy("two"))).resources.app?.action).toBe("update");
+      yield* stack.deploy(deploy("two"));
+      const after = yield* podmanInspect(name);
+      expect(after.Id).not.toBe(before.Id);
+      expect((yield* run(["podman", "exec", name, "printenv", "DB_PASSWORD"])).stdout).toBe("two");
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);

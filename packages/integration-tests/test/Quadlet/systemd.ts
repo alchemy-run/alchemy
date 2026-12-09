@@ -61,6 +61,25 @@ export const activeState = (unit: string) => property(unit, "ActiveState");
 export const podmanExists = (kind: "container" | "volume" | "network" | "pod", name: string) =>
   run(["podman", kind, "exists", name]).pipe(Effect.map((result) => result.exitCode === 0));
 
+/** A container as `podman inspect` reports it: the settings the engine actually applied. */
+export interface InspectedContainer {
+  Id: string;
+  Config: {
+    Env: string[];
+    Labels: Record<string, string>;
+    WorkingDir: string;
+    User: string;
+    Healthcheck?: { Test: string[] };
+  };
+  Mounts: Array<{ Type: string; Name?: string; Destination: string; RW: boolean }>;
+  HostConfig: { Tmpfs?: Record<string, string>; RestartPolicy?: { Name: string } };
+}
+
+export const podmanInspect = (name: string) =>
+  run(["podman", "inspect", name]).pipe(
+    Effect.map((result) => (JSON.parse(result.stdout) as InspectedContainer[])[0]!),
+  );
+
 /** A Podman secret as podman itself reports it: `undefined` when there is none. */
 export const podmanSecret = (name: string) =>
   run(["podman", "secret", "inspect", "--showsecret", name]).pipe(

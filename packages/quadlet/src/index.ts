@@ -10,6 +10,19 @@ export {
   type QuadletValue,
 } from "./internal/quadlet.ts";
 export type { UnitScope, UnitState } from "./internal/systemctl.ts";
+export type {
+  HealthCheck,
+  HealthOnFailure,
+  NetworkAttachment,
+  PortMapping,
+  QuadletRef,
+  SecretMount,
+  SecretRef,
+  SharedTypedProps,
+  TmpfsMount,
+  TypedContainerProps,
+  VolumeMount,
+} from "./internal/typed.ts";
 export * from "./Network.ts";
 export * from "./Pod.ts";
 export * from "./Providers.ts";
