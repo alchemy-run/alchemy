@@ -4,8 +4,8 @@ import * as durableObjectsApi from "@distilled.cloud/cloudflare/durable-objects"
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
-import { AdoptPolicy, Unowned, Unresolved } from "alchemy/AdoptPolicy";
-import { AlchemyContext, dotAlchemyDirectory } from "alchemy/AlchemyContext";
+import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
+import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import { Artifacts } from "alchemy/Artifacts";
 import { havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
@@ -244,21 +244,22 @@ export const resolveVersionParentName = (version: WorkerProps["version"]): strin
 };
 
 /**
- * A Worker's `preview` configuration is invalid — combined with
- * `version.parent`, missing `preview.of`, a bad Preview name, or a
- * script-level setting that belongs to the parent.
- */
-/**
- * A Worker's custom domain is a hostname that already has DNS records
- * (A, AAAA, CNAME) Alchemy doesn't manage, such as ones left by a previous
- * host. Deploy with `--adopt` (or `adopt(true)`) to replace them with the
- * Worker's own records.
+ * A Worker's custom domain is a hostname that already has A, AAAA or CNAME
+ * records, such as ones pointing at a previous host. Cloudflare refuses to
+ * attach a custom domain over them, and Alchemy won't delete DNS records it
+ * doesn't manage: delete the listed records, then deploy again.
  */
 export class WorkerDomainHasDnsRecords extends Data.TaggedError("WorkerDomainHasDnsRecords")<{
   message: string;
   hostname: string;
+  records: { type: string; content: string }[];
 }> {}
 
+/**
+ * A Worker's `preview` configuration is invalid — combined with
+ * `version.parent`, missing `preview.of`, a bad Preview name, or a
+ * script-level setting that belongs to the parent.
+ */
 export class WorkerPreviewConfigError extends Data.TaggedError("WorkerPreviewConfigError")<{
   message: string;
 }> {}
@@ -1478,12 +1479,6 @@ export const LiveWorkerProvider = () =>
         desired: string[],
         zone?: ZoneReference,
         previewsEnabled?: boolean,
-        /**
-         * Replace DNS records Alchemy doesn't manage at a desired hostname
-         * (`--adopt` / `adopt(true)`). Without it, such a hostname fails
-         * with `WorkerDomainHasDnsRecords`.
-         */
-        adopt = false,
       ) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
@@ -1662,51 +1657,43 @@ export const LiveWorkerProvider = () =>
                   schedule: workerDomainConflictSchedule,
                 }),
               );
-            // The A/AAAA/CNAME records at exactly this hostname, which a
-            // custom domain replaces with its own. Other types (TXT, MX, …)
-            // and other names are left alone.
-            const deleteConflictingDnsRecords = dns.listRecords
-              .items({ zoneId, name: { exact: hostname } })
-              .pipe(
-                Stream.filter(
-                  (record) =>
-                    record.name === hostname &&
-                    (record.type === "A" || record.type === "AAAA" || record.type === "CNAME"),
-                ),
-                Stream.runForEach((record) =>
-                  dns
-                    .deleteRecord({ zoneId, dnsRecordId: record.id })
-                    .pipe(Effect.catchTag("RecordNotFound", () => Effect.void)),
-                ),
-              );
-            // A hostname with DNS records Workers doesn't manage (e.g. left
-            // by a previous host) can't be attached: Cloudflare refuses
-            // with `HostnameHasExternalDnsRecords` and ignores Wrangler's
-            // `override_existing_dns_record`. Replace the records only when
-            // the user opted in to adoption.
+            // A hostname with A/AAAA/CNAME records (e.g. left by a
+            // previous host) can't be attached: Cloudflare refuses with
+            // `HostnameHasExternalDnsRecords`, and no API option replaces
+            // them. Name the records so the user can delete them.
             const attach = putAttachment.pipe(
               Effect.catchTag(
                 "HostnameHasExternalDnsRecords",
                 Effect.fnUntraced(function* () {
-                  if (!adopt) {
-                    return yield* new WorkerDomainHasDnsRecords({
-                      hostname,
-                      message:
-                        `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
-                        `it already has DNS records (A, AAAA, CNAME) that Alchemy doesn't manage. ` +
-                        `Deploy with --adopt (or adopt(true)) to replace them with the Worker's own, ` +
-                        `or delete them first.`,
-                    });
-                  }
-                  return yield* deleteConflictingDnsRecords.pipe(
-                    Effect.andThen(putAttachment),
-                    // The deletes can take a moment to reach the Workers
-                    // domain service.
-                    Effect.retry({
-                      while: (error) => error._tag === "HostnameHasExternalDnsRecords",
-                      schedule: workerDomainConflictSchedule,
-                    }),
-                  );
+                  const records = yield* dns.listRecords
+                    .items({ zoneId, name: { exact: hostname } })
+                    .pipe(
+                      Stream.filter(
+                        (record) =>
+                          record.name === hostname &&
+                          (record.type === "A" ||
+                            record.type === "AAAA" ||
+                            record.type === "CNAME"),
+                      ),
+                      Stream.map((record) => ({
+                        type: record.type as string,
+                        content: record.content ?? "",
+                      })),
+                      Stream.runCollect,
+                      Effect.map((chunk) => Array.from(chunk)),
+                    );
+                  const listed = records
+                    .map((record) => `${record.type} ${record.content}`)
+                    .join(", ");
+                  return yield* new WorkerDomainHasDnsRecords({
+                    hostname,
+                    records,
+                    message:
+                      `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
+                      `Cloudflare won't serve a custom domain over existing DNS records, ` +
+                      `and Alchemy doesn't delete records it doesn't manage. ` +
+                      `Delete the records at '${hostname}' (${listed}), then deploy again.`,
+                  });
                 }),
               ),
             );
@@ -4599,17 +4586,12 @@ export const LiveWorkerProvider = () =>
             ),
             Effect.orElseSucceed(() => []),
           );
-          const adopt =
-            (yield* Stack).resources[fqn]?.Adopt ??
-            Option.getOrUndefined(yield* Effect.serviceOption(AdoptPolicy)) ??
-            (yield* AlchemyContext).adopt;
           const reconciled = yield* reconcileDomains(
             id,
             name,
             desiredHostnames,
             domainConfig?.zone,
             domainConfig?.previews,
-            adopt,
           );
           const zoneIdByHostname = new Map([
             ...liveBeforeReconcile,

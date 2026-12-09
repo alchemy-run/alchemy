@@ -2421,13 +2421,14 @@ export default { fetch() { return new Response("adopted"); } };
     );
 
     // A custom domain on a hostname that already has DNS records Alchemy
-    // doesn't manage (e.g. left over from a previous host) is refused until
-    // the user opts in with `--adopt` / `adopt(true)`, which then replaces
-    // the records with the Worker's own.
+    // doesn't manage (e.g. left over from a previous host) is refused with
+    // the records listed, and the records are left alone: Cloudflare won't
+    // attach over them, and Alchemy never deletes records it doesn't own.
+    // Once they are gone, the same deploy succeeds.
     const externalDnsZone =
       process.env.CLOUDFLARE_TEST_WORKER_DOMAIN_ZONE_NAME ?? "alchemy-test-2.us";
     test.provider(
-      "domain over externally managed DNS records is refused without adopt and taken over with it",
+      "domain over externally managed DNS records is refused, listing them, until they are deleted",
       (stack) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
@@ -2436,25 +2437,26 @@ export default { fetch() { return new Response("adopted"); } };
           if (!zone) {
             return yield* Effect.die(new Error(`zone "${externalDnsZone}" not found`));
           }
-
-          yield* stack.destroy();
-
-          // Deploy a record, then drop it from the stack while keeping it in
-          // Cloudflare: Alchemy no longer manages it, like a record left by
-          // another host. `adopt(true)` lets an interrupted earlier run's
-          // leftover record be picked up again.
-          yield* stack.deploy(
+          // `adopt(true)` picks up the record an interrupted earlier run left.
+          const record = () =>
             Cloudflare.DNS.Record("ExternalRecord", {
               zoneId: zone.id,
               name: hostname,
               type: "A",
               content: "192.0.2.1",
               proxied: true,
-            }).pipe(adopt(true), RemovalPolicy.retain()),
-          );
+            }).pipe(adopt(true));
+
+          yield* stack.destroy();
+
+          // Deploy a record, then drop it from the stack while keeping it in
+          // Cloudflare: Alchemy no longer manages it, like a record left by
+          // another host.
+          yield* stack.deploy(record().pipe(RemovalPolicy.retain()));
           yield* stack.deploy(Effect.void);
-          const external = yield* listDnsRecords(zone.id, hostname);
-          expect(external.map((record) => record.content)).toEqual(["192.0.2.1"]);
+          expect((yield* listDnsRecords(zone.id, hostname)).map((r) => r.content)).toEqual([
+            "192.0.2.1",
+          ]);
 
           const program = () =>
             Cloudflare.Worker("ExternalDnsWorker", {
@@ -2463,27 +2465,27 @@ export default { fetch() { return new Response("adopted"); } };
               domain: hostname,
             });
 
-          const refused = yield* stack.deploy(program()).pipe(Effect.flip);
-          expect(refused._tag).toEqual("WorkerDomainHasDnsRecords");
-          // The refusal left the foreign record untouched.
+          // Refused with the record named, even when adoption is on.
+          const refused = yield* stack.deploy(program().pipe(adopt(true))).pipe(Effect.flip);
+          expect(refused).toMatchObject({
+            _tag: "WorkerDomainHasDnsRecords",
+            hostname,
+            records: [{ type: "A", content: "192.0.2.1" }],
+          });
           expect((yield* listDnsRecords(zone.id, hostname)).map((r) => r.content)).toEqual([
             "192.0.2.1",
           ]);
 
-          const worker = yield* stack.deploy(program().pipe(adopt(true)));
+          // Delete the record (here by taking it back into the stack and
+          // removing it), then the same deploy attaches the domain.
+          yield* stack.deploy(record());
+          yield* stack.deploy(Effect.void);
+          expect(yield* listDnsRecords(zone.id, hostname)).toEqual([]);
+
+          const worker = yield* stack.deploy(program());
           expect(worker.url).toEqual(`https://${hostname}`);
           const attached = yield* workers.listDomains({ accountId, hostname });
           expect((attached.result ?? []).map((d) => d.service)).toEqual([worker.workerName]);
-          // Cloudflare replaced the foreign A record with the Worker's own.
-          const after = yield* listDnsRecords(zone.id, hostname);
-          expect(after.map((record) => record.content)).not.toContain("192.0.2.1");
-
-          // Once attached, a plain redeploy has nothing to adopt.
-          const settled = yield* stack.plan(program());
-          const node = (Object.values(settled.resources) as any[]).find(
-            (candidate) => candidate.resource.LogicalId === "ExternalDnsWorker",
-          );
-          expect(node?.action).toBe("noop");
 
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);

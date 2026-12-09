@@ -981,9 +981,10 @@ export interface WorkerProps<
    * custom domain (and remove their redirect rules).
    *
    * A hostname that already has A, AAAA or CNAME records (for example
-   * pointing at a previous host) fails with `WorkerDomainHasDnsRecords`.
-   * Deploy with `--adopt` (or `adopt(true)`) to delete those records and
-   * attach the Worker in their place; other record types are kept.
+   * pointing at a previous host) fails with `WorkerDomainHasDnsRecords`,
+   * which lists them: Cloudflare won't attach a custom domain over them, and
+   * Alchemy doesn't delete records it doesn't manage. Delete them, then
+   * deploy again.
    */
   domain?: string | WorkerDomainConfig | null;
   /**
