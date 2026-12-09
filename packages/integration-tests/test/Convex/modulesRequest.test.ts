@@ -1,7 +1,7 @@
-// Exploration: the push request of an app that `Convex.Functions` gets by
-// name: `modules` with `Convex.Module` classes, one of them a Node.js module,
-// and `schema`, `crons`, `http`, `auth`, `components`, `node` and `bundler`.
-// No backend is called here.
+// The push request of an app that `Convex.Functions` gets by name: `modules`
+// with `Convex.Module` classes, one of them a Node.js module, and `schema`,
+// `crons`, `http`, `auth`, `components`, `node` and `bundler`. No backend is
+// called here.
 import * as Convex from "@alchemy.run/convex";
 import {
   buildPushRequest,
@@ -10,9 +10,9 @@ import {
 import { folderPushRequest, writeGeneratedApp } from "@alchemy.run/convex/internal/layers/folder";
 import {
   type AppInput,
+  type AppSpec,
   describeModules,
   isAnyModule,
-  type ModulesSpec,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
 import { expect, layer } from "@alchemy.run/test";
@@ -21,8 +21,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, HitsModule, UntypedCounter } from "./fixtures/effect-modules/src/hits.ts";
@@ -56,10 +59,83 @@ import { HttpInNodeFile, NodeSide } from "./fixtures/effect-modules/src/variants
 import { AnnotatedModule } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
 import { StackedModule } from "./fixtures/effect-modules/src/variants/stack.ts";
 import { TwoDefault, TwoNode } from "./fixtures/effect-modules/src/variants/two.ts";
+import { CONVEX_CLI, EFFECT_FIXTURE_DIR } from "./support.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 180_000 };
 
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
+
+/** Not a key: the CLI calls no server when it only writes the request. */
+const ADMIN_KEY = "push-request-test|not-a-key";
+
+/**
+ * The request that `convex deploy` builds in `appDir`, as the text that it
+ * writes. The same call as in pushRequest.test.ts.
+ */
+const requestFromCli = Effect.fn(function* (appDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-modules-request-" });
+  const file = path.join(dir, "request");
+  // No `CONVEX_*` variable of this machine may select another deployment.
+  const parent = yield* Effect.sync(() =>
+    Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined && !entry[0].toUpperCase().startsWith("CONVEX_"),
+      ),
+    ),
+  );
+  const child = yield* spawner.spawn(
+    ChildProcess.make(
+      CONVEX_CLI,
+      [
+        "deploy",
+        "--typecheck",
+        "disable",
+        "--codegen",
+        "disable",
+        "--write-push-request",
+        file,
+        "--push-all-modules",
+      ],
+      {
+        cwd: appDir,
+        env: {
+          ...parent,
+          // No Sentry client, and a deployment address where nothing listens.
+          CI: "1",
+          CONVEX_SELF_HOSTED_URL: "http://127.0.0.1:9",
+          CONVEX_SELF_HOSTED_ADMIN_KEY: ADMIN_KEY,
+        },
+        extendEnv: false,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    ),
+  );
+  const [exitCode, stdout, stderr] = yield* Effect.all(
+    [
+      child.exitCode,
+      child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+      child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+    ],
+    { concurrency: "unbounded" },
+  );
+  expect(`${Number(exitCode)}\n${stdout}\n${stderr}`).toMatch(/^0\n/);
+  return yield* fs.readFileString(`${file}.json`);
+});
+
+/** The request as the text that `convex deploy` writes. */
+const textOf = (request: PushRequest) => JSON.stringify({ adminKey: ADMIN_KEY, ...request });
+
+/** The shared chunks of a request: code that two modules of one runtime import. */
+const chunksOf = (request: PushRequest) =>
+  request.appDefinition.changedModules
+    .map((module) => module.path)
+    .filter((path) => path.startsWith("_deps/"));
 
 /** The app as the props of `Convex.Functions` name it, without a check of the names by the types. */
 type App = Omit<AppInput, "modules"> & {
@@ -441,12 +517,37 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
           // `main: import.meta.url` is gone where the runtime throws on it.
           expect(sourceOf(request, "messages.js")).not.toContain("import.meta.url");
           expect(sourceOf(request, "digest.js")).toContain("import.meta.url");
+          // The modules of the default runtime share code through chunks.
+          expect(chunksOf(request).length).toBeGreaterThan(0);
         }
-        // The builder as `convex deploy` runs it keeps `import.meta.url`, and
-        // the backend refuses that module. So the folder way is not the CLI's
-        // request for module classes.
+        // Convex takes letters, digits, `_` and `.` in a module path, so the
+        // chunks of Alchemy's bundler have a hex name.
+        for (const chunk of chunksOf(rolldown)) {
+          expect(chunk).toMatch(/^_deps\/(node\/)?[0-9a-f]+\.js$/);
+        }
+        // The generated folder is a whole Convex app: without the define, the
+        // builder gives the request that `convex deploy` builds from it. That
+        // request keeps `import.meta.url`, and the backend refuses the module.
+        // So the folder way does not push the CLI's request for module classes.
         const asTheCli = yield* buildPushRequest({ appDir });
+        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
         expect(sourceOf(asTheCli, "messages.js")).toContain("main: import.meta.url");
+      }),
+    local,
+  );
+
+  it.effect(
+    "an app folder with a hand-written convex/ folder is refused by both builders",
+    () =>
+      Effect.gen(function* () {
+        const spec = yield* specOf(APP);
+        for (const build of BUILDERS) {
+          const refused = yield* refusal(
+            build({ spec, rootDir: EFFECT_FIXTURE_DIR, name: "refused" }),
+          );
+          expect(refused).toContain("InvalidConvexProject");
+          expect(refused).toContain("/convex exists");
+        }
       }),
     local,
   );
@@ -523,7 +624,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
           'holds the module "two_default" and the module "two_node", and only one of them runs in Node.js',
         );
         // Why: the unused class stays in the bundle of the other module.
-        const spec: ModulesSpec = {
+        const spec: AppSpec = {
           modules: [
             {
               module: "two_default",
@@ -689,7 +790,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         // `Convex.Functions` adds the config to the spec, where its outputs are resolved.
         const specWith = (config: Convex.AuthConfig) =>
           specOf({ modules: { identity: IdentityModule }, auth: config }).pipe(
-            Effect.map((spec): ModulesSpec => ({ ...spec, auth: config })),
+            Effect.map((spec): AppSpec => ({ ...spec, auth: config })),
           );
         const input = { spec: yield* specWith(auth), rootDir: MODULES_DIR, name: "request-auth" };
         const appDir = yield* writeGeneratedApp(input);
@@ -720,6 +821,9 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         yield* Effect.sync(() =>
           console.log(`AUTH MODULE ${JSON.stringify(sourceOf(rolldown, "auth.config.js"))}`),
         );
+        // `convex deploy` builds the same request from the generated folder.
+        const asTheCli = yield* buildPushRequest({ appDir });
+        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
 
         // What cannot be written after `process.env.`, and a value that is not a text.
         const dashed: Convex.AuthConfig = {
@@ -871,6 +975,10 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
             })}`,
           ),
         );
+        // `convex deploy` finds the same component in the generated folder,
+        // and builds the same request from it.
+        const asTheCli = yield* buildPushRequest({ appDir });
+        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
 
         const refused = (app: App) => refusal(specOf(app));
         expect(yield* refusal(rolldownPushRequest(input))).toContain(

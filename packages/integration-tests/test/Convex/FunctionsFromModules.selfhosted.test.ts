@@ -1,7 +1,7 @@
-// Exploration: `Convex.Functions` deploys an app that it gets by name:
-// `modules` with `Convex.Module` classes, one of the default runtime and one
-// of Node.js, and `schema`, `crons`, `http`, `auth`, `components` and `node`,
-// to a self-hosted backend in Docker.
+// `Convex.Functions` deploys an app that it gets by name: `modules` with
+// `Convex.Module` classes, one of the default runtime and one of Node.js, and
+// `schema`, `crons`, `http`, `auth`, `components` and `node`, to a
+// self-hosted backend in Docker.
 import { createSign, generateKeyPairSync } from "node:crypto";
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
@@ -14,6 +14,7 @@ import { anyApi } from "convex/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -34,6 +35,10 @@ import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
 import { RawModule } from "./fixtures/effect-modules/src/raw.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
+import {
+  DeclaredMessages,
+  DeclaredModule,
+} from "./fixtures/effect-modules/src/variants/declared.ts";
 import { AnnotatedModule } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
 
 const { test } = Test.make({
@@ -64,7 +69,7 @@ type Push = Pick<
   | "node"
   | "env"
   | "via"
-  | "files"
+  | "memo"
   | "rootDir"
 >;
 
@@ -233,6 +238,75 @@ test.provider(
   options,
 );
 
+interface DeclaredRow {
+  readonly _id: string;
+  readonly body: string;
+  readonly delivered?: boolean;
+}
+
+test.provider(
+  "a module whose Layer reads Config in a constructor, schedules an internal mutation, runs functions from an action and fails with a typed error answers (rolldown and folder)",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("declared", backend));
+      yield* ready(backend);
+      const client = new ConvexHttpClient(backend.url);
+      const list = (channel: string) =>
+        Effect.tryPromise((): Promise<ReadonlyArray<DeclaredRow>> =>
+          client.query(anyApi.messages!.list!, { channel }),
+        );
+
+      for (const via of WAYS) {
+        // Each way has its own prefix and channel, so the second push must replace the first.
+        const prefix = `${via}> `;
+        yield* stack.deploy(
+          app("declared", backend, {
+            modules: { messages: DeclaredModule },
+            schema: [DeclaredMessages],
+            env: { MESSAGE_PREFIX: prefix },
+            via,
+          }),
+        );
+        const id: string = yield* Effect.tryPromise(() =>
+          client.mutation(anyApi.messages!.add!, { channel: via, body: "hello" }),
+        );
+        // The constructor read MESSAGE_PREFIX from the deployment's variables.
+        expect(yield* list(via)).toMatchObject([{ _id: id, channel: via, body: `${prefix}hello` }]);
+        // `add` scheduled the internal `markDelivered`, which runs after the insert commits.
+        const delivered = yield* list(via).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("500 millis"),
+            until: (rows) => rows[0]?.delivered === true,
+            times: 40,
+          }),
+        );
+        expect(delivered[0]?.delivered).toBe(true);
+        // The action runs the query and the mutation.
+        const count: number = yield* Effect.tryPromise(() =>
+          client.action(anyApi.messages!.summarize!, { channel: via }),
+        );
+        expect(count).toBe(1);
+        expect((yield* list(via)).map((row) => row.body)).toContain(`${prefix}1 messages`);
+        // A typed failure reaches the caller as a ConvexError with the encoded value.
+        const failure = yield* Effect.tryPromise(() =>
+          client.mutation(anyApi.messages!.add!, { channel: "", body: "x" }),
+        ).pipe(Effect.flip);
+        expect(String(failure.cause)).toContain("EmptyChannel");
+      }
+      // The folder that was pushed stays on disk, and is a whole Convex app.
+      expect(
+        (yield* fs.readDirectory(
+          `${MODULES_DIR}/.alchemy/convex/Functions-declared/app/convex`,
+        )).toSorted(),
+      ).toEqual(["messages.ts", "schema.ts"]);
+      yield* stack.destroy();
+    }),
+  options,
+);
+
 /** The schema that the backend holds as the active one, in its own JSON text. */
 const Schemas = Schema.Struct({
   value: Schema.Struct({ active: Schema.optional(Schema.String) }),
@@ -255,21 +329,29 @@ const insertRaw = (backend: Backend) =>
   });
 
 /**
- * `schema.ts` as a file that imports the tables, which Convex's bundler
- * bundles with the code of the app: the way of a hand-written folder.
+ * A hand-written app whose `convex/schema.ts` imports the same table, which
+ * Convex's bundler bundles with the code of the app. The test writes it
+ * below the fixture, so its imports resolve as the ones of the fixture.
  */
-const SCHEMA_FROM_CODE = {
-  rootDir: MODULES_DIR,
-  files: {
-    "schema.ts": [
+const handWrittenSchema = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const rootDir = `${MODULES_DIR}/.alchemy/hand-written-schema`;
+  yield* fs.remove(rootDir, { recursive: true, force: true });
+  yield* fs.makeDirectory(`${rootDir}/convex`, { recursive: true });
+  yield* fs.copyFile(`${MODULES_DIR}/package.json`, `${rootDir}/package.json`);
+  yield* fs.writeFileString(
+    `${rootDir}/convex/schema.ts`,
+    [
       `import * as Convex from "@alchemy.run/convex/Server";`,
-      `import { Messages } from "../../../../../src/messages.ts";`,
+      `import { Messages } from "../../../src/messages.ts";`,
       ``,
       `export default Convex.schema(Messages);`,
       ``,
     ].join("\n"),
-  },
-} satisfies Push;
+  );
+  // Git ignores the folder, so no file of it is watched.
+  return { rootDir, memo: false } satisfies Push;
+});
 
 test.provider(
   "the schema written from data has the index, is enforced, and is for the backend the same as the schema bundled from code",
@@ -295,8 +377,8 @@ test.provider(
         views.push(yield* activeSchema(backend));
       }
 
-      // The same tables as a schema module that is bundled from code.
-      yield* stack.deploy(app("schema", backend, SCHEMA_FROM_CODE));
+      // The same table as a schema module that is bundled from code.
+      yield* stack.deploy(app("schema", backend, yield* handWrittenSchema));
       const fromCode = yield* activeSchema(backend);
       yield* Effect.sync(() => console.log(`ACTIVE SCHEMA ${JSON.stringify(fromCode)}`));
       expect(fromCode).not.toBe(null);
