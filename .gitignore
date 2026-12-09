@@ -117,3 +117,4 @@ packages/domain/bench/latest.json
 
 # What the support tests write while they run.
 /packages/domain/test/.generated/
+*.profraw

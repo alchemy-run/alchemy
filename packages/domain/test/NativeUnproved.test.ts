@@ -20,7 +20,12 @@ it.effect(
   "a rule left checked says why it is not proved",
   () =>
     Effect.gen(function* () {
-      const report = yield* Native.check(Strides, { source, apis: [StridesApi], proofs: true });
+      const report = yield* Native.check(Strides, {
+        source,
+        apis: [StridesApi],
+        proofs: true,
+        depth: 1,
+      });
       const rules = Object.fromEntries(report.rules.map((rule) => [rule.name, rule]));
       expect(report.unread ?? []).toEqual([]);
 
@@ -54,11 +59,18 @@ it.effect(
       });
 
       // With no proofs asked for, nothing is said of why there is none.
-      const searched = yield* Native.check(Strides, { source, apis: [StridesApi], proofs: false });
+      const searched = yield* Native.check(Strides, {
+        source,
+        apis: [StridesApi],
+        proofs: false,
+        depth: 1,
+      });
       expect(searched.rules.filter((rule) => rule.unproved !== undefined)).toEqual([]);
 
       // A verification says it under the rule.
-      const rendered = Verify.render(yield* Verify.report(Strides, { source, apis: [StridesApi] }));
+      const rendered = Verify.render(
+        yield* Verify.report(Strides, { source, apis: [StridesApi], depth: 1 }),
+      );
       expect(rendered).toContain(
         "      Step is not shown to keep it\n      from a state with at = 3",
       );
@@ -118,6 +130,7 @@ it.effect(
         source: garage,
         apis: [GarageApi],
         proofs: false,
+        depth: 1,
       });
       expect(searched.assumed).toBeUndefined();
 
@@ -140,6 +153,7 @@ it.effect(
           source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
           apis: [api],
           proofs: true,
+          depth: 1,
           cache,
         });
       const first = yield* check(Strides, StridesApi as never, "Stride");
@@ -157,6 +171,7 @@ it.effect(
         source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
         apis: [GarageApi],
         proofs: true,
+        depth: 1,
         cache: false,
       });
       expect(other.questions!.solved).toBeGreaterThan(0);
@@ -171,6 +186,7 @@ it.effect(
         source: new URL("./fixtures/Stride.model.ts", import.meta.url),
         apis: [StridesApi],
         proofs: true,
+        depth: 1,
         cache: false,
       });
       expect(unkept.questions).toEqual(first.questions);

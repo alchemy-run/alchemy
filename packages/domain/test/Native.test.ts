@@ -1687,10 +1687,14 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
       () =>
         Effect.gen(function* () {
           expect(Native.binary()).toBe("/nowhere/formal-effect");
-          return yield* Native.check(Depots, {
+          const failed = yield* Native.check(Depots, {
             source: new URL("./fixtures/Depot.model.ts", import.meta.url),
             apis: [DepotsApi],
           }).pipe(Effect.flip);
+          // Left unnamed, it is the one built here.
+          delete process.env.FORMAL_EFFECT_BINARY;
+          expect(Native.binary()).toMatch(/crates\/target\/release\/formal-effect$/);
+          return failed;
         }),
       () =>
         Effect.sync(() => {
@@ -1699,8 +1703,6 @@ it.effect("the engine's program is the one named, and a missing one says so", ()
         }),
     );
     expect(failed.reason).toBe("/nowhere/formal-effect is not there: the engine's program");
-    // Left unnamed, it is the one built here.
-    expect(Native.binary()).toMatch(/crates\/target\/release\/formal-effect$/);
   }),
 );
 

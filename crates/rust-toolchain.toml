@@ -1,4 +1,5 @@
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"
-components = ["rustfmt", "clippy"]
+# `llvm-tools` reads what `formal-effect/coverage.sh` counts.
+components = ["rustfmt", "clippy", "llvm-tools"]

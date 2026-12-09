@@ -97,6 +97,37 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
+  # How much of the native engine the Domain tests and the bank example run, held to a
+  # least: `crates/formal-effect/coverage.sh` builds an engine that counts what it runs.
+  engine-coverage:
+    name: Engine coverage
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      # Emits distilled's `lib/`, which the packages the tests import resolve under Node.
+      - name: Build
+        run: pnpm typecheck
+
+      # The engine's proofs ask a solver: without one it proves nothing.
+      - name: Install z3
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
+
+      - name: The tests run the least of the engine they are held to
+        run: crates/formal-effect/coverage.sh
+
   prover-coverage:
     name: Coverage
     needs: prover
