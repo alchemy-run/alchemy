@@ -5,4 +5,4 @@ export {
   QuadletVolumeChangeError,
 } from "./internal/quadlet.ts";
 export { QuadletStageError } from "./internal/stage.ts";
-export { SystemctlError } from "./internal/systemctl.ts";
+export { QuadletCommandError, QuadletOutputError } from "./internal/systemctl.ts";

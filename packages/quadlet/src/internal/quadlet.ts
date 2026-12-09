@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import {
   describeHost,
@@ -15,13 +16,13 @@ import {
   normalizeHost,
   QUADLET_CONCURRENCY,
   QuadletTransports,
-  type HostError,
+  type QuadletHostError,
   type HostInput,
   type QuadletHost,
   type Transport,
 } from "./host.ts";
 import {
-  holds,
+  drifted,
   inspectSecret,
   removeSecret,
   SECRET_INSTANCE_LABEL,
@@ -39,7 +40,7 @@ import {
   makePodman,
   makeSystemctl,
   type PodmanKind,
-  type SystemctlError,
+  type QuadletCommandError,
   type UnitScope,
   type UnitState,
 } from "./systemctl.ts";
@@ -295,7 +296,7 @@ export interface CompanionConfig {
     transport: Transport,
   ) => Effect.Effect<
     Staged | undefined,
-    HostError | QuadletStageError,
+    QuadletHostError | QuadletStageError,
     FileSystem.FileSystem | Path.Path
   >;
   /** The `.build` file. `staged` is `undefined` when only names are needed. */
@@ -395,10 +396,8 @@ const ownedSecretNames = (content: string | undefined): string[] =>
  * from reaching `isResolved`.
  */
 const withoutEffects = <T>(props: T): T =>
-  typeof props === "object" && props !== null && "exports" in props
-    ? (Object.assign({}, props, {
-        exports: stripEffects((props as { exports: unknown }).exports),
-      }) as T)
+  Predicate.hasProperty(props, "exports")
+    ? Object.assign({}, props, { exports: stripEffects(props.exports) })
     : props;
 
 /** `ServiceName=` renames the unit; otherwise `<name>.service`, or `<name>-<kind>.service`. */
@@ -473,7 +472,7 @@ export interface LifecycleConfig<P extends QuadletProps> {
     transport: Transport,
   ) => Effect.Effect<
     Staged | undefined,
-    HostError | QuadletStageError,
+    QuadletHostError | QuadletStageError,
     FileSystem.FileSystem | Path.Path
   >;
   /**
@@ -589,9 +588,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         (secret) =>
           inspectSecret(transport, secret.name).pipe(
             Effect.map((stored) =>
-              stored !== undefined &&
-              holds(stored, secret.value) &&
-              deepEqual(stored.labels, labels)
+              stored !== undefined && !drifted(stored, secret.value, labels)
                 ? `${secret.name}=${stored.id}`
                 : `${secret.name}=pending`,
             ),
@@ -674,12 +671,13 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       };
 
     /** Remove Podman secrets a unit owned, unless a replacement under the same name stored them under its own instance. */
-    const removeOwnedSecrets = (
+    const removeOwnedSecrets = Effect.fn("quadlet.removeOwnedSecrets")(function* (
       transport: Transport,
       names: ReadonlyArray<string>,
       instanceId: string,
-    ) =>
-      Effect.forEach(
+    ) {
+      yield* Effect.annotateCurrentSpan({ count: names.length });
+      yield* Effect.forEach(
         names,
         (secret) =>
           Effect.gen(function* () {
@@ -690,31 +688,30 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             yield* removeSecret(transport, secret);
           }),
         { discard: true, concurrency: QUADLET_CONCURRENCY },
-      ).pipe(
-        Effect.withSpan("quadlet.removeOwnedSecrets", { attributes: { count: names.length } }),
       );
+    });
 
     /**
      * Stop a unit and remove its file, unless a replacement under the same name
      * rewrote the file under its own instance: the old generation must not
      * touch that. Returns whether the file is gone.
      */
-    const removeUnitFile = (
+    const removeUnitFile = Effect.fn("quadlet.removeUnitFile")(function* (
       transport: Transport,
       target: { path: string; unitName: string; scope: UnitScope },
       instanceId: string,
-    ) =>
-      Effect.gen(function* () {
-        const systemctl = makeSystemctl(transport);
-        const live = yield* transport.readFileIfPresent(target.path);
-        const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
-        if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return false;
-        if ((yield* systemctl.show(target.scope, target.unitName)) !== undefined) {
-          yield* systemctl.stop(target.scope, target.unitName);
-        }
-        yield* transport.remove(target.path);
-        return true;
-      }).pipe(Effect.withSpan("quadlet.removeUnitFile", { attributes: { unit: target.unitName } }));
+    ) {
+      yield* Effect.annotateCurrentSpan({ unit: target.unitName });
+      const systemctl = makeSystemctl(transport);
+      const live = yield* transport.readFileIfPresent(target.path);
+      const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
+      if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return false;
+      if ((yield* systemctl.show(target.scope, target.unitName)) !== undefined) {
+        yield* systemctl.stop(target.scope, target.unitName);
+      }
+      yield* transport.remove(target.path);
+      return true;
+    });
 
     /** Whether the section this kind owns differs between two generations of the props. */
     const sectionChanged = (olds: P, news: P, name: string) => {
@@ -746,23 +743,23 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
 
           // The companion build file is observed the same way: its hash is what we last wrote.
           const companionConfig = config.companion?.(olds, name);
-          let companion: CompanionAttributes | undefined;
-          if (companionConfig) {
-            const companionSpec = companionConfig.specOf(undefined);
-            const companionFile =
-              output?.companion?.path ??
-              (yield* fileOf(transport, olds, companionConfig.name, "build"));
-            const companionContent = yield* transport.readFileIfPresent(companionFile);
-            if (companionContent !== undefined) {
-              companion = {
-                path: companionFile,
-                unitName: unitNameOf(companionSpec),
-                objectName: objectNameOf(companionSpec),
-                contentHash: output?.companion?.contentHash ?? (yield* sha256(companionContent)),
-                stagePath: output?.companion?.stagePath,
-              };
-            }
-          }
+          const companion = companionConfig
+            ? yield* Effect.gen(function* () {
+                const companionSpec = companionConfig.specOf(undefined);
+                const companionFile =
+                  output?.companion?.path ??
+                  (yield* fileOf(transport, olds, companionConfig.name, "build"));
+                const companionContent = yield* transport.readFileIfPresent(companionFile);
+                if (companionContent === undefined) return undefined;
+                return {
+                  path: companionFile,
+                  unitName: unitNameOf(companionSpec),
+                  objectName: objectNameOf(companionSpec),
+                  contentHash: output?.companion?.contentHash ?? (yield* sha256(companionContent)),
+                  stagePath: output?.companion?.stagePath,
+                } satisfies CompanionAttributes;
+              })
+            : undefined;
 
           const attrs = attributesOf(
             spec,
@@ -910,16 +907,15 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
                 ),
               { concurrency: QUADLET_CONCURRENCY },
             );
-            for (const { secret, stored } of observed) {
-              if (
-                stored === undefined ||
-                !holds(stored, secret.value) ||
-                !deepEqual(stored.labels, labels)
-              ) {
-                yield* storeSecret(transport, secret.name, secret.value, labels);
-                yield* session.note(`Stored secret ${secret.name}`);
-              }
-            }
+            // Sequential: Podman keeps its secrets in one database, and the notes stay in order.
+            yield* Effect.forEach(
+              observed.filter(({ secret, stored }) => drifted(stored, secret.value, labels)),
+              ({ secret }) =>
+                storeSecret(transport, secret.name, secret.value, labels).pipe(
+                  Effect.andThen(session.note(`Stored secret ${secret.name}`)),
+                ),
+              { discard: true },
+            );
           }
           // Secrets the previous generation owned that this one does not read.
           const staleSecrets = ownedSecretNames(live).filter(
@@ -1091,7 +1087,6 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       );
     });
 
-    /** Observe a file this stack does not manage. Read-only: nothing is written and no state row exists. */
     /**
      * What a file on disk says about itself, with no props: its unit, its object, its hash
      * and what systemd reports. `owned` also looks for what the resource keeps beside it,
@@ -1133,50 +1128,51 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       return { stagePath: undefined, companion };
     });
 
-    const observe = (
+    const observe = Effect.fn("quadlet.observe")(function* (
       transport: Transport,
       where: { directory?: string; scope: UnitScope; host: HostInput | undefined },
       name: string,
       kind: Kind,
       owned: boolean,
-    ) =>
-      Effect.gen(function* () {
-        const props = { directory: where.directory, scope: where.scope };
-        const file = yield* fileOf(transport, props, name, kind);
-        const content = yield* transport.readFileIfPresent(file);
-        if (content === undefined) return undefined;
+    ) {
+      yield* Effect.annotateCurrentSpan({ kind, name });
+      const props = { directory: where.directory, scope: where.scope };
+      const file = yield* fileOf(transport, props, name, kind);
+      const content = yield* transport.readFileIfPresent(file);
+      if (content === undefined) return undefined;
 
-        const objectKey: string | undefined = KINDS[kind].object;
-        const body: Record<string, QuadletValue> = {
-          ServiceName: keyOf(content, "ServiceName") ?? [],
-          ...(objectKey ? { [objectKey]: keyOf(content, objectKey) ?? [] } : {}),
-        };
-        const named = { kind, name, body } satisfies Pick<FileSpec, "kind" | "name" | "body">;
-        const unitName = unitNameOf(named);
-        const hash = yield* sha256(content);
-        const systemctl = makeSystemctl(transport);
+      const objectKey: string | undefined = KINDS[kind].object;
+      const body: Record<string, QuadletValue> = {
+        ServiceName: keyOf(content, "ServiceName") ?? [],
+        ...(objectKey ? { [objectKey]: keyOf(content, objectKey) ?? [] } : {}),
+      };
+      const named = { kind, name, body } satisfies Pick<FileSpec, "kind" | "name" | "body">;
+      const unitName = unitNameOf(named);
+      const hash = yield* sha256(content);
+      const systemctl = makeSystemctl(transport);
 
-        // A staged directory sits at `<kind>-<name>` for a resource that stages its own files.
-        const { stagePath, companion } = owned
-          ? yield* observeOwned(transport, props, where.scope, name, kind)
-          : { stagePath: undefined, companion: undefined };
+      // A staged directory sits at `<kind>-<name>` for a resource that stages its own files.
+      const { stagePath, companion } = owned
+        ? yield* observeOwned(transport, props, where.scope, name, kind)
+        : { stagePath: undefined, companion: undefined };
 
-        return {
-          path: file,
-          name,
-          unitName,
-          objectName: objectNameOf(named),
-          ref: `${name}.${kind}`,
-          scope: where.scope,
-          host: normalizeHost(where.host),
-          contentHash: hash,
-          observedHash: hash,
-          unitState: yield* systemctl.show(where.scope, unitName),
-          stagePath,
-          companion,
-        } satisfies QuadletAttributes;
-      }).pipe(Effect.withSpan("quadlet.observe", { attributes: { kind, name } }));
+      return {
+        path: file,
+        name,
+        unitName,
+        objectName: objectNameOf(named),
+        ref: `${name}.${kind}`,
+        scope: where.scope,
+        host: normalizeHost(where.host),
+        contentHash: hash,
+        observedHash: hash,
+        unitState: yield* systemctl.show(where.scope, unitName),
+        stagePath,
+        companion,
+      } satisfies QuadletAttributes;
+    });
 
+    /** Observe a file this stack does not manage. Read-only: nothing is written and no state row exists. */
     const lookup = Effect.fn("quadlet.lookup")(function* (input: QuadletLookup) {
       return yield* transports.use(input.host, (transport) =>
         observe(
@@ -1251,34 +1247,31 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
  * lingering that is the deploy's own SSH session, so enable it on request and
  * refuse to deploy a unit that would die when the connection closes.
  */
-const ensureLinger = (
+const ensureLinger = Effect.fn("quadlet.ensureLinger")(function* (
   transport: Transport,
   props: QuadletProps,
   file: string,
   session: { note: (message: string) => Effect.Effect<void> },
-): Effect.Effect<void, HostError | SystemctlError | QuadletUnitError> =>
-  Effect.gen(function* () {
-    yield* Effect.annotateCurrentSpan({ file });
-    const user = yield* transport.user;
-    if (yield* makeSystemctl(transport).lingers(user)) return;
-    if (props.linger === true) {
-      yield* command(transport, ["loginctl", "enable-linger", user]).pipe(
-        Effect.mapError((cause) =>
-          cause._tag === "QuadletSystemctlError"
-            ? new QuadletUnitError({ path: file, message: cause.message, cause })
-            : cause,
-        ),
-      );
-      yield* session.note(`Enabled lingering for ${user}`);
-      return;
-    }
-    const message =
-      `'${user}' does not linger, so their user units stop when the last session ends and do not start at boot. ` +
-      "Set `linger: true` on the resource, or run `loginctl enable-linger " +
-      `${user}\` on the host.`;
-    if (transport.host === undefined) {
-      yield* session.note(`Warning: ${message}`);
-      return;
-    }
-    return yield* new QuadletUnitError({ path: file, message });
-  }).pipe(Effect.withSpan("quadlet.ensureLinger"));
+) {
+  yield* Effect.annotateCurrentSpan({ file });
+  const user = yield* transport.user;
+  if (yield* makeSystemctl(transport).lingers(user)) return;
+  if (props.linger === true) {
+    yield* command(transport, ["loginctl", "enable-linger", user]).pipe(
+      Effect.catchTag("QuadletCommandError", (cause) =>
+        Effect.fail(new QuadletUnitError({ path: file, message: cause.message, cause })),
+      ),
+    );
+    yield* session.note(`Enabled lingering for ${user}`);
+    return;
+  }
+  const message =
+    `'${user}' does not linger, so their user units stop when the last session ends and do not start at boot. ` +
+    "Set `linger: true` on the resource, or run `loginctl enable-linger " +
+    `${user}\` on the host.`;
+  if (transport.host === undefined) {
+    yield* session.note(`Warning: ${message}`);
+    return;
+  }
+  return yield* new QuadletUnitError({ path: file, message });
+});

@@ -43,9 +43,9 @@ export const prepareBuild = (
   name: string,
   transport: Transport,
 ) =>
-  Effect.gen(function* () {
-    return yield* stageBuild(props, stageKind, name, transport, yield* readBuildSource(props));
-  });
+  readBuildSource(props).pipe(
+    Effect.flatMap((source) => stageBuild(props, stageKind, name, transport, source)),
+  );
 
 /** Describe the staged directory for a build source that is already read: a context, or a bundled program. */
 export const stageBuild = (

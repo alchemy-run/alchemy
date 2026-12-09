@@ -1,14 +1,20 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type { ExecResult, HostError, Transport } from "./host.ts";
+import type { ExecResult, QuadletHostError, Transport } from "./host.ts";
 
 /** Which systemd manager a unit belongs to. */
 export type UnitScope = "system" | "user";
 
-/** `systemctl` or `podman` exited non-zero. */
-export class SystemctlError extends Data.TaggedError("QuadletSystemctlError")<{
+/** A command (`systemctl`, `podman`, `loginctl`, `sh`, ...) exited non-zero. */
+export class QuadletCommandError extends Data.TaggedError("QuadletCommandError")<{
   readonly args: ReadonlyArray<string>;
   readonly exitCode: number;
+  readonly message: string;
+}> {}
+
+/** A command succeeded but printed something Alchemy cannot use, or an object it just wrote is missing. */
+export class QuadletOutputError extends Data.TaggedError("QuadletOutputError")<{
+  readonly args: ReadonlyArray<string>;
   readonly message: string;
   /** The error that caused this one, when there is one. */
   readonly cause?: unknown;
@@ -34,7 +40,7 @@ export interface CommandOptions {
 }
 
 /**
- * Run a command that must succeed: a non-zero exit is a {@link SystemctlError}
+ * Run a command that must succeed: a non-zero exit is a {@link QuadletCommandError}
  * unless `accept` says the result is fine. The one place an exit code becomes a
  * typed failure.
  */
@@ -42,7 +48,7 @@ export const command = (
   transport: Transport,
   argv: ReadonlyArray<string>,
   options: CommandOptions = {},
-): Effect.Effect<ExecResult, HostError | SystemctlError> => {
+): Effect.Effect<ExecResult, QuadletHostError | QuadletCommandError> => {
   const shown = options.display ?? argv;
   return transport
     .exec(argv, options.stdin === undefined ? undefined : { stdin: options.stdin })
@@ -51,7 +57,7 @@ export const command = (
         result.exitCode === 0 || options.accept?.(result) === true
           ? Effect.succeed(result)
           : Effect.fail(
-              new SystemctlError({
+              new QuadletCommandError({
                 args: shown,
                 exitCode: result.exitCode,
                 message: `${shown.join(" ")} exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
@@ -71,7 +77,7 @@ export const command = (
 export const succeeds = (
   transport: Transport,
   argv: ReadonlyArray<string>,
-): Effect.Effect<string, HostError | SystemctlError> =>
+): Effect.Effect<string, QuadletHostError | QuadletCommandError> =>
   command(transport, argv).pipe(Effect.map((result) => result.stdout.trim()));
 
 const systemctlArgs = (scope: UnitScope, args: ReadonlyArray<string>) => [

@@ -320,30 +320,30 @@ export const Container: Platform<
 const envSecretName = (name: string, key: string) =>
   `${name}-env-${key}`.replaceAll(/[^a-zA-Z0-9_.-]/g, "_");
 
+/** A `Redacted` value: it is a credential for Podman's secret store, never for the unit file. */
+const isRedactedString = (value: unknown): value is Redacted.Redacted<string> =>
+  Redacted.isRedacted(value);
+
 /** The `Redacted` entries of `env`: each becomes a Podman secret the unit reads as `KEY`. */
 const ownedSecretsOf = (props: ContainerProps, name: string): OwnedSecret[] =>
   Object.entries(props.env ?? {}).flatMap(([key, value]) =>
-    Redacted.isRedacted(value)
-      ? [{ name: envSecretName(name, key), env: key, value: value as Redacted.Redacted<string> }]
-      : [],
+    isRedactedString(value) ? [{ name: envSecretName(name, key), env: key, value }] : [],
   );
 
 /** The props with every plain `env` entry folded into `environment`; a secret of the same name wins. */
 const withPlainEnv = (props: ContainerProps, base: Record<string, string>): ContainerProps => {
   const entries = Object.entries(props.env ?? {});
   if (entries.length === 0 && Object.keys(base).length === 0) return props;
-  const secrets = new Set(
-    entries.filter(([, value]) => Redacted.isRedacted(value)).map(([k]) => k),
-  );
+  const secrets = new Set(entries.filter(([, value]) => isRedactedString(value)).map(([k]) => k));
   // What the platform sets comes first: `environment` and `env` override it.
-  const environment: Record<string, string> = { ...base };
-  for (const [key, value] of Object.entries(props.environment ?? {})) {
-    if (!secrets.has(key)) environment[key] = value;
-  }
-  for (const [key, value] of entries) {
-    const text = Redacted.isRedacted(value) ? undefined : envString(value);
-    if (text !== undefined) environment[key] = text;
-  }
+  const environment: Record<string, string> = Object.fromEntries([
+    ...Object.entries(base),
+    ...Object.entries(props.environment ?? {}).filter(([key]) => !secrets.has(key)),
+    ...entries.flatMap(([key, value]): Array<[string, string]> => {
+      const text = isRedactedString(value) ? undefined : envString(value);
+      return text === undefined ? [] : [[key, text]];
+    }),
+  ]);
   return { ...props, environment };
 };
 

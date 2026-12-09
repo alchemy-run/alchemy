@@ -1,8 +1,9 @@
+import { deepEqual } from "alchemy/Diff";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { QUADLET_CONCURRENCY, type Transport } from "./host.ts";
-import { command, SystemctlError } from "./systemctl.ts";
+import { command, QuadletOutputError } from "./systemctl.ts";
 
 /** A Podman secret as `podman secret inspect --showsecret` reports it. */
 export interface StoredSecret {
@@ -15,6 +16,13 @@ export interface StoredSecret {
 /** Whether a stored secret holds `value`: the one place both sides are unwrapped. */
 export const holds = (stored: StoredSecret, value: Redacted.Redacted<string>) =>
   Redacted.value(stored.data) === Redacted.value(value);
+
+/** Whether a secret must be (re)written: it is missing, holds another value, or was relabelled. */
+export const drifted = (
+  stored: StoredSecret | undefined,
+  value: Redacted.Redacted<string>,
+  labels: Record<string, string>,
+) => stored === undefined || !holds(stored, value) || !deepEqual(stored.labels, labels);
 
 /** The label that names the Alchemy instance that wrote a secret, so an old generation never removes a new one's. */
 export const SECRET_INSTANCE_LABEL = "alchemy::instance";
@@ -52,9 +60,8 @@ export const inspectSecret = Effect.fn("quadlet.secret.inspect")(function* (
   const [entry] = yield* decodeInspect(result.stdout).pipe(
     Effect.mapError(
       (cause) =>
-        new SystemctlError({
+        new QuadletOutputError({
           args: argv,
-          exitCode: 0,
           message: `podman secret inspect ${name} printed something unexpected: ${cause.message}`,
           cause,
         }),

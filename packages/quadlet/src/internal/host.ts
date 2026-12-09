@@ -41,7 +41,7 @@ export interface QuadletHost {
 export type HostInput = string | QuadletHost;
 
 /** A transport failed: `ssh` could not connect, or a command could not be run. */
-export class HostError extends Data.TaggedError("QuadletHostError")<{
+export class QuadletHostError extends Data.TaggedError("QuadletHostError")<{
   readonly host: string;
   readonly message: string;
   readonly command?: string;
@@ -114,19 +114,19 @@ export interface Transport {
   readonly exec: (
     argv: ReadonlyArray<string>,
     options?: { readonly stdin?: string | Uint8Array },
-  ) => Effect.Effect<ExecResult, HostError>;
-  readonly readFileIfPresent: (file: string) => Effect.Effect<string | undefined, HostError>;
+  ) => Effect.Effect<ExecResult, QuadletHostError>;
+  readonly readFileIfPresent: (file: string) => Effect.Effect<string | undefined, QuadletHostError>;
   /** Write through a temporary file and a rename, creating the directory. */
   readonly writeFileAtomic: (
     file: string,
     content: string,
     mode: number,
-  ) => Effect.Effect<void, HostError>;
-  readonly remove: (file: string) => Effect.Effect<void, HostError>;
+  ) => Effect.Effect<void, QuadletHostError>;
+  readonly remove: (file: string) => Effect.Effect<void, QuadletHostError>;
   /** The login user's home directory on that machine. */
-  readonly home: Effect.Effect<string, HostError>;
+  readonly home: Effect.Effect<string, QuadletHostError>;
   /** The login user's name on that machine. */
-  readonly user: Effect.Effect<string, HostError>;
+  readonly user: Effect.Effect<string, QuadletHostError>;
 }
 
 /** Single-quote a word for a POSIX shell. */
@@ -152,7 +152,7 @@ export const makeTransports = Effect.gen(function* () {
     bin: string,
     args: ReadonlyArray<string>,
     stdin: string | Uint8Array | undefined,
-  ): Effect.Effect<ExecResult, HostError> =>
+  ): Effect.Effect<ExecResult, QuadletHostError> =>
     spawner
       .spawn(
         ChildProcess.make(bin, [...args], {
@@ -185,7 +185,7 @@ export const makeTransports = Effect.gen(function* () {
         Effect.map((result): ExecResult => ({ ...result, exitCode: Number(result.exitCode) })),
         Effect.mapError(
           (cause) =>
-            new HostError({
+            new QuadletHostError({
               host: describeHost(host),
               command: bin,
               message: `Failed to run \`${bin}\`: ${String(cause)}`,
@@ -198,7 +198,7 @@ export const makeTransports = Effect.gen(function* () {
       );
 
   const toHostError = (host: QuadletHost | undefined, command: string) => (cause: unknown) =>
-    new HostError({ host: describeHost(host), command, message: String(cause), cause });
+    new QuadletHostError({ host: describeHost(host), command, message: String(cause), cause });
 
   const failed = (
     host: QuadletHost | undefined,
@@ -206,7 +206,7 @@ export const makeTransports = Effect.gen(function* () {
     result: ExecResult,
     reason?: "connect",
   ) =>
-    new HostError({
+    new QuadletHostError({
       host: describeHost(host),
       command,
       message: `\`${command}\` exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
@@ -219,7 +219,7 @@ export const makeTransports = Effect.gen(function* () {
     label: string,
     result: ExecResult,
     accept: (result: ExecResult) => boolean = (r) => r.exitCode === 0,
-  ): Effect.Effect<ExecResult, HostError> =>
+  ): Effect.Effect<ExecResult, QuadletHostError> =>
     accept(result) ? Effect.succeed(result) : Effect.fail(failed(host, label, result));
 
   /** The deploying machine. */
@@ -242,7 +242,7 @@ export const makeTransports = Effect.gen(function* () {
     home: Config.String("HOME").pipe(
       Effect.mapError(
         () =>
-          new HostError({
+          new QuadletHostError({
             host: "localhost",
             message: "HOME is not set, so the user's Quadlet directory cannot be located.",
           }),
@@ -383,7 +383,9 @@ export const makeTransports = Effect.gen(function* () {
    * Open the transport for a host, for the life of the surrounding scope.
    * `undefined` is the machine that runs the deploy.
    */
-  const open = (host: HostInput | undefined): Effect.Effect<Transport, HostError, Scope.Scope> => {
+  const open = (
+    host: HostInput | undefined,
+  ): Effect.Effect<Transport, QuadletHostError, Scope.Scope> => {
     const normalized = normalizeHost(host);
     return normalized === undefined
       ? Effect.succeed(local)
@@ -394,7 +396,8 @@ export const makeTransports = Effect.gen(function* () {
   const use = <A, E, R>(
     host: HostInput | undefined,
     body: (transport: Transport) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E | HostError, R> => open(host).pipe(Effect.flatMap(body), Effect.scoped);
+  ): Effect.Effect<A, E | QuadletHostError, R> =>
+    open(host).pipe(Effect.flatMap(body), Effect.scoped);
 
   return { open, use } satisfies Transports;
 });
@@ -434,12 +437,14 @@ const hostOf = (key: HostKey): QuadletHost => ({
 /** How the providers reach the machines their files live on. */
 export interface Transports {
   /** The transport for a host, held until the surrounding scope closes. */
-  readonly open: (host: HostInput | undefined) => Effect.Effect<Transport, HostError, Scope.Scope>;
+  readonly open: (
+    host: HostInput | undefined,
+  ) => Effect.Effect<Transport, QuadletHostError, Scope.Scope>;
   /** Run `body` against a host's transport. */
   readonly use: <A, E, R>(
     host: HostInput | undefined,
     body: (transport: Transport) => Effect.Effect<A, E, R>,
-  ) => Effect.Effect<A, E | HostError, R>;
+  ) => Effect.Effect<A, E | QuadletHostError, R>;
 }
 
 /**

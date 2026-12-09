@@ -1,5 +1,5 @@
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
@@ -14,6 +14,7 @@ import {
 } from "./internal/host.ts";
 import { physicalNameOf } from "./internal/quadlet.ts";
 import {
+  drifted,
   holds,
   inspectSecret,
   listOwnedSecrets,
@@ -22,7 +23,7 @@ import {
   storeSecret,
   type StoredSecret,
 } from "./internal/secret.ts";
-import { SystemctlError } from "./internal/systemctl.ts";
+import { QuadletOutputError } from "./internal/systemctl.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface SecretProps {
@@ -232,19 +233,14 @@ export const SecretProvider = () =>
               // Observe, then write only the delta: a rewrite gives the secret a new id,
               // which restarts every container that reads it.
               const observed = yield* inspectSecret(transport, name);
-              if (
-                observed === undefined ||
-                !holds(observed, value) ||
-                !deepEqual(observed.labels, labels)
-              ) {
+              if (drifted(observed, value, labels)) {
                 yield* storeSecret(transport, name, value, labels);
                 yield* session.note(`Stored secret ${name}`);
               }
               const stored = yield* inspectSecret(transport, name);
               if (stored === undefined) {
-                return yield* new SystemctlError({
+                return yield* new QuadletOutputError({
                   args: ["podman", "secret", "inspect", name],
-                  exitCode: 0,
                   message: `Secret '${name}' was created but Podman cannot find it.`,
                 });
               }

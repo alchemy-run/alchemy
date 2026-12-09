@@ -116,6 +116,6 @@ export const prepareMain = (
   name: string,
   transport: Transport,
 ) =>
-  Effect.gen(function* () {
-    return yield* stageBuild(props, stageKind, name, transport, yield* readMainSource(source));
-  });
+  readMainSource(source).pipe(
+    Effect.flatMap((read) => stageBuild(props, stageKind, name, transport, read)),
+  );

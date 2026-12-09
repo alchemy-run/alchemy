@@ -12,7 +12,7 @@ import { Base64 } from "effect/encoding";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { QUADLET_CONCURRENCY, type HostError, type Transport } from "./host.ts";
+import { QUADLET_CONCURRENCY, type QuadletHostError, type Transport } from "./host.ts";
 import { command, type UnitScope } from "./systemctl.ts";
 
 /** Files a unit needs on its host could not be prepared, copied or removed. */
@@ -46,7 +46,7 @@ export interface Staged {
   /** Write the files, replacing the directory in one rename. */
   readonly write: (
     transport: Transport,
-  ) => Effect.Effect<void, HostError | QuadletStageError, FileSystem.FileSystem | Path.Path>;
+  ) => Effect.Effect<void, QuadletHostError | QuadletStageError, FileSystem.FileSystem | Path.Path>;
 }
 
 /** The directory staged files live under, outside the Quadlet directory, which the generator scans. */
@@ -70,16 +70,23 @@ const pack = Effect.fn("quadlet.stage.pack")(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "aqd-stage-" });
-    for (const file of files) {
-      const target = path.join(scratch, file.path);
-      if (file.bytes === undefined) {
-        yield* fs.makeDirectory(target, { recursive: true });
-      } else {
-        yield* fs.makeDirectory(path.dirname(target), { recursive: true });
-        yield* fs.writeFile(target, file.bytes);
-        yield* fs.chmod(target, file.mode);
-      }
-    }
+    // Sequential: a directory entry precedes the files inside it.
+    yield* Effect.forEach(
+      files,
+      (file) => {
+        const target = path.join(scratch, file.path);
+        const bytes = file.bytes;
+        return bytes === undefined
+          ? fs.makeDirectory(target, { recursive: true })
+          : fs
+              .makeDirectory(path.dirname(target), { recursive: true })
+              .pipe(
+                Effect.andThen(fs.writeFile(target, bytes)),
+                Effect.andThen(fs.chmod(target, file.mode)),
+              );
+      },
+      { discard: true },
+    );
     return yield* tarGzipDirectory(scratch, { preserveMode: true });
   },
   (effect) =>
@@ -116,14 +123,14 @@ const stageCommand = (
   stdin?: Uint8Array,
 ) =>
   command(transport, argv, stdin === undefined ? {} : { stdin }).pipe(
-    Effect.mapError((cause) =>
-      cause._tag === "QuadletSystemctlError"
-        ? new QuadletStageError({
-            path: dir,
-            message: `${what} '${dir}' failed: ${cause.message}`,
-            cause,
-          })
-        : cause,
+    Effect.catchTag("QuadletCommandError", (cause) =>
+      Effect.fail(
+        new QuadletStageError({
+          path: dir,
+          message: `${what} '${dir}' failed: ${cause.message}`,
+          cause,
+        }),
+      ),
     ),
     Effect.asVoid,
   );
