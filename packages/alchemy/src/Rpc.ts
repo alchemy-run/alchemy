@@ -2,15 +2,19 @@ import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Headers from "effect/http/Headers";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
+import * as Cbor from "./Cbor.ts";
 import type { HttpEffect } from "./Http.ts";
 import { decodeRpcArgs, encodeRpcArgs, RpcDecodeError } from "./RpcArgs.ts";
 import { bytesToBase64 } from "./Util/base64.ts";
@@ -392,7 +396,10 @@ export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
 // streams round-trip, and a failure is appended as a trailing error marker.
 // ---------------------------------------------------------------------------
 
-/** Response header flag marking an NDJSON streamed body (vs a JSON value). */
+/**
+ * Response header flagging a streamed body (vs a value), valued with its
+ * encoding: `ndjson`, or `cbor` for a CBOR sequence.
+ */
 export const RPC_STREAM_HEADER = "x-alchemy-rpc-stream";
 
 const BytesTag = "~alchemy/rpc/bytes";
@@ -576,8 +583,9 @@ const decodeStreamMember = <E>(
  * the others, as it is produced.
  */
 export const rpcRequestBody =
-  (args: ReadonlyArray<unknown>) =>
+  (args: ReadonlyArray<unknown>, options?: { readonly cbor?: boolean }) =>
   (request: HttpClientRequest.HttpClientRequest): HttpClientRequest.HttpClientRequest => {
+    if (options?.cbor) return cborRequestBody(args, request);
     const [head, stream] = withoutStream((take) =>
       encodeRpcArgs(args, (value) => encodeRpcJson(value, take)),
     );
@@ -593,17 +601,34 @@ export const rpcRequestBody =
         );
   };
 
-/** The arguments of the call a request carries: the inverse of {@link rpcRequestBody}. */
+/**
+ * The arguments of the call a request carries: the inverse of
+ * {@link rpcRequestBody}, in JSON or CBOR by the request's `content-type`.
+ */
 export const decodeRpcRequest = <E>(request: {
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly text: Effect.Effect<string, E>;
   readonly stream: Stream.Stream<Uint8Array, E>;
-}): Effect.Effect<Array<unknown>, E | RpcDecodeError> =>
-  request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
+}): Effect.Effect<Array<unknown>, E | RpcDecodeError> => {
+  if (isCbor(request.headers["content-type"])) {
+    const value =
+      request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
+        ? decodeCborBody(request.stream)
+        : decodeCborStreamMember(request.stream);
+    return Effect.flatMap(value, (args) =>
+      args === undefined
+        ? Effect.succeed([])
+        : Array.isArray(args)
+          ? Effect.succeed(args)
+          : Effect.fail(new RpcDecodeError({ cause: "RPC arguments must be an array" })),
+    );
+  }
+  return request.headers[RPC_STREAM_MEMBER_HEADER] === undefined
     ? Effect.flatMap(request.text, (text) => decodeRpcArgs(text, decodeRpcJson))
     : Effect.flatMap(decodeStreamMember(request.stream), ([head, stream]) =>
         decodeRpcArgs(head, (text) => decodeRpcJson(text, stream)),
       );
+};
 
 const JSON_RESPONSE = { contentType: "application/json" } as const;
 
@@ -635,17 +660,28 @@ const rpcResponse = (result: unknown): HttpServerResponse.HttpServerResponse => 
  * Answer a call with what its method returned: run it if it is an Effect,
  * and encode its result, or its typed failure as an error envelope for
  * {@link decodeRpcResult} to fail with. A defect is left to the caller.
+ *
+ * With `cbor`, the answer is CBOR, for a caller that called in CBOR. With
+ * `parent`, the method runs as a child of the caller's span.
  */
 export const answerRpc = (
   invoked: unknown,
+  options?: {
+    readonly cbor?: boolean;
+    readonly parent?: Option.Option<RpcParent>;
+  },
 ): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
+  const respond = options?.cbor ? cborResponse : rpcResponse;
+  const parent = options?.parent ?? Option.none();
+  const parented = (value: unknown) =>
+    Stream.isStream(value) ? value.pipe(withRpcParentStream(parent)) : value;
   // A *genuine* `Stream` (not an Effect) is encoded directly. A nested-RPC
   // value built by {@link asEffectOrStream} is BOTH an Effect and a Stream —
   // it MUST be run as an effect (below), otherwise a forwarded value method
   // (e.g. a DO method returning `container.readObject(key)`) would be
   // mis-served as a stream envelope and decoded by the caller as a `Stream`
   // instead of the value.
-  if (isStreamOnly(invoked)) return Effect.sync(() => rpcResponse(invoked));
+  if (isStreamOnly(invoked)) return Effect.sync(() => respond(parented(invoked)));
   // The resolved value may itself be a `Stream` (a forwarded nested
   // *streaming* RPC), or hold one: {@link rpcResponse} encodes each.
   return Effect.match(
@@ -655,17 +691,18 @@ export const answerRpc = (
       unknown
     >,
     {
-      onSuccess: rpcResponse,
-      onFailure: (error) =>
-        HttpServerResponse.text(
-          encodeRpcJson({
-            _tag: ErrorTag,
-            error: encodeRpcError(error),
-          } satisfies RpcErrorEnvelope),
-          JSON_RESPONSE,
-        ),
+      onSuccess: (value) => respond(parented(value)),
+      onFailure: (error) => {
+        const envelope = {
+          _tag: ErrorTag,
+          error: encodeRpcError(error),
+        } satisfies RpcErrorEnvelope;
+        return options?.cbor
+          ? cborResponse(envelope)
+          : HttpServerResponse.text(encodeRpcJson(envelope), JSON_RESPONSE);
+      },
     },
-  );
+  ).pipe(withRpcParent(parent));
 };
 
 /**
@@ -677,9 +714,18 @@ export const decodeRpcResponse = <E>(response: {
   readonly text: Effect.Effect<string, E>;
   readonly stream: Stream.Stream<Uint8Array, E>;
 }): Effect.Effect<unknown, E | RpcDecodeError> => {
-  if (response.headers[RPC_STREAM_HEADER] !== undefined) {
-    return Effect.succeed(response.stream.pipe(decodeRpcResponseStream));
+  const streamEncoding = response.headers[RPC_STREAM_HEADER];
+  if (streamEncoding !== undefined) {
+    return Effect.succeed(
+      streamEncoding === "cbor"
+        ? decodeRpcResponseStreamCbor(response.stream)
+        : decodeRpcResponseStream(response.stream),
+    );
   }
+  if (response.headers[RPC_STREAM_MEMBER_HEADER] === "cbor") {
+    return decodeCborStreamMember(response.stream);
+  }
+  if (isCbor(response.headers["content-type"])) return decodeCborBody(response.stream);
   const decode = (text: string, stream?: unknown) =>
     Effect.try({
       try: () => decodeRpcJson(text, stream),
@@ -1046,10 +1092,433 @@ export const asEffectOrStream = (
 };
 
 // ---------------------------------------------------------------------------
+// Protocol. Every RPC call carries a version and an open metadata map (the
+// caller's trace context today), on every transport: request headers over
+// HTTP, an envelope over native RPC. A callee ignores metadata keys it
+// doesn't know and refuses a version it doesn't speak, so a later version can
+// add metadata or change the body without silently breaking older runtimes.
+// ---------------------------------------------------------------------------
+
+/** The protocol version this runtime speaks. */
+export const RPC_PROTOCOL_VERSION = 1;
+
+/**
+ * Request header naming the protocol version a call speaks; on a response,
+ * the version the callee speaks.
+ */
+export const RPC_PROTOCOL_HEADER = "x-alchemy-rpc";
+
+/**
+ * Response header listing the body encodings a callee accepts. A caller sends
+ * CBOR only after its peer listed it, so an older callee never receives a
+ * body it can't read.
+ */
+export const RPC_ACCEPT_HEADER = "x-alchemy-rpc-accept";
+
+/**
+ * A call's metadata: lowercase string keys, string values. Unknown keys are
+ * ignored by every callee. Over HTTP each entry travels as its own
+ * {@link RPC_META_HEADER_PREFIX} header, never a standard one: a proxy on the
+ * path (an ingress that traces requests) may rewrite `traceparent`, but
+ * leaves these alone.
+ */
+export type RpcMeta = Readonly<Record<string, string>>;
+
+/** Prefix of the request headers that carry a call's {@link RpcMeta} over HTTP. */
+export const RPC_META_HEADER_PREFIX = "x-alchemy-meta-";
+
+/** The request headers carrying `meta`. */
+export const rpcMetaHeaders = (meta: RpcMeta): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(meta))
+    headers[`${RPC_META_HEADER_PREFIX}${key}`] = value;
+  return headers;
+};
+
+/** The {@link RpcMeta} a request's headers carry. */
+export const rpcMetaFromHeaders = (
+  headers: Readonly<Record<string, string | undefined>>,
+): RpcMeta => {
+  const meta: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value !== undefined && name.toLowerCase().startsWith(RPC_META_HEADER_PREFIX)) {
+      meta[name.toLowerCase().slice(RPC_META_HEADER_PREFIX.length)] = value;
+    }
+  }
+  return meta;
+};
+
+/** One call on a transport without headers (Cloudflare native RPC). */
+export interface RpcRequest {
+  readonly v: number;
+  readonly method: string;
+  readonly args: ReadonlyArray<unknown>;
+  readonly meta: RpcMeta;
+}
+
+/** A call in a protocol version the callee doesn't speak. */
+export class RpcUnsupportedVersion extends Data.TaggedError("RpcUnsupportedVersion")<{
+  readonly version: number;
+  readonly supported: ReadonlyArray<number>;
+}> {
+  override get message() {
+    return `RPC protocol version ${this.version} is not supported (supported: ${this.supported.join(", ")})`;
+  }
+}
+
+/** The versions {@link RPC_PROTOCOL_VERSION} callees accept. */
+export const SUPPORTED_RPC_VERSIONS: ReadonlyArray<number> = [1];
+
+/**
+ * The metadata the current fiber sends with a call: the W3C `traceparent` of
+ * its span, so the callee's spans join the caller's trace under every OTLP
+ * exporter. Empty without a span or with propagation disabled.
+ */
+const emptyMeta: RpcMeta = {};
+
+export const currentRpcMeta: Effect.Effect<RpcMeta> = Effect.gen(function* () {
+  if (yield* Tracer.DisablePropagation) return emptyMeta;
+  const span = yield* Effect.currentParentSpan.pipe(Effect.option);
+  if (Option.isNone(span)) return emptyMeta;
+  const { traceId, spanId, sampled } = span.value;
+  const meta: RpcMeta = {
+    traceparent: `00-${traceId.padStart(32, "0")}-${spanId}-${sampled ? "01" : "00"}`,
+  };
+  return meta;
+});
+
+/** The caller's span a call's metadata names, if any. */
+export const rpcParentOf = (meta: RpcMeta): Option.Option<Tracer.ExternalSpan> =>
+  meta.traceparent === undefined
+    ? Option.none()
+    : HttpTraceContext.w3c(Headers.fromRecordUnsafe({ traceparent: meta.traceparent }));
+
+/**
+ * The parent a call's method runs under. A call's own metadata names the
+ * caller's span outright. Without it, a bare `traceparent` header (an older
+ * caller, or plain HTTP) applies only when the callee has no span of its own:
+ * its HTTP server may already have opened one from that same header.
+ */
+export interface RpcParent {
+  readonly span: Tracer.ExternalSpan;
+  /** Parent even under a span the callee already has. */
+  readonly force: boolean;
+}
+
+/** The {@link RpcParent} of a call that carries `meta`, falling back to a bare `traceparent`. */
+export const rpcParentFrom = (meta: RpcMeta, traceparent?: string): Option.Option<RpcParent> => {
+  const own = rpcParentOf(meta);
+  if (Option.isSome(own)) return Option.some({ span: own.value, force: true });
+  return Option.map(rpcParentOf(traceparent === undefined ? {} : { traceparent }), (span) => ({
+    span,
+    force: false,
+  }));
+};
+
+/** Run a call's effect under its {@link RpcParent}. */
+export const withRpcParent =
+  (parent: Option.Option<RpcParent>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    if (Option.isNone(parent)) return effect;
+    const { span, force } = parent.value;
+    if (force) return Effect.withParentSpan(effect, span);
+    return Effect.flatMap(Effect.currentParentSpan.pipe(Effect.option), (current) =>
+      Option.isSome(current) ? effect : Effect.withParentSpan(effect, span),
+    );
+  };
+
+/** {@link withRpcParent} for a streamed result. */
+export const withRpcParentStream =
+  (parent: Option.Option<RpcParent>) =>
+  <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> => {
+    if (Option.isNone(parent)) return stream;
+    const { span, force } = parent.value;
+    const parented = stream.pipe(Stream.provideService(Tracer.ParentSpan, span));
+    if (force) return parented;
+    return Stream.unwrap(
+      Effect.map(Effect.currentParentSpan.pipe(Effect.option), (current) =>
+        Option.isSome(current) ? stream : parented,
+      ),
+    );
+  };
+
+/**
+ * Validate a native-RPC {@link RpcRequest} envelope: its version must be one
+ * this callee speaks.
+ */
+export const checkRpcRequest = (
+  request: RpcRequest,
+): Effect.Effect<RpcRequest, RpcUnsupportedVersion> =>
+  SUPPORTED_RPC_VERSIONS.includes(request.v)
+    ? Effect.succeed(request)
+    : Effect.fail(
+        new RpcUnsupportedVersion({ version: request.v, supported: SUPPORTED_RPC_VERSIONS }),
+      );
+
+/** Whether `value` is an {@link RpcRequest} envelope. */
+export const isRpcRequest = (value: unknown): value is RpcRequest =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as RpcRequest).v === "number" &&
+  typeof (value as RpcRequest).method === "string" &&
+  Array.isArray((value as RpcRequest).args) &&
+  typeof (value as RpcRequest).meta === "object" &&
+  (value as RpcRequest).meta !== null;
+
+/**
+ * The prefix of the reserved native-RPC methods every Alchemy bridge (Durable
+ * Object, Worker entrypoint) serves: `~alchemy/rpc/<method>` takes one
+ * {@link RpcRequest} for `<method>`. Naming each method keeps the platform's
+ * own records (Cloudflare's invocation logs and traces) per method. A bridge
+ * that predates it rejects the call as an unknown method instead of running
+ * anything.
+ */
+export const RPC_REQUEST_METHOD_PREFIX = "~alchemy/rpc/";
+
+/** The reserved native-RPC method that carries an {@link RpcRequest} for `method`. */
+export const rpcRequestMethod = (method: string): string => `${RPC_REQUEST_METHOD_PREFIX}${method}`;
+
+/** The user method a reserved native-RPC method name carries, if `name` is one. */
+export const methodOfRpcRequestMethod = (name: string | symbol): string | undefined =>
+  typeof name === "string" && name.startsWith(RPC_REQUEST_METHOD_PREFIX)
+    ? name.slice(RPC_REQUEST_METHOD_PREFIX.length)
+    : undefined;
+
+// ---------------------------------------------------------------------------
+// CBOR bodies for the `fetch` transport. A caller sends CBOR only once the
+// callee advertised it ({@link RPC_ACCEPT_HEADER}), and a callee answers in
+// the encoding it was called in. Each JSON body has a CBOR twin: a value is
+// one CBOR item (`application/cbor`); a stream, or a value with one `Stream`
+// in it, is a CBOR sequence (RFC 8742, `application/cbor-seq`) flagged with
+// `cbor` by the same header the NDJSON form uses. Bytes travel as byte
+// strings, never base64, and `bigint`, `Date`, `Map`, `Set` and `undefined`
+// keep their types.
+// ---------------------------------------------------------------------------
+
+const CBOR_SEQUENCE = "application/cbor-seq";
+
+const mediaTypeOf = (contentType: string | undefined) =>
+  contentType?.split(";")[0]!.trim().toLowerCase();
+
+/** Whether a body's `content-type` is CBOR: one item, or a sequence. */
+const isCbor = (contentType: string | undefined) => {
+  const type = mediaTypeOf(contentType);
+  return type === Cbor.contentType || type === CBOR_SEQUENCE;
+};
+
+const acceptsCbor = (accept: string | undefined) =>
+  accept !== undefined &&
+  accept
+    .split(",")
+    .map((encoding) => encoding.trim().toLowerCase())
+    .includes("cbor");
+
+const streamErrorMarker = (cause: Cause.Cause<unknown>): RpcStreamErrorMarker => {
+  const failReason = cause.reasons.find(Cause.isFailReason);
+  return {
+    _tag: StreamErrorTag,
+    error: failReason ? encodeRpcError(failReason.error) : undefined,
+  };
+};
+
+/** `stream`'s elements as CBOR items, a failure as a trailing error marker. */
+const encodeCborElements = (
+  stream: Stream.Stream<any, any, any>,
+): Stream.Stream<Uint8Array, never, any> =>
+  stream.pipe(
+    Stream.map((value) => Cbor.encodeUnsafe(value)),
+    Stream.catchCause((cause) =>
+      cause.pipe(streamErrorMarker, (marker) => Cbor.encodeUnsafe(marker), Stream.succeed),
+    ),
+  );
+
+/** Encode a `Stream` as a lazy CBOR sequence for an HTTP response body. */
+export const encodeRpcResponseStreamCbor: (
+  stream: Stream.Stream<any, any, any>,
+) => Stream.Stream<Uint8Array, never, any> = encodeCborElements;
+
+/** The items of a CBOR sequence, however its chunks split them. */
+const decodeCborSequence = <E>(
+  bytes: Stream.Stream<Uint8Array, E>,
+): Stream.Stream<unknown, E | RpcDecodeError> =>
+  Stream.suspend(() => {
+    const decoder = Cbor.makeSequenceDecoder();
+    return bytes.pipe(
+      Stream.mapEffect((chunk) =>
+        Effect.try({
+          try: () => decoder.push(chunk),
+          catch: (cause) => new RpcDecodeError({ cause }),
+        }),
+      ),
+      Stream.concat(
+        Stream.fromEffect(
+          Effect.try({
+            try: () => (decoder.end(), [] as ReadonlyArray<unknown>),
+            catch: (cause) => new RpcDecodeError({ cause }),
+          }),
+        ),
+      ),
+      Stream.flattenIterable,
+    );
+  });
+
+/** A stream's elements from their CBOR items, a trailing error marker as its failure. */
+const decodeCborElements = <E>(
+  items: Stream.Stream<unknown, E>,
+): Stream.Stream<any, E | RpcRemoteStreamError> =>
+  items.pipe(
+    Stream.flatMap((value) =>
+      isRpcStreamErrorMarker(value)
+        ? Stream.fail(new RpcRemoteStreamError({ error: value.error }))
+        : Stream.succeed(value),
+    ),
+  );
+
+/** Decode a CBOR sequence produced by {@link encodeRpcResponseStreamCbor}. */
+export const decodeRpcResponseStreamCbor = <E>(
+  bytes: Stream.Stream<Uint8Array, E>,
+): Stream.Stream<any, E | RpcDecodeError | RpcRemoteStreamError> =>
+  bytes.pipe(decodeCborSequence, decodeCborElements);
+
+/**
+ * `value` as one CBOR item, and the one `Stream` it left out: a marker takes
+ * the stream's place, as {@link encodeRpcJson} does for JSON.
+ */
+const splitCbor = (value: unknown) => {
+  let taken: unknown;
+  const head = Cbor.encodeUnsafe(value, (item) =>
+    isStreamOnly(item) && (taken ??= item) === item ? { _tag: StreamMemberTag } : item,
+  );
+  return [head, taken] as const;
+};
+
+/** `head` and then `stream`'s elements, as a CBOR sequence. */
+const encodeCborStreamMember = (
+  head: Uint8Array,
+  stream: unknown,
+): Stream.Stream<Uint8Array, never, any> =>
+  Stream.concat(
+    Stream.succeed(head),
+    encodeCborElements(stream as Stream.Stream<unknown, unknown, unknown>),
+  );
+
+/** Put `member` back where a decoded CBOR value marks its stream. */
+const reviveCborMember = (value: unknown, member: unknown): unknown => {
+  if (isRpcStreamMarker(value)) return member;
+  if (Array.isArray(value)) return value.map((item) => reviveCborMember(item, member));
+  if (value instanceof Map) {
+    return new Map(Array.from(value, ([key, item]) => [key, reviveCborMember(item, member)]));
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, reviveCborMember(item, member)]),
+    );
+  }
+  return value;
+};
+
+/**
+ * The inverse of {@link encodeCborStreamMember}: the head value, with the
+ * member's stream in its marked place. The source stays open until that
+ * stream ends, so the member is read as its consumer pulls it.
+ */
+const decodeCborStreamMember = <E>(
+  bytes: Stream.Stream<Uint8Array, E>,
+): Effect.Effect<unknown, E | RpcDecodeError> =>
+  Effect.suspend(() => {
+    const scope = Scope.makeUnsafe();
+    return decodeCborSequence(bytes).pipe(
+      Stream.peel(Sink.head()),
+      Effect.provideService(Scope.Scope, scope),
+      Effect.map(([head, rest]) =>
+        reviveCborMember(
+          Option.getOrUndefined(head),
+          decodeCborElements(rest).pipe(Stream.onExit((exit) => Scope.close(scope, exit))),
+        ),
+      ),
+      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
+    );
+  });
+
+/** All of a body's bytes, in one array. */
+const collectBytes = <E>(body: Stream.Stream<Uint8Array, E>): Effect.Effect<Uint8Array, E> =>
+  Effect.map(Stream.runCollect(body), (chunks) => {
+    const all = Array.from(chunks);
+    if (all.length === 1) return all[0]!;
+    const out = new Uint8Array(all.reduce((length, chunk) => length + chunk.length, 0));
+    let offset = 0;
+    for (const chunk of all) {
+      out.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return out;
+  });
+
+/** Decode one CBOR body. An empty body is `undefined`. */
+const decodeCborBody = <E>(
+  body: Stream.Stream<Uint8Array, E>,
+): Effect.Effect<unknown, E | RpcDecodeError> =>
+  Effect.flatMap(collectBytes(body), (bytes) =>
+    bytes.length === 0
+      ? Effect.succeed(undefined)
+      : Effect.mapError(Cbor.decode(bytes), (cause) => new RpcDecodeError({ cause })),
+  );
+
+/** A call's arguments as a CBOR request body. */
+const cborRequestBody = (
+  args: ReadonlyArray<unknown>,
+  request: HttpClientRequest.HttpClientRequest,
+): HttpClientRequest.HttpClientRequest => {
+  const [head, stream] = splitCbor(args);
+  return stream === undefined
+    ? HttpClientRequest.bodyUint8Array(request, head, Cbor.contentType)
+    : request.pipe(
+        HttpClientRequest.setHeader(RPC_STREAM_MEMBER_HEADER, "cbor"),
+        HttpClientRequest.bodyStream(
+          // The stream's own services were provided where the call was made.
+          encodeCborStreamMember(head, stream) as Stream.Stream<Uint8Array>,
+          { contentType: CBOR_SEQUENCE },
+        ),
+      );
+};
+
+/** A result as a CBOR response: the twin of {@link rpcResponse}. */
+const cborResponse = (result: unknown): HttpServerResponse.HttpServerResponse => {
+  if (Stream.isStream(result)) {
+    return HttpServerResponse.stream(encodeCborElements(result) as Stream.Stream<Uint8Array>, {
+      headers: { [RPC_STREAM_HEADER]: "cbor" },
+      contentType: CBOR_SEQUENCE,
+    });
+  }
+  let split: ReturnType<typeof splitCbor>;
+  try {
+    split = splitCbor(result ?? null);
+  } catch (cause) {
+    // A result CBOR can't hold (a cycle) is a server error, as an
+    // unserializable JSON result is.
+    return HttpServerResponse.text(String((cause as { message?: unknown }).message ?? cause), {
+      status: 500,
+    });
+  }
+  const [head, stream] = split;
+  return stream === undefined
+    ? HttpServerResponse.uint8Array(head, { contentType: Cbor.contentType })
+    : HttpServerResponse.stream(encodeCborStreamMember(head, stream) as Stream.Stream<Uint8Array>, {
+        headers: { [RPC_STREAM_MEMBER_HEADER]: "cbor" },
+        contentType: CBOR_SEQUENCE,
+      });
+};
+
+// ---------------------------------------------------------------------------
 // `fetch` transport: a transport-agnostic RPC over plain HTTP. Each method is
-// a `POST {RPC_PATH_PREFIX}{name}` whose request body is the JSON-encoded
-// argument array; the response is either a JSON value, a JSON error envelope,
-// or a streamed body (NDJSON / raw bytes) flagged by response headers.
+// a `POST {RPC_PATH_PREFIX}{name}` whose body is the argument array (JSON, or
+// CBOR once the callee advertised it) and whose headers carry the protocol
+// version and the call's metadata. The response is a value, an error envelope,
+// or a streamed body, in the request's encoding.
 // ---------------------------------------------------------------------------
 
 /** Path prefix under which RPC methods are dispatched. */
@@ -1079,9 +1548,14 @@ export const rpcMethodOf = (request: { readonly url: string }): string | undefin
 /**
  * Build a typed RPC stub over a plain `fetch` transport. Any property that
  * isn't an own property of `base` is treated as a remote method: calling it
- * `POST`s `{baseUrl}{RPC_PATH_PREFIX}{name}` with the JSON-encoded arguments
- * and decodes the response into an {@link asEffectOrStream} value (so value
- * methods `yield*` as `Effect`s and streaming methods pipe as `Stream`s).
+ * `POST`s `{baseUrl}{RPC_PATH_PREFIX}{name}` with the encoded arguments and
+ * the call's metadata, and decodes the response into an
+ * {@link asEffectOrStream} value (so value methods `yield*` as `Effect`s and
+ * streaming methods pipe as `Stream`s).
+ *
+ * The first call sends JSON. Once a response advertises CBOR
+ * ({@link RPC_ACCEPT_HEADER}), later calls through this stub send CBOR, with
+ * no extra request to find out.
  */
 export const makeFetchRpcStub = <Shape>(options: {
   readonly fetch: (
@@ -1093,6 +1567,8 @@ export const makeFetchRpcStub = <Shape>(options: {
 }): Shape => {
   const baseUrl = options.baseUrl ?? "http://alchemy-rpc";
   const target: Record<string, unknown> = options.base ?? {};
+  // Learned from this peer's responses: whether it reads CBOR bodies.
+  let peerReadsCbor = false;
 
   return new Proxy(target, {
     get: (obj, prop) => {
@@ -1101,12 +1577,24 @@ export const makeFetchRpcStub = <Shape>(options: {
       return (...args: unknown[]) =>
         asEffectOrStream(
           Effect.gen(function* () {
-            const request = HttpClientRequest.post(
-              `${baseUrl}${RPC_PATH_PREFIX}${encodeURIComponent(prop)}`,
-            ).pipe(rpcRequestBody(args));
+            const meta = yield* currentRpcMeta;
+            const request = yield* Effect.try({
+              try: () =>
+                HttpClientRequest.post(
+                  `${baseUrl}${RPC_PATH_PREFIX}${encodeURIComponent(prop)}`,
+                ).pipe(
+                  HttpClientRequest.setHeaders({
+                    ...rpcMetaHeaders(meta),
+                    [RPC_PROTOCOL_HEADER]: String(RPC_PROTOCOL_VERSION),
+                  }),
+                  rpcRequestBody(args, { cbor: peerReadsCbor }),
+                ),
+              catch: (cause) => new RpcCallError({ method: prop, cause }),
+            });
             const response = yield* options
               .fetch(request)
               .pipe(Effect.mapError((cause) => new RpcCallError({ method: prop, cause })));
+            if (acceptsCbor(response.headers[RPC_ACCEPT_HEADER])) peerReadsCbor = true;
 
             if (response.status < 200 || response.status >= 300) {
               return yield* new RpcCallError({
@@ -1126,12 +1614,20 @@ export const makeFetchRpcStub = <Shape>(options: {
   }) as Shape;
 };
 
+/** Response headers every RPC response carries: the callee's capabilities. */
+const capabilityHeaders = {
+  [RPC_PROTOCOL_HEADER]: String(RPC_PROTOCOL_VERSION),
+  [RPC_ACCEPT_HEADER]: "cbor, json",
+};
+
 /**
  * Serve the RPC methods on `shape` over the {@link RPC_PATH_PREFIX} route,
  * delegating every other request to `fallback`. The mirror of {@link
- * makeFetchRpcStub}: method arguments are read from the JSON request body, the
- * method is invoked, and the result is encoded as a JSON value, a JSON error
- * envelope, or a streamed body (flagged via {@link RPC_STREAM_HEADER}).
+ * makeFetchRpcStub}: arguments are read from the request body (JSON or CBOR,
+ * by `content-type`), the method runs as a child of the caller's span named in
+ * the request's metadata, and the result is encoded in the request's encoding
+ * as a value, an error envelope, or a streamed body. Every response
+ * advertises the protocol version and the encodings this callee reads.
  */
 export const serveRpc = <Req = never>(
   shape: Record<string, unknown>,
@@ -1144,25 +1640,48 @@ export const serveRpc = <Req = never>(
       return yield* fallback;
     }
 
-    // A name like `constructor`, `toString` or `__proto__` must not reach
-    // `Object.prototype`.
-    const method = name in Object.prototype ? undefined : shape[name];
-    if (typeof method !== "function") {
-      return HttpServerResponse.text(`Unknown RPC method "${name}"`, {
-        status: 404,
-      });
-    }
-
-    // Keep arg-decode failures out of the handler's error channel — a
-    // malformed argument payload is a client error, so answer 400.
-    const args = yield* decodeRpcRequest(request).pipe(
-      Effect.catchTag("RpcDecodeError", (error) => Effect.succeed(error)),
+    return yield* answerRpcCall(request, name, shape).pipe(
+      Effect.map(HttpServerResponse.setHeaders(capabilityHeaders)),
     );
-    if (!Array.isArray(args)) {
-      return HttpServerResponse.text(`Invalid RPC arguments for "${name}": ${args.message}`, {
-        status: 400,
-      });
-    }
-
-    return yield* answerRpc((method as (...a: unknown[]) => unknown)(...args));
   });
+
+const answerRpcCall = Effect.fn(function* (
+  request: HttpServerRequest,
+  name: string,
+  shape: Record<string, unknown>,
+) {
+  const headers = request.headers as Readonly<Record<string, string | undefined>>;
+  const version = headers[RPC_PROTOCOL_HEADER];
+  if (version !== undefined && !SUPPORTED_RPC_VERSIONS.includes(Number(version))) {
+    const error = new RpcUnsupportedVersion({
+      version: Number(version),
+      supported: SUPPORTED_RPC_VERSIONS,
+    });
+    return HttpServerResponse.text(error.message, { status: 400 });
+  }
+
+  // A name like `constructor`, `toString` or `__proto__` must not reach
+  // `Object.prototype`.
+  const method = name in Object.prototype ? undefined : shape[name];
+  if (typeof method !== "function") {
+    return HttpServerResponse.text(`Unknown RPC method "${name}"`, {
+      status: 404,
+    });
+  }
+
+  // Keep arg-decode failures out of the handler's error channel — a
+  // malformed argument payload is a client error, so answer 400.
+  const args = yield* decodeRpcRequest(request).pipe(
+    Effect.catchTag("RpcDecodeError", (error) => Effect.succeed(error)),
+  );
+  if (!Array.isArray(args)) {
+    return HttpServerResponse.text(`Invalid RPC arguments for "${name}": ${args.message}`, {
+      status: 400,
+    });
+  }
+
+  return yield* answerRpc((method as (...a: unknown[]) => unknown)(...args), {
+    cbor: isCbor(headers["content-type"]),
+    parent: rpcParentFrom(rpcMetaFromHeaders(headers), headers.traceparent),
+  });
+});

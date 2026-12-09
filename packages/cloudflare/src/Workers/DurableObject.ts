@@ -19,7 +19,7 @@ import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
-import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
+import { isSelf, isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
 import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
@@ -1488,6 +1488,7 @@ export const DurableObject: DurableObjectClass = makeDurableObjectClass<
     containers: (props as DurableObjectBindingProps | undefined)?.containers,
   }),
   scriptNameOf: (worker) => (worker as Worker).workerName,
+  isSelf,
 });
 
 export type DurableObjectStub<Shape> = {

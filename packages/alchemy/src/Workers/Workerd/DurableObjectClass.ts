@@ -73,6 +73,8 @@ export interface DurableObjectClassEngine<
   readonly external: (name: string, props: ClassProps | undefined) => unknown;
   /** The script name of the Worker a `from(worker)` names. */
   readonly scriptNameOf: (worker: unknown) => unknown;
+  /** Whether `from(worker)` names the Worker whose Construction phase is running. */
+  readonly isSelf?: ((worker: unknown) => boolean) | undefined;
 }
 
 export const makeDurableObjectClass = <
@@ -113,6 +115,7 @@ export const makeDurableObjectClass = <
       scriptName?: unknown,
       transferredFrom?: unknown,
       errors?: ReadonlyArray<RpcErrorClass>,
+      protocol: "envelope" | "direct" = scriptName === undefined ? "envelope" : "direct",
     ) =>
       Effect.gen(function* () {
         const host = yield* engine.host;
@@ -134,11 +137,12 @@ export const makeDurableObjectClass = <
 
         // A function because an engine's views (a jurisdiction) wrap the
         // sub-namespace they return.
-        // Without a `scriptName` the class is hosted by this Worker, so its
-        // `DurableObjectBridge` ships in this bundle and strips the trace
-        // context a stub appends. A class in another script may be plain JS
-        // or an older deploy, so its calls carry only the caller's arguments.
-        const stubOptions = { errors, traceContext: scriptName === undefined };
+        // Calls carry their metadata (the caller's trace context) in the
+        // protocol envelope only to a host known to run Alchemy's bridge: this
+        // Worker's own classes, or an Effect Worker this stack deploys. Any
+        // other host may be plain JS, so its calls carry only the caller's
+        // arguments.
+        const stubOptions = { errors, protocol };
         const wrap = (ns: cf.DurableObjectNamespace | undefined): any => ({
           // `kind` + `scriptName`/`transferredFrom` let a namespace passed in
           // a Worker's `env` bind as the `durable_object_namespace` it is.
@@ -242,6 +246,14 @@ export const makeDurableObjectClass = <
           //      on the cross-script binding so the host can detect it and
           //      skip emitting class migrations for the foreign class.
           // Plain Effects and string literals are passed through as-is.
+          // An Effect Worker class (or `Self`) hosts this class through its
+          // Effect implementation, so its bridge reads the protocol envelope.
+          // A script name, a `Config`, or an async-form Worker may host it as
+          // plain JS.
+          const protocol =
+            typeof worker === "function" || engine.isSelf?.(worker) === true
+              ? "envelope"
+              : "direct";
           const resolved: Effect.Effect<unknown, any, any> =
             typeof worker === "string" ? Effect.succeed(worker) : asEffect(worker as any);
 
@@ -251,6 +263,7 @@ export const makeDurableObjectClass = <
                 typeof w === "string" ? w : engine.scriptNameOf(w),
                 undefined,
                 classProps?.errors,
+                protocol,
               ),
             ),
           );
