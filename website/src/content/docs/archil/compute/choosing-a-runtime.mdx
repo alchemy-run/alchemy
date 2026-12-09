@@ -154,5 +154,5 @@ One disk serves all of them at once. A program serves the files, a Worker runs c
     { from: "api", to: "dataset", label: "mounts" },
     { from: "indexer", to: "dataset", exit: "side" },
   ]}
-  caption="Three runtimes on one disk at once. An exclusive mount locks the disk for one writer, so mount it read-only or conditional where several clients share it."
+  caption="Three runtimes on one disk at once. Archil gives the write lock to whichever one is writing, so all three can write unless one mounts it exclusive."
 />
