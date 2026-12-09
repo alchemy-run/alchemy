@@ -158,8 +158,12 @@ export const runBuild = Effect.fn(function* (esbuild: Esbuild, options: BuildOpt
     catch: (cause) => failure(isBuildFailure(cause) ? cause.errors.map(describe) : [String(cause)]),
   });
   if (result.errors.length > 0) return yield* failure(result.errors.map(describe));
-  return {
-    outputFiles: result.outputFiles ?? [],
-    inputs: result.metafile?.inputs ?? {},
-  };
+  // The CLI prints them too.
+  for (const warning of result.warnings) {
+    yield* Effect.logWarning(`esbuild warning: ${describe(warning)}`);
+  }
+  if (result.outputFiles === undefined || result.metafile === undefined) {
+    return yield* failure(["esbuild gave no output files or no metafile"]);
+  }
+  return { outputFiles: result.outputFiles, inputs: result.metafile.inputs };
 });

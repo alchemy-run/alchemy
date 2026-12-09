@@ -114,6 +114,13 @@ export const findExternalPackages = Effect.fn(function* (
       if (yield* fs.exists(packagePath)) externalPackages.set(name, packagePath);
     }
   }
+  // The CLI says nothing here, and bundles an import of such a package.
+  const bundled = allowList.filter((name) => name !== "*" && !externalPackages.has(name));
+  if (bundled.length > 0) {
+    yield* Effect.logWarning(
+      `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package is external only when ${packageJsonPath} lists it with a version from a registry, it is installed next to that file, and it is not convex.`,
+    );
+  }
   return externalPackages;
 });
 

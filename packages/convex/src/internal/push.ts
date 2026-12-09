@@ -150,7 +150,7 @@ export const pushCode = <R>(input: {
         onTarget,
         Effect.catch((error) =>
           Effect.as(
-            Effect.logDebug(
+            Effect.logWarning(
               `Skipped the backfill and staged validator checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
             ),
             undefined,

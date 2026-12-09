@@ -165,7 +165,10 @@ export type Functions = Resource<
  *   run `convex codegen` before the deploy, or the push fails with
  *   `GeneratedCodeMissing`.
  * - It does not check types.
- * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` is ignored.
+ * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` gets a
+ *   warning, and the variables of AuthKit must be set by other means.
+ * - It stops with `InvalidConvexProject` for a key of `convex.json` that it
+ *   does not know, where `convex deploy` warns and goes on.
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.48.0 or a later 1.x version, or it fails with

@@ -300,8 +300,6 @@ layer(PlatformServices)("convex bundle rules", (it) => {
             functions: "backend/fns/",
             node: { externalPackages: ["*"], nodeVersion: "22" },
             bundler: { includeSourcesContent: true },
-            codegen: { fileType: "ts" },
-            futureOption: true,
           }),
         });
         expect(yield* readProjectConfig(configured, rules)).toEqual({
@@ -319,6 +317,46 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           const error = yield* readProjectConfig(yield* tree(files), rules).pipe(Effect.flip);
           expect(error._tag).toBe("InvalidConvexProject");
         }
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "a key of convex.json that the builder does not know stops the build",
+    () =>
+      Effect.gen(function* () {
+        const rules = cliRulesOf("1.51.1");
+        for (const [text, key] of [
+          [`{"futureOption":true}`, "`futureOption`"],
+          [`{"node":{"nodeVersion":"22","futureOption":1}}`, "`node.futureOption`"],
+          [`{"bundler":{"minify":true}}`, "`bundler.minify`"],
+        ] as const) {
+          const error = yield* readProjectConfig(yield* tree({ "convex.json": text }), rules).pipe(
+            Effect.flip,
+          );
+          expect(error._tag).toBe("InvalidConvexProject");
+          expect(error.message).toContain(key);
+        }
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "the keys of convex.json for steps that a push does not do are left alone",
+    () =>
+      Effect.gen(function* () {
+        const app = yield* tree({
+          "convex.json": JSON.stringify({
+            $schema: "./node_modules/convex/schemas/convex.schema.json",
+            functions: "fns/",
+            codegen: { fileType: "ts", staticApi: true },
+            generateCommonJSApi: false,
+            typescriptCompiler: "tsgo",
+            aiFiles: { enabled: false },
+            authKit: { dev: { configure: false } },
+          }),
+        });
+        expect((yield* readProjectConfig(app, cliRulesOf("1.51.1"))).functions).toBe("fns/");
       }),
     { tags },
   );
