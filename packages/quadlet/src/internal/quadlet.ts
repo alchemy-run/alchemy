@@ -172,6 +172,12 @@ export class QuadletImageSourceError extends Data.TaggedError("QuadletImageSourc
   readonly message: string;
 }> {}
 
+/** A pod's name is also its hostname, which is longer than Linux allows. */
+export class QuadletPodNameError extends Data.TaggedError("QuadletPodNameError")<{
+  readonly resource: string;
+  readonly message: string;
+}> {}
+
 export type Kind =
   | "container"
   | "pod"
@@ -423,10 +429,11 @@ export const physicalNameOf = (
   id: string,
   props: Pick<QuadletProps, "name"> | undefined,
   instanceId: string,
+  maxLength = 63,
 ) =>
   props?.name !== undefined
     ? Effect.succeed(props.name)
-    : createPhysicalName({ id, instanceId, maxLength: 63, lowercase: true });
+    : createPhysicalName({ id, instanceId, maxLength, lowercase: true });
 
 /** Last `key=` value in a file: how `lookup` recovers `ServiceName=` and the object name without the props. */
 const keyOf = (content: string, key: string) => {
@@ -452,7 +459,12 @@ export interface LifecycleConfig<P extends QuadletProps> {
    */
   readonly companionName?: (name: string) => string;
   /** Reject props that cannot describe a unit, before anything is read or written. */
-  readonly validate?: (props: P, name: string) => QuadletImageSourceError | undefined;
+  readonly validate?: (
+    props: P,
+    name: string,
+  ) => QuadletImageSourceError | QuadletPodNameError | undefined;
+  /** The longest name `reconcile` generates when `name` is not set. @default 63 */
+  readonly maxNameLength?: number;
   /**
    * Podman secrets the unit reads that this resource owns. `reconcile` stores
    * them before it starts the unit and removes the ones no longer listed; a
@@ -730,7 +742,8 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       const { id, instanceId, olds, output, previous } = input;
       // An interrupted create leaves no attributes: locate the file from the props alone.
       if (olds === undefined) return undefined;
-      const name = output?.name ?? (yield* physicalNameOf(id, olds, instanceId));
+      const name =
+        output?.name ?? (yield* physicalNameOf(id, olds, instanceId, config.maxNameLength));
       return yield* transports.use(olds.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
@@ -789,14 +802,14 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       const { id, instanceId, olds, output } = input;
       const news = withoutEffects(input.news);
       if (!isResolved(news)) return undefined;
-      const name = yield* physicalNameOf(id, news, instanceId);
+      const name = yield* physicalNameOf(id, news, instanceId, config.maxNameLength);
       // The engine plans a new resource without calling diff, so `reconcile` checks too.
       const invalid = config.validate?.(news, name);
       if (invalid) return yield* invalid;
       // A different file, machine, unit or Podman object is a different physical
       // thing: `ServiceName=` and `VolumeName=` rename them without renaming the file.
       if (olds) {
-        const oldName = yield* physicalNameOf(id, olds, instanceId);
+        const oldName = yield* physicalNameOf(id, olds, instanceId, config.maxNameLength);
         if (
           oldName !== name ||
           (olds.scope ?? "system") !== (news.scope ?? "system") ||
@@ -878,7 +891,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       session: { note: (message: string) => Effect.Effect<void> };
     }) {
       const { id, instanceId, news, output, session } = input;
-      const name = yield* physicalNameOf(id, news, instanceId);
+      const name = yield* physicalNameOf(id, news, instanceId, config.maxNameLength);
       const invalid = config.validate?.(news, name);
       if (invalid) return yield* invalid;
       return yield* transports.use(news.host, (transport) =>

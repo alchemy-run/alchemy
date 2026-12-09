@@ -3,6 +3,9 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import {
   makeLifecycle,
+  objectNameOf,
+  QuadletPodNameError,
+  type FileSpec,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,
@@ -41,7 +44,8 @@ export interface Pod extends Resource<
 
 /**
  * A Podman pod run by systemd: a `.pod` file that Quadlet turns into a
- * `<name>-pod.service`. Containers join it with `Pod=<name>.pod`, share its
+ * `<name>-pod.service`. The pod's name is also its hostname, which Linux limits
+ * to 64 characters: set `hostname` to use a longer name. Containers join it with `Pod=<name>.pod`, share its
  * network namespace, and start after it.
  *
  * ### Grouping containers
@@ -65,21 +69,38 @@ export interface Pod extends Resource<
  */
 export const Pod = Resource<Pod>("Quadlet.Pod");
 
+const HOSTNAME_LIMIT = 64;
+
+const specOf = (props: PodProps, name: string): FileSpec => ({
+  kind: "pod",
+  name,
+  body: mergeSections(renderPod(props), props.pod),
+  unit: props.unit,
+  service: props.service,
+  install: props.enabled !== false,
+  scope: props.scope ?? "system",
+});
+
 export const PodProvider = () =>
   Provider.effect(
     Pod,
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<PodProps>({
         kind: "pod",
-        specOf: (props, name) => ({
-          kind: "pod",
-          name,
-          body: mergeSections(renderPod(props), props.pod),
-          unit: props.unit,
-          service: props.service,
-          install: props.enabled !== false,
-          scope: props.scope ?? "system",
-        }),
+        // The pod is named `systemd-<name>` and that name is its hostname, which Linux caps at 64.
+        maxNameLength: HOSTNAME_LIMIT - "systemd-".length,
+        validate: (props, name) => {
+          const spec = specOf(props, name);
+          const hostname = props.hostname ?? props.pod?.HostName;
+          const object = objectNameOf(spec);
+          return hostname === undefined && object.length > HOSTNAME_LIMIT
+            ? new QuadletPodNameError({
+                resource: name,
+                message: `The pod '${object}' is ${object.length} characters, and its name is its hostname, which Linux limits to ${HOSTNAME_LIMIT}. Use a shorter 'name' or 'PodName', or set 'hostname'.`,
+              })
+            : undefined;
+        },
+        specOf,
         mode: "service",
         running: (props) => props.running,
         restartOnChange: true,

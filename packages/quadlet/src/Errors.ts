@@ -1,6 +1,7 @@
 /** The typed failures a Quadlet resource can raise. */
 export {
   QuadletImageSourceError,
+  QuadletPodNameError,
   QuadletUnitError,
   QuadletVolumeChangeError,
 } from "./internal/quadlet.ts";

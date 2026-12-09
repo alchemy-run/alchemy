@@ -199,3 +199,44 @@ test.provider(
     }),
   { tags: tags("network"), timeout: 180_000 },
 );
+
+// A pod's name is its hostname (`systemd-<name>`), and Linux caps hostnames at 64 characters.
+test.provider(
+  "keeps a pod name within the hostname limit",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* userDirectory;
+      const long = `aqd-long-${stack.stage}`.toLowerCase().slice(0, 60).padEnd(60, "x");
+      const file = path.join(directory, `${long}.pod`);
+      const pod = (hostname?: string) =>
+        Quadlet.Pod("Pod", { name: long, scope: "user", ...(hostname ? { hostname } : {}) });
+
+      yield* stack.destroy();
+
+      // The engine plans a new resource without asking diff, so reconcile refuses before writing.
+      const failure = yield* refusedWith(stack.deploy(pod()));
+      expect(failure).toContain("QuadletPodNameError");
+      expect(failure).toContain("hostname");
+      expect(yield* fs.exists(file)).toBe(false);
+
+      // A hostname replaces the pod name as the limit.
+      const named = yield* stack.deploy(pod("app"));
+      expect(yield* activeState(named.unitName)).toBe("active");
+      yield* stack.destroy();
+
+      // A generated name is cut to fit, however long the logical id is.
+      const generated = yield* stack.deploy(
+        Quadlet.Pod("AVeryLongLogicalIdThatWouldOtherwiseOverflowTheHostnameLimitOfThePod", {
+          scope: "user",
+        }),
+      );
+      expect(generated.objectName.length).toBeLessThanOrEqual(64);
+      expect(yield* activeState(generated.unitName)).toBe("active");
+
+      yield* stack.destroy();
+      expect(yield* podmanExists("pod", generated.objectName)).toBe(false);
+    }),
+  { tags: tags("pod"), timeout: 180_000 },
+);
