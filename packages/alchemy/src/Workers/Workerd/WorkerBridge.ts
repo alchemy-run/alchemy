@@ -22,6 +22,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import {
+  prewarmExport,
   getWorkerExport,
   handleRpcExit,
   type SharedBuildOptions,
@@ -66,6 +67,11 @@ export interface WorkerdWorkerBridgeOptions<Runtime extends WorkerRuntimeContext
   readonly entrypoint: any;
   readonly stack: { readonly name: string; readonly stage: string };
   readonly buildOptions: SharedBuildOptions;
+  /**
+   * Start the shared build while the entry module evaluates instead of on
+   * the first event (see {@link prewarmExport}).
+   */
+  readonly prewarm?: boolean | undefined;
   /** The workerd handler methods the bridge installs (`fetch`, `queue`, …). */
   readonly handlers: readonly string[];
   /** Per-event services built from workerd's execution context and env. */
@@ -92,6 +98,7 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
     },
     options.buildOptions,
   );
+  if (options.prewarm) prewarmExport("default", build);
 
   class WorkerBridge extends Base {
     constructor(

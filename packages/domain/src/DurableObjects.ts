@@ -31,16 +31,19 @@ import {
   WorkLeases,
 } from "alchemy/Workers/ObjectHost";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -620,8 +623,14 @@ const drainLease = Effect.fn(function* (state: ObjectStateShape, lease: string) 
   } satisfies WorkLease;
 });
 
-/** Rows a drain has processed before it deletes them, in one write. */
-const DRAINED_BATCH = 16;
+/** The most rows one call of a drain hands on, and deletes in one write. */
+const CALL_ROWS = 128;
+
+/**
+ * The calls a drain has in flight at once, one per lane: a Worker
+ * invocation runs at most 6 outgoing calls at a time.
+ */
+const LANES = 6;
 
 /**
  * How long one run of a drain's callback works before it hands the rest on to
@@ -635,8 +644,13 @@ const PASS_MS = 5_000;
  * in the same transaction as the state change that produced them, and
  * processed by a durable callback scheduled in that transaction, which
  * survives the instance dying. One drain runs at a time (a storage lease),
- * rows are processed in order, and a row is deleted only after its work
- * succeeds.
+ * and a row is deleted only after its work succeeds.
+ *
+ * Each row belongs to a lane (`lane`; one lane when it is omitted). A lane
+ * has one call to `process` in flight at a time, given its rows in order,
+ * and its next call takes every row of the lane staged meanwhile (up to
+ * `batch`): a busy lane sends more per call instead of falling behind. Lanes
+ * run at once, so a slow target holds up only its own rows.
  *
  * A queue drains only from its callback, as an event of its own, never in
  * the background of the call that staged its rows. A host may drop
@@ -646,7 +660,19 @@ const PASS_MS = 5_000;
  * per hop until the host refuses the call (Cloudflare limits how deep a
  * chain of calls may go).
  */
-const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Effect.Effect<void>) {
+/** An outbox's lanes: one per target object, which takes its deliveries in order. */
+const DELIVERY_LANES = {
+  lane: (delivery: Delivery) => `${delivery.target.kind}\0${delivery.target.name}\0${delivery.key}`,
+  batch: CALL_ROWS,
+};
+
+const queue = Effect.fn(function* <Row>(
+  name: string,
+  process: (rows: ReadonlyArray<Row>) => Effect.Effect<void>,
+  options?: { readonly lane: (row: Row) => string; readonly batch?: number },
+) {
+  const laneOf = options?.lane ?? (() => "");
+  const batch = Math.min(options?.batch ?? 1, CALL_ROWS);
   const state = yield* ObjectState;
   const prefix = `${name}:`;
   const lease = yield* drainLease(state, `${name}-lease`);
@@ -674,27 +700,59 @@ const queue = Effect.fn(function* <Row>(name: string, process: (row: Row) => Eff
       return;
     }
     const started = yield* Clock.currentTimeMillis;
-    // Processed rows are deleted a batch at a time, and whenever the run
-    // stops: only an instance that dies in between processes a batch again.
-    let processed: Array<string> = [];
-    const settle = Effect.suspend(() => {
-      const keys = processed;
-      processed = [];
-      return keys.length === 0 ? Effect.void : Effect.asVoid(state.storage.delete(keys));
-    });
+    // Rows listed and not yet handed on, by lane, in order.
+    const waiting = new Map<string, Array<readonly [string, Row]>>();
+    const busy = new Set<string>();
+    const ended = yield* Queue.unbounded<void>();
+    let listedThrough: string | undefined;
+    let failure: Cause.Cause<never> | undefined;
+    /** Hand a lane's waiting rows on, and delete them once their work succeeds. */
+    const send = (lane: string) =>
+      Effect.suspend(() => {
+        const rows = waiting.get(lane)!.splice(0, batch);
+        busy.add(lane);
+        return process(rows.map(([, row]) => row)).pipe(
+          Effect.andThen(state.storage.delete(rows.map(([key]) => key))),
+          Effect.exit,
+          Effect.flatMap((exit) => {
+            busy.delete(lane);
+            if (Exit.isFailure(exit)) failure ??= exit.cause as Cause.Cause<never>;
+            return Queue.offer(ended, undefined);
+          }),
+          Effect.forkChild,
+        );
+      });
     const more = yield* Effect.gen(function* () {
       while (true) {
-        const rows = yield* state.storage.list<Row>({ prefix, limit: 128 });
-        if (rows.size === 0) return false;
-        for (const [key, row] of rows) {
-          if ((yield* Clock.currentTimeMillis) - started >= PASS_MS) return true;
-          yield* process(row);
-          processed.push(key);
-          if (processed.length >= DRAINED_BATCH) yield* settle;
+        const late = failure !== undefined || (yield* Clock.currentTimeMillis) - started >= PASS_MS;
+        if (!late) {
+          // What was staged since the last look joins its lane.
+          const page = yield* state.storage.list<Row>({
+            prefix,
+            limit: CALL_ROWS,
+            ...(listedThrough === undefined ? {} : { startAfter: listedThrough }),
+          });
+          for (const [key, row] of page) {
+            listedThrough = key;
+            const lane = laneOf(row);
+            const rows = waiting.get(lane);
+            if (rows === undefined) waiting.set(lane, [[key, row]]);
+            else rows.push([key, row]);
+          }
+          for (const [lane, rows] of waiting) {
+            if (busy.size >= LANES) break;
+            if (rows.length > 0 && !busy.has(lane)) yield* send(lane);
+          }
         }
-        yield* settle;
+        if (busy.size > 0) {
+          yield* Queue.take(ended);
+          continue;
+        }
+        // Nothing in flight: every lane is idle, so nothing is left listed.
+        return late;
       }
-    }).pipe(Effect.ensuring(Effect.andThen(settle, lease.release)));
+    }).pipe(Effect.ensuring(lease.release));
+    if (failure !== undefined) return yield* Effect.failCause(failure);
     // Out of time: a new run takes the rest. Progress, so it keeps its retry budget.
     if (more) {
       yield* callback
@@ -1351,7 +1409,7 @@ const aggregateObject = Effect.fn(function* (
   aging: Aging,
 ) {
   const state = withRows(yield* ObjectState, EVENT_ROWS);
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   /** Index a receipt, and delete a few receipts and cancelled names past their window. */
   const receiptKept = (key: string) =>
     Effect.andThen(aging.stamp("receipts", key), aging.prune(["receipts", "cancelled"]));
@@ -2467,7 +2525,7 @@ const viewObject = Effect.fn(function* (
 ) {
   const state = withRows(yield* ObjectState, ENTRY_ROWS);
   const expiry = yield* makeExpiry;
-  const outbox = yield* queue<Delivery>("outbox", kit.deliver);
+  const outbox = yield* queue<Delivery>("outbox", kit.deliver, DELIVERY_LANES);
   const stored = state.storage
     .get<StoredViewSnapshot>("snapshot")
     .pipe(Effect.map((s) => s ?? emptySnapshot));
@@ -2965,33 +3023,38 @@ interface ViewRevisions {
 
 const policyObject = Effect.fn(function* (kit: PolicyKit, aging: Aging, net: Backfill.Network) {
   const state = yield* ObjectState;
-  const inbox = yield* queue<Delivery>("inbox", kit.run);
+  const inbox = yield* queue<Delivery>("inbox", ([delivery]) => kit.run(delivery));
   return {
-    receive: (delivery: Delivery) =>
+    receive: (arrived: ReadonlyArray<Delivery>) =>
       reportDefects(
         Effect.gen(function* () {
           // A rewrite's revision is the past changed: what a policy did has happened.
-          if (delivery.revision !== undefined) return;
+          const deliveries = arrived.filter((delivery) => delivery.revision === undefined);
+          if (deliveries.length === 0) return;
           // Listed before its first write.
           yield* ensureRegistered(net, {
             source: registryName("Policy", kit.name),
-            id: delivery.key,
+            id: deliveries[0]!.key,
           });
-          const id = `${delivery.source}:${delivery.seq}`;
           yield* exclusively(
             state.storage.transaction(
               Effect.gen(function* () {
                 // A mark past its window goes first: that delivery runs again.
                 yield* aging.prune(["deliveries"]);
-                // One mark per source: the last seq it delivered, as a source delivers in order.
-                const mark = `seen:${delivery.source}`;
-                const last = yield* state.storage.get<unknown>(mark);
-                if (typeof last === "number" && delivery.seq <= last) return;
-                // Marked before marks were one per source.
-                if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) return;
-                yield* state.storage.put(mark, delivery.seq);
-                yield* aging.stamp("deliveries", mark);
-                yield* inbox.stage([delivery]);
+                const fresh: Array<Delivery> = [];
+                for (const delivery of deliveries) {
+                  // One mark per source: the last seq it delivered, as a source delivers in order.
+                  const mark = `seen:${delivery.source}`;
+                  const last = yield* state.storage.get<unknown>(mark);
+                  if (typeof last === "number" && delivery.seq <= last) continue;
+                  // Marked before marks were one per source.
+                  const id = `${delivery.source}:${delivery.seq}`;
+                  if ((yield* state.storage.get<unknown>(`seen:${id}`)) === true) continue;
+                  yield* state.storage.put(mark, delivery.seq);
+                  yield* aging.stamp("deliveries", mark);
+                  fresh.push(delivery);
+                }
+                yield* inbox.stage(fresh);
               }),
             ),
           );
@@ -3112,6 +3175,9 @@ const projectionObject = Effect.fn(function* (
   });
   const size = kit.options.batch?.size ?? 1;
   const waitMillis = kit.options.batch?.waitMillis ?? 0;
+  // A pass takes up to this many inputs at once: the handler still gets them
+  // `size` at a time, while what a pass records is written once.
+  const take = Math.max(size, CALL_ROWS);
   const lease = yield* drainLease(state, "drain-lease");
   const acquire = lease.acquire;
   // Re-run the drain later: when a short batch has waited long enough, or after a failure.
@@ -3146,7 +3212,7 @@ const projectionObject = Effect.fn(function* (
           const rows = yield* state.storage.list<Accepted>({
             prefix: "in:",
             start: `in:${pad(meta.processed + 1)}`,
-            limit: size,
+            limit: take,
           });
           const run = [...rows.values()];
           if (run.length === 0) return;
@@ -3423,17 +3489,28 @@ const projectionObject = Effect.fn(function* (
   const keep = (key: string) =>
     ensureRegistered(net, { source: registryName("Projection", kit.name), id: key });
   return {
-    receive: (key: string, delivery: Delivery) =>
+    receive: (key: string, arrived: ReadonlyArray<Delivery>) =>
       reportDefects(
         Effect.gen(function* () {
-          // A rewrite's revisions are taken apart from the key's other inputs.
-          const admitted =
-            delivery.revision !== undefined || (yield* consumerFor(key).admit(target, [delivery]));
+          // A rewrite's revisions are taken apart from the key's other inputs:
+          // while a backfill runs, the key buffers the rest and merges them in order.
+          const live = arrived.filter((delivery) => delivery.revision === undefined);
+          const admitted = live.length > 0 && (yield* consumerFor(key).admit(target, live));
+          const taken = admitted
+            ? arrived
+            : arrived.filter((delivery) => delivery.revision !== undefined);
           // Listed in the directory after the call returns, not before its first
           // write, and after the drain that write arms: due later, it runs after it.
           const list = listAfterCommit(runtime.jobs, key);
-          yield* admitted
-            ? exclusively(state.storage.transaction(Effect.andThen(intake(key, delivery), list)))
+          yield* taken.length > 0
+            ? exclusively(
+                state.storage.transaction(
+                  Effect.andThen(
+                    Effect.forEach(taken, (delivery) => intake(key, delivery), { discard: true }),
+                    list,
+                  ),
+                ),
+              )
             : list;
         }),
       ),
@@ -3491,42 +3568,47 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
   const latest = (meta: StreamMeta) =>
     meta.seq === 0 ? Effect.undefined : state.storage.get<StreamEntry>(`entry:${pad(meta.seq)}`);
   return {
-    append: (key: string, write: StreamWrite) =>
+    append: (key: string, writes: ReadonlyArray<StreamWrite>) =>
       Effect.gen(function* () {
         const before = yield* readMeta;
-        const { meta, appends } = admitStreamWrite(before, write);
+        // Each write is admitted as if it came alone, after the ones before it.
+        let meta = before;
+        const added: Array<StreamEntry> = [];
+        // Where each entry is found again by the source event it was appended for.
+        const indexed: Array<readonly [string, number]> = [];
+        for (const write of writes) {
+          const admitted = admitStreamWrite(meta, write);
+          meta = admitted.meta;
+          if (!admitted.appends) continue;
+          for (const [index, event] of write.events.entries()) {
+            const seq = meta.seq + index + 1;
+            added.push({
+              seq,
+              event,
+              envelope: {
+                id: key,
+                stream: `${kit.name}/${key}`,
+                seq,
+                at: write.at,
+                commandId: write.commandId,
+              },
+              from: { source: write.source, seq: write.sourceSeq },
+            });
+            indexed.push([`${fromPrefix(write.source, write.sourceSeq)}${pad(seq)}`, seq]);
+          }
+          meta = { ...meta, seq: meta.seq + write.events.length };
+        }
+        const next = meta;
         // Listed in the directory after the call returns, not before its first write.
         const list = listAfterCommit(runtime.jobs, key);
-        if (!appends) {
-          // A rebuilt writer's first write still starts its generation.
-          if (meta !== before)
-            yield* state.storage.transaction(Effect.andThen(state.storage.put("meta", meta), list));
-          return;
-        }
-        const added: Array<StreamEntry> = write.events.map((event, index) => {
-          const seq = meta.seq + index + 1;
-          return {
-            seq,
-            event,
-            envelope: {
-              id: key,
-              stream: `${kit.name}/${key}`,
-              seq,
-              at: write.at,
-              commandId: write.commandId,
-            },
-            from: { source: write.source, seq: write.sourceSeq },
-          };
-        });
-        const next: StreamMeta = { ...meta, seq: meta.seq + added.length };
+        // Nothing to append: a rebuilt writer's first write still starts its generation.
+        if (added.length === 0 && next === before) return;
         yield* state.storage.transaction(
           Effect.gen(function* () {
             const rows: Record<string, StreamEntry | number> = {};
-            for (const entry of added) {
-              rows[`entry:${pad(entry.seq)}`] = entry;
-              // Found again by the source event it was appended for, should that be rewritten.
-              rows[`${fromPrefix(write.source, write.sourceSeq)}${pad(entry.seq)}`] = entry.seq;
-            }
+            for (const entry of added) rows[`entry:${pad(entry.seq)}`] = entry;
+            // Found again by the source event it was appended for, should that be rewritten.
+            for (const [row, seq] of indexed) rows[row] = seq;
             if (added.length > 0) yield* putRows(state.storage, Object.entries(rows));
             yield* state.storage.put("meta", next);
             yield* list;
@@ -4280,10 +4362,14 @@ export const makePlatform = <R>(
                   yield* object(runClass(cls), projectionObject(kit, net, consumerPlans, random)),
                 );
                 return {
-                  receive: (delivery) =>
-                    unwrapDefects(
-                      namespace.getByName(delivery.key).receive(delivery.key, delivery),
-                    ),
+                  receive: (deliveries) =>
+                    deliveries.length === 0
+                      ? Effect.void
+                      : unwrapDefects(
+                          namespace
+                            .getByName(deliveries[0]!.key)
+                            .receive(deliveries[0]!.key, deliveries),
+                        ),
                   checkpoints: (key, sources) =>
                     unwrapDefects<Readonly<Record<string, number>>>(
                       namespace.getByName(key).checkpoints(sources),
@@ -4306,8 +4392,8 @@ export const makePlatform = <R>(
                   unwrapDefects<ReadonlyArray<StreamEntry>>(namespace.getByName(key).after(cursor));
                 const connect = host.connect;
                 return {
-                  append: (key, write) =>
-                    unwrapDefects(namespace.getByName(key).append(key, write)),
+                  append: (key, writes) =>
+                    unwrapDefects(namespace.getByName(key).append(key, writes)),
                   advance: (key, handled) =>
                     unwrapDefects(namespace.getByName(key).advance(handled)),
                   revise: (key, revision) =>
@@ -4373,8 +4459,10 @@ export const makePlatform = <R>(
                   { kind: "Policy", name: policy.policyName },
                 );
                 return {
-                  receive: (delivery) =>
-                    unwrapDefects(namespace.getByName(delivery.key).receive(delivery)),
+                  receive: (deliveries) =>
+                    deliveries.length === 0
+                      ? Effect.void
+                      : unwrapDefects(namespace.getByName(deliveries[0]!.key).receive(deliveries)),
                 };
               }),
             ),

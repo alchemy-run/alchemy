@@ -1,0 +1,95 @@
+---
+title: Events
+description: Send usage events to Polar from a Worker or Lambda — the event's shape, idempotency, LLM token and cost fields, and the rules that decide which bill an event lands on.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+An **event** is one thing a customer did that you might bill for: an API call, a model completion, a file stored. Your app sends events to Polar, and [meters](/polar/usage/meters) turn them into quantities. Events are the raw record. Polar keeps every one, can't change or delete them, and links each to a customer by the id you give it.
+
+<Records
+  title="acme · events"
+  columns={["external_id", "customer", "name", "total_tokens"]}
+  keys={1}
+  group={1}
+  rows={[
+    ["req-981", "user-42", "ai_usage", "77"],
+    ["req-982", "user-42", "ai_usage", "1,204"],
+    ["req-982", "user-42", "ai_usage", "1,204"],
+    ["req-983", "user-7", "ai_usage", "310"],
+    ["view-12", "user-7", "page_view", ""],
+  ]}
+  query={{ label: "a retry repeats req-982: Polar skips it as a duplicate", rows: [2] }}
+  caption="Events are kept per customer, in the order Polar receives them. An event with an external_id Polar has already stored is skipped, so retrying a request never bills twice."
+/>
+
+## Send events
+
+`Polar.IngestEvents` sends a batch of events. Identify the customer by your own user id:
+
+```typescript
+const ingest = yield* Polar.IngestEvents();
+
+const result = yield* ingest({
+  events: [
+    {
+      name: "ai_usage",
+      external_customer_id: userId,
+      external_id: requestId,
+      metadata: { model: "my-model", total_tokens: 1204 },
+    },
+  ],
+});
+// result.inserted, result.duplicates
+```
+
+The customer doesn't have to exist yet. Events for an unknown `external_customer_id` are kept and linked once a customer with that external id is created.
+
+## The shape of an event
+
+- `name` (up to 128 characters) is what meters filter on.
+- `external_customer_id` or `customer_id` names the customer; set exactly one. A team customer's member goes in `external_member_id` or `member_id`.
+- `metadata` holds flat values: strings of 1–500 characters, numbers, and booleans. Meters sum, average or take the maximum of a number here, by its key (`total_tokens`, not `metadata.total_tokens`).
+- `timestamp` defaults to now, and may be at most 5 seconds in the future.
+- `external_id` makes the event idempotent.
+
+One invalid event fails the whole request with a 422, and nothing in it is stored.
+
+## Retry safely with an external id
+
+`external_id` is unique in the organization. A second event with the same `external_id` is skipped and counted in `duplicates`, so derive it from something stable, like the request id, and a retried request never bills twice. Events can't be deleted: the only way to undo a wrong event is to [credit](/polar/usage/credits) the units back.
+
+## Which bill an event lands on
+
+Polar bills an event in the period it *receives* it, whatever its `timestamp`. A backdated event bills on the current period, and a closed invoice is never reissued. Send events as they happen.
+
+## LLM tokens and costs
+
+Two nested metadata objects are reserved. `_llm` records a model call, and `_cost` what it cost you, in cents of USD:
+
+```typescript
+yield* ingest({
+  events: [
+    {
+      name: "ai_usage",
+      external_customer_id: userId,
+      metadata: {
+        _llm: {
+          vendor: "anthropic",
+          model: "claude",
+          input_tokens: 812,
+          output_tokens: 392,
+          total_tokens: 1204,
+        },
+        _cost: { amount: 0.42, currency: "usd" },
+      },
+    },
+  ],
+});
+```
+
+Meters read inside them by path (`_llm.total_tokens`). Polar uses `_cost` for your cost and margin [metrics](/polar/metrics), and `_llm` to break costs down by model and vendor.
+
+## Group events into a trace
+
+`parent_id` makes an event the child of another, by Polar id or `external_id`. A parent's costs then include its children's. Polar holds a child until its parent arrives, and never processes it if the parent doesn't.

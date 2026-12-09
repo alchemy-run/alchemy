@@ -32,6 +32,7 @@ export default Alchemy.Stack(
     const readWriteHttp = yield* ReadWriteHttpWorker;
     return {
       bucketName: bucket.bucketName,
+      stage: yield* Alchemy.Stage,
       workerNames: [
         readBinding.workerName,
         writeBinding.workerName,

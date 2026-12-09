@@ -1266,12 +1266,17 @@ describe("Output.references", { tags: ["unit", "local"] }, () => {
       ).toEqual([{ path: ["env", 0, "url"], fqn: "Vpc", attr: ["vpcId"], computed: true }]);
     });
 
-    // Like dependencies, references come from the expression as declared: what
-    // a `flatMap` returns only exists once it runs.
-    it("does not see what a flatMap returns", () => {
-      expect(of(vpcOut.vpcId.pipe(Output.flatMap(() => queueOut.arn)))).toEqual([
-        computed("Vpc", "vpcId"),
-      ]);
+    // What a `flatMap` reads is known only once a plan has run its function
+    // on the resolved source; until then, only the source is.
+    it("sees what a flatMap returns once a plan has run it", () => {
+      const read = vpcOut.vpcId.pipe(Output.flatMap(() => queueOut.arn)) as any;
+      expect(of(read)).toEqual([computed("Vpc", "vpcId")]);
+      expect(Object.keys(Output.upstreamAny({ value: read }))).toEqual(["Vpc"]);
+
+      Output.expandFlatMap(read, queueOut.arn);
+      expect(of(read)).toEqual([computed("Vpc", "vpcId"), direct("Queue", "arn")]);
+      expect(Object.keys(Output.upstreamAny({ value: read }))).toEqual(["Vpc", "Queue"]);
+      expect(Output.flatMapsIn({ a: [read] })).toEqual([read]);
     });
 
     it("names the attributes a lookup is given", () => {
