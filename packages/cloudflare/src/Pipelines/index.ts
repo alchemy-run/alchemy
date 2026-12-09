@@ -11,3 +11,7 @@ export * from "./WriteStream.ts";
 export * from "./WriteStreamBinding.ts";
 export * from "./WriteStreamHttp.ts";
 export * from "./WriteStreamLocal.ts";
+export * from "./ReadPipelines.ts";
+export * from "./ReadPipelinesHttp.ts";
+export * from "./WritePipelines.ts";
+export * from "./WritePipelinesHttp.ts";
