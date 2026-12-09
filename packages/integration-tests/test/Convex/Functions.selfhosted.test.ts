@@ -67,6 +67,7 @@ const app = (
     /** Another address of the same backend, such as a proxy in front of it. */
     url?: string;
     allowUnstagingSchema?: boolean;
+    skipLargeIndexesCheck?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -88,6 +89,7 @@ const app = (
         rootDir: functions.rootDir,
         env: functions.env,
         allowUnstagingSchema: functions.allowUnstagingSchema,
+        skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
       }).pipe(adopt(functions.adopting ?? false));
     }
   });
@@ -410,6 +412,82 @@ test.provider(
       expect(blockingIndexes(evaluation, 2)).toEqual([]);
       // With the real size, the deploy runs the same checks and pushes.
       yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+const SEED = `import { mutationGeneric } from "convex/server";
+import { v } from "convex/values";
+
+export const many = mutationGeneric({
+  args: { count: v.number() },
+  handler: async (ctx, { count }) => {
+    for (let i = 0; i < count; i++) await ctx.db.insert("messages", { body: "seed" });
+  },
+});
+`;
+
+test.provider(
+  "a push that adds or drops an index of a table with 100,000 documents stops, as `convex deploy` does",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-large-index");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* fs.writeFileString(path.join(rootDir, "convex/seed.ts"), SEED);
+      yield* startBackend(stack, "large-index", backend);
+      yield* stack.deploy(app("large-index", backend, { rootDir }));
+      const client = new ConvexHttpClient(backend.url);
+      // The backend limits the bytes written per second, so a batch waits and tries again.
+      for (let batch = 0; batch < 50; batch++) {
+        yield* Effect.tryPromise(() => client.mutation(anyApi.seed!.many!, { count: 2000 })).pipe(
+          Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 120 }),
+        );
+      }
+
+      // The real CLI, with no terminal, on the same backend and the same files.
+      const home = yield* fs.makeTempDirectoryScoped();
+      const cliDeploy = convexCli(
+        ["deploy"],
+        {
+          CI: "1",
+          HOME: home,
+          CONVEX_SELF_HOSTED_URL: backend.url,
+          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(backend.adminKey),
+        },
+        rootDir,
+      );
+      const deploy = stack.deploy(app("large-index", backend, { rootDir })).pipe(Effect.flip);
+
+      yield* fs.writeFileString(
+        schema,
+        schemaOf(`${MESSAGES}.index("by_body", ["body"]).index("by_tag", ["tag"])`),
+      );
+      const cliAdds = yield* cliDeploy;
+      expect(cliAdds.code).toBe(1);
+      expect(cliAdds.output).toContain("backfilling");
+      expect(cliAdds.output).toContain("--skip-large-indexes-check");
+      expect(yield* deploy).toMatchObject({
+        _tag: "LargeIndexBackfill",
+        indexes: [{ componentPath: "", name: "messages.by_tag", documents: 100_000 }],
+      });
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      const cliDrops = yield* cliDeploy;
+      expect(cliDrops.code).toBe(1);
+      expect(cliDrops.output).toContain("be backfilled again");
+      expect(cliDrops.output).toContain("--skip-large-indexes-check");
+      expect(yield* deploy).toMatchObject({
+        _tag: "LargeIndexDeletion",
+        indexes: [{ componentPath: "", name: "messages.by_body", documents: 100_000 }],
+      });
+
+      yield* stack.deploy(app("large-index", backend, { rootDir, skipLargeIndexesCheck: true }));
       yield* stack.destroy();
     }),
   options,
