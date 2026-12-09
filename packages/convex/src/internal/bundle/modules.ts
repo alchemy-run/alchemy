@@ -1,11 +1,11 @@
-// Ported from convex 1.48.0, src/bundler/index.ts (bundle, bundleSchema, bundleAuthConfig)
+// Ported from convex 1.48.0, src/bundler/index.ts (doEsbuild, bundle, bundleSchema, bundleAuthConfig)
 // and src/bundler/debugBundle.ts (innerEsbuild).
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { Environment } from "./entryPoints.ts";
-import { InvalidConvexProject } from "./errors.ts";
-import { type Esbuild, runBuild } from "./esbuild.ts";
+import { BundleFailed, InvalidConvexProject } from "./errors.ts";
+import { type Esbuild, type Metafile, runBuild } from "./esbuild.ts";
 import {
   externalPackageVersions,
   findExternalPackages,
@@ -48,6 +48,37 @@ export interface BundleOutput {
   readonly nodeDependencies: ReadonlyArray<NodeDependency>;
 }
 
+/**
+ * Fails when a file that esbuild read has another size on disk now: it changed
+ * during the build. `skipped` names the inputs that are not files on disk.
+ */
+export const checkInputsUnchanged = Effect.fn(function* (
+  appDir: string,
+  inputs: Metafile["inputs"],
+  skipped: (relPath: string) => boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const [relPath, input] of Object.entries(inputs)) {
+    if (skipped(relPath)) continue;
+    const file = path.resolve(appDir, relPath);
+    if (Number((yield* fs.stat(file)).size) !== input.bytes) {
+      return yield* new BundleFailed({
+        errors: [`${file} changed during the build`],
+        message: `The file ${file} changed during the build. Deploy again.`,
+      });
+    }
+  }
+});
+
+/** What a plugin made, and what esbuild marks as disabled. */
+const isGeneratedInput = (relPath: string) =>
+  relPath.includes("(disabled):") ||
+  relPath.startsWith("wasm-binary:") ||
+  relPath.startsWith("wasm-stub:") ||
+  relPath.startsWith("server-only-stub:") ||
+  relPath.startsWith("async-hooks-shim:");
+
 /** Bundles entry points of one environment into the modules that the server stores. */
 export const bundleModules = Effect.fn(function* (input: BundleInput) {
   if (input.entryPoints.length === 0) {
@@ -62,7 +93,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
   const imported = new Set<string>();
   const isolate = input.environment === "isolate";
 
-  const { outputFiles } = yield* runBuild(input.esbuild, {
+  const { outputFiles, inputs } = yield* runBuild(input.esbuild, {
     absWorkingDir: input.appDir,
     entryPoints: input.entryPoints,
     bundle: true,
@@ -94,6 +125,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
     metafile: true,
     logLevel: "silent",
   });
+  yield* checkInputsUnchanged(input.appDir, inputs, isGeneratedInput);
 
   const outDir = path.join(input.appDir, "out");
   const texts = new Map(

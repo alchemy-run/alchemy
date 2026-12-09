@@ -1,5 +1,5 @@
 // Ported from convex 1.48.0, src/cli/lib/components/definition/bundle.ts
-// (componentGraph, bundleDefinitions) and directoryStructure.ts.
+// (componentGraph, bundleDefinitions, registerEsbuildReads) and directoryStructure.ts.
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -12,7 +12,7 @@ import {
   type Plugin,
   runBuild,
 } from "./esbuild.ts";
-import type { Module } from "./modules.ts";
+import { checkInputsUnchanged, type Module } from "./modules.ts";
 import type { RunPromise } from "./plugins.ts";
 
 /** A folder that holds an app or a component. All paths are absolute. */
@@ -193,6 +193,13 @@ const definitionBuildOptions = (path: Path.Path, appDir: string) =>
     logLevel: "silent",
   }) as const satisfies Partial<BuildOptions>;
 
+/** A definition file is rewritten for the bundle, and the other inputs are not files on disk. */
+const isRewrittenInput = (path: Path.Path) => (relPath: string) =>
+  path.basename(relPath).includes("convex.config") ||
+  relPath.includes("(disabled):") ||
+  relPath.startsWith("wasm-binary:") ||
+  relPath.startsWith("wasm-stub:");
+
 export interface ComponentGraph {
   /** The app and its components, in esbuild's order. The app is the entry with `isRoot`. */
   readonly components: ReadonlyArray<ComponentDirectory>;
@@ -220,6 +227,7 @@ export const findComponents = Effect.fn(function* (
     sourcemap: "external",
     sourcesContent: false,
   });
+  yield* checkInputsUnchanged(input.appDir, inputs, isRewrittenInput(path));
 
   // The CLI takes every input with ".config." in its path as a definition file.
   const definitionFiles = Object.keys(inputs).filter((file) => file.includes(".config."));
@@ -272,7 +280,7 @@ export const bundleDefinitions = Effect.fn(function* (
   const entryPoints = graph.components.map((directory) =>
     qualifiedDefinitionPath(path, input.appDir, directory),
   );
-  const { outputFiles } = yield* runBuild(input.esbuild, {
+  const { outputFiles, inputs } = yield* runBuild(input.esbuild, {
     ...definitionBuildOptions(path, input.appDir),
     entryPoints,
     plugins: [
@@ -283,6 +291,7 @@ export const bundleDefinitions = Effect.fn(function* (
     ],
     sourcemap: true,
   });
+  yield* checkInputsUnchanged(input.appDir, inputs, isRewrittenInput(path));
 
   const outputs = new Map<string, OutputFile>(outputFiles.map((file) => [file.path, file]));
   const definitions: Array<Definition> = [];
