@@ -1,7 +1,7 @@
 import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
-import { describe, expect } from "@alchemy.run/test";
+import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
@@ -24,13 +24,16 @@ const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() }
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
+// Compares hosts, so a failing assertion never prints the password.
+const hostOf = (uri: Redacted.Redacted<string>) => new URL(Redacted.value(uri)).hostname;
+
 const distilled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provide(Layer.merge(GraphQLLive, fromAuthProvider().pipe(Layer.provide(RailwayAuth)))),
   );
 
-const ping = (url: string) =>
-  Railway.pingMongo(url).pipe(
+const ping = (url: Redacted.Redacted<string>) =>
+  Railway.pingMongo(Redacted.value(url)).pipe(
     // Allow the new database and TCP proxy to become ready. Ten retries
     // bound backoff to 50 seconds within the test's overall timeout.
     Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 10 }),
@@ -183,10 +186,9 @@ test.provider(
       expect(created.db.tcpProxyDomain).toContain("proxy.rlwy.net");
       expect(created.db.tcpProxyPort).toEqual(expect.any(Number));
       expect(created.db.tcpProxyPort).toBeGreaterThan(0);
-      expect(created.db.connectionUri.includes(`${created.db.name}.railway.internal`)).toEqual(
-        true,
-      );
-      expect(created.db.publicConnectionUri.includes(created.db.tcpProxyDomain!)).toEqual(true);
+      expect(hostOf(created.db.connectionUri)).toEqual(`${created.db.name}.railway.internal`);
+      assert(created.db.tcpProxyDomain !== undefined);
+      expect(hostOf(created.db.publicConnectionUri)).toEqual(created.db.tcpProxyDomain);
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -251,7 +253,7 @@ test.provider(
       expect(updated.db.name).toEqual(nextName);
       expect(updated.db.projectId).toEqual(created.db.projectId);
       expect(updated.db.volumeId).toEqual(created.db.volumeId);
-      expect(updated.db.connectionUri.includes(`${nextName}.railway.internal`)).toEqual(true);
+      expect(hostOf(updated.db.connectionUri)).toEqual(`${nextName}.railway.internal`);
 
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);

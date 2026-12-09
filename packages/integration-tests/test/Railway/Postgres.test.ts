@@ -3,13 +3,16 @@ import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
 import { resolveConnectionOptions } from "@alchemy.run/sql/PostgresTls";
-import { describe, expect } from "@alchemy.run/test";
+import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Alchemy from "alchemy";
 import * as Provider from "alchemy/Provider";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
+import { isResourceState, State } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -28,6 +31,9 @@ const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() }
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
+// Compares hosts, so a failing assertion never prints the password.
+const hostOf = (uri: Redacted.Redacted<string>) => new URL(Redacted.value(uri)).hostname;
+
 const distilled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provide(Layer.merge(GraphQLLive, fromAuthProvider().pipe(Layer.provide(RailwayAuth)))),
@@ -41,7 +47,7 @@ const firstOk = (rows: unknown): unknown => {
 };
 
 const selectOne = Effect.fn(
-  function* (_url: string) {
+  function* (_url: Redacted.Redacted<string>) {
     const sql = yield* PgClient.PgClient;
     return yield* sql`select 1 as ok`;
   },
@@ -49,7 +55,7 @@ const selectOne = Effect.fn(
     effect.pipe(
       Effect.provide(
         PgClient.layer({
-          ...resolveConnectionOptions(Redacted.make(url), { rejectUnauthorized: false }),
+          ...resolveConnectionOptions(url, { rejectUnauthorized: false }),
           // Bound each attempt so the retry schedule (not a hung socket) owns
           // the readiness budget.
           connectTimeout: "10 seconds",
@@ -190,13 +196,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.Postgres("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.Postgres.lookup({
           projectId: created.db.projectId,
@@ -223,10 +228,57 @@ test.provider(
       expect(created.db.tcpProxyDomain).toContain("proxy.rlwy.net");
       expect(created.db.tcpProxyPort).toEqual(expect.any(Number));
       expect(created.db.tcpProxyPort).toBeGreaterThan(0);
-      expect(created.db.connectionUri.includes(`${created.db.name}.railway.internal`)).toEqual(
-        true,
+      expect(hostOf(created.db.connectionUri)).toEqual(`${created.db.name}.railway.internal`);
+      assert(created.db.tcpProxyDomain !== undefined);
+      expect(hostOf(created.db.publicConnectionUri)).toEqual(created.db.tcpProxyDomain);
+
+      // passphraseEncryption seals only Redacted values, so the row it would
+      // write for this database must not carry the password in plaintext.
+      const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+        created.db.projectId,
+        created.db.environmentId,
+        created.db.serviceId,
       );
-      expect(created.db.publicConnectionUri.includes(created.db.tcpProxyDomain!)).toEqual(true);
+      assert(password !== undefined && password.length > 0);
+      const address = { stack: stack.name, stage: stack.stage, fqn: "Db" };
+      const readRow = Effect.gen(function* () {
+        const state = yield* yield* State;
+        const row = yield* state.get(address);
+        assert(isResourceState(row) && row.attr !== undefined);
+        return { state, row, attr: row.attr };
+      }).pipe(Effect.provide(stack.state));
+      const current = yield* readRow;
+      const sealed = yield* Effect.gen(function* () {
+        return yield* makeSealingCodec(yield* StateEncryption).encode(address, current.row);
+      }).pipe(Effect.provide(passphraseEncryption({ passphrase: Redacted.make("test") })));
+      expect(sealed).toContain(created.db.serviceId);
+      expect(sealed).not.toContain(password);
+
+      // A row written before the URIs were Redacted holds plain strings. The
+      // next deploy re-observes the database and stores them Redacted.
+      yield* current.state.set({
+        ...address,
+        value: {
+          ...current.row,
+          attr: {
+            ...current.attr,
+            connectionUri: Redacted.value(created.db.connectionUri),
+            publicConnectionUri: Redacted.value(created.db.publicConnectionUri),
+          },
+        },
+      });
+      const { attr: legacy } = yield* readRow;
+      expect(legacy.connectionUri).toEqual(expect.stringContaining(password));
+      expect(legacy.publicConnectionUri).toEqual(expect.stringContaining(password));
+
+      const redeployed = yield* stack.deploy(program);
+      expect(redeployed.db.serviceId).toEqual(created.db.serviceId);
+      expect(redeployed.db.volumeId).toEqual(created.db.volumeId);
+      const { attr: migrated } = yield* readRow;
+      expect(Redacted.isRedacted(migrated.connectionUri)).toBe(true);
+      expect(Redacted.isRedacted(migrated.publicConnectionUri)).toBe(true);
+      expect(migrated.serviceId).toEqual(created.db.serviceId);
+      expect(migrated.volumeId).toEqual(created.db.volumeId);
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -276,7 +328,7 @@ test.provider(
       expect(updated.db.name).toEqual(nextName);
       expect(updated.db.projectId).toEqual(created.db.projectId);
       expect(updated.db.volumeId).toEqual(created.db.volumeId);
-      expect(updated.db.connectionUri.includes(`${nextName}.railway.internal`)).toEqual(true);
+      expect(hostOf(updated.db.connectionUri)).toEqual(`${nextName}.railway.internal`);
 
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);
