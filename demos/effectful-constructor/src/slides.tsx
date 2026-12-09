@@ -366,12 +366,21 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "layer-infra",
+    title: "The bottom layer: infrastructure",
+    heading: "The bottom layer: infrastructure",
+    notes:
+      "So that's the pattern, as Effect gives it to you. Now let's build that service with it, from the bottom up. I've been saying Layer with a capital L, and here's the other kind. The bottom layer is infrastructure: resources, and the bindings between them.",
+    build: "Raise and light the active platform; the others stay dim.",
+    body: () => <Layers active="infra" />,
+  },
+  {
     id: "extend",
-    act: "From dependencies to a graph",
+    act: "Infrastructure",
     title: "Alchemy extends this to arbitrary graph building",
     heading: "Alchemy extends this to arbitrary graph building",
     notes:
-      "That's the dependency injection we all know and love. In Alchemy we take the same pattern a step further, and use it to build a graph. Nodes and edges get properties. What you yield can be a resource: an SQS queue, declared right here with its settings. That's a node. And you can yield a binding, which is an edge to that node. This one says I may send to the queue. This one says I consume from it, ten messages at a time, so the edge has properties too. And it's still an effectful constructor: it returns an interface, enqueue, that closes over send. So the code on the left is the graph on the right. And it type-checks: you can't write enqueue without the send binding in scope.",
+      "Everything so far is the dependency injection we all know and love. For infrastructure, Alchemy takes the pattern a step further, and uses it to build a graph. Nodes and edges get properties. What you yield can be a resource: an SQS queue, declared right here with its settings. That's a node. And you can yield a binding, which is an edge to that node. This one says I may send to the queue. This one says I consume from it, ten messages at a time, so the edge has properties too. And it's still an effectful constructor: it returns an interface, enqueue, that closes over send. So the code on the left is the graph on the right. And it type-checks: you can't write enqueue without the send binding in scope.",
     build:
       "Reveal the graph one element at a time as each line is highlighted: queue node, write edge, consume edge, interface node.",
     body: () => {
@@ -498,7 +507,7 @@ export const slides: Slide[] = [
   },
   {
     id: "infra",
-    act: "From dependencies to a graph",
+    act: "Infrastructure",
     title: "The configuration is derived from the code",
     heading: "The configuration is derived from the code",
     notes:
@@ -577,7 +586,7 @@ export const slides: Slide[] = [
   },
   {
     id: "phases",
-    act: "From dependencies to a graph",
+    act: "Infrastructure",
     title: "The constructor runs in two phases",
     heading: "The constructor runs in two phases",
     notes:
@@ -671,21 +680,12 @@ export const slides: Slide[] = [
     },
   },
   {
-    id: "layer-infra",
-    title: "The bottom layer: infrastructure",
-    heading: "The bottom layer: infrastructure",
-    notes:
-      "So that's the pattern, and what Alchemy adds to it. Back to the three layers. I've been saying Layer with a capital L, and here's the other kind. We'll build this service from the bottom up, and at every level it's the pattern you just saw. Start at the bottom: infrastructure.",
-    build: "Raise and light the active platform; the others stay dim.",
-    body: () => <Layers active="infra" />,
-  },
-  {
     id: "constructor",
     act: "Infrastructure",
     title: "Your own service: declare it once, implement it on R2",
     heading: "Your own service: declare it once, implement it on R2",
     notes:
-      "First: your own services. Same Storage interface as before. This Layer builds it on an R2 bucket: it yields the bucket, a resource, and read access to it, a binding, and get closes over them. The interface says nothing about a bucket. But the Layer's type does. It still needs two things from whoever uses it: an implementation of that read binding, and a provider, which is the code that knows how to create an R2 bucket. So the Layer carries its infrastructure requirements with it.",
+      "Now put an interface in front of it. Same Storage interface as before. This Layer builds it on an R2 bucket: it yields the bucket, a resource, and read access to it, a binding, and get closes over them. The interface says nothing about a bucket. But the Layer's type does. It still needs two things from whoever uses it: an implementation of that read binding, and a provider, which is the code that knows how to create an R2 bucket. So the Layer carries its infrastructure requirements with it.",
     body: () => (
       <Code
         code={K.STORAGE_R2_TYPED}
