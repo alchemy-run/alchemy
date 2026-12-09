@@ -47,7 +47,7 @@ export interface Network extends Resource<
  * const db = yield* Quadlet.Container("Postgres", {
  *   name: "postgres",
  *   image: "docker.io/library/postgres:17",
- *   container: { Network: net.ref },
+ *   networks: [net],
  * });
  * ```
  *

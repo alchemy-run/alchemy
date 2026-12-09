@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
   "compilerOptions": {
     "composite": true,
     "noEmit": false,
@@ -9,6 +9,7 @@
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "target": "ESNext",
+    "jsx": "react-jsx",
     "lib": ["DOM", "DOM.Iterable", "ES2023"]
   },
   "references": [
