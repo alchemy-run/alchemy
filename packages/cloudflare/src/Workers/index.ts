@@ -51,3 +51,7 @@ export * from "./WorkerEntrypoint.ts";
 export * from "./WorkerLoader.ts";
 export * from "./WorkerProvider.ts";
 export { layerObjectHost, type ObjectHostOptions, type ObjectPlacement } from "./ObjectHost.ts";
+export * from "./ReadScripts.ts";
+export * from "./ReadScriptsHttp.ts";
+export * from "./WriteScripts.ts";
+export * from "./WriteScriptsHttp.ts";
