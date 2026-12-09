@@ -297,6 +297,58 @@ test.provider(
   },
 );
 
+test.provider(
+  "a postgres another environment created gets its instance in this one",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Railway doesn't fan an existing service out to other environments:
+      // the second Postgres attaches to the first's service, which has no
+      // instance in its environment until reconcile adds one.
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const staging = yield* Railway.Environment("Staging", { project });
+          const prod = yield* Railway.Postgres("DbProd", { project, environment, public: false });
+          const stage = yield* Railway.Postgres("DbStaging", {
+            project,
+            environment: staging,
+            name: prod.name,
+            public: false,
+          });
+          return { prod, stage };
+        }),
+      );
+      expect(created.stage.serviceId).toEqual(created.prod.serviceId);
+      expect(created.stage.environmentId).not.toEqual(created.prod.environmentId);
+
+      const instance = yield* readServiceInstance(
+        created.stage.environmentId,
+        created.stage.serviceId,
+      );
+      expect(instance.serviceId).toEqual(created.stage.serviceId);
+      expect(instance.image).toEqual(expect.stringContaining("postgres-ssl"));
+
+      const volume = yield* readVolumeInstance(created.stage.volumeInstanceId);
+      expect(volume.serviceId).toEqual(created.stage.serviceId);
+      expect(volume.mountPath).toEqual("/var/lib/postgresql/data");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
 // Runtime fixture failures must not prevent the independent resource lifecycle test.
 describe(
   "ConnectPostgres runtime integrations",

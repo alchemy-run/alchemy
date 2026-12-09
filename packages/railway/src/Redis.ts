@@ -16,7 +16,12 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { environmentServiceInstances, waitUntilDeleted, projectServices } from "./GraphQL.ts";
+import {
+  addServiceInstance,
+  environmentServiceInstances,
+  waitUntilDeleted,
+  projectServices,
+} from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
@@ -457,6 +462,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.RedisPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new RedisPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.RedisPending",
+      times: 60,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   Effect.gen(function* () {
     const instance = yield* getInstance(environmentId, serviceId);
@@ -735,6 +759,8 @@ export const RedisProvider = () =>
       const env = desiredVariables(password);
       const startCommand = startCommandFor(image, password);
 
+      const existed = current !== undefined;
+
       if (current === undefined) {
         const created = yield* serviceCreate({
           projectId,
@@ -754,7 +780,13 @@ export const RedisProvider = () =>
         current = yield* serviceUpdateName(current.id, name);
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, image);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
       const observedImage = instance?.source?.image ?? undefined;

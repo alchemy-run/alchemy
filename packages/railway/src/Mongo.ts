@@ -23,6 +23,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
+  addServiceInstance,
   environmentServiceInstances,
   waitUntilDeleted,
   projectServices,
@@ -769,6 +770,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.MongoPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new MongoPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.MongoPending",
+      times: 60,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
@@ -1039,6 +1059,8 @@ export const MongoProvider = () =>
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
+      const existed = current !== undefined;
+
       if (current === undefined) {
         const created = yield* serviceCreate({
           input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
@@ -1054,7 +1076,13 @@ export const MongoProvider = () =>
         current = yield* serviceUpdate({ id: current.id, input: { name } });
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, sourceImage);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
       const observedImage = instance?.source?.image ?? undefined;
@@ -1102,10 +1130,20 @@ export const MongoProvider = () =>
         );
       }
       if (volume === undefined) {
+        // An earlier, interrupted run's volume can be listed only a while after
+        // it was created: when the service already had its instance here, wait
+        // for it rather than create a second one.
+        const mayBeUnlisted = existed && !added;
         volume = yield* findVolume(
           environmentId,
           projectId,
           (row) => (row.serviceId ?? undefined) === current!.id || row.volume.name === volumeName,
+        ).pipe(
+          Effect.repeat({
+            until: (found) => found !== undefined || !mayBeUnlisted,
+            times: 6,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
         );
       }
       if (volume === undefined) {

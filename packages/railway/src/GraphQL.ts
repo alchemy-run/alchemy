@@ -11,6 +11,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * Collect every node of a connection. `select` projects one node, e.g.
@@ -55,6 +56,22 @@ export const environmentPatchCommit = Query.fn(
     skipDeploys?: boolean;
   }) => Railway.environmentPatchCommit(input),
 );
+
+/**
+ * Add an existing service's instance to an environment. Railway doesn't fan an
+ * existing service out to other environments, so a database another
+ * environment created can have no instance here; this adds one, as Railway's
+ * own IaC does.
+ */
+export const addServiceInstance = (environmentId: string, serviceId: string, image: string) =>
+  withEnvironmentConfigLock(
+    environmentId,
+    environmentPatchCommit({
+      environmentId,
+      commitMessage: "Add service instance",
+      patch: { services: { [serviceId]: { source: { image } } } },
+    }),
+  );
 
 const environmentDeleted = Query.fn((id: string, projectId: string) => ({
   deletedAt: Railway.environment({ id, projectId }).deletedAt,
