@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { accountRoutes } from "./account-routes.ts";
 
 /**
@@ -20,10 +21,11 @@ export const operatorTokenSecretName = Effect.map(
 );
 
 /**
- * A Worker whose `WriteR2` calls the Cloudflare API with the operator's token
- * from the Secrets Store, found with `Secret.lookup` the way a platform finds
- * one made outside its stack, so the deploy creates no token for it. Routes:
- * see {@link accountRoutes}.
+ * A Worker whose `WriteWorkersR2Storage` calls the Cloudflare API with the
+ * operator's token from the Secrets Store, found with `Secret.lookup` the way
+ * a platform finds one made outside its stack, and whose `ReadWorkersR2Storage` has
+ * no `token`, so the deploy mints it one granted `Workers R2 Storage Read`
+ * only. Routes: see {@link accountRoutes}.
  */
 export default class R2AccountTokenWorker extends Cloudflare.Worker<R2AccountTokenWorker>()(
   "R2AccountTokenWorker",
@@ -34,6 +36,15 @@ export default class R2AccountTokenWorker extends Cloudflare.Worker<R2AccountTok
       storeId: store.storeId,
       name: yield* operatorTokenSecretName,
     });
-    return { fetch: accountRoutes(yield* Cloudflare.R2.WriteR2({ token })) };
-  }).pipe(Effect.provide(Cloudflare.R2.WriteR2Http)),
+    const write = yield* Cloudflare.R2.WriteWorkersR2Storage({ token });
+    const read = yield* Cloudflare.R2.ReadWorkersR2Storage();
+    return { fetch: accountRoutes({ write, read }) };
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Cloudflare.R2.WriteWorkersR2StorageHttp,
+        Cloudflare.R2.ReadWorkersR2StorageHttp,
+      ),
+    ),
+  ),
 ) {}

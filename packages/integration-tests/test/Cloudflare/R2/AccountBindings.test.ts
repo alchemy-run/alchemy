@@ -19,8 +19,9 @@ import R2AccountTokenWorker, {
 import R2AccountWorker from "./fixtures/account-worker.ts";
 
 /**
- * Live tests for `WriteR2`: buckets made, read and deleted at runtime, on a
- * token with exactly its one permission group.
+ * Live tests for the account-level R2 bindings, `WriteWorkersR2Storage` and
+ * `ReadWorkersR2Storage`: buckets made, read and deleted at runtime, each binding on
+ * a token with exactly its one permission group.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -178,7 +179,7 @@ const create = (url: string) =>
   ok("POST", url).pipe(
     Effect.retry({
       while: (e) =>
-        e instanceof Unexpected &&
+        e._tag === "Unexpected" &&
         (e.body as { _tag?: string } | null)?._tag === "BucketRecreationBlocked",
       schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(15)]),
     }),
@@ -186,7 +187,7 @@ const create = (url: string) =>
 
 describe.sequential("R2 account binding", () => {
   test(
-    "WriteR2 creates, gets, lists and deletes a bucket",
+    "WriteWorkersR2Storage creates, gets, lists and deletes a bucket",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "life");
@@ -209,7 +210,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteR2 createBucket of a taken name fails BucketAlreadyExists",
+    "WriteWorkersR2Storage createBucket of a taken name fails BucketAlreadyExists",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "twice");
@@ -224,7 +225,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteR2 makes, finds and deletes a bucket in the EU jurisdiction",
+    "WriteWorkersR2Storage makes, finds and deletes a bucket in the EU jurisdiction",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "eu");
@@ -246,7 +247,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test.provider(
-    "WriteR2 deleteBucket of a bucket with objects in it fails BucketNotEmpty",
+    "WriteWorkersR2Storage deleteBucket of a bucket with objects in it fails BucketNotEmpty",
     () =>
       Effect.gen(function* () {
         const { url, stage } = yield* stack;
@@ -274,7 +275,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteR2 createBucket with a name Cloudflare refuses fails InvalidBucketName",
+    "WriteWorkersR2Storage createBucket with a name Cloudflare refuses fails InvalidBucketName",
     Effect.gen(function* () {
       const { url } = yield* stack;
       // R2 takes lowercase letters, digits and hyphens (measured).
@@ -286,7 +287,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteR2 with a token from the Secrets Store creates and deletes a bucket",
+    "WriteWorkersR2Storage with a token from the Secrets Store creates and deletes a bucket",
     Effect.gen(function* () {
       const { tokenUrl, stage } = yield* stack;
       const name = yield* bucketName(stage, "token");
@@ -299,13 +300,31 @@ describe.sequential("R2 account binding", () => {
     { tags, timeout: 180_000 },
   );
 
+  test(
+    "ReadWorkersR2Storage lists and reads buckets",
+    Effect.gen(function* () {
+      const { tokenUrl, stage } = yield* stack;
+      const name = yield* bucketName(stage, "read");
+      yield* ok("DELETE", `${tokenUrl}/buckets/${name}`);
+      const made = yield* create(`${tokenUrl}/buckets/${name}`);
+      expect(yield* ok("GET", `${tokenUrl}/storage?nameContains=${name}`)).toEqual([made]);
+      expect(yield* ok("GET", `${tokenUrl}/storage/${name}`)).toEqual(made);
+      yield* ok("DELETE", `${tokenUrl}/buckets/${name}`);
+      expect(yield* ok("GET", `${tokenUrl}/storage/${name}`)).toBeNull();
+    }),
+    { tags, timeout: 180_000 },
+  );
+
   test.provider(
-    "WriteR2 mints a token with exactly its one permission group, and none with a token",
+    "each binding mints a token with exactly its one permission group",
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
+        // The token Worker's WriteWorkersR2Storage reads its token from the Secrets
+        // Store, so its minted token is for ReadWorkersR2Storage alone.
         expect(yield* mintedTokens(stage)).toEqual({
           R2AccountWorkerToken: ["Workers R2 Storage Write"],
+          R2AccountTokenWorkerToken: ["Workers R2 Storage Read"],
         });
       }),
     { tags, timeout: 60_000 },
