@@ -40,7 +40,6 @@ import {
   makePodman,
   makeSystemctl,
   type PodmanKind,
-  type QuadletCommandError,
   type UnitScope,
   type UnitState,
 } from "./systemctl.ts";
@@ -167,7 +166,8 @@ export class QuadletUnitError extends Data.TaggedError("QuadletUnitError")<{
 
 /** A volume's options changed, which Quadlet cannot apply to the volume that exists. */
 export class QuadletVolumeChangeError extends Data.TaggedError("QuadletVolumeChangeError")<{
-  readonly name: string;
+  /** The volume's file name. Not `name`: that would shadow the error's own. */
+  readonly volume: string;
   readonly message: string;
 }> {}
 
@@ -763,6 +763,28 @@ export const makeLifecycle = <P extends QuadletProps>(declared: LifecycleConfig<
       return !deepEqual([before.first, before.body], [after.first, after.body]);
     };
 
+    /** The `.build` file a container owns, as it is on the host: its hash is what we last wrote. */
+    const observeCompanion = Effect.fn("quadlet.observe.companion")(function* (
+      transport: Transport,
+      props: P,
+      name: string,
+      output: QuadletAttributes | undefined,
+      companionConfig: CompanionConfig,
+    ) {
+      const companionSpec = companionConfig.specOf(undefined);
+      const companionFile =
+        output?.companion?.path ?? (yield* fileOf(transport, props, companionConfig.name, "build"));
+      const companionContent = yield* transport.readFileIfPresent(companionFile);
+      if (companionContent === undefined) return undefined;
+      return {
+        path: companionFile,
+        unitName: unitNameOf(companionSpec),
+        objectName: objectNameOf(companionSpec),
+        contentHash: output?.companion?.contentHash ?? (yield* sha256(companionContent)),
+        stagePath: output?.companion?.stagePath,
+      } satisfies CompanionAttributes;
+    });
+
     const read = Effect.fn("quadlet.read")(function* (input: {
       id: string;
       instanceId: string;
@@ -788,21 +810,7 @@ export const makeLifecycle = <P extends QuadletProps>(declared: LifecycleConfig<
           // The companion build file is observed the same way: its hash is what we last wrote.
           const companionConfig = config.companion?.(olds, name);
           const companion = companionConfig
-            ? yield* Effect.gen(function* () {
-                const companionSpec = companionConfig.specOf(undefined);
-                const companionFile =
-                  output?.companion?.path ??
-                  (yield* fileOf(transport, olds, companionConfig.name, "build"));
-                const companionContent = yield* transport.readFileIfPresent(companionFile);
-                if (companionContent === undefined) return undefined;
-                return {
-                  path: companionFile,
-                  unitName: unitNameOf(companionSpec),
-                  objectName: objectNameOf(companionSpec),
-                  contentHash: output?.companion?.contentHash ?? (yield* sha256(companionContent)),
-                  stagePath: output?.companion?.stagePath,
-                } satisfies CompanionAttributes;
-              })
+            ? yield* observeCompanion(transport, olds, name, output, companionConfig)
             : undefined;
 
           const attrs = attributesOf(
@@ -868,7 +876,7 @@ export const makeLifecycle = <P extends QuadletProps>(declared: LifecycleConfig<
                 return { action: "replace", deleteFirst: true } as const;
               }
               return yield* new QuadletVolumeChangeError({
-                name,
+                volume: name,
                 message:
                   `The options of volume '${name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
                   "Rename the volume, or set VolumeName to a new name, to get a new one; or remove the volume first.",

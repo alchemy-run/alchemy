@@ -69,11 +69,13 @@ const InspectOutput = Schema.Array(
     SecretData: Schema.optional(Schema.String),
     Spec: Schema.optional(
       Schema.Struct({
-        Labels: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+        Labels: Schema.optional(Schema.Record(Schema.String, Schema.String).pipe(Schema.NullOr)),
         Driver: Schema.optional(
           Schema.Struct({
             Name: Schema.String,
-            Options: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+            Options: Schema.optional(
+              Schema.Record(Schema.String, Schema.String).pipe(Schema.NullOr),
+            ),
           }),
         ),
       }),

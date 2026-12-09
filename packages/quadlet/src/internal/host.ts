@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { flow } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -273,6 +274,7 @@ export const makeTransports = Effect.gen(function* () {
           ],
           undefined,
         ).pipe(
+          // Teardown is best effort: the master may already be gone with its connection.
           Effect.ignore,
           Effect.andThen(fs.remove(directory, { recursive: true, force: true })),
           Effect.ignore,
@@ -375,7 +377,7 @@ export const makeTransports = Effect.gen(function* () {
    * for {@link CONNECTION_IDLE}, or when the layer's scope closes.
    */
   const connections = yield* RcMap.make({
-    lookup: (key: HostKey) => ssh(hostOf(key)),
+    lookup: flow(hostOf, ssh),
     idleTimeToLive: CONNECTION_IDLE,
   });
 
