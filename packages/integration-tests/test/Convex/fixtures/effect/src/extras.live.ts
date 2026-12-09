@@ -155,7 +155,10 @@ export const ExtrasLive = Layer.mergeAll(
   Layer.succeed(
     Sign,
     Effect.fn(function* () {
-      return yield* Convex.signJwt({ claims: { sub: "user-1" }, expiresInSeconds: 60 });
+      return yield* Convex.signJwt({
+        claims: { sub: "user-1", aud: "tests" },
+        expiresInSeconds: 60,
+      });
     }),
   ),
 );

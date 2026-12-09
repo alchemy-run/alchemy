@@ -411,11 +411,16 @@ export const cancel = (
 
 /**
  * Sign a JWT as this deployment, in a mutation. Its issuer is the
- * deployment, which other services verify against its JWKS.
+ * deployment, which other services verify against its JWKS. Convex requires
+ * an `aud` claim naming the service that verifies it, and a lifetime of at
+ * most an hour.
  *
  * **Example:** A token for another service
  * ```typescript
- * const token = yield* Convex.signJwt({ claims: { sub: userId }, expiresInSeconds: 300 });
+ * const token = yield* Convex.signJwt({
+ *   claims: { sub: userId, aud: "billing" },
+ *   expiresInSeconds: 300,
+ * });
  * ```
  */
 export const signJwt = (options: SignJwtOptions): Effect.Effect<string, never, MutationAuth> =>

@@ -294,7 +294,7 @@ test(
   Effect.gen(function* () {
     const c = yield* convex;
     expect(yield* c.query("callPlain")).toBe("plain");
-    expect(yield* c.query("whoRuns")).toBe("extras.js:whoRuns");
+    expect(yield* c.query("whoRuns")).toBe("extras:whoRuns");
   }),
   options,
 );
@@ -339,7 +339,7 @@ test(
     const c = yield* convex;
     const token = (yield* c.mutation("sign")) as string;
     const claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString());
-    expect(claims.sub).toBe("user-1");
+    expect(claims).toMatchObject({ sub: "user-1", aud: "tests" });
   }),
   options,
 );

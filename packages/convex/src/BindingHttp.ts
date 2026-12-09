@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { DeployKey } from "./DeployKey.ts";
@@ -16,6 +15,7 @@ import type { Deployment } from "./Deployment.ts";
 import { ConvexFunctionError } from "./Errors.ts";
 import {
   type Args,
+  decodeFailure,
   type Failure,
   type FunctionDeclaration,
   type Success,
@@ -112,10 +112,9 @@ export const callDeclared = <F extends FunctionDeclaration, E, R>(
       message: response.errorMessage,
       data: data as Value | undefined,
     });
-    if (fn.error === undefined || data === undefined) return yield* undeclared;
-    const failure = yield* Schema.decodeEffect(fn.error)(data).pipe(Effect.option);
-    return yield* Option.match(failure, {
-      onNone: () => Effect.fail(undeclared),
-      onSome: (value) => Effect.fail(value as Failure<F>),
-    });
+    if (data === undefined) return yield* undeclared;
+    // The function's own error, or one of its middleware's.
+    return yield* decodeFailure(fn, data, undefined).pipe(
+      Effect.catchDefect(() => Effect.fail(undeclared)),
+    );
   });
