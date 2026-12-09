@@ -191,7 +191,6 @@ export const GatewayProviderProvider = () =>
   Provider.succeed(GatewayProvider, {
     stables: ["providerConfigId", "accountId", "gatewayId"],
     diff: Effect.fn(function* ({ news, output }) {
-      if (!isResolved(news)) return undefined;
       const { accountId } = yield* yield* CloudflareEnvironment;
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace", deleteFirst: true } as const;
@@ -200,18 +199,29 @@ export const GatewayProviderProvider = () =>
       // Provider configs have no update API — any change is a replacement.
       // Delete first: a gateway rejects a second config for the same
       // provider slug/alias with "already exists".
+      // Check replace-forcing inputs before the full-props guard: when the
+      // parent `AI.Gateway` or backing `SecretsStore.Secret` is being replaced
+      // in the same deploy, `gatewayId` / `secretId` is unresolved (whereas
+      // in-place updates keep both stable attrs resolved). Returning
+      // `undefined` would plan an `update` that leaves the old config behind
+      // on the previous gateway instead of replacing it.
+      if (!("gatewayId" in news) || !isResolved(news.gatewayId) || !isResolved(news.secretId)) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
       // Auto-generated aliases are engine-owned: the deployed alias stays
       // authoritative even if the generator would name this id differently
       // today. Only an explicit user-provided alias can force a replace.
-      const newAlias = news.alias ?? output.alias;
+      const newAlias = isResolved(news.alias) ? (news.alias ?? output.alias) : output.alias;
       if (
         output.gatewayId !== news.gatewayId ||
-        output.providerSlug !== news.providerSlug ||
+        (isResolved(news.providerSlug) && output.providerSlug !== news.providerSlug) ||
         output.alias !== newAlias ||
         output.secretId !== news.secretId ||
-        output.defaultConfig !== (news.defaultConfig ?? false) ||
-        output.rateLimit !== news.rateLimit ||
-        (output.rateLimitPeriod ?? 60) !== (news.rateLimitPeriod ?? 60)
+        (isResolved(news.defaultConfig) &&
+          output.defaultConfig !== (news.defaultConfig ?? false)) ||
+        (isResolved(news.rateLimit) && output.rateLimit !== news.rateLimit) ||
+        (isResolved(news.rateLimitPeriod) &&
+          (output.rateLimitPeriod ?? 60) !== (news.rateLimitPeriod ?? 60))
       ) {
         return { action: "replace", deleteFirst: true } as const;
       }
