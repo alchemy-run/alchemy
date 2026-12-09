@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import { Container, ContainerProvider } from "./Container.ts";
 import { Network, NetworkProvider } from "./Network.ts";
 import { Pod, PodProvider } from "./Pod.ts";
+import { Secret, SecretProvider } from "./Secret.ts";
 import { Volume, VolumeProvider } from "./Volume.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("Quadlet") {}
@@ -20,8 +21,14 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  * ```
  */
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([Container, Pod, Network, Volume])).pipe(
+  Layer.effect(Providers, Provider.collection([Container, Pod, Network, Volume, Secret])).pipe(
     Layer.provide(
-      Layer.mergeAll(ContainerProvider(), PodProvider(), NetworkProvider(), VolumeProvider()),
+      Layer.mergeAll(
+        ContainerProvider(),
+        PodProvider(),
+        NetworkProvider(),
+        VolumeProvider(),
+        SecretProvider(),
+      ),
     ),
   );

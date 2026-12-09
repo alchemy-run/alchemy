@@ -61,5 +61,19 @@ export const activeState = (unit: string) => property(unit, "ActiveState");
 export const podmanExists = (kind: "container" | "volume" | "network" | "pod", name: string) =>
   run(["podman", kind, "exists", name]).pipe(Effect.map((result) => result.exitCode === 0));
 
+/** A Podman secret as podman itself reports it: `undefined` when there is none. */
+export const podmanSecret = (name: string) =>
+  run(["podman", "secret", "inspect", "--showsecret", name]).pipe(
+    Effect.map((result) => {
+      if (result.exitCode !== 0) return undefined;
+      const [entry] = JSON.parse(result.stdout) as Array<{
+        ID: string;
+        SecretData: string;
+        Spec: { Labels?: Record<string, string> };
+      }>;
+      return { id: entry!.ID, data: entry!.SecretData, labels: entry!.Spec.Labels ?? {} };
+    }),
+  );
+
 /** The tags `pnpm lint:tests` requires: the provider, the resource kind, and that the test runs on this machine. */
 export const tags = (kind: string) => ["provider:quadlet", `provider:quadlet:${kind}`, "local"];

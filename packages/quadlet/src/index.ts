@@ -13,4 +13,5 @@ export type { UnitScope, UnitState } from "./internal/systemctl.ts";
 export * from "./Network.ts";
 export * from "./Pod.ts";
 export * from "./Providers.ts";
+export * from "./Secret.ts";
 export * from "./Volume.ts";
