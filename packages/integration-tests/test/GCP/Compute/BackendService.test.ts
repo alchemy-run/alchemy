@@ -138,7 +138,7 @@ test.provider(
       const gone = yield* waitUntilGone(created.project, created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 300_000 },
 );
 
 test.provider.skipIf(!!process.env.FAST)(
