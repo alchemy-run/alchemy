@@ -9,7 +9,9 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import ConvexEffectWorker from "./fixtures/effect-worker.ts";
+import { AddMessage, ListMessages, Secret } from "./fixtures/effect/src/messages.ts";
 import { EffectDeployment } from "./fixtures/resources.ts";
 import { EFFECT_FIXTURE_DIR } from "./support.ts";
 
@@ -168,6 +170,50 @@ test(
   "middleware fails the call with its declared error, which the caller decodes",
   Effect.gen(function* () {
     expect((yield* get("/secret")).tag).toBe("NotSignedIn");
+  }),
+  options,
+);
+
+test(
+  "a client calls functions by their declarations and decodes their failures",
+  Effect.gen(function* () {
+    const { convexUrl } = yield* stack;
+    yield* Effect.gen(function* () {
+      const convex = yield* Convex.Client;
+      const id = yield* convex.mutation(AddMessage, { channel: "client", body: "hi" });
+      const messages = yield* convex.query(ListMessages, { channel: "client" });
+      const message = messages.find((row) => row._id === id);
+      expect(message?.sentAt).toBeInstanceOf(Date);
+      const empty = yield* convex
+        .mutation(AddMessage, { channel: "", body: "hi" })
+        .pipe(Effect.flip);
+      expect(empty._tag).toBe("EmptyChannel");
+      // A middleware's declared error decodes like the function's own.
+      const anonymous = yield* convex.mutation(Secret, {}).pipe(Effect.flip);
+      expect(anonymous._tag).toBe("NotSignedIn");
+    }).pipe(Effect.provide(Convex.ClientHttp(convexUrl)));
+  }),
+  options,
+);
+
+test(
+  "a subscription delivers a query's new result after a write",
+  Effect.gen(function* () {
+    const { convexUrl } = yield* stack;
+    yield* Effect.gen(function* () {
+      const convex = yield* Convex.Client;
+      const live = yield* Convex.Subscriptions;
+      const results = yield* live.subscribe(ListMessages, { channel: "live" }).pipe(
+        Stream.tap((rows) =>
+          rows.length === 0
+            ? convex.mutation(AddMessage, { channel: "live", body: "pushed" })
+            : Effect.void,
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+      );
+      expect(results.map((rows) => rows.map((row) => row.body))).toEqual([[], ["> pushed"]]);
+    }).pipe(Effect.provide(Convex.ClientWebSocket(convexUrl)), Effect.scoped);
   }),
   options,
 );

@@ -1,5 +1,6 @@
 export * from "./AuthProvider.ts";
-export { ConvexFunctionError } from "./BindingHttp.ts";
+export * from "./Client.ts";
+export { ConvexFunctionError } from "./Errors.ts";
 export {
   Credentials,
   CredentialsFromEnv,
