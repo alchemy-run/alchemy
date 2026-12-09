@@ -1,21 +1,26 @@
 import * as Railway from "@alchemy.run/railway";
+import type { PropsInput } from "alchemy/Input";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+import { yieldDeclared } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { clusterShardGroups, Database as ClusterDatabase } from "../Database.ts";
+
+type PostgresInput = PropsInput<Railway.PostgresProps>;
 
 export interface DatabaseProps {
   /**
    * Railway Project the database and the pool's runners run in.
    * @default a Project of the database's own
    */
-  project?: Railway.PostgresProps["project"];
+  project?: PostgresInput["project"];
   /**
    * Environment of {@link project} to run in.
    * @default the project's primary environment
    */
-  environment?: Railway.PostgresProps["environment"];
+  environment?: PostgresInput["environment"];
   /**
    * Railway region of the database and its volume, such as `us-west2`.
    * @default the workspace's default region
@@ -26,6 +31,19 @@ export interface DatabaseProps {
    * @default "ghcr.io/railwayapp-templates/postgres-ssl:16"
    */
   image?: string;
+  /**
+   * Name of the Postgres service, which is also its private hostname
+   * (`{name}.railway.internal`).
+   * @default generated from the stack, stage and id
+   */
+  name?: string;
+  /**
+   * Keep the Postgres service and its volume when Alchemy would delete
+   * them. Railway deletes a database with its project or environment, so
+   * keep those too.
+   * @default false
+   */
+  retain?: boolean;
 }
 
 /**
@@ -62,6 +80,16 @@ const privateUrl = (uri: string) => {
  * export const Database = ClusterRailway.Database("Cluster", { project: Project });
  * ```
  *
+ * ### Keeping the database
+ * **Example:** A named database kept when it leaves the stack
+ * ```typescript
+ * export const Database = ClusterRailway.Database("Cluster", {
+ *   project: Project,
+ *   name: "cluster-db",
+ *   retain: true,
+ * });
+ * ```
+ *
  * @primitive
  */
 export const Database = (id: string, props: DatabaseProps = {}) =>
@@ -72,17 +100,25 @@ export const Database = (id: string, props: DatabaseProps = {}) =>
         // Runners read their database from their own environment at runtime.
         return { url: Redacted.make(""), shardGroups: undefined as never };
       }
-      const project = props.project ?? (yield* Railway.Project(`${id}Project`, {}));
-      const postgres = yield* Railway.Postgres(`${id}Postgres`, {
+      // Resolved before `retain` applies, so it keeps only the database: a
+      // project or environment given as an Effect is declared here, outside it.
+      const project =
+        (yield* yieldDeclared(props.project)) ?? (yield* Railway.Project(`${id}Project`, {}));
+      const environment = yield* yieldDeclared(props.environment);
+      const declared = Railway.Postgres(`${id}Postgres`, {
         project,
-        environment: props.environment,
+        environment,
         region: props.region,
         image: props.image,
+        name: props.name,
         public: false,
       });
+      const postgres = yield* props.retain === true
+        ? declared.pipe(RemovalPolicy.retain())
+        : declared;
       return {
         url: postgres.connectionUri.pipe(Output.map((uri) => Redacted.make(privateUrl(uri)))),
-        network: { kind: "railway" as const, project, environment: props.environment },
+        network: { kind: "railway" as const, project, environment },
         shardGroups: yield* clusterShardGroups(id),
       };
     }),
