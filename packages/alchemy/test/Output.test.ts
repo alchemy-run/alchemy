@@ -925,6 +925,22 @@ describe("Output.upstream / hasOutputs / resolveUpstream", { tags: ["unit", "loc
     });
     expect(Object.keys(result).sort()).toEqual(["RA", "RB"]);
   });
+
+  it("resolveUpstream returns typed UpstreamResource records and ignores non-string Type/FQN", () => {
+    type IsAny<T> = 0 extends 1 & T ? true : false;
+    type AssertFalse<T extends false> = T;
+    type Equal<A, B> =
+      (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+    type AssertTrue<T extends true> = T;
+
+    const valid = Output.resolveUpstream({ Type: "Test.Thing", FQN: "Thing" });
+    type _NotAny = AssertFalse<IsAny<typeof valid>>;
+    type _IsRecord = AssertTrue<Equal<typeof valid, Record<string, Output.UpstreamResource>>>;
+
+    expect(valid.Thing?.Type).toBe("Test.Thing");
+    expect(valid.Thing?.FQN).toBe("Thing");
+    expect(Output.resolveUpstream({ Type: 42, FQN: 7 })).toEqual({});
+  });
 });
 
 // effect ≥4.0.0-beta.103's Context is self-referential (cacheRoot points back
