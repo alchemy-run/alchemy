@@ -970,8 +970,10 @@ const makePlan = <A>(
         // return one (e.g. no diff fn, or a diff that omits `stables`).
         const stables: string[] = diff?.stables ?? provider.stables ?? [];
 
+        // An interrupted replacement has no attributes yet. Keep its outputs
+        // unresolved so dependents read them from the replacement.
         const surviving: Exposure =
-          stables.length > 0
+          stables.length > 0 && oldState.attr !== undefined
             ? {
                 value: new Output.ResourceExpr(
                   resourceExpr.src,

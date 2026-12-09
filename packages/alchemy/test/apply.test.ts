@@ -63,6 +63,7 @@ import {
   PhasedTarget,
   ProbeBinding,
   StaticStablesResource,
+  StaticStablesResourceHooks,
   TestLayers,
   TestResource,
   TestResourceHooks,
@@ -2997,6 +2998,37 @@ describe("from updating state", { tags: ["unit", "local"] }, () => {
 });
 
 describe("from replacing state", { tags: ["unit", "local"] }, () => {
+  test.provider("a dependent receives the output of a resumed replacement", (stack) =>
+    Effect.gen(function* () {
+      const program = (generation: string, revision: string) =>
+        Effect.gen(function* () {
+          const source = yield* StaticStablesResource("Source", {
+            replaceString: generation,
+            string: revision,
+          });
+          const host = yield* BindingTarget("Host", { name: revision });
+          yield* host.bind("Source", { env: { SOURCE_ID: source.stableId } });
+          return { sourceId: source.stableId, env: host.env };
+        });
+
+      yield* stack.deploy(program("original", "v1"));
+      const failed = yield* stack.deploy(program("replacement", "v2")).pipe(
+        Effect.provideService(StaticStablesResourceHooks, {
+          create: () => Effect.fail(new ResourceFailure()),
+        }),
+        Effect.exit,
+      );
+      assert(Exit.isFailure(failed));
+      const state = yield* getState<ReplacingResourceState>("Source");
+      expect(state?.status).toBe("replacing");
+      expect(state?.attr).toBeUndefined();
+
+      const result = yield* stack.deploy(program("replacement", "v3"));
+      expect(result.sourceId).toBe("stable-Source");
+      expect(result.env).toEqual({ SOURCE_ID: result.sourceId });
+    }),
+  );
+
   test.provider("continue replacement when props unchanged", (stack) =>
     Effect.gen(function* () {
       // 1. Create initial resource
