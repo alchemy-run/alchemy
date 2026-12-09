@@ -23,10 +23,12 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
+  addServiceInstance,
   environmentServiceInstances,
-  waitUntilDeleted,
-  projectServices,
   environmentVolumes,
+  projectServices,
+  sharedWithOtherEnvironments,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
@@ -107,7 +109,12 @@ const serviceInstanceDeployV2 = Query.fn((args: { environmentId: string; service
   Railway.serviceInstanceDeployV2(args),
 );
 const deploymentCancel = Query.fn((args: { id: string }) => Railway.deploymentCancel(args));
-const serviceDelete = Query.fn((args: { id: string }) => Railway.serviceDelete(args));
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 const createVolume = Query.fn((args: { input: VolumeCreateInput }) => {
   const volume = Railway.volumeCreate(args);
   return { id: volume.id, name: volume.name };
@@ -771,6 +778,25 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     Effect.catchTag("Railway.MySQLPending", () => getInstance(environmentId, serviceId)),
   );
 
+/**
+ * Wait for the instance {@link addServiceInstance} added. A new environment
+ * gets many at once, so this waits longer than for a created service's, and
+ * fails rather than continue without one.
+ */
+const waitForAddedInstance = (environmentId: string, serviceId: string) =>
+  getInstance(environmentId, serviceId).pipe(
+    Effect.flatMap((instance) =>
+      instance === undefined
+        ? Effect.fail(new MySQLPending({ serviceId, status: "creating" }))
+        : Effect.succeed(instance),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.MySQLPending",
+      times: 40,
+      schedule: Schedule.spaced("2 seconds"),
+    }),
+  );
+
 const waitForDeployment = (environmentId: string, serviceId: string) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
@@ -1036,6 +1062,8 @@ export const MySQLProvider = () =>
         (yield* generatePassword);
       const variables = desiredVariables({ user, password, database });
 
+      const existed = current !== undefined;
+
       if (current === undefined) {
         const created = yield* serviceCreate({
           input: { projectId, environmentId, name, source: { image: sourceImage }, variables },
@@ -1051,7 +1079,13 @@ export const MySQLProvider = () =>
         current = yield* serviceUpdate({ id: current.id, input: { name } });
       }
 
-      let instance = yield* waitForInstance(environmentId, current.id);
+      // Railway doesn't fan an existing service out to other environments: a
+      // database another environment created has no instance in this one.
+      const added = existed && (yield* getInstance(environmentId, current.id)) === undefined;
+      if (added) yield* addServiceInstance(environmentId, current.id, sourceImage);
+      let instance = added
+        ? yield* waitForAddedInstance(environmentId, current.id)
+        : yield* waitForInstance(environmentId, current.id);
       let needsDeploy = false;
 
       const observedImage = instance?.source?.image ?? undefined;
@@ -1099,10 +1133,20 @@ export const MySQLProvider = () =>
         );
       }
       if (volume === undefined) {
+        // An earlier, interrupted run's volume can be listed only a while after
+        // it was created: when the service already had its instance here, wait
+        // for it rather than create a second one.
+        const mayBeUnlisted = existed && !added;
         volume = yield* findVolume(
           environmentId,
           projectId,
           (row) => (row.serviceId ?? undefined) === current!.id || row.volume.name === volumeName,
+        ).pipe(
+          Effect.repeat({
+            until: (found) => found !== undefined || !mayBeUnlisted,
+            times: 6,
+            schedule: Schedule.spaced("5 seconds"),
+          }),
         );
       }
       if (volume === undefined) {
@@ -1229,16 +1273,29 @@ export const MySQLProvider = () =>
         }
       }
       // Delete the SERVICE next — its teardown cascades onto the proxies.
+      // Another environment may share it (see addServiceInstance), so delete
+      // only this environment's instance; Railway drops the service with its
+      // last instance.
+      const scoped = environmentId.length > 0;
       if (serviceId.length > 0) {
-        yield* serviceDelete({ id: serviceId }).pipe(
+        yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
         yield* waitUntilDeleted(
           "Service",
           serviceId,
-          getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+          scoped
+            ? getInstance(environmentId, serviceId).pipe(
+                Effect.map((instance) => instance === undefined),
+              )
+            : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
+      // The volume is shared too: delete it only once no environment uses it.
+      const shared =
+        scoped &&
+        serviceId.length > 0 &&
+        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Proxies usually disappear with the service; wait for the cascade
       // instead of fighting the teardown's lock, then force-delete any
       // survivor (which no-ops on NotFound).
@@ -1259,7 +1316,7 @@ export const MySQLProvider = () =>
       } else if (output.tcpProxyId !== undefined && output.tcpProxyId.length > 0) {
         yield* deleteProxy(output.tcpProxyId);
       }
-      if (output.volumeId.length > 0) {
+      if (output.volumeId.length > 0 && !shared) {
         yield* volumeDelete({ volumeId: output.volumeId }).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
