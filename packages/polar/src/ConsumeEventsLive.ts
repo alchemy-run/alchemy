@@ -88,7 +88,7 @@ export const ConsumeEventsLive = Layer.effect(
             secret: resolved,
           }).pipe(
             Effect.catchTag(
-              ["PolarWebhookSignatureError", "PolarWebhookPayloadParseError", "CryptoError"],
+              ["PolarWebhookSignatureError", "PolarWebhookPayloadParseError"],
               () => Effect.undefined,
             ),
           );
