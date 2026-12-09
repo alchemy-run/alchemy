@@ -148,7 +148,11 @@ export class ServiceDeployFailed extends Data.TaggedError("Railway.ServiceDeploy
 class ServicePending extends Data.TaggedError("Railway.ServicePending")<{
   serviceId: string;
   status: string;
-}> {}
+}> {
+  override get message() {
+    return `Railway has no instance of service ${this.serviceId} in this environment yet (${this.status})`;
+  }
+}
 
 class ServiceDeployPending extends Data.TaggedError("Railway.ServiceDeployPending")<{
   serviceId: string;
@@ -528,7 +532,8 @@ const syncAutoUpdates = Effect.fn(function* (input: {
   });
 });
 
-const waitForInstance = (environmentId: string, serviceId: string) =>
+/** Polls every 2 seconds, `times` more times, for the service's instance in the environment. */
+const awaitInstance = (environmentId: string, serviceId: string, times: number) =>
   getInstance(environmentId, serviceId).pipe(
     Effect.flatMap((instance) => {
       if (instance === undefined) {
@@ -538,11 +543,15 @@ const waitForInstance = (environmentId: string, serviceId: string) =>
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.ServicePending",
-      // serviceCreate fans the instance out to each environment
-      // asynchronously; wait a bounded interval for it to appear.
-      times: 10,
+      times,
       schedule: Schedule.spaced("2 seconds"),
     }),
+  );
+
+// serviceCreate fans the instance out to each environment asynchronously;
+// wait a bounded interval for it to appear.
+const waitForInstance = (environmentId: string, serviceId: string) =>
+  awaitInstance(environmentId, serviceId, 10).pipe(
     Effect.catchTag("Railway.ServicePending", () => getInstance(environmentId, serviceId)),
   );
 
@@ -831,7 +840,9 @@ const ensureInstance = (input: {
         patch: { services: { [input.serviceId]: { source: input.source } } },
       }),
     );
-    return yield* waitForInstance(input.environmentId, input.serviceId);
+    // A new environment materializes every added instance at once, which can
+    // take minutes; without the instance, later calls fail far from the cause.
+    return yield* awaitInstance(input.environmentId, input.serviceId, 40);
   });
 
 // Railway keeps one service per project with an instance per environment.

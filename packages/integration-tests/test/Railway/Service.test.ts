@@ -545,6 +545,12 @@ test.provider(
       );
       expect(created.stage.serviceId).toEqual(created.prod.serviceId);
       expect(created.stage.environmentId).not.toEqual(created.prod.environmentId);
+      // The instance added to the fresh environment exists once deploy returns.
+      const stagingInstance = yield* readServiceInstance(
+        created.stage.environmentId,
+        created.stage.serviceId,
+      );
+      expect(stagingInstance.serviceId).toEqual(created.stage.serviceId);
 
       // Dropping the staging Service must only delete its instance.
       yield* stack.deploy(
