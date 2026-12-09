@@ -21,10 +21,13 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack), { timeout: 240_000 });
 const send = (request: HttpClientRequest.HttpClientRequest) =>
   HttpClient.execute(request).pipe(
     Effect.flatMap((response) =>
-      response.status < 300 ? response.json : Effect.fail(new Error(`HTTP ${response.status}`)),
+      response.status === 204
+        ? Effect.succeed(undefined)
+        : response.status < 300
+          ? response.json
+          : Effect.fail(new Error(`HTTP ${response.status}`)),
     ),
-    // A fresh workers.dev URL takes a few seconds to serve.
-    Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 8 }),
+    Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 4 }),
   );
 
 test(
@@ -32,18 +35,23 @@ test(
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/+$/, "");
-    const user = `example-${base
-      .replace(/[^a-z0-9]/gi, "")
-      .slice(-12)
-      .toLowerCase()}`;
+    // One customer per deployed Worker, so stages never share one.
+    const user = `example-${new URL(base).hostname.split(".")[0]!.slice(-12)}`;
+    const email = encodeURIComponent(`polar-test+${user}@alchemy.run`);
 
-    // A leftover customer from an interrupted run.
-    yield* HttpClient.execute(HttpClientRequest.delete(`${base}/customer?user=${user}`)).pipe(
-      Effect.ignore,
+    // A fresh workers.dev URL takes a while to serve; wait for it once.
+    yield* HttpClient.execute(HttpClientRequest.get(base)).pipe(
+      Effect.flatMap((response) =>
+        response.status === 200 ? Effect.void : Effect.fail(new Error(`HTTP ${response.status}`)),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 40 }),
     );
 
+    // A leftover customer from an interrupted run.
+    yield* send(HttpClientRequest.delete(`${base}/customer?user=${user}`));
+
     const customer = (yield* send(
-      HttpClientRequest.post(`${base}/signup?user=${user}&email=polar-test+${user}@alchemy.run`),
+      HttpClientRequest.post(`${base}/signup?user=${user}&email=${email}`),
     )) as { id: string };
     expect(customer.id).toBeString();
 
@@ -73,7 +81,7 @@ test(
     };
     expect(portal.url).toStartWith("https://");
 
-    yield* send(HttpClientRequest.delete(`${base}/customer?user=${user}`)).pipe(Effect.ignore);
+    yield* send(HttpClientRequest.delete(`${base}/customer?user=${user}`));
   }),
-  { timeout: 120_000 },
+  { timeout: 240_000 },
 );

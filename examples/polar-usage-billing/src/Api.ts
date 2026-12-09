@@ -144,7 +144,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // DELETE /customer?user=… removes the customer.
         if (url.pathname === "/customer" && request.method === "DELETE") {
-          yield* deleteCustomer({ external_id: user });
+          // Deleting a customer who doesn't exist is fine.
+          yield* deleteCustomer({ external_id: user }).pipe(
+            Effect.catchTag("NotFound", () => Effect.void),
+          );
           return HttpServerResponse.empty({ status: 204 });
         }
 

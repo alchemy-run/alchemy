@@ -108,8 +108,10 @@ fetch: Effect.gen(function* () {
 ## Buy the plan
 
 <PackageManagers script={`{run} alchemy deploy
-curl -X POST "$URL/signup?user=user-42&email=you+test@example.org"
+curl -X POST "$URL/signup?user=user-42" --url-query "email=you@yourcompany.com"
 curl -X POST "$URL/checkout?user=user-42"`} />
+
+Use an address that can receive mail: Polar rejects reserved domains like `example.com`, and `--url-query` encodes characters like `+` that a query string would otherwise turn into spaces.
 
 Open the returned URL and pay with the test card `4242 4242 4242 4242`. The customer now has an active Pro subscription and 100,000 tokens credited.
 
