@@ -57,11 +57,12 @@ export default class VpcBindingsWorker extends Cloudflare.Worker<VpcBindingsWork
         }
         if (url.pathname === "/tcp") {
           const socket = yield* network.connect(url.searchParams.get("address") ?? "");
+          // The socket connects when its reader opens, so open it before writing.
+          const { pull } = yield* socket.reader;
           const writer = yield* socket.writer;
           yield* writer.write(
             `GET ${url.searchParams.get("path") ?? "/"} HTTP/1.0\r\nHost: origin\r\n\r\n`,
           );
-          const { pull } = yield* socket.reader;
           const chunks = yield* pull;
           const body = Array.from(chunks, (chunk) =>
             typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),

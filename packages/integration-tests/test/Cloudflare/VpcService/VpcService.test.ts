@@ -284,13 +284,15 @@ const tunnelConnector = (accountId: string, tunnelId: string, token: string) =>
 const getThrough = (url: string, expected: string) =>
   HttpClient.get(url).pipe(
     Effect.flatMap((res) => res.json),
+    Effect.timeout("20 seconds"),
     Effect.flatMap((body) => {
       const result = body as { status?: number; body?: string };
       return result.status === 200 && result.body?.includes(expected)
         ? Effect.succeed(result.body)
         : Effect.fail(new NotYetThrough({ body }));
     }),
-    Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 30 }),
+    Effect.tapError((error) => Effect.logWarning(`${url}: ${JSON.stringify(error)}`)),
+    Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 15 }),
   );
 
 test.provider.skipIf(!cloudflaredBin)(
@@ -334,10 +336,6 @@ test.provider.skipIf(!cloudflaredBin)(
             }),
           );
 
-          // VpcService.Fetch: the service's host, whatever the URL names.
-          expect(yield* getThrough(`${effectUrl}/service`, "Example Domain")).toContain(
-            "Example Domain",
-          );
           // Tunnel.Network fetch: the address in the URL, through the tunnel.
           expect(
             yield* getThrough(
@@ -359,6 +357,10 @@ test.provider.skipIf(!cloudflaredBin)(
               "origin:/via-env",
             ),
           ).toBe("origin:/via-env");
+          // VpcService.Fetch: the service's host, whatever the URL names.
+          expect(yield* getThrough(`${effectUrl}/service`, "Example Domain")).toContain(
+            "Example Domain",
+          );
         }),
       );
 
