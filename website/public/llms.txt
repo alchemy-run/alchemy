@@ -1384,6 +1384,37 @@ Products, prices, coupons, customers, payment links, and webhooks as Stack resou
 - [React to Stripe events](https://alchemy.run/stripe/guides/webhooks) — consumeEvents creates the webhook and runs one Effect per delivery. Which events to listen for, thin events, delivery to a Lambda through EventBridge, and managing the endpoint yourself.
 - [Collect tax and pay out](https://alchemy.run/stripe/guides/tax-and-payouts) — Stripe Tax settings, your business's tax ids, customers' tax status, and the payout schedule, declared in your Stack and restored when you destroy it.
 
+## Polar
+
+Polar products, prices, meters, benefits, discounts, checkout links and webhooks as Stack resources, with usage events, checkouts and customer entitlements as bindings in a Worker or Lambda.
+
+- [Polar](https://alchemy.run/polar) — Declare Polar products, prices, meters and benefits next to the code that sells them, and bill for usage from your Worker or Lambda.
+- [What is Polar?](https://alchemy.run/polar/what-is-polar) — The concepts behind Polar — organizations, products and prices, meters and usage events, benefits, customers, checkout and webhooks — and how @alchemy.run/polar models each of them.
+- [Setup](https://alchemy.run/polar/setup) — Connect Alchemy to a Polar organization with an organization access token, in production or the sandbox.
+- [Part 1: Track usage](https://alchemy.run/polar/tutorial/part-1) — Create a Worker that reports AI token usage to Polar, and a meter that adds it up.
+- [Part 2: Set up the catalog](https://alchemy.run/polar/tutorial/part-2) — Sell a Pro plan with a monthly fee, 100,000 included tokens, and a price per token after that.
+- [Part 3: Checkout and customers](https://alchemy.run/polar/tutorial/part-3) — Create a Polar customer per user, start a checkout for the Pro plan, and open the customer portal.
+- [Part 4: Sync customer state](https://alchemy.run/polar/tutorial/part-4) — Gate usage on a customer's token balance, and keep each user's plan up to date with Polar's customer.state_changed webhook.
+- [Part 5: Go live](https://alchemy.run/polar/tutorial/part-5) — Deploy the same Stack to a production Polar organization and pass Polar's account review.
+- [Organizations and tokens](https://alchemy.run/polar/organizations-and-tokens) — How a Polar organization holds your catalog, how sandbox and production stay apart, and which token your deploys and runtimes use.
+- [Events](https://alchemy.run/polar/usage/events) — Send usage events to Polar from a Worker or Lambda — the event's shape, idempotency, LLM token and cost fields, and the rules that decide which bill an event lands on.
+- [Meters](https://alchemy.run/polar/usage/meters) — Turn Polar usage events into billable quantities with meters — filters, aggregations, units, and archiving.
+- [Credits](https://alchemy.run/polar/usage/credits) — Include usage in a Polar plan with meter credits — when credits are granted, rollover, balances, overage, and crediting customers by hand.
+- [Products and pricing](https://alchemy.run/polar/catalog/products) — Declare Polar products — one-time purchases and subscriptions — with fixed, pay-what-you-want, per-seat, per-unit and metered prices, trials, currencies and tax behaviour.
+- [Benefits](https://alchemy.run/polar/catalog/benefits) — Feature flags, meter credits, license keys, downloads and integrations that a Polar purchase grants and revokes.
+- [License keys](https://alchemy.run/polar/catalog/license-keys) — Issue license keys with a Polar benefit, then activate, validate and deactivate them from your app or server — expiry, activation limits, usage limits and rotation.
+- [Discounts](https://alchemy.run/polar/catalog/discounts) — Polar discounts — percentage or fixed amounts off, for one payment, every payment, or some months — with codes, redemption limits and product scopes.
+- [Pricing as Code and Alchemy](https://alchemy.run/polar/catalog/pricing-as-code) — How Polar's own Pricing as Code (polar.config.ts and catalog versions) relates to declaring your catalog with Alchemy, and why one organization uses one or the other.
+- [Checkout](https://alchemy.run/polar/customers/checkout) — Sell with Polar's hosted checkout, through permanent checkout links or a checkout per visitor, with discounts, custom fields and embedding.
+- [Customers and entitlements](https://alchemy.run/polar/customers/customers) — Create Polar customers keyed by your user ids, check what they're entitled to, and send them to the customer portal, from a Worker or Lambda.
+- [Customer portal](https://alchemy.run/polar/customers/customer-portal) — Send customers to Polar's hosted customer portal with a customer session — what they can do there, how long a session lasts, and the settings that change what's allowed.
+- [Seats and teams](https://alchemy.run/polar/customers/seats) — Sell per-seat plans with Polar — team customers, assigning and revoking seats, invitations, and how benefits reach members.
+- [Subscriptions](https://alchemy.run/polar/billing/subscriptions) — How Polar subscriptions move through trialing, active, past due, paused and canceled — renewals, failed payments, plan changes and proration, trials, and cancelling — and how to drive them from a Worker.
+- [Orders, refunds and disputes](https://alchemy.run/polar/billing/orders-refunds-disputes) — Polar orders and why they're created, invoices and receipts, full and partial refunds, disputes and chargebacks, and charging a saved card off-session.
+- [Money flow](https://alchemy.run/polar/billing/money-flow) — How a payment through Polar becomes your payout — Polar as merchant of record, sales tax and VAT, Polar's fees, and your balance.
+- [Webhooks](https://alchemy.run/polar/webhooks) — Receive Polar events — orders paid, subscriptions canceled, benefits granted — in a Worker, verified with Standard Webhooks signatures.
+- [Metrics](https://alchemy.run/polar/metrics) — Read Polar's revenue, subscription, churn, cost and margin metrics from a Worker or Lambda, and how cost data from usage events feeds them.
+
 ## Docker
 
 Local and CI Docker as Stack resources — images, containers, networks, and volumes driven through the active Docker CLI context; cloud container runtimes (Cloudflare Containers, ECS) consume the pushed image refs from their own hubs.
@@ -1542,4 +1573,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~325 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~354 KB) — only fetch it when you need to locate a specific resource's reference page.
