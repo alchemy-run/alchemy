@@ -94,3 +94,27 @@ type _InlineStageReturnsSelf = Expect<
 >;
 NamedStack.stage[anyStage];
 InlineStack.stage[anyStage];
+
+type IsAny<T> = 0 extends 1 & T ? true : false;
+type AssertFalse<T extends false> = T;
+
+declare const scratch: Test.ScratchStack;
+declare const customProgram: Effect.Effect<
+  { readonly ok: boolean },
+  { readonly _tag: "CustomError" },
+  never
+>;
+
+const scratchDeployed = scratch.deploy(customProgram);
+const scratchPlanned = scratch.plan(customProgram);
+const scratchDestroyed = scratch.destroy();
+
+type _ScratchDeployErrorNotAny = AssertFalse<IsAny<Effect.Error<typeof scratchDeployed>>>;
+type _ScratchPlanErrorNotAny = AssertFalse<IsAny<Effect.Error<typeof scratchPlanned>>>;
+type _ScratchDestroyErrorNotAny = AssertFalse<IsAny<Effect.Error<typeof scratchDestroyed>>>;
+type _ScratchDeployRetainsProgramError = Expect<
+  { readonly _tag: "CustomError" } extends Effect.Error<typeof scratchDeployed> ? true : false
+>;
+type _ScratchPlanRetainsProgramError = Expect<
+  { readonly _tag: "CustomError" } extends Effect.Error<typeof scratchPlanned> ? true : false
+>;

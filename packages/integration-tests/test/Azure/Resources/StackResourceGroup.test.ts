@@ -1,5 +1,5 @@
 import * as Azure from "@alchemy.run/azure";
-import { expect } from "@alchemy.run/test";
+import { assert, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as msi from "@distilled.cloud/azure/msi";
 import * as resources from "@distilled.cloud/azure/resources";
@@ -84,6 +84,7 @@ test.provider(
 
       const error = yield* stack.destroy().pipe(Effect.flip);
       expect(error._tag).toEqual("DestroyError");
+      assert("failures" in error);
       const failure = error.failures.find(
         (f: DeleteFailure) => f.logicalId === Azure.DEFAULT_RESOURCE_GROUP_ID,
       );
