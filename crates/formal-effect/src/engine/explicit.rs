@@ -1847,6 +1847,7 @@ impl<'m> Search<'m> {
                     (_, false) => "checked",
                 },
                 trace: at.map(trace).unwrap_or_default(),
+                unproved: None,
             })
             .chain(
                 self.model
@@ -1869,6 +1870,7 @@ impl<'m> Search<'m> {
                             "checked"
                         },
                         trace: at.map(trace).unwrap_or_default(),
+                        unproved: None,
                     }),
             )
             .collect()

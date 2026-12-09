@@ -295,6 +295,8 @@ enum Flow {
 struct Query {
     check: usize,
     text: String,
+    /// What was being run when it was asked: the command, where it is one.
+    by: Option<Sym>,
 }
 
 /// The most ways through one command that are followed before giving up on its aggregate.
@@ -2011,7 +2013,11 @@ impl<'m> Run<'m> {
             text.push_str(&format!("(assert {assumed})\n"));
         }
         text.push_str(&format!("(assert (not {goal}))\n"));
-        queries.push(Query { check, text });
+        queries.push(Query {
+            check,
+            text,
+            by: None,
+        });
     }
 
     /// Whether a value is one a type allows: what the solver must agree to for it to be, or
@@ -7802,15 +7808,275 @@ fn every(
 fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usize]) -> P<Vec<Query>> {
     let mut queries = Vec::new();
     for command in &aggregate.commands {
+        let before = queries.len();
         let ran = ways(model, given, &mut queries, |run, queries| {
             run.way(aggregate, command, assumed, queries)
         });
         if ran.is_err() {
             note(&format!("{} is not run", model.program.names.text(command.class)));
+            *UNRUN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(command.class);
         }
         ran?;
+        for query in &mut queries[before..] {
+            query.by = Some(command.class);
+        }
     }
     Ok(queries)
+}
+
+/// The command `questions` last stopped at: the one a proof does not follow.
+static UNRUN: std::sync::Mutex<Option<Sym>> = std::sync::Mutex::new(None);
+
+/// Whose proof a reason is of: one rule's, by its place among the model's checks, or
+/// everything an aggregate declares, by the aggregate's place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whom {
+    Check(usize),
+    Aggregate(usize),
+}
+
+/// Why a proof was not had.
+#[derive(Clone)]
+enum Reason {
+    /// Something of the model the proof does not follow, said as it is reported.
+    Said(String),
+    /// The solver did not say the rule is kept here: what was being run, and what it was
+    /// asked. `schema` where what is not kept is what the state's schema says.
+    Open {
+        by: Option<Sym>,
+        text: String,
+        schema: bool,
+    },
+}
+
+/// The first reason found for each: what comes later was found with less assumed.
+static WHY: std::sync::Mutex<Vec<(Whom, Reason)>> = std::sync::Mutex::new(Vec::new());
+
+fn why(whom: Whom, reason: Reason) {
+    let mut all = WHY.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !all.iter().any(|(known, _)| *known == whom) {
+        all.push((whom, reason));
+    }
+}
+
+/// The reason a question the solver did not say no to is one for, where it is of a rule
+/// or of what a schema says.
+fn open(model: &Model, query: &Query) {
+    let reason = |schema| Reason::Open {
+        by: query.by,
+        text: query.text.clone(),
+        schema,
+    };
+    if query.check < model.checks.len() {
+        why(Whom::Check(query.check), reason(false));
+    } else if usize::MAX - query.check < model.aggregates.len() {
+        why(Whom::Aggregate(usize::MAX - query.check), reason(true));
+    }
+}
+
+/// A value the solver gave, as it is written in a program.
+fn written(value: &str) -> String {
+    let value = value.trim();
+    let inner = |text: &str, operator: &str| {
+        text.strip_prefix(operator)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .map(|rest| rest.trim().to_string())
+    };
+    if let Some(rest) = inner(value, "(- ") {
+        return format!("-{}", written(&rest));
+    }
+    if let Some(rest) = inner(value, "(/ ") {
+        let parts: Vec<f64> = rest
+            .split_whitespace()
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        if let [over, under] = parts[..] {
+            if under != 0.0 {
+                return format!("{}", over / under);
+            }
+        }
+        return value.to_string();
+    }
+    match value.strip_suffix(".0") {
+        Some(whole) if whole.parse::<f64>().is_ok() => whole.to_string(),
+        _ => value.to_string(),
+    }
+}
+
+/// What a model the solver gave says of the state and the command: `held = 3` for each
+/// field it names, in the order the question declared them.
+fn example(question: &str, model: &str) -> (Vec<String>, Vec<String>) {
+    let mut values: Vec<(String, String)> = Vec::new();
+    let mut rest = model;
+    while let Some(at) = rest.find("(define-fun ") {
+        rest = &rest[at + "(define-fun ".len()..];
+        let Some(end) = rest.find(' ') else { break };
+        let name = rest[..end].trim_matches('|').to_string();
+        // Past `() Sort`: the value, to the bracket that closes the definition.
+        let Some(sort) = rest.find("() ") else { break };
+        let after = &rest[sort + 3..];
+        let Some(space) = after.find(|c: char| c.is_whitespace()) else {
+            break;
+        };
+        let body = &after[space..];
+        let (mut depth, mut quoted, mut close) = (0i32, false, body.len());
+        for (at, c) in body.char_indices() {
+            match c {
+                '"' => quoted = !quoted,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted => {
+                    depth -= 1;
+                    if depth < 0 {
+                        close = at;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        values.push((name, written(&body[..close])));
+        rest = &body[close..];
+    }
+    let (mut state, mut command) = (Vec::new(), Vec::new());
+    for line in question.lines() {
+        let Some(name) = line
+            .strip_prefix("(declare-const ")
+            .and_then(|rest| rest.split(' ').next())
+        else {
+            continue;
+        };
+        let name = name.trim_matches('|');
+        let Some((_, value)) = values.iter().find(|(known, _)| known == name) else {
+            continue;
+        };
+        let plain = name.split('!').next().unwrap_or(name);
+        if let Some(field) = plain.strip_prefix("state.") {
+            state.push(format!("{field} = {value}"));
+        } else if let Some(field) = plain.strip_prefix("command.") {
+            command.push(format!("{field} = {value}"));
+        }
+    }
+    (state, command)
+}
+
+/// Why each of the model's checks is not proved, where a reason was found: one for each
+/// of `model.checks`, in order. Said of a rule that is left `checked`. Where the solver
+/// did not say a rule is kept, it is asked for a state and a command that would break it:
+/// a state the rules proved allow, which need not be one that is ever reached.
+pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>> {
+    let names = &model.program.names;
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
+    let found: Vec<Option<&Reason>> = (0..model.checks.len())
+        .map(|at| {
+            if !of.contains(&at) {
+                return None;
+            }
+            // What stops every proof of its aggregate stops this one first.
+            let whole = place(model.checks[at].of).map(Whom::Aggregate);
+            all.iter()
+                .find(|(whom, _)| Some(*whom) == whole)
+                .or_else(|| all.iter().find(|(whom, _)| *whom == Whom::Check(at)))
+                .map(|(_, reason)| reason)
+        })
+        .collect();
+    let texts: Vec<&str> = found
+        .iter()
+        .filter_map(|reason| match reason {
+            Some(Reason::Open { text, .. }) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut models = examples(solver, &texts).into_iter();
+    found
+        .into_iter()
+        .map(|reason| {
+            Some(match reason? {
+                Reason::Said(said) => said.clone(),
+                Reason::Open { by, text, schema } => {
+                    let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
+                    let kept = if *schema {
+                        "leave a state its schema allows"
+                    } else {
+                        "keep it"
+                    };
+                    let mut said = format!("{by} is not shown to {kept}");
+                    match models.next().flatten() {
+                        Some(model) => {
+                            let (state, command) = example(text, &model);
+                            let mut from = Vec::new();
+                            if !state.is_empty() {
+                                from.push(format!("a state with {}", state.join(", ")));
+                            }
+                            if !command.is_empty() {
+                                from.push(format!("a command with {}", command.join(", ")));
+                            }
+                            if !from.is_empty() {
+                                said.push_str(&format!("\nfrom {}", from.join(", by ")));
+                                said.push_str(
+                                    "\nthe rules proved allow that state: it need not be one that is reached",
+                                );
+                            }
+                        }
+                        None => said.push_str(": the solver gave no answer in time"),
+                    }
+                    said
+                }
+            })
+        })
+        .collect()
+}
+
+/// For each question, a model the solver gave of it: none where it gave no answer.
+fn examples(solver: &str, questions: &[&str]) -> Vec<Option<String>> {
+    let none = vec![None; questions.len()];
+    if questions.is_empty() {
+        return none;
+    }
+    let mut script = String::from("(set-option :timeout 5000)\n");
+    for (at, question) in questions.iter().enumerate() {
+        script.push_str(&format!("(echo \"; question {at}\")\n(push)\n"));
+        script.push_str(question);
+        script.push_str("(check-sat)\n(get-model)\n(pop)\n");
+    }
+    let mut parts = solver.split('\t');
+    let Ok(mut child) = Process::new(parts.next().unwrap_or("z3"))
+        .args(parts)
+        .arg("-in")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return none;
+    };
+    let Some(mut stdin) = child.stdin.take() else {
+        return none;
+    };
+    let writer = std::thread::spawn(move || stdin.write_all(script.as_bytes()));
+    let Ok(output) = child.wait_with_output() else {
+        return none;
+    };
+    let _ = writer.join();
+    let Ok(said) = std::str::from_utf8(&output.stdout) else {
+        return none;
+    };
+    let mut found = none;
+    for part in said.split("; question ").skip(1) {
+        let Some((at, rest)) = part.split_once('\n') else {
+            continue;
+        };
+        let Ok(at) = at.trim().parse::<usize>() else {
+            continue;
+        };
+        if let (Some(slot), Some(model)) = (found.get_mut(at), rest.trim_start().strip_prefix("sat")) {
+            *slot = Some(model.to_string());
+        }
+    }
+    found
 }
 
 /// What a decision declares of each change it makes, proved: each by its place among the model's.
@@ -7828,6 +8094,12 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         run.decided(decision, &asked, None, queries)
     })?;
     let answered = answers(solver, &queries).ok_or(No::Unproved)?;
+    for (query, no) in queries.iter_mut().zip(&answered) {
+        if !*no {
+            query.by = Some(decision.name);
+            open(model, query);
+        }
+    }
     Ok(asked
         .into_iter()
         .filter(|at| {
@@ -8061,6 +8333,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 "a rewrite of {} is not read",
                 model.program.names.text(*unread)
             ));
+            why(
+                Whom::Aggregate(at),
+                Reason::Said(format!(
+                    "a rewrite of {} is not read, so no proof speaks for what it leaves",
+                    model.program.names.text(*unread)
+                )),
+            );
             provable[at] = false;
         }
     }
@@ -8079,6 +8358,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                     "{} is not followed",
                     model.program.names.text(rewrite.name)
                 ));
+                why(
+                    Whom::Aggregate(at),
+                    Reason::Said(format!(
+                        "the proof does not follow the rewrite {}",
+                        model.program.names.text(rewrite.name)
+                    )),
+                );
                 provable[at] = false;
             }
         }
@@ -8089,6 +8375,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 "a compaction of {} is not read",
                 model.program.names.text(*of)
             ));
+            why(
+                Whom::Aggregate(at),
+                Reason::Said(format!(
+                    "a compaction of {} is not read, so no proof speaks for what it leaves",
+                    model.program.names.text(*of)
+                )),
+            );
             provable[at] = false;
         }
     }
@@ -8144,6 +8437,23 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         "a command of {} is not run",
                         model.program.names.text(aggregate.name)
                     ));
+                    let unrun = UNRUN
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .take();
+                    why(
+                        Whom::Aggregate(at),
+                        Reason::Said(match unrun {
+                            Some(command) => format!(
+                                "the proof does not follow {}: its handler has something only a search runs",
+                                model.program.names.text(command)
+                            ),
+                            None => format!(
+                                "the proof does not follow a command of {}",
+                                model.program.names.text(aggregate.name)
+                            ),
+                        }),
+                    );
                     provable[at] = false;
                     changed = true;
                 }
@@ -8192,6 +8502,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         "a compaction of {} is not run",
                         model.program.names.text(*of)
                     ));
+                    why(
+                        Whom::Aggregate(at),
+                        Reason::Said(format!(
+                            "the proof does not follow the compaction of {}",
+                            model.program.names.text(*of)
+                        )),
+                    );
                     provable[at] = false;
                     changed = true;
                 }
@@ -8216,6 +8533,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 Err(_) => {
                     note(&format!("{} is not run", model.program.names.text(decision.name)));
                     for at in reads {
+                        why(
+                            Whom::Aggregate(at),
+                            Reason::Said(format!(
+                                "the proof does not follow {}, which records on it",
+                                model.program.names.text(decision.name)
+                            )),
+                        );
                         changed |= provable[at];
                         provable[at] = false;
                     }
@@ -8224,6 +8548,12 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         }
         if !changed {
             let Some(answered) = answers(solver, &queries) else {
+                for at in 0..model.aggregates.len() {
+                    why(
+                        Whom::Aggregate(at),
+                        Reason::Said("the solver gave no answer: is z3 installed?".to_string()),
+                    );
+                }
                 return (
                     Vec::new(),
                     Vec::new(),
@@ -8240,6 +8570,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             for (query, no) in queries.iter().zip(&answered) {
                 if !*no {
                     note(&format!("not kept: {}\n{}", query.check, query.text));
+                    open(model, query);
                 }
             }
             for (at, aggregate) in model.aggregates.iter().enumerate() {

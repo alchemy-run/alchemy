@@ -966,6 +966,7 @@ impl Engine for Tla {
             kind,
             standing: "skipped",
             trace: Vec::new(),
+            unproved: None,
         };
         for (name, _) in &model.rules {
             rules.push(skipped(name, "invariant"));

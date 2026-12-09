@@ -505,6 +505,10 @@ pub struct RuleReport {
     pub standing: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trace: Vec<String>,
+    /// Why it is `checked` and not `proved`, where proofs were asked for and a reason was
+    /// found: what is not shown to keep it, or what of the model the proof does not follow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unproved: Option<String>,
 }
 
 #[derive(Serialize)]

@@ -79,6 +79,7 @@ fn main() {
     // What a proof settles is settled for every model, not only the ones reached: it is
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
+    let mut solver_of = None;
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = std::iter::once(request.solver.clone().unwrap_or_else(|| "z3".to_string()))
@@ -86,6 +87,7 @@ fn main() {
             .collect::<Vec<_>>()
             .join("\t");
         let (checks, relations, whole) = prove::prove(&model, &solver);
+        solver_of = Some(solver.clone());
         for at in whole {
             proved[at] = true;
         }
@@ -188,6 +190,29 @@ fn main() {
             rule.standing = "proved";
             let unran = format!("{} is a rule the engine does not run: ", rule.name);
             report.unread.retain(|note| !note.starts_with(&unran));
+        }
+    }
+    // Why each rule an aggregate or a decision declares is left `checked`.
+    if let Some(solver) = solver_of {
+        let place = |at: usize| match model.checks[at].lifted {
+            Some(of) => of,
+            None => first + at,
+        };
+        let open: Vec<usize> = (0..model.checks.len())
+            .filter(|at| {
+                !model.checks[*at].helper
+                    && report
+                        .rules
+                        .get(place(*at))
+                        .is_some_and(|rule| rule.standing == "checked" && rule.unproved.is_none())
+            })
+            .collect();
+        for (at, why) in prove::unproved(&model, &solver, &open).into_iter().enumerate() {
+            if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at))) {
+                if rule.unproved.is_none() {
+                    rule.unproved = Some(why);
+                }
+            }
         }
     }
     report.tried = tried;
