@@ -112,7 +112,7 @@ test.provider(
       );
       expect(shared.DATABASE_URL).toEqual(created.template);
       expect(shared.DATABASE_URL).toEqual("${{Db.DATABASE_URL}}");
-      expect(shared.DATABASE_URL).not.toEqual(created.db.connectionUri);
+      expect(shared.DATABASE_URL).not.toEqual(Redacted.value(created.db.connectionUri));
       expect(isPostgresUri(shared.DATABASE_URL)).toBe(false);
       expect(shared.SENTRY_DSN).toEqual("https://example.ingest.sentry.io/1");
 

@@ -10,6 +10,9 @@ import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Alchemy from "alchemy";
 import * as Provider from "alchemy/Provider";
+import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
+import { isActionState, State } from "alchemy/State/State";
+import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -41,7 +44,7 @@ const firstOk = (rows: unknown): unknown => {
 };
 
 const selectOne = Effect.fn(
-  function* (_url: string) {
+  function* (_url: Redacted.Redacted<string>) {
     const sql = yield* PgClient.PgClient;
     return yield* sql`select 1 as ok`;
   },
@@ -49,7 +52,7 @@ const selectOne = Effect.fn(
     effect.pipe(
       Effect.provide(
         PgClient.layer({
-          ...resolveConnectionOptions(Redacted.make(url), { rejectUnauthorized: false }),
+          ...resolveConnectionOptions(url, { rejectUnauthorized: false }),
           // Bound each attempt so the retry schedule (not a hung socket) owns
           // the readiness budget.
           connectTimeout: "10 seconds",
@@ -190,13 +193,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.Postgres("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.Postgres.lookup({
           projectId: created.db.projectId,
@@ -223,10 +225,53 @@ test.provider(
       expect(created.db.tcpProxyDomain).toContain("proxy.rlwy.net");
       expect(created.db.tcpProxyPort).toEqual(expect.any(Number));
       expect(created.db.tcpProxyPort).toBeGreaterThan(0);
-      expect(created.db.connectionUri.includes(`${created.db.name}.railway.internal`)).toEqual(
-        true,
+      expect(Redacted.value(created.db.connectionUri)).toContain(
+        `${created.db.name}.railway.internal`,
       );
-      expect(created.db.publicConnectionUri.includes(created.db.tcpProxyDomain!)).toEqual(true);
+      expect(Redacted.value(created.db.publicConnectionUri)).toContain(created.db.tcpProxyDomain!);
+
+      // passphraseEncryption seals only Redacted values, so the row it would
+      // write for this database must not carry the password in plaintext.
+      const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+        created.db.projectId,
+        created.db.environmentId,
+        created.db.serviceId,
+      );
+      expect(password).toEqual(expect.any(String));
+      const address = { stack: stack.name, stage: stack.stage, fqn: "Db" };
+      const readRow = Effect.gen(function* () {
+        const state = yield* yield* State;
+        const stored = yield* state.get(address);
+        if (!stored || isActionState(stored) || !("attr" in stored) || !stored.attr) {
+          return yield* Effect.die(new Error("Expected a Postgres row with attributes"));
+        }
+        return { state, stored, attr: stored.attr as Railway.Postgres["Attributes"] };
+      }).pipe(Effect.provide(stack.state));
+      const { stored } = yield* readRow;
+      const sealed = yield* Effect.gen(function* () {
+        return yield* makeSealingCodec(yield* StateEncryption).encode(address, stored);
+      }).pipe(Effect.provide(passphraseEncryption({ passphrase: Redacted.make("test") })));
+      expect(sealed).toContain(created.db.serviceId);
+      expect(sealed).not.toContain(password!);
+
+      // A row written before the URIs were Redacted holds plain strings. The
+      // next deploy re-observes the database and stores them Redacted.
+      const legacy = yield* readRow;
+      yield* legacy.state.set({
+        ...address,
+        value: {
+          ...legacy.stored,
+          attr: {
+            ...legacy.attr,
+            connectionUri: Redacted.value(legacy.attr.connectionUri),
+            publicConnectionUri: Redacted.value(legacy.attr.publicConnectionUri),
+          },
+        },
+      });
+      yield* stack.deploy(program);
+      const { attr: migrated } = yield* readRow;
+      expect(Redacted.isRedacted(migrated.connectionUri)).toBe(true);
+      expect(Redacted.isRedacted(migrated.publicConnectionUri)).toBe(true);
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -276,7 +321,7 @@ test.provider(
       expect(updated.db.name).toEqual(nextName);
       expect(updated.db.projectId).toEqual(created.db.projectId);
       expect(updated.db.volumeId).toEqual(created.db.volumeId);
-      expect(updated.db.connectionUri.includes(`${nextName}.railway.internal`)).toEqual(true);
+      expect(Redacted.value(updated.db.connectionUri)).toContain(`${nextName}.railway.internal`);
 
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);

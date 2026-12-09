@@ -81,7 +81,9 @@ export const Database = (id: string, props: DatabaseProps = {}) =>
         public: false,
       });
       return {
-        url: postgres.connectionUri.pipe(Output.map((uri) => Redacted.make(privateUrl(uri)))),
+        url: postgres.connectionUri.pipe(
+          Output.map((uri) => uri.pipe(Redacted.value, privateUrl, Redacted.make)),
+        ),
         network: { kind: "railway" as const, project, environment: props.environment },
         shardGroups: yield* clusterShardGroups(id),
       };
