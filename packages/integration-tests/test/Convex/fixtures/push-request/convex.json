@@ -1,6 +1,6 @@
 {
   "node": {
-    "externalPackages": ["left-out"],
+    "externalPackages": ["is-number"],
     "nodeVersion": "22"
   },
   "bundler": {

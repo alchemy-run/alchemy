@@ -5,7 +5,6 @@ import {
   isEntryPointPath,
   isTypeScriptModule,
 } from "@alchemy.run/convex/internal/bundle/entryPoints";
-import { inputFile } from "@alchemy.run/convex/internal/bundle/esbuild";
 import {
   externalPackageVersions,
   findExternalPackages,
@@ -161,8 +160,9 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         });
         yield* fs.symlink(path.join(dir, "a.ts"), path.join(dir, "link.ts"));
         const { isolate, node } = yield* findEntryPoints(dir);
+        const relative = (file: string) => path.relative(dir, file).split(path.sep).join("/");
         // Only `convex.config.ts` marks a component folder: the CLI does not look for the `.js` name.
-        expect(isolate.map((file) => path.relative(dir, file))).toEqual([
+        expect(isolate.map(relative)).toEqual([
           "Z.ts",
           "_private.ts",
           "a/z.ts",
@@ -170,7 +170,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           "b.ts",
           "jsWidget/inside.ts",
         ]);
-        expect(node.map((file) => path.relative(dir, file))).toEqual(["node.ts"]);
+        expect(node.map(relative)).toEqual(["node.ts"]);
       }),
     { tags },
   );
@@ -347,26 +347,6 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         expect(yield* describe("none")).toMatchObject({ component: { hasConfig: false } });
         expect(yield* describe("absent")).toMatchObject({ component: { hasConfig: false } });
         expect(yield* describe("file.txt")).toHaveProperty("error");
-      }),
-    { tags },
-  );
-
-  it.effect(
-    "only real files of esbuild's input list count as inputs",
-    () =>
-      Effect.sync(() => {
-        expect(inputFile("convex/notes.ts")).toBe("convex/notes.ts");
-        expect(inputFile("../shared/a:b.ts")).toBe("../shared/a:b.ts");
-        expect(inputFile("wasm-binary:/app/convex/add.wasm")).toBe("/app/convex/add.wasm");
-        for (const key of [
-          "wasm-stub:/app/convex/add.wasm",
-          "server-only-stub:server-only",
-          "async-hooks-shim:node:async_hooks",
-          "convex-virtual-config:./convex/convex.config.js",
-          "(disabled):node_modules/ws/browser.js",
-        ]) {
-          expect(inputFile(key)).toBeUndefined();
-        }
       }),
     { tags },
   );

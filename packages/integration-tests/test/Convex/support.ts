@@ -66,11 +66,15 @@ export const SELF_HOSTED_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtu
 /** The Convex CLI that this package installs, for tests that compare with it. */
 export const CONVEX_CLI = NodePath.join(import.meta.dirname, "../../node_modules/.bin/convex");
 
-/** Run the Convex CLI in the fixture app. The key goes through the environment, never argv. */
-export const convexCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
+/** Run the Convex CLI in an app folder. The key goes through the environment, never argv. */
+export const convexCli = (
+  args: ReadonlyArray<string>,
+  env: Record<string, string>,
+  cwd: string = FIXTURE_DIR,
+) =>
   Effect.sync(() => {
     const result = NodeChildProcess.spawnSync(CONVEX_CLI, [...args], {
-      cwd: FIXTURE_DIR,
+      cwd,
       env: {
         NODE_ENV: "production",
         PATH: process.env.PATH ?? "",
@@ -95,4 +99,49 @@ export const scratchApp = Effect.fn(function* (name: string, source: string = FI
   yield* fs.copy(source, dir);
   yield* fs.remove(path.join(dir, "convex/_generated"), { recursive: true, force: true });
   return dir;
+});
+
+/** A Convex app with components, a schema, HTTP routes, crons, an auth config and convex.json options. */
+export const PUSH_REQUEST_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/push-request");
+
+const NODE_MODULE = `"use node";
+import { createHash } from "node:crypto";
+import { actionGeneric } from "convex/server";
+import isNumber from "is-number";
+
+export const digest = actionGeneric({
+  args: {},
+  handler: async () => createHash("sha256").update(String(isNumber(1))).digest("hex"),
+});
+`;
+
+/**
+ * Adds what the fixture cannot hold in this repository: an installed package
+ * and a module that imports it. The package is a real one, because a backend
+ * installs an external package from the npm registry. Only its name and
+ * version are read on this machine.
+ */
+export const addExternalPackage = Effect.fn(function* (appDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const packageDir = path.join(appDir, "node_modules/is-number");
+  yield* fs.makeDirectory(packageDir, { recursive: true });
+  yield* fs.writeFileString(
+    path.join(packageDir, "package.json"),
+    JSON.stringify({ name: "is-number", version: "7.0.0", main: "index.js" }),
+  );
+  yield* fs.writeFileString(
+    path.join(packageDir, "index.js"),
+    `module.exports = (value) => typeof value === "number";\n`,
+  );
+  yield* fs.writeFileString(
+    path.join(appDir, "package.json"),
+    JSON.stringify({
+      name: "convex-push-request-test-fixture",
+      private: true,
+      type: "module",
+      dependencies: { convex: "1.49.0", "is-number": "7.0.0" },
+    }),
+  );
+  yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), NODE_MODULE);
 });

@@ -1,10 +1,14 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
+import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
+import { pushBody } from "@alchemy.run/convex/internal/push";
+import { blockingIndexes, droppedIndexes } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
+import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
@@ -18,7 +22,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
-import { scratchApp } from "./support.ts";
+import { addExternalPackage, convexCli, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
 // A self-hosted backend in Docker, so the push path runs on this machine with
 // no cloud account: the push requests, variable ordering, rollback and ownership.
@@ -62,6 +66,7 @@ const app = (
     adopting?: boolean;
     /** Another address of the same backend, such as a proxy in front of it. */
     url?: string;
+    allowUnstagingSchema?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -82,8 +87,20 @@ const app = (
         },
         rootDir: functions.rootDir,
         env: functions.env,
+        allowUnstagingSchema: functions.allowUnstagingSchema,
       }).pipe(adopt(functions.adopting ?? false));
     }
+  });
+
+const ready = (backend: Backend) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    yield* client.get(`${backend.url}/version`).pipe(
+      Effect.flatMap((response) =>
+        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
+    );
   });
 
 /** Deploys the container alone, and waits for the backend to answer. */
@@ -94,13 +111,7 @@ const startBackend = (
 ) =>
   Effect.gen(function* () {
     yield* stack.deploy(app(suffix, backend));
-    const client = yield* HttpClient.HttpClient;
-    yield* client.get(`${backend.url}/version`).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    );
+    yield* ready(backend);
   });
 
 const variables = (backend: Backend) =>
@@ -130,10 +141,12 @@ const FINISH_PUSH = "/api/deploy2/finish_push";
 /**
  * A proxy in front of the backend. After `loseCommitAnswer`, it still passes
  * the commit of a push on, but answers 502 in place of the backend's answer.
+ * After `changeVariableBeforeCommit`, it sets a variable on the backend
+ * before it passes the commit on, as another deploy could.
  */
 const lossyProxy = (backend: Backend) =>
   Effect.gen(function* () {
-    const state = { loseCommitAnswer: false };
+    const state = { loseCommitAnswer: false, changeVariableBeforeCommit: false };
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({
@@ -145,6 +158,16 @@ const lossyProxy = (backend: Backend) =>
             for (const name of ["content-type", "authorization"]) {
               const value = request.headers.get(name);
               if (value !== null) headers.set(name, value);
+            }
+            if (state.changeVariableBeforeCommit && pathname === FINISH_PUSH) {
+              await fetch(`${backend.url}/api/v1/update_environment_variables`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Convex ${Redacted.value(backend.adminKey)}`,
+                },
+                body: JSON.stringify({ changes: [{ name: "OTHER", value: "theirs" }] }),
+              });
             }
             const answer = await fetch(`${backend.url}${pathname}${search}`, {
               method: request.method,
@@ -167,6 +190,9 @@ const lossyProxy = (backend: Backend) =>
       url: `http://127.0.0.1:${server.port}`,
       loseCommitAnswer: Effect.sync(() => {
         state.loseCommitAnswer = true;
+      }),
+      changeVariableBeforeCommit: Effect.sync(() => {
+        state.changeVariableBeforeCommit = true;
       }),
     };
   });
@@ -309,6 +335,191 @@ test.provider(
       // The backend committed the push, so the new code needs the new value.
       expect(yield* hello(backend)).toBe("hello again");
       expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a variable that changes during the push fails the push and puts the variables back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-race");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "race", backend);
+      yield* stack.deploy(app("race", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }));
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      yield* fs.writeFileString(
+        file,
+        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
+      );
+      yield* proxy.changeVariableBeforeCommit;
+      const failed = yield* stack
+        .deploy(app("race", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+const schemaOf = (table: string) => `import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export default defineSchema({ messages: ${table} });
+`;
+
+const MESSAGES = `defineTable({ body: v.string(), tag: v.optional(v.string()) })`;
+
+test.provider(
+  "the checks before a push find a dropped and an added index of a table with documents",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-indexes");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* startBackend(stack, "indexes", backend);
+      yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+      );
+
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_tag", ["tag"])`));
+      const evaluation = yield* Push.evaluateSchema(
+        pushBody(backend.adminKey, yield* buildPushRequest({ appDir: rootDir })),
+      ).pipe(Effect.provide(fromDeployment({ url: backend.url })));
+      // The table has one document, so the size of a large table is 1 here.
+      expect(droppedIndexes(evaluation, 1)).toEqual([
+        { componentPath: "", name: "messages.by_body", documents: 1 },
+      ]);
+      expect(blockingIndexes(evaluation, 1)).toEqual([
+        { componentPath: "", name: "messages.by_tag", documents: 1 },
+      ]);
+      expect(droppedIndexes(evaluation, 2)).toEqual([]);
+      expect(blockingIndexes(evaluation, 2)).toEqual([]);
+      // With the real size, the deploy runs the same checks and pushes.
+      yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push that discards a staged validator fails before the push, and passes when allowed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-staged");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.staged({ tag: v.string() })`));
+      yield* startBackend(stack, "staged", backend);
+      yield* stack.deploy(app("staged", backend, { rootDir, env: { MODE: "one" } }));
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      const failed = yield* stack
+        .deploy(app("staged", backend, { rootDir, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "StagedValidatorDeletion",
+        tables: [{ componentPath: "", tableName: "messages" }],
+      });
+      expect((yield* variables(backend)).MODE).toBe("one");
+
+      yield* stack.deploy(
+        app("staged", backend, { rootDir, env: { MODE: "two" }, allowUnstagingSchema: true }),
+      );
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push leaves the same modules on a backend as `convex deploy`",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const viaCli = yield* makeBackend;
+      const viaResource = yield* makeBackend;
+      // The same app in two folders: the CLI writes generated code into its folder.
+      const cliDir = yield* scratchApp("selfhosted-parity-cli", PUSH_REQUEST_FIXTURE_DIR);
+      const rootDir = yield* scratchApp("selfhosted-parity", PUSH_REQUEST_FIXTURE_DIR);
+      yield* addExternalPackage(cliDir);
+      yield* addExternalPackage(rootDir);
+      const both = (push: boolean) =>
+        Effect.gen(function* () {
+          yield* Docker.Container("BackendA", {
+            name: "alchemy-test-convex-push-parity-a",
+            image: BACKEND_IMAGE,
+            environment: { INSTANCE_NAME, INSTANCE_SECRET },
+            ports: [{ external: viaCli.port, internal: 3210 }],
+            start: true,
+          });
+          const container = yield* Docker.Container("BackendB", {
+            name: "alchemy-test-convex-push-parity-b",
+            image: BACKEND_IMAGE,
+            environment: { INSTANCE_NAME, INSTANCE_SECRET },
+            ports: [{ external: viaResource.port, internal: 3210 }],
+            start: true,
+          });
+          if (!push) return;
+          yield* Convex.Functions("Functions", {
+            backend: {
+              url: Output.map(container.id, () => viaResource.url),
+              adminKey: viaResource.adminKey,
+            },
+            rootDir,
+          });
+        });
+      yield* stack.deploy(both(false));
+      yield* ready(viaCli);
+      yield* ready(viaResource);
+
+      const cli = yield* convexCli(
+        ["deploy"],
+        {
+          // No Sentry client and no Convex login of this machine.
+          CI: "1",
+          HOME: yield* fs.makeTempDirectoryScoped(),
+          CONVEX_SELF_HOSTED_URL: viaCli.url,
+          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(viaCli.adminKey),
+        },
+        cliDir,
+      );
+      expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
+      yield* stack.deploy(both(true));
+
+      // The whole answer: the functions folder, the Convex and Node.js versions,
+      // and the path, environment and hash of each module of the app. Only
+      // the order of the modules is not compared.
+      const deployed = (backend: Backend) =>
+        Push.getConfigHashes({ adminKey: backend.adminKey }).pipe(
+          Effect.provide(fromDeployment({ url: backend.url })),
+          Effect.map((answer) => ({
+            ...answer,
+            moduleHashes: answer.moduleHashes.toSorted((a, b) =>
+              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+            ),
+          })),
+        );
+      const fromCli = yield* deployed(viaCli);
+      expect(fromCli.moduleHashes.map((module) => module.path)).toContain("nodeTools.js");
+      expect(yield* deployed(viaResource)).toEqual(fromCli);
       yield* stack.destroy();
     }),
   options,

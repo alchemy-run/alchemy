@@ -1,9 +1,5 @@
-import * as NodePath from "node:path";
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
-import {
-  resolveConvexPackage,
-  SUPPORTED_CONVEX_VERSIONS,
-} from "@alchemy.run/convex/internal/bundle/toolchain";
+import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
@@ -12,50 +8,13 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
-import { CONVEX_CLI, FIXTURE_DIR, scratchApp } from "./support.ts";
+import { addExternalPackage, CONVEX_CLI, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
 const unit = { tags: ["unit", "provider:convex", "local"] };
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
-/** A Convex app with components, a schema, HTTP routes, crons, an auth config and convex.json options. */
-const PUSH_REQUEST_FIXTURE_DIR = NodePath.join(import.meta.dirname, "fixtures/push-request");
-
 /** Not a key: the CLI calls no server when it only writes the request. */
 const ADMIN_KEY = "push-request-test|not-a-key";
-
-const NODE_MODULE = `"use node";
-import { createHash } from "node:crypto";
-import { actionGeneric } from "convex/server";
-import leftOut from "left-out";
-
-export const digest = actionGeneric({
-  args: {},
-  handler: async () => createHash("sha256").update(leftOut).digest("hex"),
-});
-`;
-
-/** Adds what the fixture cannot hold in this repository: an installed package and a module that imports it. */
-const addExternalPackage = Effect.fn(function* (appDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const packageDir = path.join(appDir, "node_modules/left-out");
-  yield* fs.makeDirectory(packageDir, { recursive: true });
-  yield* fs.writeFileString(
-    path.join(packageDir, "package.json"),
-    JSON.stringify({ name: "left-out", version: "1.2.3", main: "index.js" }),
-  );
-  yield* fs.writeFileString(path.join(packageDir, "index.js"), `module.exports = "left out";\n`);
-  yield* fs.writeFileString(
-    path.join(appDir, "package.json"),
-    JSON.stringify({
-      name: "convex-push-request-test-fixture",
-      private: true,
-      type: "module",
-      dependencies: { convex: "1.49.0", "left-out": "1.2.3" },
-    }),
-  );
-  yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), NODE_MODULE);
-});
 
 /**
  * The request that the app's own CLI builds: `--write-push-request` makes
@@ -129,8 +88,8 @@ const firstDifference = (ours: string, theirs: string): string | undefined => {
 };
 
 const build = Effect.fn(function* (appDir: string) {
-  const { request, inputs } = yield* buildPushRequest({ appDir });
-  return { request, inputs, text: JSON.stringify({ adminKey: ADMIN_KEY, ...request }) };
+  const request = yield* buildPushRequest({ appDir });
+  return { request, text: JSON.stringify({ adminKey: ADMIN_KEY, ...request }) };
 });
 
 layer(PlatformServices)("convex push request", (it) => {
@@ -138,17 +97,15 @@ layer(PlatformServices)("convex push request", (it) => {
     "is byte-equal to the request of the app's own CLI",
     () =>
       Effect.gen(function* () {
-        const path = yield* Path.Path;
         const appDir = yield* scratchApp("push-request", PUSH_REQUEST_FIXTURE_DIR);
         yield* addExternalPackage(appDir);
         const fromCli = yield* requestFromCli(appDir);
-        const { request, inputs, text } = yield* build(appDir);
+        const { request, text } = yield* build(appDir);
         expect(firstDifference(text, fromCli)).toBeUndefined();
 
         // The fixture still has every kind of content, so the comparison above covers each rule.
-        expect(SUPPORTED_CONVEX_VERSIONS).toContain(request.appDefinition.udfServerVersion);
         expect(request.nodeVersion).toBe("22");
-        expect(request.nodeDependencies).toEqual([{ name: "left-out", version: "1.2.3" }]);
+        expect(request.nodeDependencies).toEqual([{ name: "is-number", version: "7.0.0" }]);
         expect(request.appDefinition.schema?.path).toBe("schema.js");
         expect(request.appDefinition.dependencies).toEqual(["counter"]);
         const modules = request.appDefinition.changedModules.map(
@@ -201,12 +158,6 @@ layer(PlatformServices)("convex push request", (it) => {
         expect(withSources(sourceMapOf("notes.js"))).toBe(true);
         expect(withSources(sourceMapOf("auth.config.js"))).toBe(false);
         expect(withSources(request.appDefinition.schema?.sourceMap)).toBe(false);
-
-        const real = yield* (yield* FileSystem.FileSystem).realPath(appDir);
-        expect(inputs).toContain(path.join(real, "convex.json"));
-        expect(inputs).toContain(path.join(real, "convex/notes.ts"));
-        expect(inputs).toContain(path.join(real, "components/ledger/entries.ts"));
-        expect(inputs).not.toContain(path.join(real, "convex/notes.draft.ts"));
       }),
     local,
   );
@@ -231,9 +182,6 @@ layer(PlatformServices)("convex push request", (it) => {
         expect(plainBuilt.request.componentDefinitions).toEqual([]);
         expect(plainBuilt.request.appDefinition.definition.path).toBe("convex.config.js");
         expect("nodeVersion" in plainBuilt.request).toBe(false);
-        expect((yield* buildPushRequest({ appDir: plain, dryRun: true })).request.dryRun).toBe(
-          true,
-        );
       }),
     local,
   );
@@ -295,7 +243,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "refuses a convex version outside the supported list before it reads the app",
+    "takes convex 1.x from 1.48.0, and refuses another version before it reads the app",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -303,14 +251,20 @@ layer(PlatformServices)("convex push request", (it) => {
         const appDir = yield* fs.makeTempDirectoryScoped();
         const convexDir = path.join(appDir, "node_modules/convex");
         yield* fs.makeDirectory(convexDir, { recursive: true });
-        yield* fs.writeFileString(path.join(convexDir, "package.json"), `{"version":"1.0.0"}`);
-        // The folder has no package.json and no functions folder: only the version check ran.
-        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "UnsupportedConvexVersion",
-          version: "1.0.0",
-          supported: SUPPORTED_CONVEX_VERSIONS,
-        });
+        const install = (version: string) =>
+          fs.writeFileString(path.join(convexDir, "package.json"), JSON.stringify({ version }));
+        for (const version of ["1.47.9", "2.0.0", "0.19.0"]) {
+          yield* install(version);
+          // The folder has no package.json and no functions folder: only the version check ran.
+          expect(yield* buildPushRequest({ appDir }).pipe(Effect.flip)).toMatchObject({
+            _tag: "UnsupportedConvexVersion",
+            version,
+          });
+        }
+        for (const version of ["1.48.0", "1.61.2"]) {
+          yield* install(version);
+          expect((yield* resolveConvexPackage(appDir)).version).toBe(version);
+        }
       }),
     unit,
   );
@@ -324,16 +278,6 @@ layer(PlatformServices)("convex push request", (it) => {
         expect((yield* resolveConvexPackage(appDir).pipe(Effect.flip))._tag).toBe(
           "ConvexPackageNotFound",
         );
-      }),
-    unit,
-  );
-
-  it.effect(
-    "supports the convex version that this repository installs",
-    () =>
-      Effect.gen(function* () {
-        const { version } = yield* resolveConvexPackage(FIXTURE_DIR);
-        expect(SUPPORTED_CONVEX_VERSIONS).toContain(version);
       }),
     unit,
   );
