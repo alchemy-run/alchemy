@@ -107,6 +107,49 @@ describe("typed sections", () => {
   );
 
   it(
+    "joins masked paths with a colon, as Podman reads them, and keeps ALL as one word",
+    () => {
+      expect(renderContainer({ mask: ["/proc/kcore", "/proc/keys"] }).Mask).toBe(
+        "/proc/kcore:/proc/keys",
+      );
+      expect(renderContainer({ unmask: ["/proc/*", "/sys/x"] }).Unmask).toBe("/proc/*:/sys/x");
+      expect(renderContainer({ unmask: "ALL" }).Unmask).toBe("ALL");
+    },
+    { tags },
+  );
+
+  it(
+    "writes the SELinux label as one key per setting, and nothing for the ones left out",
+    () => {
+      const section = renderContainer({ securityLabel: { type: "spc_t", nested: true } });
+      expect(section.SecurityLabelType).toBe("spc_t");
+      expect(section.SecurityLabelNested).toBe("true");
+      expect(section.SecurityLabelDisable).toBeUndefined();
+      expect(section.SecurityLabelLevel).toBeUndefined();
+      expect(renderContainer({ securityLabel: { disable: false } }).SecurityLabelDisable).toBe(
+        "false",
+      );
+    },
+    { tags },
+  );
+
+  it(
+    "writes repeated keys for ID maps and exposed ports, and a root filesystem without an image",
+    () => {
+      const section = renderContainer({
+        uidMap: ["0:1:1", "1:2:65535"],
+        exposeHostPorts: [8080, "50-59"],
+        rootfs: "/srv/rootfs",
+      });
+      expect(section.UIDMap).toEqual(["0:1:1", "1:2:65535"]);
+      expect(section.ExposeHostPort).toEqual(["8080", "50-59"]);
+      expect(section.Rootfs).toBe("/srv/rootfs");
+      expect(section.Image).toBeUndefined();
+    },
+    { tags },
+  );
+
+  it(
     "writes nothing for props that are not set",
     () => {
       expect(renderContainer({})).toEqual({});

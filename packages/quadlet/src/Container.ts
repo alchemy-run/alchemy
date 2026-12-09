@@ -79,8 +79,8 @@ export interface ContainerProps
   env?: Record<string, any>;
   /**
    * The container image, rendered as `Image=` in `[Container]`: a registry
-   * reference, or a `Quadlet.Image` or `Quadlet.Build`. Exactly one of `image`
-   * and `context` / `dockerfile` is set.
+   * reference, or a `Quadlet.Image` or `Quadlet.Build`. Exactly one of `image`,
+   * `context` / `dockerfile` and `rootfs` is set.
    *
    * Pass the resource itself, not its `ref`, and the container restarts when
    * the image is pulled or rebuilt: only then does a change to the image reach
@@ -304,6 +304,27 @@ export interface Container extends Resource<
  * });
  * ```
  *
+ * ### Limits and security
+ * **Example:** A read-only container that hides kernel paths and runs with a strict umask
+ * ```typescript
+ * const api = yield* Quadlet.Container("Api", {
+ *   image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+ *   readOnly: true,
+ *   noNewPrivileges: true,
+ *   capabilities: { drop: ["ALL"] },
+ *   umask: "0077",
+ *   mask: ["/proc/kcore", "/proc/keys"],
+ * });
+ * ```
+ *
+ * **Example:** Run a root filesystem that is a directory on the host
+ * ```typescript
+ * const rescue = yield* Quadlet.Container("Rescue", {
+ *   rootfs: "/srv/rootfs/alpine",
+ *   exec: ["sleep", "infinity"],
+ * });
+ * ```
+ *
  * ### Starting at boot
  * **Example:** Start with a target other than the default, and skip the wait for the network
  * ```typescript
@@ -403,6 +424,15 @@ const companionNameOf = (name: string) => `${name}-container`;
 const validateSource = (props: ContainerProps, name: string) => {
   const fail = (message: string) => new QuadletImageSourceError({ resource: name, message });
   const builds = props.context !== undefined || props.dockerfile !== undefined;
+  if (props.rootfs !== undefined) {
+    // The root filesystem is a directory, not an image: nothing else may supply one.
+    if (props.image !== undefined || builds || props.main !== undefined) {
+      return fail(
+        `Container '${name}' sets 'rootfs' beside 'image', 'context' / 'dockerfile' or 'main': declare exactly one image source.`,
+      );
+    }
+    return undefined;
+  }
   if (props.main !== undefined) {
     // The bundle's layer is a `FROM <base>`: a `.build` file is not a reference it can take.
     if (typeof props.image === "object") {
@@ -439,7 +469,7 @@ const validateSource = (props: ContainerProps, name: string) => {
   }
   if (props.image === undefined && !builds) {
     return fail(
-      `Container '${name}' has no image source: set 'image', 'context' and/or 'dockerfile' to build one, or 'main' to bundle a program.`,
+      `Container '${name}' has no image source: set 'image', 'context' and/or 'dockerfile' to build one, 'main' to bundle a program, or 'rootfs' to run a directory.`,
     );
   }
   if (props.image !== undefined && builds) {

@@ -89,6 +89,8 @@ const InspectedContainer = Schema.Struct({
     Entrypoint: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
     Annotations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     Timezone: Schema.optional(Schema.String),
+    Umask: Schema.optional(Schema.String),
+    ExposedPorts: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   }),
   Mounts: Schema.Array(
     Schema.Struct({
@@ -109,6 +111,7 @@ const InspectedContainer = Schema.Struct({
     ShmSize: Schema.optional(Schema.Number),
     PidsLimit: Schema.optional(Schema.Number),
     Init: Schema.optional(Schema.Boolean),
+    ReadonlyRootfs: Schema.optional(Schema.Boolean),
     LogConfig: Schema.optional(
       Schema.Struct({ Type: Schema.String, Tag: Schema.optional(Schema.String) }),
     ),

@@ -362,6 +362,56 @@ export interface TypedContainerProps extends SharedTypedProps {
   startWithPod?: boolean;
   /** What `systemctl reload` does: run a command in the container, or send it a signal. */
   reload?: { command: string | string[] } | { signal: string };
+  /**
+   * SELinux label separation. Turn it off, or set the label's `type`, `level`
+   * or `fileType`, or let the container run its own labels with `nested`.
+   */
+  securityLabel?: {
+    /** Turn label separation off for the container. */
+    disable?: boolean;
+    /** The label type of the container's processes. */
+    type?: string;
+    /** The label level of the container's processes. */
+    level?: string;
+    /** The label type of the container's files. */
+    fileType?: string;
+    /** Let labels work inside the container, so it can separate the containers it creates. */
+    nested?: boolean;
+  };
+  /** The AppArmor profile. `unconfined` turns confinement off. */
+  appArmor?: string;
+  /** Paths the container cannot read, such as `/proc/kcore`. */
+  mask?: string[];
+  /** Paths to expose that Podman masks by default, or `"ALL"` for every one. Shell globs such as `/proc/*` are allowed. */
+  unmask?: string[] | "ALL";
+  /** The umask inside the container. @default "0022" */
+  umask?: string;
+  /** With `readOnly`, mount a writable tmpfs on `/dev`, `/dev/shm`, `/run`, `/tmp` and `/var/tmp`. @default true */
+  readOnlyTmpfs?: boolean;
+  /** UID mappings for a new user namespace, as `container_uid:from_uid:amount`. */
+  uidMap?: string[];
+  /** GID mappings for a new user namespace, as `container_gid:from_gid:amount`. */
+  gidMap?: string[];
+  /** The name of a map in `/etc/subuid` for a new user namespace. */
+  subUidMap?: string;
+  /** The name of a map in `/etc/subgid` for a new user namespace. */
+  subGidMap?: string;
+  /** How the container uses cgroups. Quadlet's default is `split`, not Podman's `enabled`. @default "split" */
+  cgroupsMode?: "enabled" | "disabled" | "no-conmon" | "split";
+  /** Pass the host's environment variables into the container. */
+  environmentHost?: boolean;
+  /** Ports, or ranges such as `"50-59"`, to expose from the container without publishing them. */
+  exposeHostPorts?: Array<number | string>;
+  /** Pass the proxy variables (`http_proxy`, `no_proxy`, …) of the Podman process into the container. */
+  httpProxy?: boolean;
+  /** How Podman treats the volumes an image declares. @default "anonymous" */
+  imageVolume?: "anonymous" | "tmpfs" | "ignore";
+  /**
+   * Run a directory on the host as the container's root filesystem, instead
+   * of an image. It is an image source beside `image`, `context` and `main`,
+   * and the same `podman run --rootfs` syntax applies, including overlay mounts.
+   */
+  rootfs?: string;
 }
 
 const secretOf = (entry: SecretRef | SecretMount) => {
@@ -469,6 +519,26 @@ export const renderContainer = (props: TypedContainerProps): Record<string, Quad
     SeccompProfile: props.seccompProfile,
     Mount: props.mounts?.map(literal),
     StartWithPod: text(props.startWithPod),
+    AppArmor: props.appArmor,
+    Mask: props.mask?.join(":"),
+    Unmask: Array.isArray(props.unmask) ? props.unmask.join(":") : props.unmask,
+    Umask: props.umask,
+    ReadOnlyTmpfs: text(props.readOnlyTmpfs),
+    UIDMap: props.uidMap,
+    GIDMap: props.gidMap,
+    SubUIDMap: props.subUidMap,
+    SubGIDMap: props.subGidMap,
+    CgroupsMode: props.cgroupsMode,
+    EnvironmentHost: text(props.environmentHost),
+    ExposeHostPort: props.exposeHostPorts?.map(String),
+    HttpProxy: text(props.httpProxy),
+    ImageVolume: props.imageVolume,
+    Rootfs: props.rootfs,
+    SecurityLabelDisable: text(props.securityLabel?.disable),
+    SecurityLabelType: props.securityLabel?.type,
+    SecurityLabelLevel: props.securityLabel?.level,
+    SecurityLabelFileType: props.securityLabel?.fileType,
+    SecurityLabelNested: text(props.securityLabel?.nested),
   }),
   ...renderHealthCheck(props.healthCheck),
   ...renderReload(props.reload),

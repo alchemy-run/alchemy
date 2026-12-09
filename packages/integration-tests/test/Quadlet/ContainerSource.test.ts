@@ -180,6 +180,7 @@ test.provider(
           "inline 'dockerfile'",
         ],
         ["options", { image: alpine, build: { args: { A: "1" } } }, "'build' beside 'image'"],
+        ["rootfs", { image: alpine, rootfs: "/srv/rootfs" }, "'rootfs' beside"],
       ];
       for (const [label, props, message] of cases) {
         const failure = yield* refusal(stack.deploy(bad(props)));

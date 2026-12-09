@@ -237,6 +237,50 @@ test.provider(
 );
 
 test.provider(
+  "applies the umask, masked paths, read-only root and exposed ports to the running container",
+  (stack) =>
+    Effect.gen(function* () {
+      const name = `alchemy-test-quadlet-hardened-${stack.stage}`.toLowerCase();
+
+      const app = Quadlet.Container("app", {
+        image: "docker.io/library/alpine:3",
+        exec: STAYS_UP,
+        umask: "0077",
+        mask: ["/proc/kcore"],
+        readOnly: true,
+        readOnlyTmpfs: false,
+        exposeHostPorts: [8080, "50-52"],
+        container: { ContainerName: name },
+        service: { TimeoutStartSec: "120" },
+        scope: "user",
+      });
+
+      yield* stack.destroy();
+      const deployed = yield* stack.deploy(app);
+      expect(yield* activeState(deployed.unitName)).toBe("active");
+
+      const inspected = yield* podmanInspect(name);
+      expect(inspected.Config.Umask).toBe("0077");
+      expect(inspected.HostConfig.ReadonlyRootfs).toBe(true);
+      expect(Object.keys(inspected.Config.ExposedPorts ?? {}).sort()).toEqual([
+        "50/tcp",
+        "51/tcp",
+        "52/tcp",
+        "8080/tcp",
+      ]);
+      // The processes see the setting, not just the config: a masked path is `/dev/null` (1,3).
+      expect((yield* run(["podman", "exec", name, "sh", "-c", "umask"])).stdout).toBe("0077");
+      expect(
+        (yield* run(["podman", "exec", name, "stat", "-c", "%t,%T", "/proc/kcore"])).stdout,
+      ).toBe("1,3");
+      expect((yield* stack.plan(app)).resources.app?.action).toBe("noop");
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);
+
+test.provider(
   "writes the install targets and the quadlet settings, and re-renders the unit when they change",
   (stack) =>
     Effect.gen(function* () {
