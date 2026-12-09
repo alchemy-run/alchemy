@@ -786,7 +786,7 @@ const waitForAddedInstance = (environmentId: string, serviceId: string) =>
     ),
     Effect.retry({
       while: (e) => e._tag === "Railway.MySQLPending",
-      times: 60,
+      times: 40,
       schedule: Schedule.spaced("2 seconds"),
     }),
   );
