@@ -4,6 +4,7 @@ import { makeObjectMedia } from "@alchemy.run/gcp/Storage/ObjectMedia";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Effect from "effect/Effect";
 import {
   current,
@@ -19,9 +20,11 @@ import {
 import {
   expectPlaintext,
   expectSealed,
+  recordsByName,
   secretsOfTexts,
   secretsThroughStore,
   STACK,
+  upgradedByName,
 } from "./Records.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -68,12 +71,15 @@ test.provider(
       expect(original.size).toBe(3);
       const secrets = secretsOfTexts(original.values());
 
-      // Without a layer the new version keeps the objects, and records the
-      // store's format beside them; the released version still deploys.
+      // Without a layer the new version keeps the objects, adding only the
+      // references it records, and records the store's format beside them;
+      // the released version still deploys.
       const upgraded = yield* succeeds(next, deployArgs("one"), on());
       expect(planLine(upgraded)).toBe("Plan: no changes");
-      expect(yield* stageObjects).toEqual(original);
-      expect(JSON.parse(yield* objectText("__alchemy_store__.json"))).toEqual({ format: 1 });
+      expect(recordsByName(yield* stageObjects)).toEqual(upgradedByName(original));
+      expect(JSON.parse(yield* objectText("__alchemy_store__.json"))).toEqual({
+        format: STATE_STORE_FORMAT,
+      });
       const stillOld = yield* succeeds(old, deployArgs("one"), on());
       expect(planLine(stillOld)).toBe("Plan: no changes");
 

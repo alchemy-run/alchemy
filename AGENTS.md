@@ -17,7 +17,7 @@ It includes a core IaC engine built with Effect. Effect provides the foundation 
 
 A Resource Provider implements the following Lifecycle Operations:
 
-- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update.
+- **Diff** - compares new props with old props and determines if the Resource needs to be updated or replaced. For updates, it can also specify a list of Stable Properties that will not be changed by the update, and `deletes`: what the in-place update destroys inside the resource (stored data, a sub-resource), which the plan lists under the resource's row.
 - **Read** - reads the current state of a Resource and returns the current Output Attributes. May return `Unowned(attrs)` to signal an existing-but-foreign resource that the engine should refuse to take over unless `--adopt` is set.
 - **Pre-Create** - an optional operation that creates a stub of a Resource before reconcile runs. Used to resolve circular dependencies — e.g. Function A and B depend on each other, so we create a stub of Function A first and then `reconcile` later wires up the real dependency.
 - **Observe** - an optional, read-only companion to Pre-Create. A cycle pre-creates on unresolved props, before Read can check ownership, so the engine first asks Observe what exists at the identity Pre-Create would claim. It returns the same shape as Read (`undefined`, attributes, or `Unowned(attrs)`), or `Unresolved` when that identity depends on props that haven't resolved yet; the engine refuses an `Unowned` result unless `--adopt` is set, and checks an `Unresolved` identity once it resolves, before Reconcile. Implement it whenever Pre-Create can write to a resource that already exists.
@@ -386,6 +386,28 @@ Include the following information:
 You should almost never use `no-op` in the Diff. No-op should be explicitly designed as a way to say "i know this property changed, but i don't want it to trigger an update". This is an edge-case and not the norm. Usually you want diff to return `undefined` or `void` to let the engine apply the default update logic. Diff is usually just use as an optimization or to identify replacement instead of update.
 :::
 
+An update that destroys something inside the resource (a Worker dropping a Durable Object class deletes that namespace and every object in it; a table dropped from a database's schema) must say so: return `deletes`, one `{ name, type }` item per destroyed thing, `name` written for a person reading the plan. The plan draws each under the resource's row like a deleted resource, so the user sees the data loss before applying:
+
+```ts
+diff: Effect.fn(function* ({ news, olds, output }) {
+  if (!isResolved(news)) return undefined;
+  const dropped = droppedTables(olds, news); // the same rule reconcile uses
+  if (dropped.length) {
+    return {
+      action: "update",
+      deletes: dropped.map((t) => ({ name: `table ${t}`, type: "Neon.Table" })),
+    } as const;
+  }
+}),
+```
+
+```
+~ Db (Neon.Database)
+  - table reports (Neon.Table)
+```
+
+Compute `deletes` with the same function `reconcile` uses to decide what to delete, so the plan and the deploy never disagree. Work it out from props and `output` only: no API calls at plan time. Return it from every `diff` path that plans an update, including the one taken while other props are unresolved. A `replace` destroys the whole resource and needs no `deletes`. Reference: `durableObjectClassChanges` in [WorkerProvider.ts](./packages/cloudflare/src/Workers/WorkerProvider.ts).
+
 - **Read** - determine which API calls are required to read the Output Attributes of a Resource from the Cloud Provider state (otherwise known as refresh or synchronize resource state). This is usually a single Get{Resource} API call, but can be a complex set of calls depending on the Service. Read can also be called without the current Output Attributes because of past state persistence failures. These cases are handled by computing the deterministic Physical Name and looking it up or by searching for Resources using tags (if the Cloud Provider supports it). Read may return `Unowned(attrs)` when the resource exists but lacks our ownership tags, signalling the engine to gate adoption behind `--adopt` or `adopt(true)`.
 - **Pre-Create** - determine if the Resource needs a pre-create operation. This is usually only the case for the special Function/Runtime Resources like AWS Lambda Functions. If it is required, then document which API call(s) should be called and what the empty (unit) input properties are. E.g. a Lambda Function takes a simple script that exports a no-op handler function.
 - **Reconcile** - determine the API calls needed to converge the cloud's actual state to the desired state described by the new Input Properties. Reconcile must be a single flow that works whether the resource is missing (greenfield create), pre-existing under our ownership (update), or freshly adopted (`output` defined but `olds` absent). See the **Reconciler doctrine** section below.
@@ -487,7 +509,8 @@ migrationsDir: string | undefined;
 migrationsTable: string | undefined;
 migrationsHashes: Record<string, string>;
 
-// diff: pending files or a table move update in place, never replace
+// diff: pending files or a table move update in place, never replace; a directory
+// the deploy couldn't read (its layout, its records) fails the plan here
 if (yield* diffMigrations({ news, output })) return { action: "update" } as const;
 
 // reconcile: last, once the database is ready and every other aspect is synced

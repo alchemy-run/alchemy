@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import { ensureDockerSwarm, publishedUrl } from "../Docker/Runtime.ts";
 import { conformance, rebuild, waitForReady } from "../Domain/conformance/conformance.ts";
 import { latency } from "../Domain/conformance/latency.ts";
+import { throughput } from "../Domain/conformance/throughput.ts";
 import { connections } from "./fixtures/domain/connections.ts";
 import { crash } from "./fixtures/domain/crash.ts";
 import DomainFrontV1 from "./fixtures/domain/front-v1.ts";
@@ -68,6 +69,7 @@ describe.skipIf(!!process.env.FAST)(
       label: "Effect Cluster (local Docker)",
       url: frontUrl,
     });
+    throughput({ kind: "local", test, label: "Effect Cluster (local Docker)", url: frontUrl });
 
     // After the cases that read the model as deployed: it redeploys the front.
     // The bump's new runners begin its new run before the case calls the model.

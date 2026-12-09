@@ -1,0 +1,180 @@
+---
+title: Durable Objects
+description: A Durable Object on a workerd pool is one instance per name with its own SQLite database — define one as an Effect, persist state, expose typed RPC methods, and hold WebSockets.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+
+A Worker remembers nothing between requests. A Durable Object is the opposite: a class with one **instance** per name, which sees every call made to that name, in order, and keeps its own state. A chat room, a document, a user's session.
+
+Every instance of the pool can call the lobby, and one of them runs it. The object is in memory only while it has work:
+
+<Timeline
+  end={24}
+  lanes={[{ id: "lobby", label: "lobby", type: "Room" }]}
+  bars={[
+    { lane: "lobby", start: 0, end: 2, label: "call", tone: "accent" },
+    { lane: "lobby", start: 2, end: 12, label: "idle in memory" },
+    { lane: "lobby", start: 12, end: 20, label: "evicted", tone: "muted" },
+    { lane: "lobby", start: 20, end: 22, label: "call", tone: "accent" },
+  ]}
+  ticks={[
+    { at: 0, label: "0s" },
+    { at: 2, label: "2s" },
+    { at: 12, label: "12s" },
+    { at: 20, label: "20s" },
+  ]}
+  caption="An object handles its calls, waits ten seconds, and is removed from memory. The next call starts it again from its storage, so anything it only kept in memory is gone."
+/>
+
+## Declare a Durable Object
+
+A class has two nested Effects. The outer one runs when the Worker that hosts the class starts. The inner one runs each time an instance is started, and returns what the instance can do.
+
+```typescript title="src/counter.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+
+export default class Counter extends Workerd.DurableObject<Counter>()(
+  "Counter",
+  Effect.gen(function* () {
+    const state = yield* Workerd.DurableObjectState;
+
+    return Effect.gen(function* () {
+      let count = (yield* state.storage.get<number>("count")) ?? 0;
+
+      return {
+        increment: () =>
+          Effect.gen(function* () {
+            count += 1;
+            yield* state.storage.put("count", count);
+            return count;
+          }),
+        get: () => Effect.succeed(count),
+      };
+    });
+  }),
+) {}
+```
+
+`count` is read from storage each time the instance starts, because memory doesn't survive an eviction.
+
+## Host it and call it
+
+A Worker hosts a class by yielding it. What comes back is the class's namespace, and `getByName` is one instance:
+
+```typescript title="src/api.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import Counter from "./counter.ts";
+import { Default } from "./cluster.ts";
+
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const counters = yield* Counter;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const count = yield* counters.getByName("visits").increment();
+        return HttpServerResponse.text(String(count));
+      }),
+    };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+Every function the inner Effect returns is a typed method on the stub. You never create an instance: every name exists, and the first call to one starts it.
+
+## Use SQL
+
+Each instance has a SQLite database of its own:
+
+```typescript title="src/notes.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+
+export default class Notes extends Workerd.DurableObject<Notes>()(
+  "Notes",
+  Effect.gen(function* () {
+    const state = yield* Workerd.DurableObjectState;
+
+    return Effect.gen(function* () {
+      yield* state.storage.sql.exec(
+        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL)",
+      );
+
+      return {
+        add: (text: string) =>
+          state.storage.sql.exec("INSERT INTO notes (text) VALUES (?)", text).pipe(Effect.asVoid),
+        list: () =>
+          state.storage.sql
+            .exec<{ text: string }>("SELECT text FROM notes ORDER BY id")
+            .pipe(Effect.flatMap((cursor) => cursor.toArray())),
+      };
+    });
+  }),
+) {}
+```
+
+## Apply migrations
+
+Commit migration files, load them in the outer Effect, and apply them in the inner one. An instance runs the ones it hasn't run yet each time it starts:
+
+```typescript title="src/notes.ts"
+Effect.gen(function* () {
+  const migrations = yield* Workerd.SqlMigrations("./migrations");
+
+  return Effect.gen(function* () {
+    yield* migrations.apply().pipe(Effect.orDie);
+    return {};
+  });
+});
+```
+
+The path is relative to where the deploy runs. The files are captured into the Worker's bundle then, so nothing is read from disk when an instance starts.
+
+See [SQL migrations](/sql/effect-sql/migrations#durable-object-migrations) for the file layouts it reads.
+
+## Wake on an alarm
+
+An instance has one alarm: a time at which workerd calls it, whether or not anyone else does. The alarm lives in the instance's database, so it moves with the instance.
+
+```typescript title="src/reminder.ts"
+return {
+  remind: (inSeconds: number) => state.storage.setAlarm(Date.now() + inSeconds * 1000),
+  alarm: () => Effect.log("time is up"),
+};
+```
+
+## Hold a WebSocket
+
+`Workerd.upgrade()` accepts the current request as a hibernatable WebSocket. The instance keeps the socket while it is out of memory, and a message wakes it:
+
+```typescript title="src/room.ts"
+return {
+  fetch: Effect.gen(function* () {
+    const [response, socket] = yield* Workerd.upgrade();
+    yield* socket.send("welcome");
+    return response;
+  }),
+  webSocketMessage: (socket: Workerd.WebSocket, message: string | ArrayBuffer) =>
+    socket.send(`you said ${String(message)}`),
+};
+```
+
+A socket stays with the instance of the pool that holds its object. When that instance stops and another takes the object over, the socket closes and the client connects again.
+
+## One thing at a time
+
+An object runs on one thread. Calls are handled one after another, and a storage operation doesn't let another call in while it runs, so a read followed by a write is safe.
+
+## Limits
+
+An object's writes go to the pool's bucket before they are acknowledged, so a write takes at least one upload. An object has the throughput of one thread: spread load over more names, not more instances of the pool.
+
+workerd makes no promise about where an object runs. `newUniqueId({ jurisdiction })` and location hints have no effect.
+
+See [Leaders and durability](/workerd/leaders-and-durability).

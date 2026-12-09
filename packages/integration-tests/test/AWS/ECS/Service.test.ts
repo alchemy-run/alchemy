@@ -4,6 +4,7 @@ import { Cluster } from "@alchemy.run/aws/ECS/Cluster";
 import { Service, ServiceDidNotStabilize } from "@alchemy.run/aws/ECS/Service";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as logs from "@distilled.cloud/aws/cloudwatch-logs";
 import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as ecs from "@distilled.cloud/aws/ecs";
 import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
@@ -816,6 +817,78 @@ test.provider(
       expect(roleGone).toBe(true);
     }),
   { tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"], timeout: 240_000 },
+);
+
+// A deploy that creates the service but fails while waiting for it to
+// stabilize saves no attributes. Destroying the stack must still remove the
+// task definition, roles and log group the service created for itself.
+test.provider(
+  "destroy removes the task infrastructure of a service that never stabilized",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const failed = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const cluster = yield* Cluster("UnstableCluster", {
+              clusterName: "alchemy-test-ecs-service-unstable",
+            });
+            return yield* Service("UnstableService", {
+              cluster,
+              image: "busybox:stable",
+              // The command doesn't exist: no task ever reaches RUNNING.
+              command: ["/no-such-command"],
+              port: 80,
+              desiredCount: 1,
+              deploymentStabilizationTimeout: "1 minute",
+            });
+          }),
+        )
+        .pipe(Effect.result);
+      expect(Result.isFailure(failed)).toBe(true);
+
+      // What the service created, as ECS reports it.
+      const described = yield* ecs.describeServices({
+        cluster: "alchemy-test-ecs-service-unstable",
+        services:
+          (yield* ecs.listServices({ cluster: "alchemy-test-ecs-service-unstable" })).serviceArns ??
+          [],
+      });
+      const taskDefinitionArn = described.services?.[0]?.taskDefinition;
+      expect(taskDefinitionArn).toBeDefined();
+      const { taskDefinition } = yield* ecs.describeTaskDefinition({
+        taskDefinition: taskDefinitionArn!,
+      });
+      const roleNameOf = (arn: string | undefined) => arn?.split("/").pop();
+      const taskRoleName = roleNameOf(taskDefinition?.taskRoleArn);
+      const executionRoleName = roleNameOf(taskDefinition?.executionRoleArn);
+      const logGroupName =
+        taskDefinition?.containerDefinitions?.[0]?.logConfiguration?.options?.["awslogs-group"];
+      expect(taskRoleName).toBeDefined();
+      expect(executionRoleName).toBeDefined();
+      expect(logGroupName).toBeDefined();
+
+      yield* stack.destroy();
+
+      const roleGone = (roleName: string) =>
+        iam.getRole({ RoleName: roleName }).pipe(
+          Effect.map(() => false),
+          Effect.catchTag("NoSuchEntityException", () => Effect.succeed(true)),
+        );
+      expect(yield* roleGone(taskRoleName!)).toBe(true);
+      expect(yield* roleGone(executionRoleName!)).toBe(true);
+      const groups = yield* logs.describeLogGroups({ logGroupNamePrefix: logGroupName! });
+      expect((groups.logGroups ?? []).map((group) => group.logGroupName)).not.toContain(
+        logGroupName,
+      );
+      const definition = yield* ecs.describeTaskDefinition({ taskDefinition: taskDefinitionArn! });
+      expect(definition.taskDefinition?.status).not.toBe("ACTIVE");
+    }),
+  {
+    tags: ["provider:aws", "provider:aws:ecs", "provider:aws:iam", "live"],
+    timeout: 600_000,
+  },
 );
 
 // An Effect-native service carries its runtime `exports` as an unevaluated

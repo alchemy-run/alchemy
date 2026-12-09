@@ -75,6 +75,9 @@
       "path": "./submodules/distilled/packages/stripe/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/polar/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/prisma/tsconfig.json"
     },
     {
@@ -172,6 +175,9 @@
       "path": "./packages/effect-cluster/tsconfig.json"
     },
     {
+      "path": "./packages/workerd/tsconfig.json"
+    },
+    {
       "path": "./packages/e2b/tsconfig.json"
     },
     {
@@ -203,6 +209,9 @@
     },
     {
       "path": "./packages/stripe/tsconfig.json"
+    },
+    {
+      "path": "./packages/polar/tsconfig.json"
     },
     {
       "path": "./packages/cloudflare/tsconfig.json"
@@ -687,6 +696,9 @@
     },
     {
       "path": "./examples/stripe-billing/tsconfig.json"
+    },
+    {
+      "path": "./examples/polar-usage-billing/tsconfig.json"
     },
     {
       "path": "./examples/stripe-connect/tsconfig.json"

@@ -107,6 +107,7 @@ export const DOCS_TABS: DocsTab[] = [
     "/providers/betterauth",
   ]),
   hub("Stripe", "stripe", "Payments", "products · prices · webhooks", ["/providers/stripe"]),
+  hub("Polar", "polar", "Payments", "products · meters · usage billing", ["/providers/polar"]),
   hub("Axiom", "axiom", "Observability", "logs · traces · alerts", ["/providers/axiom"]),
   hub("GitHub", "github", "Source & CI", "repos · secrets · events", ["/providers/github"]),
   hub("ACME", "acme", "Certificates", "accounts · DNS-01 · certificate issuance", [
@@ -137,6 +138,7 @@ export const DOCS_TABS: DocsTab[] = [
   },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
+  hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),
   hub("Effect Cluster", "cluster", "Actors", "entities · workflows · pools", [
     "/providers/cluster",
   ]),

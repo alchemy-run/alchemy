@@ -155,6 +155,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/stripe/src",
   },
   {
+    srcRoot: "packages/polar/src",
+    providerPrefix: "Polar",
+    sourceDisplayPrefix: "packages/polar/src",
+  },
+  {
     srcRoot: "packages/cloudflare/src",
     providerPrefix: "Cloudflare",
     sourceDisplayPrefix: "packages/cloudflare/src",
@@ -186,6 +191,11 @@ const sourceRoots: SourceRoot[] = [
     srcRoot: "packages/rivet/src",
     providerPrefix: "Rivet",
     sourceDisplayPrefix: "packages/rivet/src",
+  },
+  {
+    srcRoot: "packages/workerd/src",
+    providerPrefix: "Workerd",
+    sourceDisplayPrefix: "packages/workerd/src",
   },
   {
     srcRoot: "packages/effect-cluster/src",
