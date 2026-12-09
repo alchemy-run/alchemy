@@ -15,6 +15,7 @@ import {
 } from "./internal/host.ts";
 import { physicalNameOf } from "./internal/quadlet.ts";
 import {
+  holds,
   inspectSecret,
   listOwnedSecrets,
   removeSecret,
@@ -142,7 +143,7 @@ export const SecretProvider = () =>
     Effect.gen(function* () {
       const transports = yield* makeTransports;
 
-      const desiredLabels = Effect.fn(function* (
+      const desiredLabels = Effect.fn("quadlet.secret.labels")(function* (
         id: string,
         instanceId: string,
         props: SecretProps,
@@ -166,7 +167,7 @@ export const SecretProvider = () =>
           ),
         stables: ["secretName", "host"],
 
-        lookup: Effect.fn(function* ({ name, host }) {
+        lookup: Effect.fn("quadlet.secret.lookup")(function* ({ name, host }) {
           return yield* transports.use(host, (transport) =>
             inspect(transport, name).pipe(
               Effect.map((stored) => (stored ? attributesOf(name, stored, host) : undefined)),
@@ -174,7 +175,13 @@ export const SecretProvider = () =>
           );
         }),
 
-        read: Effect.fn(function* ({ id, instanceId, olds, output, previous }) {
+        read: Effect.fn("quadlet.secret.read")(function* ({
+          id,
+          instanceId,
+          olds,
+          output,
+          previous,
+        }) {
           if (olds === undefined) return undefined;
           const name = output?.secretName ?? (yield* physicalNameOf(id, olds, instanceId));
           return yield* transports.use(olds.host, (transport) =>
@@ -191,7 +198,7 @@ export const SecretProvider = () =>
           );
         }),
 
-        diff: Effect.fn(function* ({ id, instanceId, olds, news, output }) {
+        diff: Effect.fn("quadlet.secret.diff")(function* ({ id, instanceId, olds, news, output }) {
           if (!isResolved(news)) return undefined;
           const name = yield* physicalNameOf(id, news, instanceId);
           if (olds) {
@@ -206,7 +213,7 @@ export const SecretProvider = () =>
           return yield* transports.use(news.host, (transport) =>
             Effect.gen(function* () {
               const stored = yield* inspect(transport, name);
-              if (stored === undefined || stored.data !== Redacted.value(news.value)) {
+              if (stored === undefined || !holds(stored, news.value)) {
                 return { action: "update" } as const;
               }
               return undefined;
@@ -214,10 +221,15 @@ export const SecretProvider = () =>
           );
         }),
 
-        reconcile: Effect.fn(function* ({ id, instanceId, news, session }) {
+        reconcile: Effect.fn("quadlet.secret.reconcile")(function* ({
+          id,
+          instanceId,
+          news,
+          session,
+        }) {
           const name = yield* physicalNameOf(id, news, instanceId);
           const labels = yield* desiredLabels(id, instanceId, news);
-          const value = Redacted.value(news.value);
+          const value = news.value;
           return yield* transports.use(news.host, (transport) =>
             Effect.gen(function* () {
               // Observe, then write only the delta: a rewrite gives the secret a new id,
@@ -225,7 +237,7 @@ export const SecretProvider = () =>
               const observed = yield* inspect(transport, name);
               if (
                 observed === undefined ||
-                observed.data !== value ||
+                !holds(observed, value) ||
                 !deepEqual(observed.labels, labels)
               ) {
                 yield* storeSecret(transport, name, value, labels);
@@ -244,7 +256,7 @@ export const SecretProvider = () =>
           );
         }),
 
-        delete: Effect.fn(function* ({ instanceId, output }) {
+        delete: Effect.fn("quadlet.secret.delete")(function* ({ instanceId, output }) {
           return yield* transports.use(output.host, (transport) =>
             Effect.gen(function* () {
               const stored = yield* inspect(transport, output.secretName);

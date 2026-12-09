@@ -8,7 +8,7 @@ import { makeServiceBunBootstrap } from "@alchemy.run/docker/ServiceImage";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import * as Effect from "effect/Effect";
 import { stageBuild, type BuildLikeProps } from "./build.ts";
-import type { Transport } from "./host.ts";
+import { QUADLET_CONCURRENCY, type Transport } from "./host.ts";
 import { QuadletStageError, type ReadBuildSource, type StageFile } from "./stage.ts";
 
 /** The props that bundle a program into the image a container runs. */
@@ -71,36 +71,41 @@ const planMain = Effect.fn("quadlet.planMain")(function* (source: MainSource) {
 export const readMainSource = (source: MainSource) =>
   Effect.gen(function* () {
     const plan = yield* planMain(source);
-    const files: StageFile[] = [];
-    const directories = new Set<string>();
-    for (const file of plan.files) {
-      const segments = file.path.split("/");
-      for (let length = 1; length < segments.length; length++) {
-        directories.add(segments.slice(0, length).join("/"));
-      }
-      files.push({
-        path: file.path,
-        mode: file.mode,
-        bytes: yield* BuildPlan.readContextFile(file),
-      });
-    }
+    // Every directory above a file, so the tarball creates them before the files inside.
+    const directories = [
+      ...new Set(
+        plan.files.flatMap((file) => {
+          const segments = file.path.split("/");
+          return segments.slice(0, -1).map((_, index) => segments.slice(0, index + 1).join("/"));
+        }),
+      ),
+    ].sort();
+    const files = yield* Effect.forEach(
+      plan.files,
+      (file) =>
+        BuildPlan.readContextFile(file).pipe(
+          Effect.map((bytes): StageFile => ({ path: file.path, mode: file.mode, bytes })),
+        ),
+      { concurrency: QUADLET_CONCURRENCY },
+    );
+    const dockerfile = yield* Effect.sync(() => new TextEncoder().encode(BuildPlan.render(plan)));
     return {
       files: [
-        ...[...directories]
-          .sort()
-          .map((path): StageFile => ({ path, mode: 0o755, bytes: undefined })),
+        ...directories.map((path): StageFile => ({ path, mode: 0o755, bytes: undefined })),
         ...files,
       ],
-      dockerfile: new TextEncoder().encode(BuildPlan.render(plan)),
+      dockerfile,
     } satisfies ReadBuildSource;
   }).pipe(
     Effect.mapError(
-      (error) =>
+      (cause) =>
         new QuadletStageError({
           path: source.main,
-          message: `Cannot build the image for '${source.main}': ${"message" in error ? error.message : String(error)}`,
+          message: `Cannot build the image for '${source.main}': ${cause.message ?? String(cause)}`,
+          cause,
         }),
     ),
+    Effect.withSpan("quadlet.main.read", { attributes: { main: source.main } }),
   );
 
 /** Describe the staged directory of a bundled program's build. */

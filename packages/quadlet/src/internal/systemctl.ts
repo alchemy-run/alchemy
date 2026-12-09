@@ -1,6 +1,6 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type { HostError, Transport } from "./host.ts";
+import type { ExecResult, HostError, Transport } from "./host.ts";
 
 /** Which systemd manager a unit belongs to. */
 export type UnitScope = "system" | "user";
@@ -10,6 +10,8 @@ export class SystemctlError extends Data.TaggedError("QuadletSystemctlError")<{
   readonly args: ReadonlyArray<string>;
   readonly exitCode: number;
   readonly message: string;
+  /** The error that caused this one, when there is one. */
+  readonly cause?: unknown;
 }> {}
 
 /** What systemd reports about a unit. */
@@ -22,24 +24,55 @@ export interface UnitState {
   unitFileState: string;
 }
 
-/** Run a command that must succeed. */
+export interface CommandOptions {
+  /** Standard input. Kept off the command line, so a secret can travel here. */
+  readonly stdin?: string | Uint8Array;
+  /** A non-zero exit that still counts as success: the idempotent "no such object" of a delete. */
+  readonly accept?: (result: ExecResult) => boolean;
+  /** What the error and the span show instead of `argv`, when `argv` should not be echoed. */
+  readonly display?: ReadonlyArray<string>;
+}
+
+/**
+ * Run a command that must succeed: a non-zero exit is a {@link SystemctlError}
+ * unless `accept` says the result is fine. The one place an exit code becomes a
+ * typed failure.
+ */
+export const command = (
+  transport: Transport,
+  argv: ReadonlyArray<string>,
+  options: CommandOptions = {},
+): Effect.Effect<ExecResult, HostError | SystemctlError> => {
+  const shown = options.display ?? argv;
+  return transport
+    .exec(argv, options.stdin === undefined ? undefined : { stdin: options.stdin })
+    .pipe(
+      Effect.flatMap((result) =>
+        result.exitCode === 0 || options.accept?.(result) === true
+          ? Effect.succeed(result)
+          : Effect.fail(
+              new SystemctlError({
+                args: shown,
+                exitCode: result.exitCode,
+                message: `${shown.join(" ")} exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
+              }),
+            ),
+      ),
+      Effect.withSpan("quadlet.command", {
+        attributes: {
+          command: shown.slice(0, 3).join(" "),
+          host: transport.host?.address ?? "local",
+        },
+      }),
+    );
+};
+
+/** Run a command that must succeed and return its trimmed standard output. */
 export const succeeds = (
   transport: Transport,
   argv: ReadonlyArray<string>,
 ): Effect.Effect<string, HostError | SystemctlError> =>
-  transport.exec(argv).pipe(
-    Effect.flatMap((result) =>
-      result.exitCode === 0
-        ? Effect.succeed(result.stdout.trim())
-        : Effect.fail(
-            new SystemctlError({
-              args: argv,
-              exitCode: result.exitCode,
-              message: `${argv.join(" ")} exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
-            }),
-          ),
-    ),
-  );
+  command(transport, argv).pipe(Effect.map((result) => result.stdout.trim()));
 
 const systemctlArgs = (scope: UnitScope, args: ReadonlyArray<string>) => [
   "systemctl",
@@ -107,18 +140,8 @@ export const makePodman = (transport: Transport) => {
         .pipe(Effect.map((result) => result.exitCode === 0)),
     /** Remove an object. Never forced: that would remove the containers using it. A missing object is not an error. */
     remove: (kind: PodmanKind, name: string) =>
-      transport.exec(argv(kind, "rm", name)).pipe(
-        Effect.flatMap((result) =>
-          result.exitCode === 0 || /no such|not found|does not exist/i.test(result.stderr)
-            ? Effect.void
-            : Effect.fail(
-                new SystemctlError({
-                  args: argv(kind, "rm", name),
-                  exitCode: result.exitCode,
-                  message: `podman ${kind} rm ${name} exited ${result.exitCode}: ${result.stderr.trim()}`,
-                }),
-              ),
-        ),
-      ),
+      command(transport, argv(kind, "rm", name), {
+        accept: (result) => /no such|not found|does not exist/i.test(result.stderr),
+      }).pipe(Effect.asVoid),
   };
 };

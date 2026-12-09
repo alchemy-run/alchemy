@@ -14,12 +14,19 @@ import {
   hostIdentity,
   makeTransports,
   normalizeHost,
+  QUADLET_CONCURRENCY,
   type HostError,
   type HostInput,
   type QuadletHost,
   type Transport,
 } from "./host.ts";
-import { inspectSecret, removeSecret, SECRET_INSTANCE_LABEL, storeSecret } from "./secret.ts";
+import {
+  holds,
+  inspectSecret,
+  removeSecret,
+  SECRET_INSTANCE_LABEL,
+  storeSecret,
+} from "./secret.ts";
 import {
   removeStaged,
   stageDirOf,
@@ -28,6 +35,7 @@ import {
   type Staged,
 } from "./stage.ts";
 import {
+  command,
   makePodman,
   makeSystemctl,
   type PodmanKind,
@@ -146,6 +154,8 @@ export interface QuadletLookup {
 export class QuadletUnitError extends Data.TaggedError("QuadletUnitError")<{
   readonly path: string;
   readonly message: string;
+  /** The error that caused this one, when there is one. */
+  readonly cause?: unknown;
 }> {}
 
 /** A volume's options changed, which Quadlet cannot apply to the volume that exists. */
@@ -601,15 +611,20 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       let marker = baseMarker;
       if (secrets.length > 0) {
         const labels = { ...tags, [SECRET_INSTANCE_LABEL]: instanceId };
-        const ids: string[] = [];
-        for (const secret of secrets) {
-          const stored = yield* inspectSecret(transport, secret.name);
-          const current =
-            stored !== undefined &&
-            stored.data === Redacted.value(secret.value) &&
-            deepEqual(stored.labels, labels);
-          ids.push(`${secret.name}=${current ? stored.id : "pending"}`);
-        }
+        const ids = yield* Effect.forEach(
+          secrets,
+          (secret) =>
+            inspectSecret(transport, secret.name).pipe(
+              Effect.map((stored) =>
+                stored !== undefined &&
+                holds(stored, secret.value) &&
+                deepEqual(stored.labels, labels)
+                  ? `${secret.name}=${stored.id}`
+                  : `${secret.name}=pending`,
+              ),
+            ),
+          { concurrency: QUADLET_CONCURRENCY },
+        );
         const existing = spec.body.Secret;
         spec = {
           ...spec,
@@ -661,7 +676,9 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return;
             yield* removeSecret(transport, secret);
           }),
-        { discard: true },
+        { discard: true, concurrency: QUADLET_CONCURRENCY },
+      ).pipe(
+        Effect.withSpan("quadlet.removeOwnedSecrets", { attributes: { count: names.length } }),
       );
 
     /**
@@ -684,7 +701,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         }
         yield* transport.remove(target.path);
         return true;
-      });
+      }).pipe(Effect.withSpan("quadlet.removeUnitFile", { attributes: { unit: target.unitName } }));
 
     /** Whether the section this kind owns differs between two generations of the props. */
     const sectionChanged = (olds: P, news: P, name: string) => {
@@ -871,14 +888,22 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
               ...(yield* createInternalTags(id)),
               [SECRET_INSTANCE_LABEL]: instanceId,
             };
-            for (const secret of secrets) {
-              const stored = yield* inspectSecret(transport, secret.name);
+            // Observe every secret at once, then write the ones that drifted.
+            const observed = yield* Effect.forEach(
+              secrets,
+              (secret) =>
+                inspectSecret(transport, secret.name).pipe(
+                  Effect.map((stored) => ({ secret, stored })),
+                ),
+              { concurrency: QUADLET_CONCURRENCY },
+            );
+            for (const { secret, stored } of observed) {
               if (
                 stored === undefined ||
-                stored.data !== Redacted.value(secret.value) ||
+                !holds(stored, secret.value) ||
                 !deepEqual(stored.labels, labels)
               ) {
-                yield* storeSecret(transport, secret.name, Redacted.value(secret.value), labels);
+                yield* storeSecret(transport, secret.name, secret.value, labels);
                 yield* session.note(`Stored secret ${secret.name}`);
               }
             }
@@ -1140,7 +1165,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           stagePath,
           companion,
         } satisfies QuadletAttributes;
-      });
+      }).pipe(Effect.withSpan("quadlet.observe", { attributes: { kind, name } }));
 
     const lookup = Effect.fn("quadlet.lookup")(function* (input: QuadletLookup) {
       return yield* transports.use(input.host, (transport) =>
@@ -1162,36 +1187,48 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
     const list = Effect.fn("quadlet.list")(function* () {
       return yield* transports.use(undefined, (transport) =>
         Effect.gen(function* () {
-          const found: QuadletAttributes[] = [];
-          for (const scope of ["user", "system"] as const) {
-            const directory = yield* directoryOf(transport, { scope });
-            // A directory that does not exist, or that this user cannot read, has nothing to find.
-            const listed = yield* transport.exec([
-              "sh",
-              "-c",
-              'grep -ls "^# alchemy::instance=" "$1"/*."$2" 2>/dev/null || true',
-              "sh",
-              directory,
-              config.kind,
-            ]);
-            for (const file of listed.stdout.split("\n").filter((line) => line.length > 0)) {
-              const content = yield* transport.readFileIfPresent(file);
-              if (content === undefined) continue;
-              // A container's build is removed with its container, which reports it.
-              if (parseMarker(content)["alchemy::companion-of"] !== undefined) continue;
-              const base = file.slice(file.lastIndexOf("/") + 1);
-              const name = base.slice(0, base.length - config.kind.length - 1);
-              const attributes = yield* observe(
-                transport,
-                { directory, scope, host: undefined },
-                name,
-                config.kind,
-                true,
-              );
-              if (attributes !== undefined) found.push(attributes);
-            }
-          }
-          return found;
+          const perScope = yield* Effect.forEach(
+            ["user", "system"] as const,
+            (scope) =>
+              Effect.gen(function* () {
+                const directory = yield* directoryOf(transport, { scope });
+                // A directory that does not exist, or that this user cannot read, has nothing to find.
+                const listed = yield* transport.exec([
+                  "sh",
+                  "-c",
+                  'grep -ls "^# alchemy::instance=" "$1"/*."$2" 2>/dev/null || true',
+                  "sh",
+                  directory,
+                  config.kind,
+                ]);
+                const files = listed.stdout.split("\n").filter((line) => line.length > 0);
+                const observed = yield* Effect.forEach(
+                  files,
+                  (file) =>
+                    Effect.gen(function* () {
+                      const content = yield* transport.readFileIfPresent(file);
+                      if (content === undefined) return undefined;
+                      // A container's build is removed with its container, which reports it.
+                      if (parseMarker(content)["alchemy::companion-of"] !== undefined) {
+                        return undefined;
+                      }
+                      const base = file.slice(file.lastIndexOf("/") + 1);
+                      const name = base.slice(0, base.length - config.kind.length - 1);
+                      return yield* observe(
+                        transport,
+                        { directory, scope, host: undefined },
+                        name,
+                        config.kind,
+                        true,
+                      );
+                    }),
+                  { concurrency: QUADLET_CONCURRENCY },
+                );
+                return observed.filter((found): found is QuadletAttributes => found !== undefined);
+              }),
+            { concurrency: QUADLET_CONCURRENCY },
+          );
+          return perScope.flat();
         }),
       );
     });
@@ -1212,19 +1249,15 @@ const ensureLinger = (
   session: { note: (message: string) => Effect.Effect<void> },
 ): Effect.Effect<void, HostError | SystemctlError | QuadletUnitError> =>
   Effect.gen(function* () {
+    yield* Effect.annotateCurrentSpan({ file });
     const user = yield* transport.user;
     if (yield* systemctl.lingers(user)) return;
     if (props.linger === true) {
-      yield* transport.exec(["loginctl", "enable-linger", user]).pipe(
-        Effect.flatMap((result) =>
-          result.exitCode === 0
-            ? Effect.void
-            : Effect.fail(
-                new QuadletUnitError({
-                  path: file,
-                  message: `loginctl enable-linger ${user} exited ${result.exitCode}: ${result.stderr.trim()}`,
-                }),
-              ),
+      yield* command(transport, ["loginctl", "enable-linger", user]).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "QuadletSystemctlError"
+            ? new QuadletUnitError({ path: file, message: cause.message, cause })
+            : cause,
         ),
       );
       yield* session.note(`Enabled lingering for ${user}`);
@@ -1239,4 +1272,4 @@ const ensureLinger = (
       return;
     }
     return yield* new QuadletUnitError({ path: file, message });
-  });
+  }).pipe(Effect.withSpan("quadlet.ensureLinger"));

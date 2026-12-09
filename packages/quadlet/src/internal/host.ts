@@ -40,7 +40,14 @@ export class HostError extends Data.TaggedError("QuadletHostError")<{
   readonly host: string;
   readonly message: string;
   readonly command?: string;
+  /** The error that caused this one, when there is one. */
+  readonly cause?: unknown;
+  /** `connect` when `ssh` could not reach or authenticate to the host: the only failure worth retrying. */
+  readonly reason?: "connect";
 }> {}
+
+/** Independent reads and observations run this many at a time: one SSH connection carries them, and sshd allows 10 sessions per connection. */
+export const QUADLET_CONCURRENCY = 4;
 
 /** Parse `ssh://user@host:port` or `user@host[:port]` into its parts. */
 const parseHostString = (value: string): QuadletHost => {
@@ -147,7 +154,11 @@ export const makeTransports = Effect.gen(function* () {
           stdin:
             stdin === undefined
               ? "ignore"
-              : Stream.make(typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin),
+              : Stream.fromEffect(
+                  Effect.sync(() =>
+                    typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin,
+                  ),
+                ),
           stdout: "pipe",
           stderr: "pipe",
           detached: false,
@@ -168,24 +179,43 @@ export const makeTransports = Effect.gen(function* () {
         Effect.scoped,
         Effect.map((result): ExecResult => ({ ...result, exitCode: Number(result.exitCode) })),
         Effect.mapError(
-          (error) =>
+          (cause) =>
             new HostError({
               host: describeHost(host),
               command: bin,
-              message: `Failed to run \`${bin}\`: ${String(error)}`,
+              message: `Failed to run \`${bin}\`: ${String(cause)}`,
+              cause,
             }),
         ),
+        Effect.withSpan("quadlet.host.spawn", {
+          attributes: { bin, host: describeHost(host) },
+        }),
       );
 
-  const toHostError = (host: QuadletHost | undefined, command: string) => (error: unknown) =>
-    new HostError({ host: describeHost(host), command, message: String(error) });
+  const toHostError = (host: QuadletHost | undefined, command: string) => (cause: unknown) =>
+    new HostError({ host: describeHost(host), command, message: String(cause), cause });
 
-  const failed = (host: QuadletHost | undefined, command: string, result: ExecResult) =>
+  const failed = (
+    host: QuadletHost | undefined,
+    command: string,
+    result: ExecResult,
+    reason?: "connect",
+  ) =>
     new HostError({
       host: describeHost(host),
       command,
       message: `\`${command}\` exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
+      ...(reason ? { reason } : {}),
     });
+
+  /** A result that must have exited 0 (or satisfy `accept`): the host-level twin of `command`. */
+  const expectExit = (
+    host: QuadletHost | undefined,
+    label: string,
+    result: ExecResult,
+    accept: (result: ExecResult) => boolean = (r) => r.exitCode === 0,
+  ): Effect.Effect<ExecResult, HostError> =>
+    accept(result) ? Effect.succeed(result) : Effect.fail(failed(host, label, result));
 
   /** The deploying machine. */
   const local: Transport = {
@@ -261,7 +291,7 @@ export const makeTransports = Effect.gen(function* () {
         // `ssh` itself exits 255 when it could not connect or authenticate.
         Effect.flatMap((result) =>
           result.exitCode === 255
-            ? Effect.fail(failed(host, `ssh ${destination(host)}`, result))
+            ? Effect.fail(failed(host, `ssh ${destination(host)}`, result, "connect"))
             : Effect.succeed(result),
         ),
       );
@@ -277,32 +307,27 @@ export const makeTransports = Effect.gen(function* () {
         run(READ_SCRIPT, [file]).pipe(
           Effect.flatMap((result) =>
             result.exitCode === NOT_FOUND
-              ? Effect.succeed(undefined)
-              : result.exitCode === 0
-                ? Effect.succeed<string | undefined>(result.stdout)
-                : Effect.fail(failed(host, `read ${file}`, result)),
+              ? Effect.succeed<string | undefined>(undefined)
+              : expectExit(host, `read ${file}`, result).pipe(
+                  Effect.map((ok): string | undefined => ok.stdout),
+                ),
           ),
         ),
       writeFileAtomic: (file, content, mode) =>
         run(WRITE_SCRIPT, [file, mode.toString(8)], content).pipe(
-          Effect.flatMap((result) =>
-            result.exitCode === 0
-              ? Effect.void
-              : Effect.fail(failed(host, `write ${file}`, result)),
-          ),
+          Effect.flatMap((result) => expectExit(host, `write ${file}`, result)),
+          Effect.asVoid,
         ),
       remove: (file) =>
         exec(["rm", "-f", "--", file]).pipe(
-          Effect.flatMap((result) =>
-            result.exitCode === 0 ? Effect.void : Effect.fail(failed(host, `rm ${file}`, result)),
-          ),
+          Effect.flatMap((result) => expectExit(host, `rm ${file}`, result)),
+          Effect.asVoid,
         ),
       home: run('printf %s "$HOME"', []).pipe(
         Effect.flatMap((result) =>
-          result.exitCode === 0 && result.stdout.length > 0
-            ? Effect.succeed(result.stdout)
-            : Effect.fail(failed(host, "echo $HOME", result)),
+          expectExit(host, "echo $HOME", result, (r) => r.exitCode === 0 && r.stdout.length > 0),
         ),
+        Effect.map((result) => result.stdout),
       ),
       user: exec(["id", "-un"]).pipe(Effect.map((result) => result.stdout.trim())),
     };
