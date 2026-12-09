@@ -449,9 +449,33 @@ A wrap narrows this to the root key. A restored row is the key encrypted under t
 
 ## Restore a key store without undoing a shred
 
-A shredded subject's row stays in the store, holding `destroyed` in place of the key. Restore lost keys by adding the backup's rows that the live store lacks, and never by overwriting a row: the shredded subjects keep their rows, and their keys stay out.
+A shredded subject's row stays in the store, holding `destroyed` in place of the key. Restore lost keys by adding the backup's rows that the live store lacks, and never by overwriting a row.
 
-A store rewound as a whole loses the shreds made since the backup. Shred each of those subjects again: `vault.shred` can be repeated. The model's own storage still lists them, as the runs of the [saga that erases a customer](/domain/erasing-personal-data), so keep the keys in a store that is backed up apart from it.
+```sql title="restore-keys.sql"
+-- vault_keys_backup holds the backup's rows, loaded beside the live table.
+INSERT INTO vault_keys (subject, key)
+SELECT subject, key FROM vault_keys_backup WHERE true
+ON CONFLICT (subject) DO NOTHING;
+```
+
+The shredded subjects keep their rows, so their keys stay out. SQLite, and so D1, needs the `WHERE true` to read `ON CONFLICT` after a `SELECT`.
+
+## Shred again after a rewind
+
+A store rewound as a whole, such as with D1 Time Travel, loses the shreds made since the backup. Keep a list of the subjects you erase somewhere the key store's backups don't reach, and shred each of them again.
+
+```typescript title="src/shredAgain.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+
+/** After the key store is rewound: destroy the keys of every subject erased so far. */
+export const shredAgain = Effect.fn(function* (erased: ReadonlyArray<string>) {
+  const vault = yield* Domain.Vault;
+  yield* Effect.forEach(erased, (subject) => vault.shred(subject), { discard: true });
+});
+```
+
+`vault.shred` can be repeated, so the list may hold subjects whose shred survived.
 
 ## Shred the key
 
