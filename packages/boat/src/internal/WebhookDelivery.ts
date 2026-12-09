@@ -3,8 +3,8 @@
  * signature, the timestamp and the payload, then scopes and dispatches it.
  */
 import * as boat from "@distilled.cloud/boat-dev/boat";
+import * as Webhooks from "@distilled.cloud/boat-dev/Webhooks";
 import { isRedactedMarker, type RuntimeContext } from "alchemy/RuntimeContext";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { BoatAuth } from "../BoatBindings.ts";
@@ -45,21 +45,19 @@ export const handleDelivery = <Req>(
     // bytes; a stale timestamp is refused, so a captured delivery can't be
     // replayed later.
     const delivery = request.headers.get("x-ascii-delivery") ?? "";
-    const timestamp = request.headers.get("x-ascii-timestamp") ?? "";
-    const signature = (request.headers.get("x-ascii-signature") ?? "").replace(/^v1=/, "");
-    const now = yield* Clock.currentTimeMillis;
-    const fresh =
-      /^\d{1,12}$/.test(timestamp) &&
-      Math.abs(Number(now) / 1000 - Number(timestamp)) <= MAX_AGE_SECONDS;
-    const valid =
-      delivery !== "" &&
-      fresh &&
-      (yield* verifySignature(
-        (yield* secret) ?? "",
-        `${delivery}.${timestamp}.`,
-        body.value,
-        signature,
-      ));
+    const valid = yield* Webhooks.verifySignature({
+      payload: body.value,
+      headers: {
+        delivery,
+        timestamp: request.headers.get("x-ascii-timestamp"),
+        signature: request.headers.get("x-ascii-signature"),
+      },
+      secret: (yield* secret) ?? "",
+      toleranceSeconds: MAX_AGE_SECONDS,
+    }).pipe(
+      Effect.as(true),
+      Effect.catchTag("BoatWebhookSignatureError", () => Effect.succeed(false)),
+    );
     if (!valid) return new Response("invalid signature", { status: 401 });
 
     const parsed = yield* Effect.try(
@@ -138,42 +136,3 @@ const labelsOf = (
     Effect.catchTag("NotFound", () => Effect.succeed<LabelLookup>({ _tag: "Gone" })),
     Effect.orElseSucceed((): LabelLookup => ({ _tag: "Unavailable" })),
   );
-
-const fromHex = (hex: string) =>
-  Uint8Array.from(hex.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
-
-/**
- * Boat's signature: hex HMAC-SHA256 of `<delivery>.<timestamp>.` followed
- * by the raw body bytes. Web Crypto checks it (in constant time), so it runs
- * on Workers without `nodejs_compat`.
- */
-const verifySignature = (
-  secret: string,
-  prefix: string,
-  body: ArrayBuffer,
-  signature: string,
-): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
-    if (secret === "" || !/^[a-f0-9]{64}$/i.test(signature)) return false;
-    const head = new TextEncoder().encode(prefix);
-    const signed = new Uint8Array(head.byteLength + body.byteLength);
-    signed.set(head, 0);
-    signed.set(new Uint8Array(body), head.byteLength);
-    const valid = yield* Effect.tryPromise(() =>
-      crypto.subtle.importKey(
-        "raw",
-        new TextEncoder().encode(secret),
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["verify"],
-      ),
-    ).pipe(
-      Effect.flatMap((key) =>
-        Effect.tryPromise(() =>
-          crypto.subtle.verify("HMAC", key, fromHex(signature.toLowerCase()), signed),
-        ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-    return valid;
-  });

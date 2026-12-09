@@ -1,3 +1,9 @@
+import {
+  RemoteError,
+  type RemoteInfo,
+  type Reply,
+  type RequestOptions,
+} from "@earendil-works/pi-env";
 /**
  * A pi-env connection over any byte stream: the same framed protocol as
  * `@earendil-works/pi-env`'s `Connection`, but the daemon is started by
@@ -7,12 +13,7 @@
  *
  * @internal
  */
-import {
-  RemoteError,
-  type RemoteInfo,
-  type Reply,
-  type RequestOptions,
-} from "@earendil-works/pi-env";
+import { randomHex } from "alchemy/Util/randomHex";
 
 type Json = Record<string, unknown>;
 
@@ -67,10 +68,7 @@ const frame = (type: number, id: number, json: Json, payload: Uint8Array = new U
 
 const lost = (message: string) => new RemoteError({ code: "unknown", message, lost: true });
 
-const randomToken = () =>
-  [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+const randomToken = () => randomHex(16);
 
 interface Pending {
   readonly resolve: (reply: Reply) => void;

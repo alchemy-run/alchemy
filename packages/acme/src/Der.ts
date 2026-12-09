@@ -2,10 +2,11 @@
  * A minimal DER encoder/decoder — just enough ASN.1 for a PKCS#10
  * certificate request (encode) and reading a certificate's serial,
  * validity, issuer and subject alternative names (decode). Pure
- * TypeScript; no native code, no dependency, works on workerd.
+ * TypeScript; no native code, works on workerd.
  *
  * @internal
  */
+import * as Hex from "effect/encoding/Hex";
 
 export const concat = (...parts: ReadonlyArray<Uint8Array>): Uint8Array => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -153,5 +154,4 @@ export const decodeTime = (node: Node): Date => {
   return new Date(Date.UTC(year, month - 1, day, hour, minute, second));
 };
 
-export const toHex = (bytes: Uint8Array): string =>
-  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const toHex = (bytes: Uint8Array): string => Hex.encode(bytes);

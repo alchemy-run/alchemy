@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { rpcMethodOf } from "alchemy/Rpc";
 import { CurrentRuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
+import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -36,12 +37,7 @@ export interface RpcCallerBinding {
 }
 
 /** SHA-256 of `text`, as hex. */
-export const sha256Hex = (text: string) =>
-  Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
-    Effect.map((digest) =>
-      Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-    ),
-  );
+export const sha256Hex = (text: string) => sha256(text);
 
 /** The caller key hashes a target's bindings recorded, sorted. */
 export const rpcCallersOf = (

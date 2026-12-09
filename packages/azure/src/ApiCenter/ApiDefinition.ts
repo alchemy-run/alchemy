@@ -1,6 +1,7 @@
 import * as apicenter from "@distilled.cloud/azure/apicenter";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Effect from "effect/Effect";
 import { waitForProvisioned } from "../Arm.ts";
 import type { Providers } from "../Providers.ts";
@@ -197,12 +198,7 @@ const desiredProperties = (
 const specificationHash = (spec: ApiCenterSpecification | undefined) => {
   if (spec === undefined) return undefined;
   const text = JSON.stringify([spec.format ?? "inline", spec.name, spec.version ?? "", spec.value]);
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
+  return fnv1a32Hex(text);
 };
 
 const where = (subscriptionId: string, key: Key) => ({

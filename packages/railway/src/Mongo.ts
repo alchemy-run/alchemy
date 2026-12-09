@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import {
   Railway,
@@ -17,6 +16,7 @@ import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { randomHex } from "alchemy/Util/randomHex";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -478,10 +478,7 @@ const environmentIdOf = (value: unknown): string | undefined => {
 const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
-const generatePassword = Effect.sync(() => {
-  const bytes = randomBytes(24);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-});
+const generatePassword = Effect.sync(() => randomHex(24));
 
 const isGoneService = (service: CloudService | undefined) =>
   service === undefined || service.deletedAt != null;

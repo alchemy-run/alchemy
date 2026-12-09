@@ -1,3 +1,4 @@
+import { fnv1a32 } from "alchemy/Util/fnv1a";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -408,11 +409,8 @@ export const sourceOfPath = (path: string): string | undefined => {
 
 /** The FNV-1a hash of an instance's source and id, as 8 hex digits: its path in the tree. */
 const hashOf = ({ source, id }: SourceRef): string => {
-  let hash = 0x811c9dc5;
-  for (const char of `${source}/${id}`) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
+  // Over each code point's first UTF-16 unit, as the trees already stored were.
+  let hash = fnv1a32(Array.from(`${source}/${id}`, (char) => char.charCodeAt(0)));
   // FNV-1a barely moves the high bits for ids that differ in their last characters
   // (`b0`, `b1`, …): mix them in (murmur3's finalizer), so the tree fills evenly.
   hash ^= hash >>> 16;

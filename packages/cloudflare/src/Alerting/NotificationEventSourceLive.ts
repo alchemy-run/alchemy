@@ -3,6 +3,7 @@ import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
 import { WebhookHost } from "alchemy/WebhookHost";
+import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -103,13 +104,14 @@ const handleDelivery = <Req>(
       return new Response("webhook secret missing", { status: 500 });
     }
     const auth = request.headers.get("cf-webhook-auth") ?? "";
-    if (!timingSafeEqual(auth, Redacted.value(resolved))) {
+    if (!Mac.timingSafeEqual(encoder.encode(auth), encoder.encode(Redacted.value(resolved)))) {
       return new Response("invalid secret", { status: 401 });
     }
 
-    const body = yield* Effect.promise(() => request.text());
+    const read = yield* Effect.tryPromise(() => request.text()).pipe(Effect.option);
+    if (read._tag === "None") return new Response("unreadable body", { status: 400 });
     const payload = yield* Effect.try({
-      try: (): Record<string, unknown> | undefined => JSON.parse(body),
+      try: (): Record<string, unknown> | undefined => JSON.parse(read.value),
       catch: () => undefined,
     }).pipe(Effect.orElseSucceed(() => undefined));
     if (typeof payload !== "object" || payload === null) {
@@ -145,15 +147,4 @@ const toNotification = (payload: Record<string, unknown>): Notification => ({
   alertEvent: str(payload.alert_event),
 });
 
-/**
- * Constant-time string comparison, so a forged header can't learn the secret
- * byte by byte from response timing.
- */
-const timingSafeEqual = (a: string, b: string): boolean => {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return mismatch === 0;
-};
+const encoder = /*@__PURE__*/ new TextEncoder();

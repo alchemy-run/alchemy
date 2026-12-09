@@ -2,15 +2,9 @@
  * Shared name-mangling helpers for Prisma physical names and binding env
  * keys. Internal — not exported from the Prisma package surface.
  */
+import { fnv1a64Hex } from "alchemy/Util/fnv1a";
 
-export const fnv1a64 = (value: string) => {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(value)) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
-  }
-  return hash.toString(16).padStart(16, "0").toUpperCase();
-};
+export const fnv1a64 = (value: string) => fnv1a64Hex(new TextEncoder().encode(value)).toUpperCase();
 
 /**
  * Deterministic physical name for a cloud object owned by one resource

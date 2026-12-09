@@ -1,6 +1,10 @@
 import type { HttpEffect } from "alchemy/Http";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as Hex from "effect/encoding/Hex";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Scope } from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -377,20 +381,16 @@ export type StoredResultRow = StoredResult | ReceiptRow;
 
 const HEX_FINGERPRINT = /^[0-9a-f]{64}$/;
 
-const hexToBase64Url = (hex: string) => {
-  let binary = "";
-  for (let i = 0; i < hex.length; i += 2) {
-    binary += String.fromCharCode(Number.parseInt(hex.slice(i, i + 2), 16));
-  }
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-};
+const hexToBase64Url = (hex: string) =>
+  Result.match(Hex.decode(hex), { onFailure: () => hex, onSuccess: Base64Url.encode });
 
-const base64UrlToHex = (text: string) => {
-  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
-  let hex = "";
-  for (let i = 0; i < binary.length; i++) hex += binary.charCodeAt(i).toString(16).padStart(2, "0");
-  return hex;
-};
+// A fingerprint that wasn't hex was stored as written, and isn't base64: it
+// reads back as itself.
+const base64UrlToHex = (text: string) =>
+  Result.match(Base64.decodeLenient(text.replaceAll("-", "+").replaceAll("_", "/")), {
+    onFailure: () => text,
+    onSuccess: Hex.encode,
+  });
 
 /** A result as a row. A rejection keeps its form: it is decided again on a resend. */
 export const resultRow = (result: StoredResult): StoredResultRow => {

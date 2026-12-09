@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { fnv1a64 } from "alchemy/Util/fnv1a";
 /**
  * GitHub REST v3 compatibility facade (`/api/v3/**`) — DESIGN.md "Tier 1".
  *
@@ -139,14 +140,7 @@ const iso = (epochMs: number): string => new Date(epochMs).toISOString();
 const isoSeconds = (sig: SignatureData): string => new Date(sig.date * 1000).toISOString();
 
 /** Stable 48-bit integer id from a string (GitHub ids are numbers). */
-const intId = (value: string): number => {
-  let hash = 0xcbf29ce484222325n;
-  for (let index = 0; index < value.length; index++) {
-    hash ^= BigInt(value.charCodeAt(index));
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffn;
-  }
-  return Number(hash);
-};
+const intId = (value: string): number => Number(fnv1a64(value) & 0xffffffffffffn);
 
 const shortRef = (ref: string): string => ref.replace(/^refs\/heads\//, "");
 

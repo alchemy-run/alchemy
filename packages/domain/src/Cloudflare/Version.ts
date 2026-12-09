@@ -1,3 +1,4 @@
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Context from "effect/Context";
 
 /**
@@ -58,14 +59,8 @@ export const workflowJurisdictionOf = (jurisdiction: string | undefined) =>
 export const LISTING_LAG_SECONDS = 15 * 60;
 
 /** A short, stable hash of `text`, for Workflow instance ids. */
-export const fnv = (text: string) => {
-  let hash = 0x811c9dc5;
-  for (const char of text) {
-    hash ^= char.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
-};
+// Over each code point's first UTF-16 unit, as the ids already stored were.
+export const fnv = (text: string) => fnv1a32Hex(Array.from(text, (char) => char.charCodeAt(0)));
 
 /**
  * The migration Workflow instance that records a complete pass over an old

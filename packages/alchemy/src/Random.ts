@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Provider from "./Provider.ts";
 import { Resource } from "./Resource.ts";
+import { randomHex } from "./Util/randomHex.ts";
 
 export interface RandomProps {
   /**
@@ -45,15 +46,7 @@ export const RandomProvider = () =>
         // return it. The next reconcile will see this in `output` and
         // short-circuit above.
         const byteLength = news.bytes ?? 32;
-        const bytes = new Uint8Array(byteLength);
-        crypto.getRandomValues(bytes);
-        return {
-          text: Redacted.make(
-            Array.from(bytes)
-              .map((b) => b.toString(16).padStart(2, "0"))
-              .join(""),
-          ),
-        };
+        return { text: Redacted.make(randomHex(byteLength)) };
       }),
     delete: () => Effect.void,
     read: ({ output }) => Effect.succeed(output),

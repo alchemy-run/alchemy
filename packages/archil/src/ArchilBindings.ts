@@ -1,3 +1,9 @@
+import { controlPlaneUrl, Credentials, DEFAULT_REGION } from "@distilled.cloud/archil/Credentials";
+import * as Objects from "@distilled.cloud/archil/Objects";
+import { ConfigError } from "@distilled.cloud/core/errors";
+import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
 /**
  * How Archil bindings reach Archil from any host.
  *
@@ -8,12 +14,7 @@
  * `Archil.DiskUser` (read-only for `ReadDisk`), and `MountDisk` a per-host
  * token user.
  */
-import { controlPlaneUrl, Credentials, DEFAULT_REGION } from "@distilled.cloud/archil/Credentials";
-import * as Objects from "@distilled.cloud/archil/Objects";
-import { ConfigError } from "@distilled.cloud/core/errors";
-import * as Binding from "alchemy/Binding";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { Stack } from "alchemy/Stack";
+import { fnv1a32Hex } from "alchemy/Util/fnv1a";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -141,14 +142,7 @@ const toNameLabel = (value: string) =>
     .replace(/^-|-$/g, "");
 
 /** FNV-1a, 32-bit, as 8 hex digits: the same on every host, no crypto API needed. */
-const fnv1a = (value: string) => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-};
+const fnv1a = (value: string) => fnv1a32Hex(value);
 
 /**
  * The owner a binding's run-time client stamps on what it creates. Archil

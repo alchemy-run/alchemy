@@ -13,6 +13,7 @@ import {
 } from "alchemy/SandboxAgentClient";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
+import { randomHex } from "alchemy/Util/randomHex";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -86,10 +87,7 @@ const ecsArn = (capacityProviderArn: string, resource: string) => {
   return `arn:${partition}:ecs:${region}:${accountId}:${resource}`;
 };
 
-const randomToken = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+const randomToken = () => randomHex(32);
 
 const chunksOf = <A>(items: readonly A[], size: number): A[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
