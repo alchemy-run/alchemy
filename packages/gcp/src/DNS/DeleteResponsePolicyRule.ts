@@ -31,7 +31,7 @@ export type DeleteResponsePolicyRuleShape = () => Effect.Effect<
  * **Example:** Call `responsePolicyRules.delete`
  * ```typescript
  * const deleteResponsePolicyRule = yield* GCP.DNS.DeleteResponsePolicyRule();
- * const response = yield* deleteResponsePolicyRule({ responsePolicyRule: "...", responsePolicy: "..." });
+ * const response = yield* deleteResponsePolicyRule({ responsePolicy: "...", responsePolicyRule: "..." });
  * ```
  *
  * @binding

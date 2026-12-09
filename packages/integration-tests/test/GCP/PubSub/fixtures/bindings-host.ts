@@ -146,19 +146,15 @@ export default class PubSubBindingsHost extends GCP.Function<PubSubBindingsHost>
     return {
       fetch: serveProbes({
         publish: publish({
-          body: {
-            messages: [
-              {
-                data: Buffer.from(PUBLISH_PAYLOAD).toString("base64"),
-                attributes: { via: "Publish" },
-              },
-            ],
-          },
+          messages: [
+            {
+              data: Buffer.from(PUBLISH_PAYLOAD).toString("base64"),
+              attributes: { via: "Publish" },
+            },
+          ],
         }),
         pullAndAcknowledge: Effect.gen(function* () {
-          const page = yield* pull({
-            body: { maxMessages: 10, returnImmediately: false },
-          }).pipe(
+          const page = yield* pull({ maxMessages: 10, returnImmediately: false }).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("1 second"),
               until: (page) => untilSome(page.receivedMessages),
@@ -166,9 +162,7 @@ export default class PubSubBindingsHost extends GCP.Function<PubSubBindingsHost>
             }),
           );
           const received = page.receivedMessages ?? [];
-          yield* acknowledge({
-            body: { ackIds: received.map((message) => message.ackId ?? "") },
-          });
+          yield* acknowledge({ ackIds: received.map((message) => message.ackId ?? "") });
           return received.map((message) =>
             Buffer.from(message.message?.data ?? "", "base64").toString("utf8"),
           );
@@ -213,11 +207,9 @@ export default class PubSubBindingsHost extends GCP.Function<PubSubBindingsHost>
           const snapshots = yield* listSnapshots({ pageSize: 1000 });
           const schemas = yield* listSchemas({ pageSize: 1000 });
           const validated = yield* validateSchema({
-            body: {
-              schema: {
-                type: "AVRO",
-                definition: JSON.stringify({ type: "record", name: "Event", fields: [ID_FIELD] }),
-              },
+            schema: {
+              type: "AVRO",
+              definition: JSON.stringify({ type: "record", name: "Event", fields: [ID_FIELD] }),
             },
           });
           return {
@@ -232,20 +224,18 @@ export default class PubSubBindingsHost extends GCP.Function<PubSubBindingsHost>
         listTopicSubscriptions: listTopicSubscriptions(),
         listTopicSnapshots: listTopicSnapshots(),
         getSubscription: getSubscription(),
-        seekSubscription: seekSubscription({ body: { time: new Date().toISOString() } }),
-        modifySubscriptionPushConfig: modifyPushConfig({ body: { pushConfig: {} } }),
+        seekSubscription: seekSubscription({ time: new Date().toISOString() }),
+        modifySubscriptionPushConfig: modifyPushConfig({ pushConfig: {} }),
         detachSubscription: detachSubscription(),
         getSnapshot: getSnapshot(),
         // One request per step, so a slow or failing step names itself.
         schemaCommit: Effect.gen(function* () {
           const before = yield* listSchemaRevisions();
           const committed = yield* commitSchema({
-            body: {
-              schema: {
-                name: before.schemas?.[0]?.name ?? "",
-                type: "AVRO",
-                definition: COMMITTED_DEFINITION,
-              },
+            schema: {
+              name: before.schemas?.[0]?.name ?? "",
+              type: "AVRO",
+              definition: COMMITTED_DEFINITION,
             },
           });
           return {
@@ -256,7 +246,7 @@ export default class PubSubBindingsHost extends GCP.Function<PubSubBindingsHost>
         schemaRollback: Effect.gen(function* () {
           const request = yield* HttpServerRequest;
           const revisionId = new URL(request.url, "http://host").searchParams.get("revision") ?? "";
-          return yield* rollbackSchema({ body: { revisionId } });
+          return yield* rollbackSchema({ revisionId });
         }),
         schemaDeleteRevision: Effect.gen(function* () {
           const request = yield* HttpServerRequest;

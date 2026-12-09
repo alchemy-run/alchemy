@@ -20,9 +20,7 @@ export default class OnDemandScanningGeneratedHost extends GCP.Function<OnDemand
     return {
       fetch: serveProbes({
         AnalyzeScanPackages: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListScanVulnerabilities: probeOutcome(
           Retry.none(p1({ scan: "alchemy-missing", location: "us-central1" } as never)),

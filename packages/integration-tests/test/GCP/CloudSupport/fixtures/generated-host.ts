@@ -32,25 +32,17 @@ export default class CloudSupportGeneratedHost extends GCP.Function<CloudSupport
     return {
       fetch: serveProbes({
         CloseCase: probeOutcome(
-          Retry.none(
-            p0({ case: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ case: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CreateCase: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateCase: probeOutcome(Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never))),
         CreateCaseComment: probeOutcome(
-          Retry.none(
-            p2({ case: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p2({ case: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DownloadMedia: probeOutcome(
           Retry.none(p3({ case: "alchemy-missing", attachment: "alchemy-missing" } as never)),
         ),
         EscalateCase: probeOutcome(
-          Retry.none(
-            p4({ case: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p4({ case: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetCase: probeOutcome(Retry.none(p5({ case: "alchemy-missing" } as never))),
         GetCaseAttachment: probeOutcome(
@@ -63,15 +55,11 @@ export default class CloudSupportGeneratedHost extends GCP.Function<CloudSupport
         ListCaseComments: probeOutcome(Retry.none(p9({ case: "alchemy-missing" } as never))),
         ListCases: probeOutcome(Retry.none(p10({} as never))),
         PatchCase: probeOutcome(
-          Retry.none(
-            p11({ case: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p11({ case: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchCase: probeOutcome(Retry.none(p12({} as never))),
         UploadMedia: probeOutcome(
-          Retry.none(
-            p13({ case: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p13({ case: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

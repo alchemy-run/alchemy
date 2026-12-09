@@ -27,23 +27,23 @@ export default class AppEngineGeneratedHost extends GCP.Function<AppEngineGenera
         DebugInstance: probeOutcome(
           Retry.none(
             p0({
-              instancesId: "alchemy-missing",
+              locationsId: "alchemy-missing",
+              versionsId: "alchemy-missing",
               applicationsId: "alchemy-missing",
               servicesId: "alchemy-missing",
-              versionsId: "alchemy-missing",
-              locationsId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              instancesId: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExportVersionAppImage: probeOutcome(
           Retry.none(
             p1({
+              locationsId: "alchemy-missing",
+              applicationsId: "alchemy-missing",
               servicesId: "alchemy-missing",
               versionsId: "alchemy-missing",
-              applicationsId: "alchemy-missing",
-              locationsId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -67,7 +67,7 @@ export default class AppEngineGeneratedHost extends GCP.Function<AppEngineGenera
         ),
         ListApplicationAuthorizedCertificates: probeOutcome(
           Retry.none(
-            p4({ locationsId: "alchemy-missing", applicationsId: "alchemy-missing" } as never),
+            p4({ applicationsId: "alchemy-missing", locationsId: "alchemy-missing" } as never),
           ),
         ),
         ListApplicationAuthorizedDomains: probeOutcome(

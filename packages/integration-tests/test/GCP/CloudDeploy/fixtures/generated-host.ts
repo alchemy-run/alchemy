@@ -52,16 +52,14 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
     return {
       fetch: serveProbes({
         AbandonDeliveryPipelineRelease: probeOutcome(
-          Retry.none(
-            p0({ release: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ release: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         AdvanceDeliveryPipelineReleaseRollout: probeOutcome(
           Retry.none(
             p1({
               release: "alchemy-missing",
               rollout: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -70,16 +68,13 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
             p2({
               release: "alchemy-missing",
               rollout: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CancelDeliveryPipelineAutomationRun: probeOutcome(
           Retry.none(
-            p3({
-              automationRun: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p3({ automationRun: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CancelDeliveryPipelineReleaseRollout: probeOutcome(
@@ -87,17 +82,15 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
             p4({
               release: "alchemy-missing",
               rollout: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CreateDeliveryPipelineRelease: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateDeliveryPipelineReleaseRollout: probeOutcome(
-          Retry.none(
-            p6({ release: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p6({ release: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetCustomTargetType: probeOutcome(Retry.none(p7({} as never))),
         GetDeliveryPipeline: probeOutcome(Retry.none(p8({} as never))),
@@ -126,7 +119,7 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
             p15({
               release: "alchemy-missing",
               rollout: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -148,12 +141,12 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
             p25({
               release: "alchemy-missing",
               rollout: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RollbackDeliveryPipelineTarget: probeOutcome(
-          Retry.none(p26({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p26({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         TerminateDeliveryPipelineReleaseRolloutJobRun: probeOutcome(
           Retry.none(
@@ -161,7 +154,7 @@ export default class CloudDeployGeneratedHost extends GCP.Function<CloudDeployGe
               release: "alchemy-missing",
               rollout: "alchemy-missing",
               jobRun: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

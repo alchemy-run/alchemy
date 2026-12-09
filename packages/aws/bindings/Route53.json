@@ -36,10 +36,13 @@
         "mode": "required"
       },
       "builder": "makeRoute53AccountHttpBinding",
-      "with": {
-        "resources": ["arn:aws:route53:::change/*"]
+      "note": "Change ids are minted at runtime by ChangeResourceRecordSets and unknowable at deploy time.",
+      "withTs": {
+        "resources": "[AWSBindings.partitionArn(\"route53:::change/*\")]"
       },
-      "note": "Change ids are minted at runtime by ChangeResourceRecordSets and unknowable at deploy time."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "GetHealthCheckLastFailureReason": {
       "operation": "getHealthCheckLastFailureReason",
@@ -83,7 +86,7 @@
         "mode": "required"
       },
       "builder": "makeRoute53AccountHttpBinding",
-      "note": "Route 53 verifies the VPC on the caller's behalf via ec2:DescribeVpcs — without that grant every call fails with AccessDeniedException (\"Failed to verify the given VPC by calling ec2:DescribeVpcs\")."
+      "note": "Route 53 verifies the VPC on the caller's behalf via ec2:DescribeVpcs \u2014 without that grant every call fails with AccessDeniedException (\"Failed to verify the given VPC by calling ec2:DescribeVpcs\")."
     },
     "ListResourceRecordSets": {
       "operation": "listResourceRecordSets",

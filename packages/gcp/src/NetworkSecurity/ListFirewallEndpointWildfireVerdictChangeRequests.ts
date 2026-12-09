@@ -27,7 +27,7 @@ export type ListFirewallEndpointWildfireVerdictChangeRequestsShape = (
 >;
 
 /**
- * Lists WildfireVerdictChangeRequests in a given Firewall Endpoint in a project and location.
+ * Lists the Advanced malware sandbox verdict change requests in a given firewall endpoint in a project and location.
  *
  * Bind it to a {@link FirewallEndpoint} or {@link OrganizationsFirewallEndpoint} and provide {@link ListFirewallEndpointWildfireVerdictChangeRequestsHttp}. The
  * host gets `roles/networksecurity.viewer` on the project (the service has no per-resource IAM policy).

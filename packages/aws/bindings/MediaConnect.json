@@ -46,10 +46,13 @@
         "omit": ["FlowArn"],
         "inline": true
       },
-      "with": {
-        "extraResources": ["arn:aws:mediaconnect:*:*:entitlement:*"]
+      "note": "The IAM resource types for GrantFlowEntitlements are the flow AND the entitlement; entitlement ARNs are siblings of (not derived from) the flow ARN, so they are granted by wildcard.",
+      "withTs": {
+        "extraResources": "[AWSBindings.partitionArn(\"mediaconnect:*:*:entitlement:*\")]"
       },
-      "note": "The IAM resource types for GrantFlowEntitlements are the flow AND the entitlement; entitlement ARNs are siblings of (not derived from) the flow ARN, so they are granted by wildcard."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "ListEntitlements": {
       "operation": "listEntitlements",
@@ -67,10 +70,13 @@
         "omit": ["FlowArn"],
         "inline": true
       },
-      "with": {
-        "extraResources": ["arn:aws:mediaconnect:*:*:entitlement:*"]
+      "note": "The IAM resource types for RevokeFlowEntitlement are the flow AND the entitlement; entitlement ARNs are siblings of (not derived from) the flow ARN, so they are granted by wildcard.",
+      "withTs": {
+        "extraResources": "[AWSBindings.partitionArn(\"mediaconnect:*:*:entitlement:*\")]"
       },
-      "note": "The IAM resource types for RevokeFlowEntitlement are the flow AND the entitlement; entitlement ARNs are siblings of (not derived from) the flow ARN, so they are granted by wildcard."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "StartFlow": {
       "operation": "startFlow",

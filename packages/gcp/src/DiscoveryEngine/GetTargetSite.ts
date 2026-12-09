@@ -9,19 +9,19 @@ import type { CollectionsDataStoresSiteSearchEngineTargetSite } from "./Collecti
 import type { DataStoresSiteSearchEngineTargetSite } from "./DataStoresSiteSearchEngineTargetSite.ts";
 
 export interface GetTargetSiteRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresSiteSearchEngineTargetSitesRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSitesRequest,
   "name"
 > {}
 
 export type GetTargetSiteShape = (
-  resource: DataStoresSiteSearchEngineTargetSite | CollectionsDataStoresSiteSearchEngineTargetSite,
+  resource: CollectionsDataStoresSiteSearchEngineTargetSite | DataStoresSiteSearchEngineTargetSite,
 ) => Effect.Effect<
   (
     request?: GetTargetSiteRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1TargetSite,
-    | discoveryengine.GetProjectsLocationsDataStoresSiteSearchEngineTargetSitesError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSitesError,
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSitesError
+    | discoveryengine.GetProjectsLocationsDataStoresSiteSearchEngineTargetSitesError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type GetTargetSiteShape = (
 /**
  * Gets a TargetSite.
  *
- * Bind it to a {@link DataStoresSiteSearchEngineTargetSite} or {@link CollectionsDataStoresSiteSearchEngineTargetSite} and provide {@link GetTargetSiteHttp}. The
+ * Bind it to a {@link CollectionsDataStoresSiteSearchEngineTargetSite} or {@link DataStoresSiteSearchEngineTargetSite} and provide {@link GetTargetSiteHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `targetSites.get`
  * ```typescript
- * const getTargetSite = yield* GCP.DiscoveryEngine.GetTargetSite(dataStoresSiteSearchEngineTargetSite);
+ * const getTargetSite = yield* GCP.DiscoveryEngine.GetTargetSite(collectionsDataStoresSiteSearchEngineTargetSite);
  * const response = yield* getTargetSite();
  * ```
  *
@@ -62,15 +62,15 @@ export const GetTargetSiteHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetTargetSite",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresSiteSearchEngineTargetSite",
-        operation: discoveryengine.getProjectsLocationsDataStoresSiteSearchEngineTargetSites,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSiteSearchEngineTargetSite",
+        operation:
+          discoveryengine.getProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSites,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSiteSearchEngineTargetSite",
-        operation:
-          discoveryengine.getProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSites,
+        resource: "GCP.DiscoveryEngine.DataStoresSiteSearchEngineTargetSite",
+        operation: discoveryengine.getProjectsLocationsDataStoresSiteSearchEngineTargetSites,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

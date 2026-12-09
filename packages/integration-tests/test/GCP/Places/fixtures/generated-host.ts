@@ -21,14 +21,12 @@ export default class PlacesGeneratedHost extends GCP.Function<PlacesGeneratedHos
     return {
       fetch: serveProbes({
         AutocompletePlace: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchPlaceNearby: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        SearchPlaceText: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        SearchPlaceText: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

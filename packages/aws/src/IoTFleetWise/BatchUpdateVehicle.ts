@@ -3,6 +3,7 @@ import * as iotfleetwise from "@distilled.cloud/aws/iotfleetwise";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeFleetWiseAccountHttpBinding } from "./BindingHttp.ts";
 
 /**
@@ -57,6 +58,6 @@ export const BatchUpdateVehicleHttp = Layer.effect(
     tag: "AWS.IoTFleetWise.BatchUpdateVehicle",
     operation: iotfleetwise.batchUpdateVehicle,
     actions: ["iotfleetwise:BatchUpdateVehicle", "iotfleetwise:UpdateVehicle"],
-    resources: ["arn:aws:iotfleetwise:*:*:vehicle/*"],
+    resources: [AWSBindings.partitionArn("iotfleetwise:*:*:vehicle/*")],
   }),
 );

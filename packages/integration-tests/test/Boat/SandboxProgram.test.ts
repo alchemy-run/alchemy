@@ -74,9 +74,10 @@ test.provider(
           .ids,
       ).toContain(id);
 
-      // Without the token, the port refuses the request.
+      // Without the token, the port refuses the request (Boat answered 403
+      // until 2026-12; it now answers 404, hiding the port).
       const refused = yield* HttpClient.get(first.agent.url!).pipe(Effect.timeout("20 seconds"));
-      expect(refused.status).toBe(403);
+      expect([403, 404]).toContain(refused.status);
       // Its auto-stop is off, so the program keeps serving.
       expect((yield* boat.getSandbox({ sandboxId: id })).sandbox?.ttlSeconds ?? null).toBeNull();
 

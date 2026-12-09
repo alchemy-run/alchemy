@@ -27,7 +27,7 @@ export type GetSnapshotShape = () => Effect.Effect<
  * **Example:** Call `snapshots.get`
  * ```typescript
  * const getSnapshot = yield* GCP.Dataflow.GetSnapshot();
- * const response = yield* getSnapshot({ snapshotId: "...", location: "..." });
+ * const response = yield* getSnapshot({ location: "...", snapshotId: "..." });
  * ```
  *
  * @binding

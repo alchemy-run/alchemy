@@ -13,44 +13,44 @@ import type { OrganizationsSecurityHealthAnalyticsSettingsCustomModule } from ".
 import type { SecurityHealthAnalyticsSettingsCustomModule } from "./SecurityHealthAnalyticsSettingsCustomModule.ts";
 
 export interface GetCustomModuleRequest extends Omit<
-  securitycenter.GetOrganizationsEventThreatDetectionSettingsCustomModulesRequest,
+  securitycenter.GetFoldersSecurityHealthAnalyticsSettingsCustomModulesRequest,
   "name"
 > {}
 
 export type GetCustomModuleShape = (
   resource:
-    | OrganizationEventThreatDetectionSettingsCustomModule
-    | OrganizationsSecurityHealthAnalyticsSettingsCustomModule
-    | SecurityHealthAnalyticsSettingsCustomModule
-    | EventThreatDetectionSettingsCustomModule
     | FolderSecurityHealthAnalyticsSettingsCustomModule
-    | FolderEventThreatDetectionSettingsCustomModule,
+    | FolderEventThreatDetectionSettingsCustomModule
+    | EventThreatDetectionSettingsCustomModule
+    | SecurityHealthAnalyticsSettingsCustomModule
+    | OrganizationEventThreatDetectionSettingsCustomModule
+    | OrganizationsSecurityHealthAnalyticsSettingsCustomModule,
 ) => Effect.Effect<
   (
     request?: GetCustomModuleRequest,
   ) => Effect.Effect<
-    | securitycenter.EventThreatDetectionCustomModule
-    | securitycenter.GoogleCloudSecuritycenterV1SecurityHealthAnalyticsCustomModule,
-    | securitycenter.GetOrganizationsEventThreatDetectionSettingsCustomModulesError
-    | securitycenter.GetOrganizationsSecurityHealthAnalyticsSettingsCustomModulesError
-    | securitycenter.GetProjectsSecurityHealthAnalyticsSettingsCustomModulesError
-    | securitycenter.GetProjectsEventThreatDetectionSettingsCustomModulesError
+    | securitycenter.GoogleCloudSecuritycenterV1SecurityHealthAnalyticsCustomModule
+    | securitycenter.EventThreatDetectionCustomModule,
     | securitycenter.GetFoldersSecurityHealthAnalyticsSettingsCustomModulesError
-    | securitycenter.GetFoldersEventThreatDetectionSettingsCustomModulesError,
+    | securitycenter.GetFoldersEventThreatDetectionSettingsCustomModulesError
+    | securitycenter.GetProjectsEventThreatDetectionSettingsCustomModulesError
+    | securitycenter.GetProjectsSecurityHealthAnalyticsSettingsCustomModulesError
+    | securitycenter.GetOrganizationsEventThreatDetectionSettingsCustomModulesError
+    | securitycenter.GetOrganizationsSecurityHealthAnalyticsSettingsCustomModulesError,
     RuntimeContext
   >
 >;
 
 /**
- * Runtime binding for `securitycenter.organizations.eventThreatDetectionSettings.customModules.get`.
+ * Runtime binding for `securitycenter.folders.securityHealthAnalyticsSettings.customModules.get`.
  *
- * Bind it to a {@link OrganizationEventThreatDetectionSettingsCustomModule} or {@link OrganizationsSecurityHealthAnalyticsSettingsCustomModule} or {@link SecurityHealthAnalyticsSettingsCustomModule} or {@link EventThreatDetectionSettingsCustomModule} or {@link FolderSecurityHealthAnalyticsSettingsCustomModule} or {@link FolderEventThreatDetectionSettingsCustomModule} and provide {@link GetCustomModuleHttp}. The
+ * Bind it to a {@link FolderSecurityHealthAnalyticsSettingsCustomModule} or {@link FolderEventThreatDetectionSettingsCustomModule} or {@link EventThreatDetectionSettingsCustomModule} or {@link SecurityHealthAnalyticsSettingsCustomModule} or {@link OrganizationEventThreatDetectionSettingsCustomModule} or {@link OrganizationsSecurityHealthAnalyticsSettingsCustomModule} and provide {@link GetCustomModuleHttp}. The
  * host gets `roles/securitycenter.settingsViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `customModules.get`
  * ```typescript
- * const getCustomModule = yield* GCP.SecurityCenter.GetCustomModule(organizationEventThreatDetectionSettingsCustomModule);
+ * const getCustomModule = yield* GCP.SecurityCenter.GetCustomModule(folderSecurityHealthAnalyticsSettingsCustomModule);
  * const response = yield* getCustomModule();
  * ```
  *
@@ -79,20 +79,14 @@ export const GetCustomModuleHttp = Layer.effect(
     tag: "GCP.SecurityCenter.GetCustomModule",
     variants: [
       {
-        resource: "GCP.SecurityCenter.OrganizationEventThreatDetectionSettingsCustomModule",
-        operation: securitycenter.getOrganizationsEventThreatDetectionSettingsCustomModules,
+        resource: "GCP.SecurityCenter.FolderSecurityHealthAnalyticsSettingsCustomModule",
+        operation: securitycenter.getFoldersSecurityHealthAnalyticsSettingsCustomModules,
         param: "name",
         iam: { role: "roles/securitycenter.settingsViewer" },
       },
       {
-        resource: "GCP.SecurityCenter.OrganizationsSecurityHealthAnalyticsSettingsCustomModule",
-        operation: securitycenter.getOrganizationsSecurityHealthAnalyticsSettingsCustomModules,
-        param: "name",
-        iam: { role: "roles/securitycenter.settingsViewer" },
-      },
-      {
-        resource: "GCP.SecurityCenter.SecurityHealthAnalyticsSettingsCustomModule",
-        operation: securitycenter.getProjectsSecurityHealthAnalyticsSettingsCustomModules,
+        resource: "GCP.SecurityCenter.FolderEventThreatDetectionSettingsCustomModule",
+        operation: securitycenter.getFoldersEventThreatDetectionSettingsCustomModules,
         param: "name",
         iam: { role: "roles/securitycenter.settingsViewer" },
       },
@@ -103,14 +97,20 @@ export const GetCustomModuleHttp = Layer.effect(
         iam: { role: "roles/securitycenter.settingsViewer" },
       },
       {
-        resource: "GCP.SecurityCenter.FolderSecurityHealthAnalyticsSettingsCustomModule",
-        operation: securitycenter.getFoldersSecurityHealthAnalyticsSettingsCustomModules,
+        resource: "GCP.SecurityCenter.SecurityHealthAnalyticsSettingsCustomModule",
+        operation: securitycenter.getProjectsSecurityHealthAnalyticsSettingsCustomModules,
         param: "name",
         iam: { role: "roles/securitycenter.settingsViewer" },
       },
       {
-        resource: "GCP.SecurityCenter.FolderEventThreatDetectionSettingsCustomModule",
-        operation: securitycenter.getFoldersEventThreatDetectionSettingsCustomModules,
+        resource: "GCP.SecurityCenter.OrganizationEventThreatDetectionSettingsCustomModule",
+        operation: securitycenter.getOrganizationsEventThreatDetectionSettingsCustomModules,
+        param: "name",
+        iam: { role: "roles/securitycenter.settingsViewer" },
+      },
+      {
+        resource: "GCP.SecurityCenter.OrganizationsSecurityHealthAnalyticsSettingsCustomModule",
+        operation: securitycenter.getOrganizationsSecurityHealthAnalyticsSettingsCustomModules,
         param: "name",
         iam: { role: "roles/securitycenter.settingsViewer" },
       },

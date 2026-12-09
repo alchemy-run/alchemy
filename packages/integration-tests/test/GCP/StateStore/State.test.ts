@@ -7,6 +7,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import { StateStoreError, type ResourceState, type StateService } from "alchemy/State";
+import { ReadOnlyStateAccess } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -156,6 +157,60 @@ test.provider(
   { tags, timeout: 120_000 },
 );
 
+// #2751: `alchemy plan` and `alchemy drift` only read state, so a deploy
+// holding the stage's lease does not block them.
+test.provider(
+  "a read-only run reads a stage another deploy holds without its lease",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const bucket = yield* stack.deploy(GCP.Storage.Bucket("StateBucket", { forceDestroy: true }));
+      const options = { bucketName: bucket.bucketName, prefix: "read-only" };
+      const stage = "read-only";
+      const created = resource("Vpc", { vpcId: "vpc-aaaa" });
+      const request = { stack: STACK, stage, fqn: created.fqn, value: created };
+      const media = yield* makeObjectMedia;
+      const leaseToken = media
+        .download({
+          bucket: bucket.bucketName,
+          object: `read-only/${STACK}/${stage}/__lease__.json`,
+        })
+        .pipe(
+          Effect.map(
+            ({ body }) => (JSON.parse(new TextDecoder().decode(body)) as { token: string }).token,
+          ),
+        );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const held = yield* makeGcsState(options);
+          yield* held.set(request);
+          const token = yield* leaseToken;
+
+          yield* Effect.provide(
+            Effect.gen(function* () {
+              const reader = yield* makeGcsState(options);
+              expect(yield* reader.list({ stack: STACK, stage })).toEqual([created.fqn]);
+              expect(yield* reader.get({ stack: STACK, stage, fqn: created.fqn })).toMatchObject({
+                attr: { vpcId: "vpc-aaaa" },
+              });
+              const refused = yield* reader.set(request).pipe(Effect.flip);
+              expect(refused.message).toContain("read-only");
+            }),
+            ReadOnlyStateAccess,
+          );
+
+          // The deploy still holds its lease and can keep writing.
+          expect(yield* leaseToken).toBe(token);
+          yield* held.set({ ...request, value: { ...created, attr: { vpcId: "vpc-bbbb" } } });
+          yield* held.deleteStack({ stack: STACK, stage });
+        }),
+      );
+      yield* stack.destroy();
+    }),
+  { tags, timeout: 120_000 },
+);
+
 test.provider(
   "an expired Cloud Storage state lease can be taken and a live one cannot",
   (stack) =>
@@ -227,10 +282,7 @@ test.provider(
         );
 
         // Drift is converged on the next first use.
-        yield* storage.patchBuckets({
-          bucket: bucketName,
-          body: { versioning: { enabled: false } },
-        });
+        yield* storage.patchBuckets({ versioning: { enabled: false }, bucket: bucketName });
         const again = yield* makeGcsState({ name });
         expect(yield* again.listStacks()).toEqual([]);
         expect((yield* storage.getBuckets({ bucket: bucketName })).versioning?.enabled).toBe(true);

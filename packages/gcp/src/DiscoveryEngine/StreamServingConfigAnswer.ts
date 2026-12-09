@@ -10,23 +10,23 @@ import type { CollectionsEnginesServingConfig } from "./CollectionsEnginesServin
 import type { DataStoresServingConfig } from "./DataStoresServingConfig.ts";
 
 export interface StreamServingConfigAnswerRequest extends Omit<
-  discoveryengine.StreamAnswerProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.StreamAnswerProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "servingConfig"
 > {}
 
 export type StreamServingConfigAnswerShape = (
   resource:
-    | DataStoresServingConfig
+    | CollectionsDataStoresServingConfig
     | CollectionsEnginesServingConfig
-    | CollectionsDataStoresServingConfig,
+    | DataStoresServingConfig,
 ) => Effect.Effect<
   (
     request?: StreamServingConfigAnswerRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1AnswerQueryResponse,
-    | discoveryengine.StreamAnswerProjectsLocationsDataStoresServingConfigsError
+    | discoveryengine.StreamAnswerProjectsLocationsCollectionsDataStoresServingConfigsError
     | discoveryengine.StreamAnswerProjectsLocationsCollectionsEnginesServingConfigsError
-    | discoveryengine.StreamAnswerProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.StreamAnswerProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type StreamServingConfigAnswerShape = (
 /**
  * Answer query method (streaming).
  *
- * Bind it to a {@link DataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link CollectionsDataStoresServingConfig} and provide {@link StreamServingConfigAnswerHttp}. The
+ * Bind it to a {@link CollectionsDataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link DataStoresServingConfig} and provide {@link StreamServingConfigAnswerHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.streamAnswer`
  * ```typescript
- * const streamServingConfigAnswer = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(dataStoresServingConfig);
+ * const streamServingConfigAnswer = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(collectionsDataStoresServingConfig);
  * const response = yield* streamServingConfigAnswer();
  * ```
  *
@@ -69,8 +69,8 @@ export const StreamServingConfigAnswerHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.StreamServingConfigAnswer",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
-        operation: discoveryengine.streamAnswerProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
+        operation: discoveryengine.streamAnswerProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
@@ -81,8 +81,8 @@ export const StreamServingConfigAnswerHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
-        operation: discoveryengine.streamAnswerProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
+        operation: discoveryengine.streamAnswerProjectsLocationsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

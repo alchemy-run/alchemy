@@ -11,21 +11,21 @@ import type { LogBucket } from "./LogBucket.ts";
 import type { OrganizationLogBucket } from "./OrganizationLogBucket.ts";
 
 export interface UndeleteBucketRequest extends Omit<
-  logging.UndeleteBillingAccountsLocationsBucketsRequest,
+  logging.UndeleteFoldersLocationsBucketsRequest,
   "name"
 > {}
 
 export type UndeleteBucketShape = (
-  resource: BillingBucket | OrganizationLogBucket | LogBucket | FolderBucket,
+  resource: FolderBucket | OrganizationLogBucket | LogBucket | BillingBucket,
 ) => Effect.Effect<
   (
     request?: UndeleteBucketRequest,
   ) => Effect.Effect<
     logging.Empty,
-    | logging.UndeleteBillingAccountsLocationsBucketsError
+    | logging.UndeleteFoldersLocationsBucketsError
     | logging.UndeleteOrganizationsLocationsBucketsError
-    | logging.UndeleteProjectsLocationsBucketsError
-    | logging.UndeleteFoldersLocationsBucketsError,
+    | logging.UndeleteLocationsBucketsError
+    | logging.UndeleteBillingAccountsLocationsBucketsError,
     RuntimeContext
   >
 >;
@@ -33,13 +33,13 @@ export type UndeleteBucketShape = (
 /**
  * Undeletes a log bucket.
  *
- * Bind it to a {@link BillingBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link FolderBucket} and provide {@link UndeleteBucketHttp}. The
+ * Bind it to a {@link FolderBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link BillingBucket} and provide {@link UndeleteBucketHttp}. The
  * host gets `roles/logging.configWriter` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `buckets.undelete`
  * ```typescript
- * const undeleteBucket = yield* GCP.Logging.UndeleteBucket(billingBucket);
+ * const undeleteBucket = yield* GCP.Logging.UndeleteBucket(folderBucket);
  * const response = yield* undeleteBucket();
  * ```
  *
@@ -66,8 +66,8 @@ export const UndeleteBucketHttp = Layer.effect(
     tag: "GCP.Logging.UndeleteBucket",
     variants: [
       {
-        resource: "GCP.Logging.BillingBucket",
-        operation: logging.undeleteBillingAccountsLocationsBuckets,
+        resource: "GCP.Logging.FolderBucket",
+        operation: logging.undeleteFoldersLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.configWriter" },
       },
@@ -79,13 +79,13 @@ export const UndeleteBucketHttp = Layer.effect(
       },
       {
         resource: "GCP.Logging.LogBucket",
-        operation: logging.undeleteProjectsLocationsBuckets,
+        operation: logging.undeleteLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.configWriter" },
       },
       {
-        resource: "GCP.Logging.FolderBucket",
-        operation: logging.undeleteFoldersLocationsBuckets,
+        resource: "GCP.Logging.BillingBucket",
+        operation: logging.undeleteBillingAccountsLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.configWriter" },
       },

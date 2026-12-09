@@ -30,9 +30,7 @@ export default class StorageInsightsGeneratedHost extends GCP.Function<StorageIn
     return {
       fetch: serveProbes({
         CreateDatasetConfig: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteDatasetConfig: probeOutcome(
           Retry.none(p1({ datasetConfig: "alchemy-missing", location: "us-central1" } as never)),
@@ -49,7 +47,7 @@ export default class StorageInsightsGeneratedHost extends GCP.Function<StorageIn
             p5({
               datasetConfig: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -61,7 +59,7 @@ export default class StorageInsightsGeneratedHost extends GCP.Function<StorageIn
             p9({
               datasetConfig: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -70,7 +68,7 @@ export default class StorageInsightsGeneratedHost extends GCP.Function<StorageIn
             p10({
               datasetConfig: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

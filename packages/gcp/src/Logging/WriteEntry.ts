@@ -10,7 +10,7 @@ export interface WriteEntryRequest extends Omit<logging.WriteEntriesRequest, nev
 
 export type WriteEntryShape = () => Effect.Effect<
   (
-    request?: WriteEntryRequest,
+    request: WriteEntryRequest,
   ) => Effect.Effect<logging.WriteLogEntriesResponse, logging.WriteEntriesError, RuntimeContext>
 >;
 
@@ -24,7 +24,7 @@ export type WriteEntryShape = () => Effect.Effect<
  * **Example:** Call `entries.write`
  * ```typescript
  * const writeEntry = yield* GCP.Logging.WriteEntry();
- * const response = yield* writeEntry();
+ * const response = yield* writeEntry({ input: "...", output: "...", errors: "...", serviceErrors: "...", protocol: "...", retry: "...", telemetry: "...", span: "..." });
  * ```
  *
  * @binding

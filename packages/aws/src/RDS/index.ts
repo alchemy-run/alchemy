@@ -1,4 +1,5 @@
 export * from "./Aurora.ts";
+export * from "./Branch.ts";
 export * from "./Connect.ts";
 export * from "./DBCluster.ts";
 export * from "./DBClusterEndpoint.ts";

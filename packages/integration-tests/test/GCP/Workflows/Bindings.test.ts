@@ -29,7 +29,7 @@ let workflowName: string;
 const expectProjectGrants = Effect.gen(function* () {
   const policy = yield* crm.getIamPolicyProjects({
     resource: `projects/${project}`,
-    body: { options: { requestedPolicyVersion: 3 } },
+    options: { requestedPolicyVersion: 3 },
   });
   const roles = (policy.bindings ?? [])
     .filter((binding) => (binding.members ?? []).includes(`serviceAccount:${hostAccount}`))
@@ -227,7 +227,7 @@ describe(
                 trigger: workflows.patchProjectsLocationsWorkflows({
                   name: workflowName,
                   updateMask: "description",
-                  body: { description: "audited" },
+                  description: "audited",
                 }),
               },
             ];

@@ -37,7 +37,7 @@ test.provider(
       const write = (path: string, fields: Record<string, unknown>) =>
         firestore.patchProjectsDatabasesDocuments({
           name: `${out.database}/documents/${path}`,
-          body: { fields: encodeFields(fields) },
+          fields: encodeFields(fields),
         });
       const media = yield* makeObjectMedia;
       const read = (object: string) =>

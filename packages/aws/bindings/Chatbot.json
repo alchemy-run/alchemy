@@ -6,7 +6,8 @@
   "builders": {
     "makeChatbotAccountHttpBinding": {
       "grants": "*",
-      "arns": true
+      "arns": true,
+      "providerError": true
     }
   },
   "bindings": {

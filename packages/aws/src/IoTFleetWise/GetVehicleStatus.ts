@@ -3,6 +3,7 @@ import * as iotfleetwise from "@distilled.cloud/aws/iotfleetwise";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeFleetWiseResourceHttpBinding } from "./BindingHttp.ts";
 import type { Vehicle } from "./Vehicle.ts";
 
@@ -62,6 +63,9 @@ export const GetVehicleStatusHttp = Layer.effect(
     actions: ["iotfleetwise:GetVehicleStatus"],
     requestKey: "vehicleName",
     identifier: (vehicle: Vehicle) => vehicle.vehicleName,
-    resources: (vehicle: Vehicle) => [vehicle.vehicleArn, "arn:aws:iotfleetwise:*:*:campaign/*"],
+    resources: (vehicle: Vehicle) => [
+      vehicle.vehicleArn,
+      AWSBindings.partitionArn("iotfleetwise:*:*:campaign/*"),
+    ],
   }),
 );

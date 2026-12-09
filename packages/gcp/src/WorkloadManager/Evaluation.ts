@@ -275,9 +275,7 @@ const expandScope = (value: string, project: string) => {
   return `projects/${trimmed.length > 0 ? trimmed : project}`;
 };
 
-const toFilter = (
-  filter: workloadmanager.ResourceFilter | undefined,
-): ResourceFilter | undefined =>
+const toFilter = (filter: workloadmanager.ResourceFilter | undefined): ResourceFilter | undefined =>
   filter === undefined
     ? undefined
     : {
@@ -442,9 +440,9 @@ export const EvaluationProvider = () =>
         yield* ensureWorkloadManagerServiceIdentity(env.project);
         yield* workloadmanager
           .createProjectsLocationsEvaluations({
+            ...body,
             parent: parentOf(env.project, location),
             evaluationId,
-            body,
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -495,9 +493,10 @@ export const EvaluationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* workloadmanager.patchProjectsLocationsEvaluations({
+          ...body,
+          labels: undefined,
           name: current.name ?? name,
           updateMask: mask,
-          body: { ...body, labels: undefined },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

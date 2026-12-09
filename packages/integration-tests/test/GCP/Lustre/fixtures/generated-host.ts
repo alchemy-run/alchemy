@@ -35,16 +35,14 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
     return {
       fetch: serveProbes({
         CreateInstance: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateInstanceDirectoryPolicy: probeOutcome(
           Retry.none(
             p1({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -53,7 +51,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
             p2({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -83,7 +81,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
             p6({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -113,7 +111,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
             p10({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -129,7 +127,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
             p14({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -139,7 +137,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
               instance: "alchemy-missing",
               mirror: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -148,7 +146,7 @@ export default class LustreGeneratedHost extends GCP.Function<LustreGeneratedHos
             p16({
               instance: "alchemy-missing",
               location: "us-central1-a",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

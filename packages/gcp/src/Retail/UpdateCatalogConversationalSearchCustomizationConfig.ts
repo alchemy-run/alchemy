@@ -12,8 +12,8 @@ export interface UpdateCatalogConversationalSearchCustomizationConfigRequest ext
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
-  /** Id of the catalog (`catalogs/{catalog}`). */
-  catalog: string;
+  /** Id of the catalog (`catalogs/{catalogId}`). */
+  catalogId: string;
 }
 
 export type UpdateCatalogConversationalSearchCustomizationConfigShape = () => Effect.Effect<
@@ -36,7 +36,7 @@ export type UpdateCatalogConversationalSearchCustomizationConfigShape = () => Ef
  * **Example:** Call `catalogs.updateConversationalSearchCustomizationConfig`
  * ```typescript
  * const updateCatalogConversationalSearchCustomizationConfig = yield* GCP.Retail.UpdateCatalogConversationalSearchCustomizationConfig();
- * const response = yield* updateCatalogConversationalSearchCustomizationConfig({ location: "us-central1", catalog: "..." });
+ * const response = yield* updateCatalogConversationalSearchCustomizationConfig({ location: "us-central1", catalogId: "..." });
  * ```
  *
  * @binding
@@ -68,7 +68,7 @@ export const UpdateCatalogConversationalSearchCustomizationConfigHttp = Layer.ef
         operation: retail.updateConversationalSearchCustomizationConfigProjectsLocationsCatalogs,
         param: "catalog",
         location: true,
-        children: [["catalogs", "catalog"]],
+        children: [["catalogs", "catalogId"]],
         role: "roles/retail.editor",
       },
     ],

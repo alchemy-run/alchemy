@@ -21,9 +21,7 @@ export default class IAPGeneratedHost extends GCP.Function<IAPGeneratedHost>()(
     const p3 = yield* GCP.IAP.ListBrands();
     return {
       fetch: serveProbes({
-        CreateBrand: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateBrand: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         GetBrand: probeOutcome(Retry.none(p1({ brand: "alchemy-missing" } as never))),
         ListBrandIdentityAwareProxyClients: probeOutcome(
           Retry.none(p2({ brand: "alchemy-missing" } as never)),

@@ -41,10 +41,8 @@ test.provider(
       for (const body of [ok, failOnce]) {
         yield* cloudtasks.createProjectsLocationsQueuesTasks({
           parent: out.queue,
-          body: {
-            task: {
-              httpRequest: { url: "https://example.com/ignored", body: btoa(body) },
-            },
+          task: {
+            httpRequest: { url: "https://example.com/ignored", body: btoa(body) },
           },
         });
       }

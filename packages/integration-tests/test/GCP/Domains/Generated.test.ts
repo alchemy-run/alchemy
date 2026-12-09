@@ -205,10 +205,6 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "domains.projects.locations.registrations.retrieveAuthorizationCode: no distilled operation retrieveAuthorizationCodeProjectsLocationsRegistrations",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "domains.projects.locations.registrations.retrieveGoogleDomainsDnsRecords: no distilled operation retrieveGoogleDomainsDnsRecordsProjectsLocationsRegistrations",
         () => Effect.void,
       );
@@ -222,6 +218,10 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "domains.projects.locations.registrations.retrieveImportableDomains: no distilled operation retrieveImportableDomainsProjectsLocationsRegistrations",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "domains.projects.locations.registrations.retrieveAuthorizationCode: no distilled operation retrieveAuthorizationCodeProjectsLocationsRegistrations",
         () => Effect.void,
       );
     });

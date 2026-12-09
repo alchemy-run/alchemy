@@ -27,7 +27,7 @@ export type CreateFirewallEndpointWildfireVerdictChangeRequestShape = (
 >;
 
 /**
- * Create WildfireVerdictChangeRequest in a given Firewall Endpoint in a project and location.
+ * Creates an Advanced malware sandbox verdict change request in a given firewall endpoint in a project and location.
  *
  * Bind it to a {@link FirewallEndpoint} or {@link OrganizationsFirewallEndpoint} and provide {@link CreateFirewallEndpointWildfireVerdictChangeRequestHttp}. The
  * host gets `roles/networksecurity.firewallEndpointAdmin` on the project (the service has no per-resource IAM policy).

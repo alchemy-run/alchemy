@@ -19,7 +19,7 @@ export default class TrafficDirectorGeneratedHost extends GCP.Function<TrafficDi
     return {
       fetch: serveProbes({
         ClientStatusDiscovery: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

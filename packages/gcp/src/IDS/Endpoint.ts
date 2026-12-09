@@ -252,14 +252,12 @@ export const EndpointProvider = () =>
           .createProjectsLocationsEndpoints({
             parent: `projects/${env.project}/locations/${location}`,
             endpointId,
-            body: {
-              network: news.network,
-              severity: news.severity,
-              description: news.description,
-              trafficLogs: news.trafficLogs,
-              threatExceptions: news.threatExceptions,
-              labels: desiredLabels,
-            },
+            network: news.network,
+            severity: news.severity,
+            description: news.description,
+            trafficLogs: news.trafficLogs,
+            threatExceptions: news.threatExceptions,
+            labels: desiredLabels,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (operation !== undefined) yield* waitFor(operation);
@@ -274,7 +272,7 @@ export const EndpointProvider = () =>
         const operation = yield* ids.patchProjectsLocationsEndpoints({
           name: current.name ?? name,
           updateMask: "threatExceptions",
-          body: { threatExceptions: news.threatExceptions ?? [] },
+          threatExceptions: news.threatExceptions ?? [],
         });
         yield* waitFor(operation);
         current = (yield* getByName(current.name ?? name)) ?? current;

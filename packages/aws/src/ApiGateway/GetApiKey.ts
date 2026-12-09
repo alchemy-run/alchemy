@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AWSBindings from "../AWSBindings.ts";
+import { partitionOf } from "../Partition.ts";
 import { RegisterApiGatewayBinding } from "./BindingHttp.ts";
 
 export interface GetApiKeyRequest extends ag.GetApiKeyRequest {}
@@ -50,7 +51,7 @@ export const GetApiKeyHttp = Layer.effect(
         cap: "AWS.ApiGateway.GetApiKey",
         target: "",
         verb: "GET",
-        paths: (region) => [`arn:aws:apigateway:${region}::/apikeys/*`],
+        paths: (region) => [`arn:${partitionOf(region)}:apigateway:${region}::/apikeys/*`],
       });
       return Effect.fn("AWS.ApiGateway.GetApiKey")(function* (request: GetApiKeyRequest) {
         return yield* getApiKey(request);

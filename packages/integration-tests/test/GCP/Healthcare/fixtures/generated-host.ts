@@ -100,40 +100,32 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
     const p70 = yield* GCP.Healthcare.UpdateFhirStoreFhir(ProbeFhirStore);
     return {
       fetch: serveProbes({
-        ActivateConsent: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ActivateConsent: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         ApplyFhirStoreAdminConsents: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ApplyFhirStoreConsents: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ArchiveUserDataMapping: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkFhirStoreDelete: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CapabilitiesFhirStoreFhir: probeOutcome(Retry.none(p5({} as never))),
         CheckConsentStoreDataAccess: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ConditionalFhirDelete: probeOutcome(Retry.none(p7({ type: "alchemy-missing" } as never))),
         ConditionalFhirPatch: probeOutcome(
-          Retry.none(
-            p8({ type: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p8({ type: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ConditionalFhirUpdate: probeOutcome(
-          Retry.none(
-            p9({ type: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p9({ type: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateFhirStoreFhir: probeOutcome(
-          Retry.none(
-            p10({ type: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p10({ type: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeidentifyDataset: probeOutcome(
           Retry.none(
@@ -169,20 +161,20 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
           ),
         ),
         EvaluateConsentStoreUserConsents: probeOutcome(
-          Retry.none(p18({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExecuteFhirBundle: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExplainFhirStoreDataAccess: probeOutcome(Retry.none(p20({} as never))),
         ExportDicomStore: probeOutcome(
-          Retry.none(p21({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p21({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExportFhirStore: probeOutcome(
-          Retry.none(p22({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p22({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExportHl7V2Store: probeOutcome(
-          Retry.none(p23({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p23({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAttributeDefinition: probeOutcome(Retry.none(p24({} as never))),
         GetConsent: probeOutcome(Retry.none(p25({} as never))),
@@ -203,16 +195,16 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
           ),
         ),
         ImportDicomStore: probeOutcome(
-          Retry.none(p38({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p38({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImportFhirStore: probeOutcome(
-          Retry.none(p39({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p39({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImportHl7V2Store: probeOutcome(
-          Retry.none(p40({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p40({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         IngestHl7V2StoreMessage: probeOutcome(
-          Retry.none(p41({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p41({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListConsentRevisions: probeOutcome(Retry.none(p42({} as never))),
         ListConsentStoreAttributeDefinitions: probeOutcome(Retry.none(p43({} as never))),
@@ -230,29 +222,25 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
             p53({
               resourceType: "alchemy-missing",
               resourceId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         QueryConsentStoreAccessibleData: probeOutcome(
-          Retry.none(p54({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p54({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReadFhirStoreFhir: probeOutcome(
           Retry.none(
             p55({ resourceType: "alchemy-missing", resourceId: "alchemy-missing" } as never),
           ),
         ),
-        RejectConsent: probeOutcome(
-          Retry.none(p56({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        RevokeConsent: probeOutcome(
-          Retry.none(p57({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RejectConsent: probeOutcome(Retry.none(p56({ alchemyProbe: "alchemy-missing" } as never))),
+        RevokeConsent: probeOutcome(Retry.none(p57({ alchemyProbe: "alchemy-missing" } as never))),
         RollbackFhirStore: probeOutcome(
-          Retry.none(p58({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p58({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RollbackHl7V2Store: probeOutcome(
-          Retry.none(p59({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p59({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchDicomStoreForInstances: probeOutcome(
           Retry.none(p60({ dicomWebPath: "alchemy-missing" } as never)),
@@ -264,7 +252,7 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
           Retry.none(p62({ dicomWebPath: "alchemy-missing" } as never)),
         ),
         SearchFhirStoreFhir: probeOutcome(
-          Retry.none(p63({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p63({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchSeriesForInstances: probeOutcome(
           Retry.none(p64({ dicomWebPath: "alchemy-missing" } as never)),
@@ -276,22 +264,16 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
           Retry.none(p66({ dicomWebPath: "alchemy-missing" } as never)),
         ),
         SetDicomStoreBlobStorageSettings: probeOutcome(
-          Retry.none(p67({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p67({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StoreDicomStoreInstances: probeOutcome(
           Retry.none(
-            p68({
-              dicomWebPath: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p68({ dicomWebPath: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         StoreStudyInstances: probeOutcome(
           Retry.none(
-            p69({
-              dicomWebPath: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p69({ dicomWebPath: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         UpdateFhirStoreFhir: probeOutcome(
@@ -299,7 +281,7 @@ export default class HealthcareGeneratedHost extends GCP.Function<HealthcareGene
             p70({
               resourceType: "alchemy-missing",
               resourceId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

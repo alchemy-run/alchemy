@@ -50,6 +50,7 @@ export * from "./ListOdbNetworkOdbSubnets.ts";
 export * from "./ListOdbNetworks.ts";
 export * from "./ListPluggableDatabases.ts";
 export * from "./PatchDatabaseConnection.ts";
+export * from "./PatchOdbNetworkOdbDnsZone.ts";
 export * from "./RefreshAutonomousDatabase.ts";
 export * from "./RemoveExadbVmClusterVirtualMachine.ts";
 export * from "./RestoreAutonomousDatabase.ts";

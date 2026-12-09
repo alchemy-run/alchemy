@@ -79,6 +79,14 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "jobs.projects.tenants.companies.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "jobs.projects.tenants.companies.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "jobs.projects.tenants.clientEvents.create: no predefined role grants its permission",
         () => Effect.void,
       );
@@ -87,23 +95,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "jobs.projects.tenants.jobs.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "jobs.projects.tenants.jobs.searchForAlert: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "jobs.projects.tenants.jobs.batchUpdate: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "jobs.projects.tenants.jobs.search: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "jobs.projects.tenants.jobs.batchCreate: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -111,11 +103,19 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "jobs.projects.tenants.companies.get: no predefined role grants its permission",
+        "jobs.projects.tenants.jobs.searchForAlert: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "jobs.projects.tenants.companies.list: no predefined role grants its permission",
+        "jobs.projects.tenants.jobs.batchCreate: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "jobs.projects.tenants.jobs.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "jobs.projects.tenants.jobs.search: no predefined role grants its permission",
         () => Effect.void,
       );
     });

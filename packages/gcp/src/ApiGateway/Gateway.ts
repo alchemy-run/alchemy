@@ -239,7 +239,9 @@ export const GatewayProvider = () =>
           .createProjectsLocationsGateways({
             parent: regionParent(env.project, location),
             gatewayId,
-            body: { apiConfig, displayName, labels: desiredLabels },
+            apiConfig,
+            displayName,
+            labels: desiredLabels,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -258,7 +260,9 @@ export const GatewayProvider = () =>
         const operation = yield* apigateway.patchProjectsLocationsGateways({
           name,
           updateMask: mask,
-          body: { apiConfig, displayName, labels: desiredLabels },
+          apiConfig,
+          displayName,
+          labels: desiredLabels,
         });
         yield* waitForOperation(operation);
         current = yield* waitGatewayActive(name);

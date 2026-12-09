@@ -5,3 +5,4 @@ export * from "./GetInstancesSnapshot.ts";
 export * from "./Instance.ts";
 export * from "./InstancesSnapshot.ts";
 export * from "./generated.ts";
+export * from "./MountInstance.ts";

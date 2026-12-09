@@ -1,7 +1,9 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import { reveal } from "../../../Utils/Reveal.ts";
 import { recordAuditLogs } from "../../auditLogs.ts";
 import { outcome, serveProbes } from "../../bindingHost.ts";
 
@@ -26,6 +28,15 @@ export const ReadWriteOnlySecret = GCP.SecretManager.Secret("ReadWriteOnlySecret
 export const GenSecret = GCP.SecretManager.Secret("GenSecret", {});
 export const GenRegionalSecret = GCP.SecretManager.LocationsSecret("GenRegionalSecret", {
   location: "us-central1",
+});
+
+/** Value of {@link MountedSecret}, which the host mounts as a file. */
+export const MOUNTED_VALUE = "mounted-value";
+export const MOUNT_PATH = "/etc/mounted";
+
+/** Secret only {@link GCP.SecretManager.MountSecret} binds; created with a version. */
+export const MountedSecret = GCP.SecretManager.Secret("MountedSecret", {
+  value: MOUNTED_VALUE,
 });
 
 /** Payload the test seeds into {@link ReadOnlySecret}. */
@@ -73,6 +84,11 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
     const rotate = yield* GCP.SecretManager.RotateSecret(GenSecret);
     const enableRotation = yield* GCP.SecretManager.EnableSecretManagedRotation(GenSecret);
     const listSecrets = yield* GCP.SecretManager.ListSecrets();
+    const mounted = yield* GCP.SecretManager.MountSecret(yield* MountedSecret, {
+      path: MOUNT_PATH,
+      fileName: "token",
+    });
+    const fs = yield* FileSystem.FileSystem;
 
     const roundTrip = (add: typeof addVersion, read: typeof access, value: string) =>
       Effect.gen(function* () {
@@ -84,7 +100,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         return {
           version: version.name,
           accessedName: accessed.name,
-          data: accessed.payload?.data,
+          data: reveal(accessed.payload?.data ?? ""),
           payload,
         };
       });
@@ -113,6 +129,9 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         managedRotation: Effect.all({
           rotate: outcome(rotate()),
           enable: outcome(enableRotation()),
+        }),
+        mountSecret: Effect.gen(function* () {
+          return { file: mounted.file, text: yield* fs.readFileString(mounted.file) };
         }),
         read: Effect.gen(function* () {
           const latest = yield* reader.access();
@@ -169,6 +188,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         GCP.SecretManager.RotateSecretHttp,
         GCP.SecretManager.EnableSecretManagedRotationHttp,
         GCP.SecretManager.ListSecretsHttp,
+        GCP.SecretManager.MountSecretLive,
       ),
     ),
   ),

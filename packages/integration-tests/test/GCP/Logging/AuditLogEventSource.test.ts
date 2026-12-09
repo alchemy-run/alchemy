@@ -53,7 +53,7 @@ test.provider(
       const version = yield* Effect.gen(function* () {
         const added = yield* secretmanager.addVersionProjectsSecrets({
           parent: out.secret,
-          body: { payload: { data: btoa("audited") } },
+          payload: { data: btoa("audited") },
         });
         yield* Effect.sleep("20 seconds");
         const { items = [] } = yield* storage.listObjects({
@@ -69,9 +69,9 @@ test.provider(
           times: 15,
         }),
       );
-      yield* secretmanager.disableProjectsSecretsVersions({ name: version.name!, body: {} });
+      yield* secretmanager.disableProjectsSecretsVersions({ name: version.name! });
       // Not subscribed: must not be delivered.
-      yield* secretmanager.enableProjectsSecretsVersions({ name: version.name!, body: {} });
+      yield* secretmanager.enableProjectsSecretsVersions({ name: version.name! });
 
       const media = yield* makeObjectMedia;
       for (const method of ["AddSecretVersion", "DisableSecretVersion"]) {

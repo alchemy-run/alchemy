@@ -30,7 +30,7 @@ export default class WorkstationsGeneratedHost extends GCP.Function<Workstations
         ListWorkstationConfigWorkstations: probeOutcome(Retry.none(p3({} as never))),
         ListWorkstationUsable: probeOutcome(Retry.none(p4({} as never))),
         SuspendWorkstation: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

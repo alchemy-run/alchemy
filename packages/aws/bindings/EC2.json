@@ -43,10 +43,13 @@
         "omit": ["VolumeId"]
       },
       "builder": "makeVolumeHttpBinding",
-      "with": {
-        "extraResources": ["arn:aws:ec2:*::snapshot/*"]
+      "note": "`ec2:CreateTags` covers `TagSpecifications` on the new snapshot. Snapshot creation authorizes against both the source volume and the new snapshot; snapshot ARNs carry no account id.",
+      "withTs": {
+        "extraResources": "[AWSBindings.partitionArn(\"ec2:*::snapshot/*\")]"
       },
-      "note": "`ec2:CreateTags` covers `TagSpecifications` on the new snapshot. Snapshot creation authorizes against both the source volume and the new snapshot; snapshot ARNs carry no account id."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "DescribeInstanceStatus": {
       "operation": "describeInstanceStatus",

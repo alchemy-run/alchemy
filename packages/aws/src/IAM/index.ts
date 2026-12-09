@@ -35,6 +35,11 @@ export { InstanceProfile, InstanceProfileProvider } from "./InstanceProfile.ts";
 export { LoginProfile, LoginProfileProvider } from "./LoginProfile.ts";
 export { OpenIDConnectProvider, OpenIDConnectProviderProvider } from "./OpenIDConnectProvider.ts";
 export {
+  OutboundWebIdentityFederation,
+  OutboundWebIdentityFederationIssuerMissing,
+  OutboundWebIdentityFederationProvider,
+} from "./OutboundWebIdentityFederation.ts";
+export {
   normalizePolicyDocument,
   Policy,
   PolicyProvider,

@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeBucketHttpBinding } from "./BindingHttp.ts";
@@ -36,7 +37,7 @@ export interface GetObjectAttributes extends Binding.Service<
   ) => Effect.Effect<
     (
       request: GetObjectAttributesRequest,
-    ) => Effect.Effect<S3.GetObjectAttributesOutput, S3.GetObjectAttributesError>
+    ) => Effect.Effect<S3.GetObjectAttributesOutput, S3.GetObjectAttributesError, RuntimeContext>
   >
 > {}
 export const GetObjectAttributes = Binding.Service<GetObjectAttributes>(

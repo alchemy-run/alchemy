@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface BatchBranchGetDocumentsMetadataRequest extends Omit<
-  discoveryengine.BatchGetDocumentsMetadataProjectsLocationsDataStoresBranchesRequest,
+  discoveryengine.BatchGetDocumentsMetadataProjectsLocationsCollectionsDataStoresBranchesRequest,
   "parent"
 > {
   /** Id of the branch under the bound resource (`branches/{branch}`). */
@@ -17,14 +17,14 @@ export interface BatchBranchGetDocumentsMetadataRequest extends Omit<
 }
 
 export type BatchBranchGetDocumentsMetadataShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: BatchBranchGetDocumentsMetadataRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1BatchGetDocumentsMetadataResponse,
-    | discoveryengine.BatchGetDocumentsMetadataProjectsLocationsDataStoresBranchesError
-    | discoveryengine.BatchGetDocumentsMetadataProjectsLocationsCollectionsDataStoresBranchesError,
+    | discoveryengine.BatchGetDocumentsMetadataProjectsLocationsCollectionsDataStoresBranchesError
+    | discoveryengine.BatchGetDocumentsMetadataProjectsLocationsDataStoresBranchesError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type BatchBranchGetDocumentsMetadataShape = (
 /**
  * Gets index freshness metadata for Documents.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link BatchBranchGetDocumentsMetadataHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link BatchBranchGetDocumentsMetadataHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `branches.batchGetDocumentsMetadata`
  * ```typescript
- * const batchBranchGetDocumentsMetadata = yield* GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata(dataStore);
+ * const batchBranchGetDocumentsMetadata = yield* GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata(collectionsDataStore);
  * const response = yield* batchBranchGetDocumentsMetadata({ branch: "..." });
  * ```
  *
@@ -67,16 +67,16 @@ export const BatchBranchGetDocumentsMetadataHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.batchGetDocumentsMetadataProjectsLocationsDataStoresBranches,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation:
+          discoveryengine.batchGetDocumentsMetadataProjectsLocationsCollectionsDataStoresBranches,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation:
-          discoveryengine.batchGetDocumentsMetadataProjectsLocationsCollectionsDataStoresBranches,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.batchGetDocumentsMetadataProjectsLocationsDataStoresBranches,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },

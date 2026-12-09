@@ -149,11 +149,43 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "accessapproval.folders.updateAccessApprovalSettings: addressed under `folders/`, not a project",
+        "accessapproval.organizations.updateAccessApprovalSettings: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "accessapproval.folders.deleteAccessApprovalSettings: addressed under `folders/`, not a project",
+        "accessapproval.organizations.getAccessApprovalSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.deleteAccessApprovalSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.getServiceAccount: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.approvalRequests.get: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.approvalRequests.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.approvalRequests.dismiss: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.approvalRequests.invalidate: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.organizations.approvalRequests.approve: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "accessapproval.folders.updateAccessApprovalSettings: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -165,7 +197,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "accessapproval.folders.approvalRequests.dismiss: addressed under `folders/`, not a project",
+        "accessapproval.folders.deleteAccessApprovalSettings: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -181,43 +213,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "accessapproval.folders.approvalRequests.dismiss: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "accessapproval.folders.approvalRequests.invalidate: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.getServiceAccount: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.updateAccessApprovalSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.getAccessApprovalSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.deleteAccessApprovalSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.approvalRequests.dismiss: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.approvalRequests.get: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.approvalRequests.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.approvalRequests.approve: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "accessapproval.organizations.approvalRequests.invalidate: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
     });

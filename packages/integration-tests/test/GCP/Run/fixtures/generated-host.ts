@@ -41,7 +41,7 @@ export default class RunGeneratedHost extends GCP.Function<RunGeneratedHost>()(
             p6({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -50,7 +50,7 @@ export default class RunGeneratedHost extends GCP.Function<RunGeneratedHost>()(
             p7({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -59,7 +59,7 @@ export default class RunGeneratedHost extends GCP.Function<RunGeneratedHost>()(
             p8({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

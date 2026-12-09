@@ -9,19 +9,19 @@ import type { CollectionsDataStoresSchema } from "./CollectionsDataStoresSchema.
 import type { DataStoresSchema } from "./DataStoresSchema.ts";
 
 export interface GetSchemaRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresSchemasRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresSchemasRequest,
   "name"
 > {}
 
 export type GetSchemaShape = (
-  resource: DataStoresSchema | CollectionsDataStoresSchema,
+  resource: CollectionsDataStoresSchema | DataStoresSchema,
 ) => Effect.Effect<
   (
     request?: GetSchemaRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1Schema,
-    | discoveryengine.GetProjectsLocationsDataStoresSchemasError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSchemasError,
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSchemasError
+    | discoveryengine.GetProjectsLocationsDataStoresSchemasError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type GetSchemaShape = (
 /**
  * Gets a Schema.
  *
- * Bind it to a {@link DataStoresSchema} or {@link CollectionsDataStoresSchema} and provide {@link GetSchemaHttp}. The
+ * Bind it to a {@link CollectionsDataStoresSchema} or {@link DataStoresSchema} and provide {@link GetSchemaHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `schemas.get`
  * ```typescript
- * const getSchema = yield* GCP.DiscoveryEngine.GetSchema(dataStoresSchema);
+ * const getSchema = yield* GCP.DiscoveryEngine.GetSchema(collectionsDataStoresSchema);
  * const response = yield* getSchema();
  * ```
  *
@@ -62,14 +62,14 @@ export const GetSchemaHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetSchema",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresSchema",
-        operation: discoveryengine.getProjectsLocationsDataStoresSchemas,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSchema",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSchemas,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSchema",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSchemas,
+        resource: "GCP.DiscoveryEngine.DataStoresSchema",
+        operation: discoveryengine.getProjectsLocationsDataStoresSchemas,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

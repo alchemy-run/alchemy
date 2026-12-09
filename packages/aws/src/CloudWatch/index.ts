@@ -13,6 +13,7 @@ export * from "./MetricSink.ts";
 export * from "./MetricStream.ts";
 export * from "./StartMetricStreams.ts";
 export * from "./StopMetricStreams.ts";
+export * from "./Telemetry.ts";
 export * from "./alarmStateChanges.ts";
 export * from "./binding-common.ts";
 export * from "./common.ts";

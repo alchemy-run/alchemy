@@ -203,28 +203,26 @@ export const JobProvider = () =>
           .createProjectsLocationsJobs({
             parent: `projects/${env.project}/locations/${LOCATION}`,
             jobId,
-            body: {
-              description: news.description,
-              bucketList: {
-                buckets: [
-                  {
-                    bucket: news.bucket.bucket,
-                    prefixList: news.bucket.includedObjectPrefixes
-                      ? { includedObjectPrefixes: news.bucket.includedObjectPrefixes }
-                      : undefined,
-                    manifest: news.bucket.manifestLocation
-                      ? { manifestLocation: news.bucket.manifestLocation }
-                      : undefined,
-                  },
-                ],
-              },
-              deleteObject: news.deleteObject,
-              putMetadata: news.putMetadata,
-              putObjectHold: news.putObjectHold,
-              rewriteObject: news.rewriteObject,
-              loggingConfig: news.loggingConfig,
-              dryRun: news.dryRun,
+            description: news.description,
+            bucketList: {
+              buckets: [
+                {
+                  bucket: news.bucket.bucket,
+                  prefixList: news.bucket.includedObjectPrefixes
+                    ? { includedObjectPrefixes: news.bucket.includedObjectPrefixes }
+                    : undefined,
+                  manifest: news.bucket.manifestLocation
+                    ? { manifestLocation: news.bucket.manifestLocation }
+                    : undefined,
+                },
+              ],
             },
+            deleteObject: news.deleteObject,
+            putMetadata: news.putMetadata,
+            putObjectHold: news.putObjectHold,
+            rewriteObject: news.rewriteObject,
+            loggingConfig: news.loggingConfig,
+            dryRun: news.dryRun,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         // The operation finishes when the job does; the job exists as soon as it is accepted.

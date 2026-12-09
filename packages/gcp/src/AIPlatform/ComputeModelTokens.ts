@@ -14,8 +14,8 @@ export interface ComputeModelTokensRequest extends Omit<
   location: string;
   /** Id of the publisher (`publishers/{publisher}`). */
   publisher: string;
-  /** Id of the model (`models/{model}`). */
-  model: string;
+  /** Id of the model (`models/{modelId}`). */
+  modelId: string;
 }
 
 export type ComputeModelTokensShape = () => Effect.Effect<
@@ -38,7 +38,7 @@ export type ComputeModelTokensShape = () => Effect.Effect<
  * **Example:** Call `models.computeTokens`
  * ```typescript
  * const computeModelTokens = yield* GCP.AIPlatform.ComputeModelTokens();
- * const response = yield* computeModelTokens({ location: "us-central1", publisher: "...", model: "..." });
+ * const response = yield* computeModelTokens({ location: "us-central1", publisher: "...", modelId: "..." });
  * ```
  *
  * @binding
@@ -71,7 +71,7 @@ export const ComputeModelTokensHttp = Layer.effect(
         location: true,
         children: [
           ["publishers", "publisher"],
-          ["models", "model"],
+          ["models", "modelId"],
         ],
         role: "roles/aiplatform.viewer",
       },

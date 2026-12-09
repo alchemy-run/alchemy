@@ -47,5 +47,9 @@ export const ListPermissionVersionsHttp = Layer.effect(
     capability: "ListPermissionVersions",
     iamActions: ["ram:ListPermissionVersions"],
     operation: ram.listPermissionVersions,
+    arns: [
+      "arn:${Partition}:ram:${Region}:${Account}:permission/*",
+      "arn:${Partition}:ram::aws:permission/*",
+    ],
   }),
 );

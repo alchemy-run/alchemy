@@ -336,6 +336,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "CreateWorkspaceLongRunning (dataform.projects.locations.repositories.workspaces.createLongRunning)",
+        () => probe("CreateWorkspaceLongRunning", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "FetchRepositoryHistory (dataform.projects.locations.repositories.fetchHistory)",
         () => probe("FetchRepositoryHistory", false),
         {

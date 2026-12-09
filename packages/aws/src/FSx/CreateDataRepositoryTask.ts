@@ -3,6 +3,7 @@ import * as fsx from "@distilled.cloud/aws/fsx";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeFSxFileSystemHttpBinding } from "./BindingHttp.ts";
 import type { FileSystem } from "./FileSystem.ts";
 
@@ -57,6 +58,6 @@ export const CreateDataRepositoryTaskHttp = Layer.effect(
     tag: "AWS.FSx.CreateDataRepositoryTask",
     operation: fsx.createDataRepositoryTask,
     actions: ["fsx:CreateDataRepositoryTask", "fsx:TagResource"],
-    extraResourceArns: ["arn:aws:fsx:*:*:task/*"],
+    extraResourceArns: [AWSBindings.partitionArn("fsx:*:*:task/*")],
   }),
 );

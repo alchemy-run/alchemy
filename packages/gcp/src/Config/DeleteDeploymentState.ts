@@ -27,7 +27,7 @@ export type DeleteDeploymentStateShape = () => Effect.Effect<
 >;
 
 /**
- * Deletes Terraform state file in a given deployment.
+ * Deletes state file in a given deployment.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link DeleteDeploymentStateHttp}. The host gets `roles/config.agent` on the project.

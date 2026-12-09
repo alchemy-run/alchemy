@@ -25,8 +25,6 @@ export * from "./ListKeyRings.ts";
 export * from "./ListRetiredResources.ts";
 export * from "./ListSingleTenantHsmInstanceProposals.ts";
 export * from "./ListSingleTenantHsmInstances.ts";
-export * from "./MacSign.ts";
-export * from "./MacVerify.ts";
 export * from "./PatchCryptoKeyVersion.ts";
 export * from "./PatchEkmConnection.ts";
 export * from "./RawDecrypt.ts";

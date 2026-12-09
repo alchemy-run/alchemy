@@ -56,50 +56,45 @@ export default class ToolResultsGeneratedHost extends GCP.Function<ToolResultsGe
           Retry.none(
             p1({
               stepId: "alchemy-missing",
-              executionId: "alchemy-missing",
               sampleSeriesId: "alchemy-missing",
+              executionId: "alchemy-missing",
               historyId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CreateExecutionStep: probeOutcome(
           Retry.none(
             p2({
-              historyId: "alchemy-missing",
               executionId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              historyId: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        CreateHistory: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateHistory: probeOutcome(Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never))),
         CreateHistoryExecution: probeOutcome(
           Retry.none(
-            p4({
-              historyId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p4({ historyId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateStepPerfMetricsSummary: probeOutcome(
           Retry.none(
             p5({
+              executionId: "alchemy-missing",
               historyId: "alchemy-missing",
               stepId: "alchemy-missing",
-              executionId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CreateStepPerfSampleSeries: probeOutcome(
           Retry.none(
             p6({
-              historyId: "alchemy-missing",
-              stepId: "alchemy-missing",
               executionId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              stepId: "alchemy-missing",
+              historyId: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -107,17 +102,17 @@ export default class ToolResultsGeneratedHost extends GCP.Function<ToolResultsGe
           Retry.none(
             p7({
               historyId: "alchemy-missing",
-              clusterId: "alchemy-missing",
               executionId: "alchemy-missing",
+              clusterId: "alchemy-missing",
             } as never),
           ),
         ),
         GetEnvironment: probeOutcome(
           Retry.none(
             p8({
+              executionId: "alchemy-missing",
               environmentId: "alchemy-missing",
               historyId: "alchemy-missing",
-              executionId: "alchemy-missing",
             } as never),
           ),
         ),
@@ -139,9 +134,9 @@ export default class ToolResultsGeneratedHost extends GCP.Function<ToolResultsGe
         GetStep: probeOutcome(
           Retry.none(
             p13({
+              historyId: "alchemy-missing",
               stepId: "alchemy-missing",
               executionId: "alchemy-missing",
-              historyId: "alchemy-missing",
             } as never),
           ),
         ),
@@ -149,29 +144,29 @@ export default class ToolResultsGeneratedHost extends GCP.Function<ToolResultsGe
           Retry.none(
             p14({
               stepId: "alchemy-missing",
-              executionId: "alchemy-missing",
               historyId: "alchemy-missing",
+              executionId: "alchemy-missing",
             } as never),
           ),
         ),
         GetTestCase: probeOutcome(
           Retry.none(
             p15({
-              executionId: "alchemy-missing",
-              testCaseId: "alchemy-missing",
               stepId: "alchemy-missing",
+              testCaseId: "alchemy-missing",
+              executionId: "alchemy-missing",
               historyId: "alchemy-missing",
             } as never),
           ),
         ),
         ListExecutionClusters: probeOutcome(
           Retry.none(
-            p16({ historyId: "alchemy-missing", executionId: "alchemy-missing" } as never),
+            p16({ executionId: "alchemy-missing", historyId: "alchemy-missing" } as never),
           ),
         ),
         ListExecutionEnvironments: probeOutcome(
           Retry.none(
-            p17({ historyId: "alchemy-missing", executionId: "alchemy-missing" } as never),
+            p17({ executionId: "alchemy-missing", historyId: "alchemy-missing" } as never),
           ),
         ),
         ListExecutionSteps: probeOutcome(
@@ -187,46 +182,46 @@ export default class ToolResultsGeneratedHost extends GCP.Function<ToolResultsGe
           Retry.none(
             p21({
               historyId: "alchemy-missing",
-              sampleSeriesId: "alchemy-missing",
               executionId: "alchemy-missing",
               stepId: "alchemy-missing",
+              sampleSeriesId: "alchemy-missing",
             } as never),
           ),
         ),
         ListStepPerfSampleSeries: probeOutcome(
           Retry.none(
             p22({
+              historyId: "alchemy-missing",
               executionId: "alchemy-missing",
               stepId: "alchemy-missing",
-              historyId: "alchemy-missing",
             } as never),
           ),
         ),
         ListStepTestCases: probeOutcome(
           Retry.none(
             p23({
+              executionId: "alchemy-missing",
               stepId: "alchemy-missing",
               historyId: "alchemy-missing",
-              executionId: "alchemy-missing",
             } as never),
           ),
         ),
         ListStepThumbnails: probeOutcome(
           Retry.none(
             p24({
+              executionId: "alchemy-missing",
               stepId: "alchemy-missing",
               historyId: "alchemy-missing",
-              executionId: "alchemy-missing",
             } as never),
           ),
         ),
         PublishStepXunitXmlFiles: probeOutcome(
           Retry.none(
             p25({
+              executionId: "alchemy-missing",
               stepId: "alchemy-missing",
               historyId: "alchemy-missing",
-              executionId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

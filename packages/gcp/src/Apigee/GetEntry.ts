@@ -10,19 +10,19 @@ import type { EnvironmentsKeyvaluemapsEntry } from "./EnvironmentsKeyvaluemapsEn
 import type { KeyvaluemapsEntry } from "./KeyvaluemapsEntry.ts";
 
 export interface GetEntryRequest extends Omit<
-  apigee.GetOrganizationsKeyvaluemapsEntriesRequest,
+  apigee.GetOrganizationsApisKeyvaluemapsEntriesRequest,
   "name"
 > {}
 
 export type GetEntryShape = (
-  resource: KeyvaluemapsEntry | ApisKeyvaluemapsEntry | EnvironmentsKeyvaluemapsEntry,
+  resource: ApisKeyvaluemapsEntry | KeyvaluemapsEntry | EnvironmentsKeyvaluemapsEntry,
 ) => Effect.Effect<
   (
     request?: GetEntryRequest,
   ) => Effect.Effect<
     apigee.GoogleCloudApigeeV1KeyValueEntry,
-    | apigee.GetOrganizationsKeyvaluemapsEntriesError
     | apigee.GetOrganizationsApisKeyvaluemapsEntriesError
+    | apigee.GetOrganizationsKeyvaluemapsEntriesError
     | apigee.GetOrganizationsEnvironmentsKeyvaluemapsEntriesError,
     RuntimeContext
   >
@@ -31,13 +31,13 @@ export type GetEntryShape = (
 /**
  * Get the key value entry value for a key value map scoped to an organization, environment, or API proxy.
  *
- * Bind it to a {@link KeyvaluemapsEntry} or {@link ApisKeyvaluemapsEntry} or {@link EnvironmentsKeyvaluemapsEntry} and provide {@link GetEntryHttp}. The
+ * Bind it to a {@link ApisKeyvaluemapsEntry} or {@link KeyvaluemapsEntry} or {@link EnvironmentsKeyvaluemapsEntry} and provide {@link GetEntryHttp}. The
  * host gets `roles/apigee.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `entries.get`
  * ```typescript
- * const getEntry = yield* GCP.Apigee.GetEntry(keyvaluemapsEntry);
+ * const getEntry = yield* GCP.Apigee.GetEntry(apisKeyvaluemapsEntry);
  * const response = yield* getEntry();
  * ```
  *
@@ -60,14 +60,14 @@ export const GetEntryHttp = Layer.effect(
     tag: "GCP.Apigee.GetEntry",
     variants: [
       {
-        resource: "GCP.Apigee.KeyvaluemapsEntry",
-        operation: apigee.getOrganizationsKeyvaluemapsEntries,
+        resource: "GCP.Apigee.ApisKeyvaluemapsEntry",
+        operation: apigee.getOrganizationsApisKeyvaluemapsEntries,
         param: "name",
         iam: { role: "roles/apigee.viewer" },
       },
       {
-        resource: "GCP.Apigee.ApisKeyvaluemapsEntry",
-        operation: apigee.getOrganizationsApisKeyvaluemapsEntries,
+        resource: "GCP.Apigee.KeyvaluemapsEntry",
+        operation: apigee.getOrganizationsKeyvaluemapsEntries,
         param: "name",
         iam: { role: "roles/apigee.viewer" },
       },

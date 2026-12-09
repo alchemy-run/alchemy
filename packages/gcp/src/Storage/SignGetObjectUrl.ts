@@ -218,9 +218,7 @@ export const SignGetObjectUrlHttp = Layer.effect(
         ].join("\n");
         const signed = yield* signBlob({
           name: `projects/-/serviceAccounts/${email}`,
-          body: {
-            payload: yield* Effect.sync(() => Buffer.from(stringToSign, "utf8").toString("base64")),
-          },
+          payload: yield* Effect.sync(() => Buffer.from(stringToSign, "utf8").toString("base64")),
         });
         if (signed.signedBlob === undefined) {
           return yield* new SignedUrlFailed({

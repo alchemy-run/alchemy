@@ -4,6 +4,7 @@ import type { PresignError } from "@distilled.cloud/aws/Presign";
 import type * as Region from "@distilled.cloud/aws/Region";
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AWSBindings from "../AWSBindings.ts";
@@ -80,7 +81,9 @@ export interface PresignGetObject extends Binding.Service<
   "AWS.S3.PresignGetObject",
   (
     bucket: Bucket,
-  ) => Effect.Effect<(request: PresignGetObjectRequest) => Effect.Effect<string, PresignError>>
+  ) => Effect.Effect<
+    (request: PresignGetObjectRequest) => Effect.Effect<string, PresignError, RuntimeContext>
+  >
 > {}
 
 export const PresignGetObject = Binding.Service<PresignGetObject>("AWS.S3.PresignGetObject");

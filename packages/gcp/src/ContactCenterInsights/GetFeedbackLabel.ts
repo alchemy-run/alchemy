@@ -10,23 +10,23 @@ import type { ConversationsFeedbackLabel } from "./ConversationsFeedbackLabel.ts
 import type { DatasetsConversationsFeedbackLabel } from "./DatasetsConversationsFeedbackLabel.ts";
 
 export interface GetFeedbackLabelRequest extends Omit<
-  contactcenterinsights.GetProjectsLocationsDatasetsConversationsFeedbackLabelsRequest,
+  contactcenterinsights.GetProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabelsRequest,
   "name"
 > {}
 
 export type GetFeedbackLabelShape = (
   resource:
-    | DatasetsConversationsFeedbackLabel
+    | AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel
     | ConversationsFeedbackLabel
-    | AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel,
+    | DatasetsConversationsFeedbackLabel,
 ) => Effect.Effect<
   (
     request?: GetFeedbackLabelRequest,
   ) => Effect.Effect<
     contactcenterinsights.GoogleCloudContactcenterinsightsV1FeedbackLabel,
-    | contactcenterinsights.GetProjectsLocationsDatasetsConversationsFeedbackLabelsError
+    | contactcenterinsights.GetProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabelsError
     | contactcenterinsights.GetProjectsLocationsConversationsFeedbackLabelsError
-    | contactcenterinsights.GetProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabelsError,
+    | contactcenterinsights.GetProjectsLocationsDatasetsConversationsFeedbackLabelsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type GetFeedbackLabelShape = (
 /**
  * Get feedback label.
  *
- * Bind it to a {@link DatasetsConversationsFeedbackLabel} or {@link ConversationsFeedbackLabel} or {@link AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel} and provide {@link GetFeedbackLabelHttp}. The
+ * Bind it to a {@link AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel} or {@link ConversationsFeedbackLabel} or {@link DatasetsConversationsFeedbackLabel} and provide {@link GetFeedbackLabelHttp}. The
  * host gets `roles/contactcenterinsights.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `feedbackLabels.get`
  * ```typescript
- * const getFeedbackLabel = yield* GCP.ContactCenterInsights.GetFeedbackLabel(datasetsConversationsFeedbackLabel);
+ * const getFeedbackLabel = yield* GCP.ContactCenterInsights.GetFeedbackLabel(authorizedViewSetsAuthorizedViewsConversationsFeedbackLabel);
  * const response = yield* getFeedbackLabel();
  * ```
  *
@@ -69,8 +69,10 @@ export const GetFeedbackLabelHttp = Layer.effect(
     tag: "GCP.ContactCenterInsights.GetFeedbackLabel",
     variants: [
       {
-        resource: "GCP.ContactCenterInsights.DatasetsConversationsFeedbackLabel",
-        operation: contactcenterinsights.getProjectsLocationsDatasetsConversationsFeedbackLabels,
+        resource:
+          "GCP.ContactCenterInsights.AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel",
+        operation:
+          contactcenterinsights.getProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabels,
         param: "name",
         iam: { role: "roles/contactcenterinsights.viewer" },
       },
@@ -81,10 +83,8 @@ export const GetFeedbackLabelHttp = Layer.effect(
         iam: { role: "roles/contactcenterinsights.viewer" },
       },
       {
-        resource:
-          "GCP.ContactCenterInsights.AuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabel",
-        operation:
-          contactcenterinsights.getProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsFeedbackLabels,
+        resource: "GCP.ContactCenterInsights.DatasetsConversationsFeedbackLabel",
+        operation: contactcenterinsights.getProjectsLocationsDatasetsConversationsFeedbackLabels,
         param: "name",
         iam: { role: "roles/contactcenterinsights.viewer" },
       },

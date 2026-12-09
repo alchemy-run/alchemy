@@ -12,8 +12,8 @@ export interface UpdateCatalogGenerativeQuestionRequest extends Omit<
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
-  /** Id of the catalog (`catalogs/{catalog}`). */
-  catalog: string;
+  /** Id of the catalog (`catalogs/{catalogId}`). */
+  catalogId: string;
 }
 
 export type UpdateCatalogGenerativeQuestionShape = () => Effect.Effect<
@@ -36,7 +36,7 @@ export type UpdateCatalogGenerativeQuestionShape = () => Effect.Effect<
  * **Example:** Call `catalogs.updateGenerativeQuestion`
  * ```typescript
  * const updateCatalogGenerativeQuestion = yield* GCP.Retail.UpdateCatalogGenerativeQuestion();
- * const response = yield* updateCatalogGenerativeQuestion({ location: "us-central1", catalog: "..." });
+ * const response = yield* updateCatalogGenerativeQuestion({ location: "us-central1", catalogId: "..." });
  * ```
  *
  * @binding
@@ -67,7 +67,7 @@ export const UpdateCatalogGenerativeQuestionHttp = Layer.effect(
         operation: retail.updateGenerativeQuestionProjectsLocationsCatalogs,
         param: "catalog",
         location: true,
-        children: [["catalogs", "catalog"]],
+        children: [["catalogs", "catalogId"]],
         role: "roles/retail.editor",
       },
     ],

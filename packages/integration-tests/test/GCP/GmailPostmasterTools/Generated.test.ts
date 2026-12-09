@@ -94,7 +94,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "gmailpostmastertools.domains.users.list: no predefined role grants its permission",
+        "gmailpostmastertools.domains.domainStats.query: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -102,15 +102,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "gmailpostmastertools.domains.domainStats.query: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "gmailpostmastertools.domains.list: no predefined role grants its permission",
+        "gmailpostmastertools.domains.users.list: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
         "gmailpostmastertools.domainStats.batchQuery: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "gmailpostmastertools.domains.list: no predefined role grants its permission",
         () => Effect.void,
       );
     });

@@ -260,19 +260,17 @@ export const InstanceProvider = () =>
           .createProjectsLocationsInstances({
             parent: `projects/${env.project}/locations/${location}`,
             instanceId,
-            body: {
-              labels: desiredLabels,
-              instanceOwners: news.instanceOwners,
-              gceSetup: {
-                machineType,
-                vmImage: news.vmImage,
-                containerImage: news.containerImage,
-                bootDisk: news.bootDisk,
-                networkInterfaces: news.networkInterfaces,
-                serviceAccounts: news.serviceAccount ? [{ email: news.serviceAccount }] : undefined,
-                metadata: news.metadata,
-                disablePublicIp: news.disablePublicIp,
-              },
+            labels: desiredLabels,
+            instanceOwners: news.instanceOwners,
+            gceSetup: {
+              machineType,
+              vmImage: news.vmImage,
+              containerImage: news.containerImage,
+              bootDisk: news.bootDisk,
+              networkInterfaces: news.networkInterfaces,
+              serviceAccounts: news.serviceAccount ? [{ email: news.serviceAccount }] : undefined,
+              metadata: news.metadata,
+              disablePublicIp: news.disablePublicIp,
             },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
@@ -304,13 +302,11 @@ export const InstanceProvider = () =>
         const operation = yield* notebooks.patchProjectsLocationsInstances({
           name: current.name ?? name,
           updateMask: mask.join(","),
-          body: {
-            labels: desiredLabels,
-            gceSetup: {
-              machineType,
-              metadata: { ...current.gceSetup?.metadata, ...news.metadata },
-              disablePublicIp: news.disablePublicIp,
-            },
+          labels: desiredLabels,
+          gceSetup: {
+            machineType,
+            metadata: { ...current.gceSetup?.metadata, ...news.metadata },
+            disablePublicIp: news.disablePublicIp,
           },
         });
         yield* waitFor(operation);

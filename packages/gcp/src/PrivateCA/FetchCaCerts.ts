@@ -77,7 +77,7 @@ export const FetchCaCertsHttp = Layer.effect(
       ) {
         return yield* fetchCaCertsProjectsLocationsCaPools({
           caPool: yield* name,
-          body: request?.requestId !== undefined ? { requestId: request.requestId } : {},
+          ...(request?.requestId !== undefined ? { requestId: request.requestId } : {}),
         });
       });
     });

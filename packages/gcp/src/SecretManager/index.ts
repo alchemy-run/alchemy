@@ -8,3 +8,4 @@ export * from "./ReadWriteSecret.ts";
 export * from "./generated.ts";
 export * from "./SecretEventSource.ts";
 export * from "./SecretEventSourceLive.ts";
+export * from "./MountSecret.ts";

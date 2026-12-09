@@ -31,7 +31,7 @@ export type GetManifestShape = () => Effect.Effect<
  * **Example:** Call `manifests.get`
  * ```typescript
  * const getManifest = yield* GCP.DeploymentManager.GetManifest();
- * const response = yield* getManifest({ deployment: "...", manifest: "..." });
+ * const response = yield* getManifest({ manifest: "...", deployment: "..." });
  * ```
  *
  * @binding

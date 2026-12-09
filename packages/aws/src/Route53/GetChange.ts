@@ -3,6 +3,7 @@ import * as route53 from "@distilled.cloud/aws/route-53";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeRoute53AccountHttpBinding } from "./BindingHttp.ts";
 
 /**
@@ -53,6 +54,6 @@ export const GetChangeHttp = Layer.effect(
     tag: "AWS.Route53.GetChange",
     operation: route53.getChange,
     actions: ["route53:GetChange"],
-    resources: ["arn:aws:route53:::change/*"],
+    resources: [AWSBindings.partitionArn("route53:::change/*")],
   }),
 );

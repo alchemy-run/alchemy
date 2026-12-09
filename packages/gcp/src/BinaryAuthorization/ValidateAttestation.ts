@@ -95,11 +95,9 @@ export const ValidateAttestationHttp = Layer.effect(
           const occurrenceNote = request.occurrenceNote ?? (yield* noteReference);
           return yield* validate({
             attestor: `projects/${projectId}/attestors/${id}`,
-            body: {
-              occurrenceResourceUri: request.occurrenceResourceUri,
-              occurrenceNote,
-              attestation: request.attestation,
-            },
+            occurrenceResourceUri: request.occurrenceResourceUri,
+            occurrenceNote,
+            attestation: request.attestation,
           });
         },
       );

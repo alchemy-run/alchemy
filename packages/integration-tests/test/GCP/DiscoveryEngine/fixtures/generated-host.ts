@@ -35,22 +35,22 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
   "DiscoveryEngineGeneratedHost",
   { main: import.meta.url, invokerIamDisabled: true },
   Effect.gen(function* () {
-    const p0 = yield* GCP.DiscoveryEngine.AnswerServingConfig(ProbeLocServing);
+    const p0 = yield* GCP.DiscoveryEngine.AnswerServingConfig(ProbeStoreServing);
     const p1 = yield* GCP.DiscoveryEngine.AnswerServingConfig(ProbeEngineServing);
-    const p2 = yield* GCP.DiscoveryEngine.AnswerServingConfig(ProbeStoreServing);
-    const p3 = yield* GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata(ProbeDataStore);
-    const p4 =
+    const p2 = yield* GCP.DiscoveryEngine.AnswerServingConfig(ProbeLocServing);
+    const p3 =
       yield* GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata(ProbeCollectionsDataStore);
+    const p4 = yield* GCP.DiscoveryEngine.BatchBranchGetDocumentsMetadata(ProbeDataStore);
     const p5 = yield* GCP.DiscoveryEngine.BatchSiteSearchEngineVerifyTargetSites();
     const p6 = yield* GCP.DiscoveryEngine.BatchTargetSiteCreate();
     const p7 = yield* GCP.DiscoveryEngine.BatchUserStoreUpdateUserLicenses();
     const p8 = yield* GCP.DiscoveryEngine.CheckGroundingConfig();
-    const p9 = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(ProbeDataStore);
-    const p10 = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p9 = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p10 = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(ProbeDataStore);
     const p11 = yield* GCP.DiscoveryEngine.CollectUserEvent();
     const p12 = yield* GCP.DiscoveryEngine.CompleteCompletionConfigQuery();
-    const p13 = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(ProbeDataStore);
-    const p14 = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(ProbeCollectionsDataStore);
+    const p13 = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(ProbeCollectionsDataStore);
+    const p14 = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(ProbeDataStore);
     const p15 = yield* GCP.DiscoveryEngine.CreateCollectionDataStoreSiteSearchEngineSitemap();
     const p16 = yield* GCP.DiscoveryEngine.CreateDataStoreSiteSearchEngineSitemap();
     const p17 = yield* GCP.DiscoveryEngine.CreateLicenseConfig();
@@ -63,60 +63,60 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
     const p24 = yield* GCP.DiscoveryEngine.FetchSiteSearchEngineDomainVerificationStatus();
     const p25 = yield* GCP.DiscoveryEngine.GetCmekConfig();
     const p26 = yield* GCP.DiscoveryEngine.GetCollectionDataConnector();
-    const p27 = yield* GCP.DiscoveryEngine.GetControl(ProbeLocControl);
+    const p27 = yield* GCP.DiscoveryEngine.GetControl(ProbeStoreControl);
     const p28 = yield* GCP.DiscoveryEngine.GetControl(ProbeEngineControl);
-    const p29 = yield* GCP.DiscoveryEngine.GetControl(ProbeStoreControl);
-    const p30 = yield* GCP.DiscoveryEngine.GetDataStore(ProbeDataStore);
-    const p31 = yield* GCP.DiscoveryEngine.GetDataStore(ProbeCollectionsDataStore);
+    const p29 = yield* GCP.DiscoveryEngine.GetControl(ProbeLocControl);
+    const p30 = yield* GCP.DiscoveryEngine.GetDataStore(ProbeCollectionsDataStore);
+    const p31 = yield* GCP.DiscoveryEngine.GetDataStore(ProbeDataStore);
     const p32 = yield* GCP.DiscoveryEngine.GetDataStoreSiteSearchEngine();
-    const p33 = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(ProbeDataStore);
-    const p34 = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(ProbeCollectionsDataStore);
-    const p35 = yield* GCP.DiscoveryEngine.GetDocument(ProbeLocDocument);
-    const p36 = yield* GCP.DiscoveryEngine.GetDocument(ProbeDocument);
+    const p33 = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(ProbeCollectionsDataStore);
+    const p34 = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(ProbeDataStore);
+    const p35 = yield* GCP.DiscoveryEngine.GetDocument(ProbeDocument);
+    const p36 = yield* GCP.DiscoveryEngine.GetDocument(ProbeLocDocument);
     const p37 = yield* GCP.DiscoveryEngine.GetEngine(ProbeEngine);
     const p38 = yield* GCP.DiscoveryEngine.GetEngineWidgetConfig(ProbeEngine);
     const p39 = yield* GCP.DiscoveryEngine.GetLicenseConfig();
-    const p40 = yield* GCP.DiscoveryEngine.GetSchema(ProbeLocSchema);
-    const p41 = yield* GCP.DiscoveryEngine.GetSchema(ProbeSchema);
-    const p42 = yield* GCP.DiscoveryEngine.GetServingConfig(ProbeLocServing);
+    const p40 = yield* GCP.DiscoveryEngine.GetSchema(ProbeSchema);
+    const p41 = yield* GCP.DiscoveryEngine.GetSchema(ProbeLocSchema);
+    const p42 = yield* GCP.DiscoveryEngine.GetServingConfig(ProbeStoreServing);
     const p43 = yield* GCP.DiscoveryEngine.GetServingConfig(ProbeEngineServing);
-    const p44 = yield* GCP.DiscoveryEngine.GetServingConfig(ProbeStoreServing);
-    const p45 = yield* GCP.DiscoveryEngine.GetSession(ProbeLocSession);
+    const p44 = yield* GCP.DiscoveryEngine.GetServingConfig(ProbeLocServing);
+    const p45 = yield* GCP.DiscoveryEngine.GetSession(ProbeSession);
     const p46 = yield* GCP.DiscoveryEngine.GetSession(ProbeEngineSession);
-    const p47 = yield* GCP.DiscoveryEngine.GetSession(ProbeSession);
-    const p48 = yield* GCP.DiscoveryEngine.GetSessionAnswer(ProbeLocSession);
+    const p47 = yield* GCP.DiscoveryEngine.GetSession(ProbeLocSession);
+    const p48 = yield* GCP.DiscoveryEngine.GetSessionAnswer(ProbeSession);
     const p49 = yield* GCP.DiscoveryEngine.GetSessionAnswer(ProbeEngineSession);
-    const p50 = yield* GCP.DiscoveryEngine.GetSessionAnswer(ProbeSession);
-    const p51 = yield* GCP.DiscoveryEngine.GetTargetSite(ProbeLocTargetSite);
-    const p52 = yield* GCP.DiscoveryEngine.GetTargetSite(ProbeTargetSite);
+    const p50 = yield* GCP.DiscoveryEngine.GetSessionAnswer(ProbeLocSession);
+    const p51 = yield* GCP.DiscoveryEngine.GetTargetSite(ProbeTargetSite);
+    const p52 = yield* GCP.DiscoveryEngine.GetTargetSite(ProbeLocTargetSite);
     const p53 = yield* GCP.DiscoveryEngine.GetUserStore();
-    const p54 = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(ProbeDataStore);
-    const p55 = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(ProbeCollectionsDataStore);
-    const p56 = yield* GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion(ProbeDataStore);
-    const p57 =
+    const p54 = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(ProbeCollectionsDataStore);
+    const p55 = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(ProbeDataStore);
+    const p56 =
       yield* GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion(ProbeCollectionsDataStore);
-    const p58 = yield* GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry(ProbeDataStore);
-    const p59 =
+    const p57 = yield* GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion(ProbeDataStore);
+    const p58 =
       yield* GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry(ProbeCollectionsDataStore);
-    const p60 = yield* GCP.DiscoveryEngine.ImportDataStoreUserEvent(ProbeDataStore);
-    const p61 = yield* GCP.DiscoveryEngine.ImportDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p59 = yield* GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry(ProbeDataStore);
+    const p60 = yield* GCP.DiscoveryEngine.ImportDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p61 = yield* GCP.DiscoveryEngine.ImportDataStoreUserEvent(ProbeDataStore);
     const p62 = yield* GCP.DiscoveryEngine.ImportUserEvent();
     const p63 = yield* GCP.DiscoveryEngine.ListCmekConfigs();
     const p64 = yield* GCP.DiscoveryEngine.ListCollectionDataStores();
     const p65 = yield* GCP.DiscoveryEngine.ListCollectionDataStoreSiteSearchEngineTargetSites();
     const p66 = yield* GCP.DiscoveryEngine.ListCollectionEngines();
-    const p67 = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(ProbeDataStore);
-    const p68 = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(ProbeCollectionsDataStore);
-    const p69 = yield* GCP.DiscoveryEngine.ListDataStoreControls(ProbeDataStore);
-    const p70 = yield* GCP.DiscoveryEngine.ListDataStoreControls(ProbeCollectionsDataStore);
+    const p67 = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(ProbeCollectionsDataStore);
+    const p68 = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(ProbeDataStore);
+    const p69 = yield* GCP.DiscoveryEngine.ListDataStoreControls(ProbeCollectionsDataStore);
+    const p70 = yield* GCP.DiscoveryEngine.ListDataStoreControls(ProbeDataStore);
     const p71 = yield* GCP.DiscoveryEngine.ListDataStoreCustomModels(ProbeCollectionsDataStore);
     const p72 = yield* GCP.DiscoveryEngine.ListDataStores();
-    const p73 = yield* GCP.DiscoveryEngine.ListDataStoreSchemas(ProbeDataStore);
-    const p74 = yield* GCP.DiscoveryEngine.ListDataStoreSchemas(ProbeCollectionsDataStore);
-    const p75 = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(ProbeDataStore);
-    const p76 = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(ProbeCollectionsDataStore);
-    const p77 = yield* GCP.DiscoveryEngine.ListDataStoreSessions(ProbeDataStore);
-    const p78 = yield* GCP.DiscoveryEngine.ListDataStoreSessions(ProbeCollectionsDataStore);
+    const p73 = yield* GCP.DiscoveryEngine.ListDataStoreSchemas(ProbeCollectionsDataStore);
+    const p74 = yield* GCP.DiscoveryEngine.ListDataStoreSchemas(ProbeDataStore);
+    const p75 = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(ProbeCollectionsDataStore);
+    const p76 = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(ProbeDataStore);
+    const p77 = yield* GCP.DiscoveryEngine.ListDataStoreSessions(ProbeCollectionsDataStore);
+    const p78 = yield* GCP.DiscoveryEngine.ListDataStoreSessions(ProbeDataStore);
     const p79 = yield* GCP.DiscoveryEngine.ListDataStoreSiteSearchEngineTargetSites();
     const p80 = yield* GCP.DiscoveryEngine.ListEngineAssistants(ProbeEngine);
     const p81 = yield* GCP.DiscoveryEngine.ListEngineControls(ProbeEngine);
@@ -128,56 +128,56 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
     const p87 = yield* GCP.DiscoveryEngine.ListUserStoreUserLicenses();
     const p88 = yield* GCP.DiscoveryEngine.McpCollectionDataConnector();
     const p89 = yield* GCP.DiscoveryEngine.PatchCmekConfig();
-    const p90 = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(ProbeDataStore);
-    const p91 = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(ProbeCollectionsDataStore);
+    const p90 = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(ProbeCollectionsDataStore);
+    const p91 = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(ProbeDataStore);
     const p92 = yield* GCP.DiscoveryEngine.PatchEngineWidgetConfig(ProbeEngine);
     const p93 = yield* GCP.DiscoveryEngine.PatchLicenseConfig();
     const p94 = yield* GCP.DiscoveryEngine.PatchUserStore();
     const p95 = yield* GCP.DiscoveryEngine.ProvisionProject();
-    const p96 = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(ProbeDataStore);
-    const p97 = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(ProbeCollectionsDataStore);
-    const p98 = yield* GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion(ProbeDataStore);
-    const p99 =
+    const p96 = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(ProbeCollectionsDataStore);
+    const p97 = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(ProbeDataStore);
+    const p98 =
       yield* GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion(ProbeCollectionsDataStore);
-    const p100 = yield* GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry(ProbeDataStore);
-    const p101 =
+    const p99 = yield* GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion(ProbeDataStore);
+    const p100 =
       yield* GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry(ProbeCollectionsDataStore);
-    const p102 = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(ProbeDataStore);
-    const p103 = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p101 = yield* GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry(ProbeDataStore);
+    const p102 = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p103 = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(ProbeDataStore);
     const p104 = yield* GCP.DiscoveryEngine.RankRankingConfig();
-    const p105 = yield* GCP.DiscoveryEngine.RecommendServingConfig(ProbeLocServing);
+    const p105 = yield* GCP.DiscoveryEngine.RecommendServingConfig(ProbeStoreServing);
     const p106 = yield* GCP.DiscoveryEngine.RecommendServingConfig(ProbeEngineServing);
-    const p107 = yield* GCP.DiscoveryEngine.RecommendServingConfig(ProbeStoreServing);
+    const p107 = yield* GCP.DiscoveryEngine.RecommendServingConfig(ProbeLocServing);
     const p108 = yield* GCP.DiscoveryEngine.RecrawlSiteSearchEngineUris();
-    const p109 = yield* GCP.DiscoveryEngine.SearchServingConfig(ProbeLocServing);
+    const p109 = yield* GCP.DiscoveryEngine.SearchServingConfig(ProbeStoreServing);
     const p110 = yield* GCP.DiscoveryEngine.SearchServingConfig(ProbeEngineServing);
-    const p111 = yield* GCP.DiscoveryEngine.SearchServingConfig(ProbeStoreServing);
-    const p112 = yield* GCP.DiscoveryEngine.SearchServingConfigLite(ProbeLocServing);
+    const p111 = yield* GCP.DiscoveryEngine.SearchServingConfig(ProbeLocServing);
+    const p112 = yield* GCP.DiscoveryEngine.SearchServingConfigLite(ProbeStoreServing);
     const p113 = yield* GCP.DiscoveryEngine.SearchServingConfigLite(ProbeEngineServing);
-    const p114 = yield* GCP.DiscoveryEngine.SearchServingConfigLite(ProbeStoreServing);
-    const p115 = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(ProbeLocServing);
+    const p114 = yield* GCP.DiscoveryEngine.SearchServingConfigLite(ProbeLocServing);
+    const p115 = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(ProbeStoreServing);
     const p116 = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(ProbeEngineServing);
-    const p117 = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(ProbeStoreServing);
+    const p117 = yield* GCP.DiscoveryEngine.StreamServingConfigAnswer(ProbeLocServing);
     const p118 = yield* GCP.DiscoveryEngine.TrainDataStoreCustomModel(ProbeCollectionsDataStore);
     const p119 = yield* GCP.DiscoveryEngine.UpdateCollectionDataConnector();
-    const p120 = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(ProbeDataStore);
-    const p121 = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p120 = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(ProbeCollectionsDataStore);
+    const p121 = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(ProbeDataStore);
     const p122 = yield* GCP.DiscoveryEngine.WriteUserEvent();
     return {
       fetch: serveProbes({
-        "AnswerServingConfig@DataStoresServingConfig": probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "AnswerServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "AnswerServingConfig@CollectionsEnginesServingConfig": probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "AnswerServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "BatchBranchGetDocumentsMetadata@DataStore": probeOutcome(
-          Retry.none(p3({ branch: "alchemy-missing" } as never)),
+        "AnswerServingConfig@DataStoresServingConfig": probeOutcome(
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "BatchBranchGetDocumentsMetadata@CollectionsDataStore": probeOutcome(
+          Retry.none(p3({ branch: "alchemy-missing" } as never)),
+        ),
+        "BatchBranchGetDocumentsMetadata@DataStore": probeOutcome(
           Retry.none(p4({ branch: "alchemy-missing" } as never)),
         ),
         BatchSiteSearchEngineVerifyTargetSites: probeOutcome(
@@ -186,16 +186,17 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
               collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         BatchTargetSiteCreate: probeOutcome(
           Retry.none(
             p6({
+              collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -204,7 +205,7 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
             p7({
               userStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -213,33 +214,32 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
             p8({
               groundingConfig: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        "CollectDataStoreUserEvent@DataStore": probeOutcome(Retry.none(p9({} as never))),
-        "CollectDataStoreUserEvent@CollectionsDataStore": probeOutcome(
-          Retry.none(p10({} as never)),
-        ),
+        "CollectDataStoreUserEvent@CollectionsDataStore": probeOutcome(Retry.none(p9({} as never))),
+        "CollectDataStoreUserEvent@DataStore": probeOutcome(Retry.none(p10({} as never))),
         CollectUserEvent: probeOutcome(Retry.none(p11({ location: "global" } as never))),
         CompleteCompletionConfigQuery: probeOutcome(
           Retry.none(
             p12({
+              collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        "CompleteDataStoreQuery@DataStore": probeOutcome(Retry.none(p13({} as never))),
-        "CompleteDataStoreQuery@CollectionsDataStore": probeOutcome(Retry.none(p14({} as never))),
+        "CompleteDataStoreQuery@CollectionsDataStore": probeOutcome(Retry.none(p13({} as never))),
+        "CompleteDataStoreQuery@DataStore": probeOutcome(Retry.none(p14({} as never))),
         CreateCollectionDataStoreSiteSearchEngineSitemap: probeOutcome(
           Retry.none(
             p15({
               collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -248,14 +248,12 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
             p16({
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CreateLicenseConfig: probeOutcome(
-          Retry.none(
-            p17({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p17({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteCmekConfig: probeOutcome(
           Retry.none(p18({ cmekConfig: "alchemy-missing", location: "global" } as never)),
@@ -266,18 +264,20 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
         DisableSiteSearchEngineAdvancedSiteSearch: probeOutcome(
           Retry.none(
             p20({
+              collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         EnableSiteSearchEngineAdvancedSiteSearch: probeOutcome(
           Retry.none(
             p21({
+              collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -308,24 +308,30 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
         GetCollectionDataConnector: probeOutcome(
           Retry.none(p26({ collection: "alchemy-missing", location: "global" } as never)),
         ),
-        "GetControl@DataStoresControl": probeOutcome(Retry.none(p27({} as never))),
+        "GetControl@CollectionsDataStoresControl": probeOutcome(Retry.none(p27({} as never))),
         "GetControl@CollectionsEnginesControl": probeOutcome(Retry.none(p28({} as never))),
-        "GetControl@CollectionsDataStoresControl": probeOutcome(Retry.none(p29({} as never))),
-        "GetDataStore@DataStore": probeOutcome(Retry.none(p30({} as never))),
-        "GetDataStore@CollectionsDataStore": probeOutcome(Retry.none(p31({} as never))),
+        "GetControl@DataStoresControl": probeOutcome(Retry.none(p29({} as never))),
+        "GetDataStore@CollectionsDataStore": probeOutcome(Retry.none(p30({} as never))),
+        "GetDataStore@DataStore": probeOutcome(Retry.none(p31({} as never))),
         GetDataStoreSiteSearchEngine: probeOutcome(
-          Retry.none(p32({ dataStore: "alchemy-missing", location: "global" } as never)),
-        ),
-        "GetDataStoreWidgetConfig@DataStore": probeOutcome(
-          Retry.none(p33({ widgetConfig: "alchemy-missing" } as never)),
+          Retry.none(
+            p32({
+              collection: "alchemy-missing",
+              dataStore: "alchemy-missing",
+              location: "global",
+            } as never),
+          ),
         ),
         "GetDataStoreWidgetConfig@CollectionsDataStore": probeOutcome(
+          Retry.none(p33({ widgetConfig: "alchemy-missing" } as never)),
+        ),
+        "GetDataStoreWidgetConfig@DataStore": probeOutcome(
           Retry.none(p34({ widgetConfig: "alchemy-missing" } as never)),
         ),
-        "GetDocument@DataStoresBranchesDocument": probeOutcome(Retry.none(p35({} as never))),
         "GetDocument@CollectionsDataStoresBranchesDocument": probeOutcome(
-          Retry.none(p36({} as never)),
+          Retry.none(p35({} as never)),
         ),
+        "GetDocument@DataStoresBranchesDocument": probeOutcome(Retry.none(p36({} as never))),
         GetEngine: probeOutcome(Retry.none(p37({} as never))),
         GetEngineWidgetConfig: probeOutcome(
           Retry.none(p38({ widgetConfig: "alchemy-missing" } as never)),
@@ -333,68 +339,62 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
         GetLicenseConfig: probeOutcome(
           Retry.none(p39({ licenseConfig: "alchemy-missing", location: "global" } as never)),
         ),
-        "GetSchema@DataStoresSchema": probeOutcome(Retry.none(p40({} as never))),
-        "GetSchema@CollectionsDataStoresSchema": probeOutcome(Retry.none(p41({} as never))),
-        "GetServingConfig@DataStoresServingConfig": probeOutcome(Retry.none(p42({} as never))),
+        "GetSchema@CollectionsDataStoresSchema": probeOutcome(Retry.none(p40({} as never))),
+        "GetSchema@DataStoresSchema": probeOutcome(Retry.none(p41({} as never))),
+        "GetServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
+          Retry.none(p42({} as never)),
+        ),
         "GetServingConfig@CollectionsEnginesServingConfig": probeOutcome(
           Retry.none(p43({} as never)),
         ),
-        "GetServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p44({} as never)),
-        ),
-        "GetSession@DataStoresSession": probeOutcome(Retry.none(p45({} as never))),
+        "GetServingConfig@DataStoresServingConfig": probeOutcome(Retry.none(p44({} as never))),
+        "GetSession@CollectionsDataStoresSession": probeOutcome(Retry.none(p45({} as never))),
         "GetSession@CollectionsEnginesSession": probeOutcome(Retry.none(p46({} as never))),
-        "GetSession@CollectionsDataStoresSession": probeOutcome(Retry.none(p47({} as never))),
-        "GetSessionAnswer@DataStoresSession": probeOutcome(
+        "GetSession@DataStoresSession": probeOutcome(Retry.none(p47({} as never))),
+        "GetSessionAnswer@CollectionsDataStoresSession": probeOutcome(
           Retry.none(p48({ answer: "alchemy-missing" } as never)),
         ),
         "GetSessionAnswer@CollectionsEnginesSession": probeOutcome(
           Retry.none(p49({ answer: "alchemy-missing" } as never)),
         ),
-        "GetSessionAnswer@CollectionsDataStoresSession": probeOutcome(
+        "GetSessionAnswer@DataStoresSession": probeOutcome(
           Retry.none(p50({ answer: "alchemy-missing" } as never)),
         ),
-        "GetTargetSite@DataStoresSiteSearchEngineTargetSite": probeOutcome(
+        "GetTargetSite@CollectionsDataStoresSiteSearchEngineTargetSite": probeOutcome(
           Retry.none(p51({} as never)),
         ),
-        "GetTargetSite@CollectionsDataStoresSiteSearchEngineTargetSite": probeOutcome(
+        "GetTargetSite@DataStoresSiteSearchEngineTargetSite": probeOutcome(
           Retry.none(p52({} as never)),
         ),
         GetUserStore: probeOutcome(
           Retry.none(p53({ userStore: "alchemy-missing", location: "global" } as never)),
         ),
-        "ImportDataStoreBranchDocument@DataStore": probeOutcome(
-          Retry.none(
-            p54({ branch: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
-        ),
         "ImportDataStoreBranchDocument@CollectionsDataStore": probeOutcome(
-          Retry.none(
-            p55({ branch: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p54({ branch: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "ImportDataStoreCompletionSuggestion@DataStore": probeOutcome(
-          Retry.none(p56({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "ImportDataStoreBranchDocument@DataStore": probeOutcome(
+          Retry.none(p55({ branch: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         "ImportDataStoreCompletionSuggestion@CollectionsDataStore": probeOutcome(
-          Retry.none(p57({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p56({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "ImportDataStoreSuggestionDenyListEntry@DataStore": probeOutcome(
-          Retry.none(p58({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "ImportDataStoreCompletionSuggestion@DataStore": probeOutcome(
+          Retry.none(p57({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "ImportDataStoreSuggestionDenyListEntry@CollectionsDataStore": probeOutcome(
-          Retry.none(p59({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p58({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "ImportDataStoreUserEvent@DataStore": probeOutcome(
-          Retry.none(p60({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "ImportDataStoreSuggestionDenyListEntry@DataStore": probeOutcome(
+          Retry.none(p59({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "ImportDataStoreUserEvent@CollectionsDataStore": probeOutcome(
-          Retry.none(p61({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p60({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "ImportDataStoreUserEvent@DataStore": probeOutcome(
+          Retry.none(p61({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImportUserEvent: probeOutcome(
-          Retry.none(
-            p62({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p62({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListCmekConfigs: probeOutcome(Retry.none(p63({ location: "global" } as never))),
         ListCollectionDataStores: probeOutcome(
@@ -412,24 +412,24 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
         ListCollectionEngines: probeOutcome(
           Retry.none(p66({ collection: "alchemy-missing", location: "global" } as never)),
         ),
-        "ListDataStoreBranchDocuments@DataStore": probeOutcome(
+        "ListDataStoreBranchDocuments@CollectionsDataStore": probeOutcome(
           Retry.none(p67({ branch: "alchemy-missing" } as never)),
         ),
-        "ListDataStoreBranchDocuments@CollectionsDataStore": probeOutcome(
+        "ListDataStoreBranchDocuments@DataStore": probeOutcome(
           Retry.none(p68({ branch: "alchemy-missing" } as never)),
         ),
-        "ListDataStoreControls@DataStore": probeOutcome(Retry.none(p69({} as never))),
-        "ListDataStoreControls@CollectionsDataStore": probeOutcome(Retry.none(p70({} as never))),
+        "ListDataStoreControls@CollectionsDataStore": probeOutcome(Retry.none(p69({} as never))),
+        "ListDataStoreControls@DataStore": probeOutcome(Retry.none(p70({} as never))),
         ListDataStoreCustomModels: probeOutcome(Retry.none(p71({} as never))),
         ListDataStores: probeOutcome(Retry.none(p72({ location: "global" } as never))),
-        "ListDataStoreSchemas@DataStore": probeOutcome(Retry.none(p73({} as never))),
-        "ListDataStoreSchemas@CollectionsDataStore": probeOutcome(Retry.none(p74({} as never))),
-        "ListDataStoreServingConfigs@DataStore": probeOutcome(Retry.none(p75({} as never))),
+        "ListDataStoreSchemas@CollectionsDataStore": probeOutcome(Retry.none(p73({} as never))),
+        "ListDataStoreSchemas@DataStore": probeOutcome(Retry.none(p74({} as never))),
         "ListDataStoreServingConfigs@CollectionsDataStore": probeOutcome(
-          Retry.none(p76({} as never)),
+          Retry.none(p75({} as never)),
         ),
-        "ListDataStoreSessions@DataStore": probeOutcome(Retry.none(p77({} as never))),
-        "ListDataStoreSessions@CollectionsDataStore": probeOutcome(Retry.none(p78({} as never))),
+        "ListDataStoreServingConfigs@DataStore": probeOutcome(Retry.none(p76({} as never))),
+        "ListDataStoreSessions@CollectionsDataStore": probeOutcome(Retry.none(p77({} as never))),
+        "ListDataStoreSessions@DataStore": probeOutcome(Retry.none(p78({} as never))),
         ListDataStoreSiteSearchEngineTargetSites: probeOutcome(
           Retry.none(p79({ dataStore: "alchemy-missing", location: "global" } as never)),
         ),
@@ -446,41 +446,30 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
           Retry.none(p87({ userStore: "alchemy-missing", location: "global" } as never)),
         ),
         McpCollectionDataConnector: probeOutcome(
-          Retry.none(
-            p88({ collectionsId: "alchemy-missing", locationsId: "alchemy-missing" } as never),
-          ),
+          Retry.none(p88({ collection: "alchemy-missing", location: "global" } as never)),
         ),
         PatchCmekConfig: probeOutcome(
           Retry.none(
             p89({
               cmekConfig: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
-          ),
-        ),
-        "PatchDataStoreWidgetConfig@DataStore": probeOutcome(
-          Retry.none(
-            p90({
-              widgetConfig: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         "PatchDataStoreWidgetConfig@CollectionsDataStore": probeOutcome(
           Retry.none(
-            p91({
-              widgetConfig: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p90({ widgetConfig: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
+          ),
+        ),
+        "PatchDataStoreWidgetConfig@DataStore": probeOutcome(
+          Retry.none(
+            p91({ widgetConfig: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchEngineWidgetConfig: probeOutcome(
           Retry.none(
-            p92({
-              widgetConfig: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p92({ widgetConfig: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchLicenseConfig: probeOutcome(
@@ -488,7 +477,7 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
             p93({
               licenseConfig: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -497,117 +486,112 @@ export default class DiscoveryEngineGeneratedHost extends GCP.Function<Discovery
             p94({
               userStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ProvisionProject: probeOutcome(
-          Retry.none(p95({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "PurgeDataStoreBranchDocument@DataStore": probeOutcome(
-          Retry.none(
-            p96({ branch: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p95({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "PurgeDataStoreBranchDocument@CollectionsDataStore": probeOutcome(
-          Retry.none(
-            p97({ branch: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p96({ branch: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "PurgeDataStoreCompletionSuggestion@DataStore": probeOutcome(
-          Retry.none(p98({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "PurgeDataStoreBranchDocument@DataStore": probeOutcome(
+          Retry.none(p97({ branch: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         "PurgeDataStoreCompletionSuggestion@CollectionsDataStore": probeOutcome(
-          Retry.none(p99({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p98({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "PurgeDataStoreSuggestionDenyListEntry@DataStore": probeOutcome(
-          Retry.none(p100({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "PurgeDataStoreCompletionSuggestion@DataStore": probeOutcome(
+          Retry.none(p99({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "PurgeDataStoreSuggestionDenyListEntry@CollectionsDataStore": probeOutcome(
-          Retry.none(p101({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p100({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "PurgeDataStoreUserEvent@DataStore": probeOutcome(
-          Retry.none(p102({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "PurgeDataStoreSuggestionDenyListEntry@DataStore": probeOutcome(
+          Retry.none(p101({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "PurgeDataStoreUserEvent@CollectionsDataStore": probeOutcome(
-          Retry.none(p103({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p102({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "PurgeDataStoreUserEvent@DataStore": probeOutcome(
+          Retry.none(p103({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RankRankingConfig: probeOutcome(
           Retry.none(
             p104({
               rankingConfig: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        "RecommendServingConfig@DataStoresServingConfig": probeOutcome(
-          Retry.none(p105({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "RecommendServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
+          Retry.none(p105({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "RecommendServingConfig@CollectionsEnginesServingConfig": probeOutcome(
-          Retry.none(p106({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p106({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "RecommendServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p107({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "RecommendServingConfig@DataStoresServingConfig": probeOutcome(
+          Retry.none(p107({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RecrawlSiteSearchEngineUris: probeOutcome(
           Retry.none(
             p108({
+              collection: "alchemy-missing",
               dataStore: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        "SearchServingConfig@DataStoresServingConfig": probeOutcome(
-          Retry.none(p109({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "SearchServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
+          Retry.none(p109({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "SearchServingConfig@CollectionsEnginesServingConfig": probeOutcome(
-          Retry.none(p110({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p110({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "SearchServingConfig@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p111({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "SearchServingConfigLite@DataStoresServingConfig": probeOutcome(
-          Retry.none(p112({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "SearchServingConfigLite@CollectionsEnginesServingConfig": probeOutcome(
-          Retry.none(p113({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "SearchServingConfig@DataStoresServingConfig": probeOutcome(
+          Retry.none(p111({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "SearchServingConfigLite@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p114({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p112({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "StreamServingConfigAnswer@DataStoresServingConfig": probeOutcome(
-          Retry.none(p115({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "SearchServingConfigLite@CollectionsEnginesServingConfig": probeOutcome(
+          Retry.none(p113({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        "StreamServingConfigAnswer@CollectionsEnginesServingConfig": probeOutcome(
-          Retry.none(p116({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        "SearchServingConfigLite@DataStoresServingConfig": probeOutcome(
+          Retry.none(p114({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "StreamServingConfigAnswer@CollectionsDataStoresServingConfig": probeOutcome(
-          Retry.none(p117({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p115({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "StreamServingConfigAnswer@CollectionsEnginesServingConfig": probeOutcome(
+          Retry.none(p116({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "StreamServingConfigAnswer@DataStoresServingConfig": probeOutcome(
+          Retry.none(p117({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         TrainDataStoreCustomModel: probeOutcome(
-          Retry.none(p118({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p118({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateCollectionDataConnector: probeOutcome(
           Retry.none(
             p119({
               collection: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        "WriteDataStoreUserEvent@DataStore": probeOutcome(
-          Retry.none(p120({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
         "WriteDataStoreUserEvent@CollectionsDataStore": probeOutcome(
-          Retry.none(p121({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p120({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "WriteDataStoreUserEvent@DataStore": probeOutcome(
+          Retry.none(p121({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         WriteUserEvent: probeOutcome(
-          Retry.none(
-            p122({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p122({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

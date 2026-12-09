@@ -10,7 +10,7 @@ import type { CollectionsEnginesSession } from "./CollectionsEnginesSession.ts";
 import type { DataStoresSession } from "./DataStoresSession.ts";
 
 export interface GetSessionAnswerRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresSessionsAnswersRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsAnswersRequest,
   "name"
 > {
   /** Id of the answer under the bound resource (`answers/{answer}`). */
@@ -18,15 +18,15 @@ export interface GetSessionAnswerRequest extends Omit<
 }
 
 export type GetSessionAnswerShape = (
-  resource: DataStoresSession | CollectionsEnginesSession | CollectionsDataStoresSession,
+  resource: CollectionsDataStoresSession | CollectionsEnginesSession | DataStoresSession,
 ) => Effect.Effect<
   (
     request: GetSessionAnswerRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1Answer,
-    | discoveryengine.GetProjectsLocationsDataStoresSessionsAnswersError
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsAnswersError
     | discoveryengine.GetProjectsLocationsCollectionsEnginesSessionsAnswersError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsAnswersError,
+    | discoveryengine.GetProjectsLocationsDataStoresSessionsAnswersError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type GetSessionAnswerShape = (
 /**
  * Gets a Answer.
  *
- * Bind it to a {@link DataStoresSession} or {@link CollectionsEnginesSession} or {@link CollectionsDataStoresSession} and provide {@link GetSessionAnswerHttp}. The
+ * Bind it to a {@link CollectionsDataStoresSession} or {@link CollectionsEnginesSession} or {@link DataStoresSession} and provide {@link GetSessionAnswerHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `answers.get`
  * ```typescript
- * const getSessionAnswer = yield* GCP.DiscoveryEngine.GetSessionAnswer(dataStoresSession);
+ * const getSessionAnswer = yield* GCP.DiscoveryEngine.GetSessionAnswer(collectionsDataStoresSession);
  * const response = yield* getSessionAnswer({ answer: "..." });
  * ```
  *
@@ -69,8 +69,8 @@ export const GetSessionAnswerHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetSessionAnswer",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresSession",
-        operation: discoveryengine.getProjectsLocationsDataStoresSessionsAnswers,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSession",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSessionsAnswers,
         param: "name",
         children: [["answers", "answer"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
@@ -83,8 +83,8 @@ export const GetSessionAnswerHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSession",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSessionsAnswers,
+        resource: "GCP.DiscoveryEngine.DataStoresSession",
+        operation: discoveryengine.getProjectsLocationsDataStoresSessionsAnswers,
         param: "name",
         children: [["answers", "answer"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },

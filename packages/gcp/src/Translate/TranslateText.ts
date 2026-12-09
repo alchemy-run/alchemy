@@ -67,12 +67,10 @@ export const TranslateTextHttp = Layer.effect(
     tag: "GCP.Translate.TranslateText",
     operation: translate.translateTextProjectsLocations,
     iam: { role: "roles/cloudtranslate.user" },
-    withBody: (name, request) => ({
+    withBody: (name, request: TranslateTextRequest | undefined) => ({
+      ...request?.body,
+      model: name,
       parent: locationParentOf(name),
-      body: {
-        ...request?.body,
-        model: name,
-      },
     }),
   }),
 );

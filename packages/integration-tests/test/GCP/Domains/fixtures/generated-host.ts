@@ -37,7 +37,7 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p0({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -46,7 +46,7 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p1({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -55,7 +55,7 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p2({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -67,7 +67,7 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p4({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -75,16 +75,14 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
           Retry.none(p5({ registration: "alchemy-missing", location: "global" } as never)),
         ),
         ImportRegistration: probeOutcome(
-          Retry.none(
-            p6({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p6({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
         InitiateRegistrationPushTransfer: probeOutcome(
           Retry.none(
             p7({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -94,21 +92,19 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p9({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RegisterRegistration: probeOutcome(
-          Retry.none(
-            p10({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p10({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RenewRegistrationDomain: probeOutcome(
           Retry.none(
             p11({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -117,15 +113,13 @@ export default class DomainsGeneratedHost extends GCP.Function<DomainsGeneratedH
             p12({
               registration: "alchemy-missing",
               location: "global",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SearchRegistrationDomains: probeOutcome(Retry.none(p13({ location: "global" } as never))),
         TransferRegistration: probeOutcome(
-          Retry.none(
-            p14({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p14({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

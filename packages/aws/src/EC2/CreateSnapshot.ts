@@ -3,6 +3,7 @@ import * as ec2 from "@distilled.cloud/aws/ec2";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeVolumeHttpBinding } from "./BindingHttp.ts";
 import type { Volume } from "./Volume.ts";
 
@@ -56,6 +57,6 @@ export const CreateSnapshotHttp = Layer.effect(
     tag: "AWS.EC2.CreateSnapshot",
     operation: ec2.createSnapshot,
     actions: ["ec2:CreateSnapshot", "ec2:CreateTags"],
-    extraResources: ["arn:aws:ec2:*::snapshot/*"],
+    extraResources: [AWSBindings.partitionArn("ec2:*::snapshot/*")],
   }),
 );

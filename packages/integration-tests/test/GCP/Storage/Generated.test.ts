@@ -87,10 +87,6 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "storage.anywhereCaches.pause: no distilled operation pauseAnywhereCaches",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "storage.rapidCaches.insert: creates a cache: infrastructure",
         () => Effect.void,
       );

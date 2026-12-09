@@ -33,15 +33,12 @@ export default class BigQueryDataTransferGeneratedHost extends GCP.Function<BigQ
       fetch: serveProbes({
         CheckDataSourceValidCreds: probeOutcome(
           Retry.none(
-            p0({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteTransferConfigRun: probeOutcome(Retry.none(p1({ run: "alchemy-missing" } as never))),
         EnrollProjectDataSources: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetDataSource: probeOutcome(Retry.none(p3({ dataSource: "alchemy-missing" } as never))),
         GetTransferConfig: probeOutcome(Retry.none(p4({} as never))),
@@ -57,7 +54,7 @@ export default class BigQueryDataTransferGeneratedHost extends GCP.Function<BigQ
         ListTransferConfigs: probeOutcome(Retry.none(p10({} as never))),
         ListTransferConfigTransferResources: probeOutcome(Retry.none(p11({} as never))),
         ScheduleTransferConfigRuns: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

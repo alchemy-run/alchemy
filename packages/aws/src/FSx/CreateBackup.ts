@@ -3,6 +3,7 @@ import * as fsx from "@distilled.cloud/aws/fsx";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeFSxFileSystemHttpBinding } from "./BindingHttp.ts";
 import type { FileSystem } from "./FileSystem.ts";
 
@@ -53,6 +54,6 @@ export const CreateBackupHttp = Layer.effect(
     tag: "AWS.FSx.CreateBackup",
     operation: fsx.createBackup,
     actions: ["fsx:CreateBackup", "fsx:TagResource"],
-    extraResourceArns: ["arn:aws:fsx:*:*:backup/*"],
+    extraResourceArns: [AWSBindings.partitionArn("fsx:*:*:backup/*")],
   }),
 );

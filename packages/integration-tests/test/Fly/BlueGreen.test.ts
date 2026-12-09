@@ -6952,7 +6952,7 @@ describe.concurrent("BlueGreen", () => {
             after: 2_000,
             checks: new Map(p3CheckNames.map((name) => [name, 1_000])),
           };
-          const reports = p3CheckNames.map((name) => ({
+          const reports = p3CheckNames.map((name): machines.CheckStatus => ({
             name,
             status: "passing",
             updated_at: new Date(3_000).toISOString(),
@@ -7889,7 +7889,7 @@ describe.concurrent("BlueGreen", () => {
     );
 
     test.provider(
-      "exec remains blocked during a native lease even with its nonce and succeeds after observable release",
+      "exec during a native lease runs only with its nonce and runs freely after observable release",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
@@ -7961,7 +7961,9 @@ describe.concurrent("BlueGreen", () => {
                       Effect.catchTag("Conflict", () => Effect.succeed("Conflict" as const)),
                     );
                   expect(observed).toBe(true);
-                  expect(outcome).toBe("Conflict");
+                  // Fly honours the lease for exec: the holder's own nonce
+                  // runs (since 2026-11-29), a missing or wrong one is refused.
+                  expect(outcome).toBe(header === "held" ? "accepted" : "Conflict");
                   yield* verifyAuthority;
                 }
               }).pipe(Effect.timeout("90 seconds")),
@@ -8701,7 +8703,7 @@ describe.concurrent("BlueGreen", () => {
             checks: { ready: { type: "http", port: 80 } },
             services: [{ internal_port: 80, checks: [{ type: "http" }] }],
           };
-          const checks = [
+          const checks: machines.CheckStatus[] = [
             { name: "ready", status: "passing" },
             { name: "servicecheck-00-http-80", status: "passing" },
           ];
@@ -8712,8 +8714,8 @@ describe.concurrent("BlueGreen", () => {
             checks.slice(0, 1),
             [checks[0]!, checks[0]!],
             [...checks, { name: "unknown", status: "passing" }],
-            checks.map((check) => ({ ...check, status: "warning" })),
-          ]) {
+            checks.map((check): machines.CheckStatus => ({ ...check, status: "warning" })),
+          ] satisfies machines.CheckStatus[][]) {
             expect(checksPassing({ state: "started", checks: invalid }, config)).toBe(false);
           }
         }),

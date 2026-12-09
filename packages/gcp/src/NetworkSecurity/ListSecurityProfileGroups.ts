@@ -25,7 +25,7 @@ export type ListSecurityProfileGroupsShape = () => Effect.Effect<
 >;
 
 /**
- * Lists SecurityProfileGroups in a given project and location.
+ * Lists security profile group resources in a given project and location.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ListSecurityProfileGroupsHttp}. The host gets `roles/networksecurity.viewer` on the project.

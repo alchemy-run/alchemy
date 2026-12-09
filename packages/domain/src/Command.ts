@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 import type { Annotations } from "./Annotations.ts";
@@ -6,6 +7,7 @@ import type { Data, Fields } from "./Event.ts";
 import { inputSchema } from "./internal.ts";
 import * as Middleware from "./Middleware.ts";
 import type * as Rejection from "./Rejection.ts";
+import * as View from "./View.ts";
 
 /**
  * Instance type of a Command class: its `_tag` plus its input.
@@ -40,15 +42,58 @@ export type ReplySchema<Reply extends Fields | undefined> = Reply extends Fields
   ? Schema.Struct<Reply>
   : undefined;
 
-/** What a client sends: an optional idempotency key, and the input. */
+/**
+ * When a command answers. `"eventual"`, the default, answers as soon as the
+ * events are committed: the views apply them a moment later. `"strong"`
+ * answers once every view its events reach has applied them, so any read of
+ * a view after the answer includes the command.
+ */
+export const Consistency = Schema.Literals(["strong", "eventual"]);
+export type Consistency = typeof Consistency.Type;
+
+/**
+ * The `consistency` of every command a client sends without one. A client
+ * reads it once, when it is built, so provide it to the client or to its
+ * Layer.
+ *
+ * **Example:** A client whose commands wait for their views
+ * ```typescript
+ * const bank = yield* CustomerApi.clientHttp("https://bank.example.com/api").pipe(
+ *   Effect.provideService(Domain.DefaultConsistency, "strong"),
+ * );
+ * ```
+ */
+export const DefaultConsistency = Context.Reference<Consistency>(
+  "alchemy/Domain/DefaultConsistency",
+  { defaultValue: () => "eventual" },
+);
+
+/** What a client sends: an optional idempotency key, the input, and when to answer. */
 export type PayloadFields<F extends Fields> = {
   readonly commandId: Schema.optional<typeof Schema.String>;
   readonly input: Schema.Struct<F>;
+  readonly consistency: Schema.optional<typeof Consistency>;
 };
 
-/** Where a command's events were committed: one stream, and its version after them. */
-export const Commit = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+/**
+ * Where a command's events were committed: one stream, and its version after
+ * them. `sig` is the Api's signature of the two, when it has a `ReceiptKey`.
+ */
+export const Commit = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
 export type Commit = typeof Commit.Type;
+
+/**
+ * A command was sent again under its command id with another input. The
+ * id names the command first sent with it, so the new command is not
+ * applied: send it under a new id.
+ */
+export class CommandIdReused extends Schema.TaggedError<CommandIdReused>()("CommandIdReused", {
+  commandId: Schema.String,
+}) {}
 
 /**
  * What a client receives: the reply, and where the events were committed.
@@ -61,6 +106,7 @@ export type SuccessFields<Reply extends Schema.Top | undefined> = {
   readonly stream: typeof Schema.String;
   readonly version: typeof Schema.Number;
   readonly commits: Schema.$Array<typeof Commit>;
+  readonly sig: Schema.optional<typeof Schema.String>;
 };
 
 /** The Effect RPC definition of a command. */
@@ -73,7 +119,7 @@ export type CommandRpc<
   Tag,
   Schema.Struct<PayloadFields<F>>,
   Schema.Struct<SuccessFields<Reply>>,
-  Rejects extends readonly [] ? typeof Schema.Never : Schema.Union<Rejects>
+  Schema.Union<[...Rejects, typeof View.ConsistencyTimeout, typeof CommandIdReused]>
 >;
 
 /**
@@ -199,11 +245,30 @@ const build = (tag: string, options: Options, rpc: Rpc.Any, annotations: Annotat
  *
  * ### Sending it once
  * Pass a `commandId`, and a resend with the same id returns the first
- * receipt instead of applying the command again.
+ * receipt instead of applying the command again. A resend with the same
+ * id and another input fails with `CommandIdReused`, and applies nothing.
  *
  * **Example:** An idempotent send through an Api
  * ```typescript
  * const receipt = yield* bank.WithdrawMoney({ accountId, amount: 2_000 }, { commandId: requestId });
+ * ```
+ *
+ * ### Choosing when it answers
+ * A command answers as soon as its events are committed; the views apply
+ * them a moment later. Through an Api, pass `consistency: "strong"` to
+ * answer once every view the events reach has applied them, so a read of a
+ * view after the answer includes the command. A view that takes longer than
+ * 10 seconds fails the call with `ConsistencyTimeout`; the command is
+ * committed all the same. `Domain.DefaultConsistency` sets it for every
+ * command of a client.
+ *
+ * **Example:** Reading right after a command
+ * ```typescript
+ * yield* bank.DepositMoney({ accountId, amount: 500 }, { consistency: "strong" });
+ * const summary = yield* bank.AccountSummary.get(accountId); // includes the deposit
+ *
+ * const receipt = yield* bank.DepositMoney({ accountId, amount: 500 });
+ * const later = yield* bank.AccountSummary.get(accountId, { atLeast: receipt });
  * ```
  *
  * ### Annotating commands
@@ -269,14 +334,18 @@ export const make = <
     payload: {
       commandId: Schema.optional(Schema.String),
       input: inputSchema(options.input),
+      consistency: Schema.optional(Consistency),
     },
     success: Schema.Struct({
       reply,
       stream: Schema.String,
       version: Schema.Number,
       commits: Schema.Array(Commit),
+      // The Api's signature of `stream` and `version`, when it has a `ReceiptKey`.
+      sig: Schema.optional(Schema.String),
     }),
-    error: rejects.length === 0 ? Schema.Never : Schema.Union(rejects),
+    // A command that committed can still time out waiting for a view (`consistency: "strong"`).
+    error: Schema.Union([...rejects, View.ConsistencyTimeout, CommandIdReused]),
   });
   return build(
     tag,

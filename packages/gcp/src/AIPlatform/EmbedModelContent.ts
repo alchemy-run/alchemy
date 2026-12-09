@@ -14,8 +14,8 @@ export interface EmbedModelContentRequest extends Omit<
   location: string;
   /** Id of the publisher (`publishers/{publisher}`). */
   publisher: string;
-  /** Id of the model (`models/{model}`). */
-  model: string;
+  /** Id of the model (`models/{modelId}`). */
+  modelId: string;
 }
 
 export type EmbedModelContentShape = () => Effect.Effect<
@@ -38,7 +38,7 @@ export type EmbedModelContentShape = () => Effect.Effect<
  * **Example:** Call `models.embedContent`
  * ```typescript
  * const embedModelContent = yield* GCP.AIPlatform.EmbedModelContent();
- * const response = yield* embedModelContent({ location: "us-central1", publisher: "...", model: "..." });
+ * const response = yield* embedModelContent({ location: "us-central1", publisher: "...", modelId: "..." });
  * ```
  *
  * @binding
@@ -71,7 +71,7 @@ export const EmbedModelContentHttp = Layer.effect(
         location: true,
         children: [
           ["publishers", "publisher"],
-          ["models", "model"],
+          ["models", "modelId"],
         ],
         role: "roles/aiplatform.user",
       },

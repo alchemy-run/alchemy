@@ -54,7 +54,7 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
             p0({
               cluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -64,7 +64,7 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
               cluster: "alchemy-missing",
               tokenAuthUser: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -73,14 +73,12 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
             p2({
               cluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CreateCluster: probeOutcome(
-          Retry.none(
-            p3({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteBackupCollectionBackup: probeOutcome(
           Retry.none(
@@ -119,15 +117,13 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
               backupCollection: "alchemy-missing",
               backup: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        ExportInstance: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ExportInstance: probeOutcome(Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never))),
         FailoverInstance: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAclPolicyRevision: probeOutcome(
           Retry.none(p11({ revision: "alchemy-missing" } as never)),
@@ -171,9 +167,7 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
             } as never),
           ),
         ),
-        ImportInstance: probeOutcome(
-          Retry.none(p18({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ImportInstance: probeOutcome(Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never))),
         ListAclPolicies: probeOutcome(Retry.none(p19({ location: "us-central1" } as never))),
         ListAclPolicyRevisions: probeOutcome(Retry.none(p20({} as never))),
         ListBackupCollectionBackups: probeOutcome(
@@ -201,7 +195,7 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
             p27({
               cluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -210,15 +204,15 @@ export default class RedisGeneratedHost extends GCP.Function<RedisGeneratedHost>
             p28({
               cluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RescheduleInstanceMaintenance: probeOutcome(
-          Retry.none(p29({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p29({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpgradeInstance: probeOutcome(
-          Retry.none(p30({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p30({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

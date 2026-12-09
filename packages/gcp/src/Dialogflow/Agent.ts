@@ -241,7 +241,7 @@ export const AgentProvider = () =>
       if (current === undefined) {
         current = yield* dialogflow.createProjectsLocationsAgents({
           parent: locationParent(env.project, location),
-          body,
+          ...body,
         });
       } else {
         // Sync the mutable fields against what the agent has now.
@@ -268,9 +268,9 @@ export const AgentProvider = () =>
         );
         if (mask.length > 0) {
           current = yield* dialogflow.patchProjectsLocationsAgents({
-            name: current.name ?? "",
             updateMask: mask,
-            body: { ...body, name: current.name },
+            ...body,
+            name: current.name ?? "",
           });
         }
       }

@@ -1,6 +1,7 @@
 {
   "discovery": "cloudnumberregistry-v1alpha",
   "module": "cloudnumberregistry_v1alpha",
+  "unstable": true,
   "resources": {
     "CustomRange": {
       "pattern": "projects/*/locations/*/customRanges/*"

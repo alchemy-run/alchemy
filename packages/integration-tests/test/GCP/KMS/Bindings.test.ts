@@ -12,7 +12,7 @@ import KmsBindingsHost, {
   Cipher,
   Kem,
   Keys,
-  Mac,
+  MacKey,
   Raw,
   Signer,
   Unwrapper,
@@ -78,7 +78,7 @@ describe(
                 versions: (yield* Versions).name,
                 signer: (yield* Signer).name,
                 unwrapper: (yield* Unwrapper).name,
-                mac: (yield* Mac).name,
+                mac: (yield* MacKey).name,
                 raw: (yield* Raw).name,
                 kem: (yield* Kem).name,
               },
@@ -118,16 +118,7 @@ describe(
             expect(out.ciphertext).not.toEqual(out.plaintext);
             expect(out.decrypted).toEqual(out.plaintext);
 
-            const policy = yield* kms.getIamPolicyProjectsLocationsKeyRingsCryptoKeys({
-              resource: keyName,
-            });
-            const roles = (policy.bindings ?? [])
-              .filter((binding) =>
-                (binding.members ?? []).includes(`serviceAccount:${hostAccount}`),
-              )
-              .map((binding) => binding.role)
-              .sort();
-            expect(roles).toEqual([
+            expect(yield* keyRoles(keyName)).toEqual([
               "roles/cloudkms.cryptoKeyDecrypter",
               "roles/cloudkms.cryptoKeyEncrypter",
             ]);
@@ -296,12 +287,13 @@ describe(
         "signs, verifies and raw-encrypts as the host, granted on each key only",
         (_stack) =>
           Effect.gen(function* () {
+            // The MAC bindings are bound to a version and granted on its key.
             expect(
-              yield* expectProbe<{ valid: boolean; tampered: boolean }>(
+              yield* expectProbe<{ signed: boolean; same: boolean; other: boolean }>(
                 baseUrl,
-                `mac?version=${yield* enabledVersion(names.mac)}`,
+                "mac",
               ),
-            ).toEqual({ valid: true, tampered: false });
+            ).toEqual({ signed: true, same: true, other: false });
             const raw = yield* expectProbe<{ plaintext: string; decrypted: string }>(
               baseUrl,
               `raw?version=${yield* enabledVersion(names.raw)}`,
@@ -343,7 +335,7 @@ describe(
                   Effect.flatMap((policy) =>
                     kms.setIamPolicyProjectsLocationsKeyRings({
                       resource: names.ring,
-                      body: { policy },
+                      policy,
                     }),
                   ),
                 ),
@@ -358,7 +350,7 @@ describe(
                     Effect.flatMap((policy) =>
                       kms.setIamPolicyProjectsLocationsKeyRingsCryptoKeys({
                         resource: names.versions,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),
@@ -373,7 +365,7 @@ describe(
                     Effect.flatMap((policy) =>
                       kms.setIamPolicyProjectsLocationsKeyRingsImportJobs({
                         resource: names.importJob,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),

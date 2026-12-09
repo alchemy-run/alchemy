@@ -217,15 +217,13 @@ export const GlossaryProvider = () =>
         const operation = yield* retryTransient(
           translate.createProjectsLocationsGlossaries({
             parent: locationParent(env.project, location),
-            body: {
-              name,
-              displayName: news.displayName,
-              inputConfig,
-              languagePair: news.languagePair,
-              languageCodesSet: news.languageCodes
-                ? { languageCodes: news.languageCodes }
-                : undefined,
-            },
+            name,
+            displayName: news.displayName,
+            inputConfig,
+            languagePair: news.languagePair,
+            languageCodesSet: news.languageCodes
+              ? { languageCodes: news.languageCodes }
+              : undefined,
           }),
         );
         yield* waitForOperation(operation);
@@ -248,7 +246,8 @@ export const GlossaryProvider = () =>
             translate.patchProjectsLocationsGlossaries({
               name,
               updateMask: mask.join(","),
-              body: { name, displayName: news.displayName, inputConfig },
+              displayName: news.displayName,
+              inputConfig,
             }),
           );
           // Translate can drop a patch's operation record before a poll

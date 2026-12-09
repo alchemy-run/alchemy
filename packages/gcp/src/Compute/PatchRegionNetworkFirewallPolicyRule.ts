@@ -16,7 +16,7 @@ export type PatchRegionNetworkFirewallPolicyRuleShape = (
   resource: RegionNetworkFirewallPolicy,
 ) => Effect.Effect<
   (
-    request?: PatchRegionNetworkFirewallPolicyRuleRequest,
+    request: PatchRegionNetworkFirewallPolicyRuleRequest,
   ) => Effect.Effect<
     compute.Operation,
     compute.PatchRuleRegionNetworkFirewallPoliciesError,
@@ -34,7 +34,7 @@ export type PatchRegionNetworkFirewallPolicyRuleShape = (
  * **Example:** Call `regionNetworkFirewallPolicies.patchRule`
  * ```typescript
  * const patchRegionNetworkFirewallPolicyRule = yield* GCP.Compute.PatchRegionNetworkFirewallPolicyRule(regionNetworkFirewallPolicy);
- * const response = yield* patchRegionNetworkFirewallPolicyRule();
+ * const response = yield* patchRegionNetworkFirewallPolicyRule({ rulePriority: "..." });
  * ```
  *
  * @binding

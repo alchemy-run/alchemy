@@ -105,11 +105,11 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "policysimulator.folders.locations.replays.create: addressed under `folders/`, not a project",
+        "policysimulator.folders.locations.replays.get: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "policysimulator.folders.locations.replays.get: addressed under `folders/`, not a project",
+        "policysimulator.folders.locations.replays.create: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(

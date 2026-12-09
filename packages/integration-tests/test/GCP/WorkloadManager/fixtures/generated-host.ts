@@ -29,9 +29,7 @@ export default class WorkloadManagerGeneratedHost extends GCP.Function<WorkloadM
     return {
       fetch: serveProbes({
         CreateDeployment: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteDeployment: probeOutcome(
           Retry.none(p1({ deployment: "alchemy-missing", location: "us-central1" } as never)),
@@ -63,9 +61,7 @@ export default class WorkloadManagerGeneratedHost extends GCP.Function<WorkloadM
         ListEvaluations: probeOutcome(Retry.none(p8({ location: "us-central1" } as never))),
         ListRules: probeOutcome(Retry.none(p9({ location: "us-central1" } as never))),
         WriteInsight: probeOutcome(
-          Retry.none(
-            p10({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p10({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

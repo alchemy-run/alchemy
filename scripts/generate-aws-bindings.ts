@@ -85,6 +85,11 @@ interface BuilderConfig {
    * `acm-pca:${options.action}`) instead of taking `actions`.
    */
   actionPrefix?: string;
+  /**
+   * The builder's calls can also fail with `ProviderError` (Chatbot resolves
+   * the region it runs in), so the contract's error type includes it.
+   */
+  providerError?: boolean;
 }
 
 interface RequestConfig {
@@ -362,6 +367,12 @@ const emitBinding = (
   imports.set("alchemy/Binding", `import * as Binding from "alchemy/Binding";`);
   imports.set("effect/Effect", `import type * as Effect from "effect/Effect";`);
   imports.set("effect/Layer", `import * as Layer from "effect/Layer";`);
+  if (builder.providerError) {
+    imports.set(
+      "@distilled.cloud/aws/Credentials",
+      `import type { ProviderError } from "@distilled.cloud/aws/Credentials";`,
+    );
+  }
   // spec → name → whether it is only used as a type
   const named = new Map<string, Map<string, boolean>>();
   const addNamed = (spec: string, n: string, type: boolean) => {
@@ -412,7 +423,7 @@ const emitBinding = (
   const requestParam =
     mode === "none" ? "" : `request${mode === "optional" ? "?" : ""}: ${requestType}`;
   const response = `${alias}.${binding.response ?? op.output}`;
-  const error = `${alias}.${binding.error ?? op.error}`;
+  const error = `${alias}.${binding.error ?? op.error}${builder.providerError ? " | ProviderError" : ""}`;
   parts.push(
     `export interface ${name} extends Binding.Service<`,
     `  ${name},`,

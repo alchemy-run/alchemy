@@ -38,14 +38,11 @@ test.provider(
       const { project } = yield* GcpEnvironment.current;
       const error = yield* Effect.flip(
         compute.insertRegionInstantSnapshotGroups({
+          name: "alchemy-risg-probe",
+          description: "alchemy entitlement probe",
           project,
           region,
           sourceConsistencyGroup: "does-not-exist",
-          body: {
-            name: "alchemy-risg-probe",
-            description: "alchemy entitlement probe",
-            sourceConsistencyGroup: "does-not-exist",
-          },
         }),
       );
       expect(error._tag).toEqual("BadRequest");
@@ -85,29 +82,39 @@ test.provider(
         created.policy.resourcePolicyName,
       ]);
 
-      const withGroup = yield* stack.deploy(
-        Effect.gen(function* () {
-          const policy = yield* GCP.Compute.ResourcePolicy("Consistent", {
-            resourcePolicyName: created.policy.resourcePolicyName,
-            region,
-            diskConsistencyGroupPolicy: {},
-          });
-          const disk = yield* GCP.Compute.RegionDisk("Member", {
-            diskName: created.disk.diskName,
-            region,
-            replicaZones: ["us-central1-a", "us-central1-b"],
-            type: "hyperdisk-balanced-high-availability",
-            sizeGb: 4,
-            resourcePolicies: [policy.selfLink.as<string>()],
-          });
-          const group = yield* GCP.Compute.RegionInstantSnapshotGroup("Checkpoint", {
-            region,
-            sourceConsistencyGroup: policy.selfLink.as<string>(),
-            description: "group checkpoint",
-          });
-          return { policy, disk, group };
-        }),
-      );
+      const withGroup = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const policy = yield* GCP.Compute.ResourcePolicy("Consistent", {
+              resourcePolicyName: created.policy.resourcePolicyName,
+              region,
+              diskConsistencyGroupPolicy: {},
+            });
+            const disk = yield* GCP.Compute.RegionDisk("Member", {
+              diskName: created.disk.diskName,
+              region,
+              replicaZones: ["us-central1-a", "us-central1-b"],
+              type: "hyperdisk-balanced-high-availability",
+              sizeGb: 4,
+              resourcePolicies: [policy.selfLink.as<string>()],
+            });
+            const group = yield* GCP.Compute.RegionInstantSnapshotGroup("Checkpoint", {
+              region,
+              sourceConsistencyGroup: policy.selfLink.as<string>(),
+              description: "group checkpoint",
+            });
+            return { policy, disk, group };
+          }),
+        )
+        .pipe(
+          // A disk just joined to the policy takes a moment to count as a
+          // member of the consistency group.
+          Effect.retry({
+            while: (error) => error._tag === "EmptyConsistencyGroup",
+            schedule: Schedule.spaced("5 seconds"),
+            times: 12,
+          }),
+        );
       yield* expectFound(
         GCP.Compute.RegionInstantSnapshotGroup.lookup({
           instantSnapshotGroupName: withGroup.group.instantSnapshotGroupName,

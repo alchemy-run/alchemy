@@ -41,25 +41,25 @@ export default class MetastoreGeneratedHost extends GCP.Function<MetastoreGenera
     return {
       fetch: serveProbes({
         AlterServiceLocation: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AlterServiceTableProperties: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelServiceMigration: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CompleteServiceMigration: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateServiceMetadataImport: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteServiceMigrationExecution: probeOutcome(
           Retry.none(p5({ migrationExecution: "alchemy-missing" } as never)),
         ),
         ExportServiceMetadata: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBackup: probeOutcome(Retry.none(p7({} as never))),
         GetFederation: probeOutcome(Retry.none(p8({} as never))),
@@ -76,24 +76,19 @@ export default class MetastoreGeneratedHost extends GCP.Function<MetastoreGenera
         ListServiceMigrationExecutions: probeOutcome(Retry.none(p15({} as never))),
         ListServices: probeOutcome(Retry.none(p16({ location: "us-central1" } as never))),
         MoveServiceTableToDatabase: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchServiceMetadataImport: probeOutcome(
           Retry.none(
-            p18({
-              metadataImport: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p18({ metadataImport: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         QueryServiceMetadata: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RestoreService: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestoreService: probeOutcome(Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never))),
         StartServiceMigration: probeOutcome(
-          Retry.none(p21({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p21({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

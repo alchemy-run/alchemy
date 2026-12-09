@@ -122,7 +122,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
           patchPackage({
             package: p,
             updateMask: "annotations",
-            body: { annotations: { "alchemy-binding": "package" } },
+            annotations: { "alchemy-binding": "package" },
           }),
         ),
         listVersions: Effect.flatMap(pkg, (p) => listVersions({ package: p })),
@@ -135,7 +135,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
               package: p.package!,
               version: p.version!,
               updateMask: "annotations",
-              body: { annotations: { "alchemy-binding": "version" } },
+              annotations: { "alchemy-binding": "version" },
             }),
           ),
         ),
@@ -143,9 +143,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
         getTag: Effect.flatten(params((p) => getTag({ package: p.package!, tag: p.tag! }))),
         // `?version=` is the version's full name, which a tag points at.
         createTag: Effect.flatten(
-          params((p) =>
-            createTag({ package: p.package!, tagId: p.tag!, body: { version: p.version! } }),
-          ),
+          params((p) => createTag({ package: p.package!, tagId: p.tag!, version: p.version! })),
         ),
         patchTag: Effect.flatten(
           params((p) =>
@@ -153,7 +151,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
               package: p.package!,
               tag: p.tag!,
               updateMask: "version",
-              body: { version: p.version! },
+              version: p.version!,
             }),
           ),
         ),
@@ -164,7 +162,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
           patchFile({
             file: f,
             updateMask: "annotations",
-            body: { annotations: { "alchemy-binding": "file" } },
+            annotations: { "alchemy-binding": "file" },
           }),
         ),
         downloadFile: Effect.flatMap(file, (f) => outcome(downloadFile({ file: f }))),
@@ -175,25 +173,25 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
           params((p) =>
             createRule({
               ruleId: p.rule!,
-              body: { action: "DENY", operation: "DOWNLOAD", packageId: p.package! },
+              action: "DENY",
+              operation: "DOWNLOAD",
+              packageId: p.package!,
             }),
           ),
         ),
         listRules: listRules(),
         getRule: Effect.flatMap(rule, (r) => getRule({ rule: r })),
         patchRule: Effect.flatMap(rule, (r) =>
-          patchRule({ rule: r, updateMask: "action", body: { action: "ALLOW" } }),
+          patchRule({ rule: r, updateMask: "action", action: "ALLOW" }),
         ),
         deleteRule: Effect.flatMap(rule, (r) => deleteRule({ rule: r })),
         createAttachment: Effect.flatten(
           params((p) =>
             createAttachment({
               attachmentId: p.attachment!,
-              body: {
-                target: p.version!,
-                type: "application/vnd.alchemy.binding",
-                files: [p.file!],
-              },
+              target: p.version!,
+              type: "application/vnd.alchemy.binding",
+              files: [p.file!],
             }),
           ),
         ),
@@ -201,7 +199,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
         getAttachment: Effect.flatMap(attachment, (a) => getAttachment({ attachment: a })),
         deleteAttachment: Effect.flatMap(attachment, (a) => deleteAttachment({ attachment: a })),
         exportArtifact: Effect.flatMap(version, (sourceVersion) =>
-          outcome(exportArtifact({ body: { sourceVersion, gcsPath: MISSING_GCS } })),
+          outcome(exportArtifact({ sourceVersion, gcsPath: MISSING_GCS })),
         ),
         deleteFile: Effect.flatMap(file, (f) => deleteFile({ file: f })),
         deleteVersion: Effect.flatten(
@@ -209,9 +207,7 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
         ),
         // `?version=` is a version's full name.
         batchDeleteVersions: Effect.flatten(
-          params((p) =>
-            batchDeleteVersions({ package: p.package!, body: { names: [p.version!] } }),
-          ),
+          params((p) => batchDeleteVersions({ package: p.package!, names: [p.version!] })),
         ),
         deletePackage: Effect.flatMap(pkg, (p) => deletePackage({ package: p })),
 
@@ -224,9 +220,9 @@ export default class ArtifactRegistryBindingsHost extends GCP.Function<ArtifactR
           pythonMissing: outcome(getPython({ pythonPackage: "missing:1.0.0" })),
         }),
         imports: Effect.all({
-          apt: outcome(importApt({ body: { gcsSource: { uris: [MISSING_GCS] } } })),
-          yum: outcome(importYum({ body: { gcsSource: { uris: [MISSING_GCS] } } })),
-          googet: outcome(importGooget({ body: { gcsSource: { uris: [MISSING_GCS] } } })),
+          apt: outcome(importApt({ gcsSource: { uris: [MISSING_GCS] } })),
+          yum: outcome(importYum({ gcsSource: { uris: [MISSING_GCS] } })),
+          googet: outcome(importGooget({ gcsSource: { uris: [MISSING_GCS] } })),
         }),
       }),
     };

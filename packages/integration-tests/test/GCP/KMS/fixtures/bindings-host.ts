@@ -1,6 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { reveal } from "../../../Utils/Reveal.ts";
 import { recordAuditLogs } from "../../auditLogs.ts";
 import { outcome, probeParam, serveProbes } from "../../bindingHost.ts";
 import { KEY_RING_ID, kmsTestId } from "../common.ts";
@@ -40,10 +41,6 @@ export const Unwrapper = key("Unwrapper", {
   purpose: "ASYMMETRIC_DECRYPT",
   versionTemplate: { algorithm: "RSA_DECRYPT_OAEP_2048_SHA256" },
 });
-export const Mac = key("Mac", {
-  purpose: "MAC",
-  versionTemplate: { algorithm: "HMAC_SHA256" },
-});
 export const Raw = key("Raw", {
   purpose: "RAW_ENCRYPT_DECRYPT",
   versionTemplate: { algorithm: "AES_256_GCM" },
@@ -61,6 +58,18 @@ export const Wrap = Effect.gen(function* () {
     importMethod: "RSA_OAEP_3072_SHA256_AES_256",
     protectionLevel: "SOFTWARE",
   });
+});
+
+/** A MAC key, and the version the MAC bindings are granted on (roles/cloudkms.{signer,verifier}). */
+export const MacKey = key("Mac", {
+  purpose: "MAC",
+  versionTemplate: { algorithm: "HMAC_SHA256" },
+  skipInitialVersionCreation: true,
+});
+
+export const MacVersion = Effect.gen(function* () {
+  const key = yield* MacKey;
+  return yield* GCP.KMS.CryptoKeyVersion("MacVersion", { cryptoKey: key.name });
 });
 
 /**
@@ -96,6 +105,8 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
     );
     const encrypt = yield* GCP.KMS.Encrypt(Cipher);
     const decrypt = yield* GCP.KMS.Decrypt(Cipher);
+    const macSign = yield* GCP.KMS.MacSign(MacVersion);
+    const macVerify = yield* GCP.KMS.MacVerify(MacVersion);
     const plaintext = btoa("alchemy-kms-binding");
 
     const getKeyRing = yield* GCP.KMS.GetKeyRing(Keys);
@@ -117,8 +128,6 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
     const sign = yield* GCP.KMS.AsymmetricSign(Signer);
     const unwrapperPublicKey = yield* GCP.KMS.GetPublicKey(Unwrapper);
     const asymmetricDecrypt = yield* GCP.KMS.AsymmetricDecrypt(Unwrapper);
-    const macSign = yield* GCP.KMS.MacSign(Mac);
-    const macVerify = yield* GCP.KMS.MacVerify(Mac);
     const rawEncrypt = yield* GCP.KMS.RawEncrypt(Raw);
     const rawDecrypt = yield* GCP.KMS.RawDecrypt(Raw);
     const decapsulate = yield* GCP.KMS.Decapsulate(Kem);
@@ -146,14 +155,23 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           };
         }),
         roundTrip: Effect.gen(function* () {
-          const encrypted = yield* encrypt({ body: { plaintext } });
-          const decrypted = yield* decrypt({
-            body: { ciphertext: encrypted.ciphertext },
-          });
+          const encrypted = yield* encrypt({ plaintext });
+          const decrypted = yield* decrypt({ ciphertext: encrypted.ciphertext });
           return {
             plaintext,
             ciphertext: encrypted.ciphertext,
-            decrypted: decrypted.plaintext,
+            decrypted: reveal(decrypted.plaintext ?? ""),
+          };
+        }),
+        mac: Effect.gen(function* () {
+          const { mac } = yield* macSign({ data: plaintext });
+          const same = yield* macVerify({ data: plaintext, mac });
+          const other = yield* macVerify({ data: btoa("another message"), mac });
+          // Cloud KMS leaves `success` out when it is false.
+          return {
+            signed: typeof mac === "string",
+            same: same.success === true,
+            other: other.success === true,
           };
         }),
         keyRing: Effect.all({
@@ -163,14 +181,14 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           importJob: getImportJob(),
         }),
         getCryptoKey: getCryptoKey(),
-        createVersion: createVersion({ body: {} }),
+        createVersion: createVersion({}),
         listVersions: listVersions(),
         getVersion: Effect.flatMap(version, (cryptoKeyVersion) => getVersion({ cryptoKeyVersion })),
         updatePrimary: Effect.flatMap(version, (cryptoKeyVersionId) =>
-          updatePrimary({ body: { cryptoKeyVersionId } }),
+          updatePrimary({ cryptoKeyVersionId }),
         ),
         disableVersion: Effect.flatMap(version, (cryptoKeyVersion) =>
-          patchVersion({ cryptoKeyVersion, updateMask: "state", body: { state: "DISABLED" } }),
+          patchVersion({ cryptoKeyVersion, updateMask: "state", state: "DISABLED" }),
         ),
         destroyVersion: Effect.flatMap(version, (cryptoKeyVersion) =>
           destroyVersion({ cryptoKeyVersion, body: {} }),
@@ -188,7 +206,7 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           const publicKey = yield* signerPublicKey({ cryptoKeyVersion });
           const signed = yield* sign({
             cryptoKeyVersion,
-            body: { digest: { sha256: digest } },
+            digest: { sha256: digest },
           });
           return { pem: publicKey.pem, signature: signed.signature };
         }),
@@ -198,34 +216,22 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
         asymmetricDecrypt: Effect.gen(function* () {
           const cryptoKeyVersion = yield* version;
           const ciphertext = yield* probeParam("ciphertext");
-          return yield* asymmetricDecrypt({ cryptoKeyVersion, body: { ciphertext } });
-        }),
-        mac: Effect.gen(function* () {
-          const cryptoKeyVersion = yield* version;
-          const data = btoa("alchemy-mac");
-          const { mac } = yield* macSign({ cryptoKeyVersion, body: { data } });
-          const valid = yield* macVerify({ cryptoKeyVersion, body: { data, mac } });
-          const tampered = yield* macVerify({
-            cryptoKeyVersion,
-            body: { data: btoa("tampered"), mac },
-          });
-          return { valid: valid.success, tampered: tampered.success ?? false };
+          return yield* asymmetricDecrypt({ cryptoKeyVersion, ciphertext });
         }),
         raw: Effect.gen(function* () {
           const cryptoKeyVersion = yield* version;
           const additionalAuthenticatedData = btoa("aad");
           const encrypted = yield* rawEncrypt({
             cryptoKeyVersion,
-            body: { plaintext, additionalAuthenticatedData },
+            plaintext,
+            additionalAuthenticatedData,
           });
           const decrypted = yield* rawDecrypt({
             cryptoKeyVersion,
-            body: {
-              ciphertext: encrypted.ciphertext,
-              initializationVector: encrypted.initializationVector,
-              tagLength: encrypted.tagLength,
-              additionalAuthenticatedData,
-            },
+            ciphertext: encrypted.ciphertext,
+            initializationVector: encrypted.initializationVector,
+            tagLength: encrypted.tagLength,
+            additionalAuthenticatedData,
           });
           return { plaintext, decrypted: decrypted.plaintext };
         }),
@@ -235,7 +241,7 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           outcome(
             decapsulate({
               cryptoKeyVersion,
-              body: { ciphertext: btoa("not-a-kem-ciphertext") },
+              ciphertext: btoa("not-a-kem-ciphertext"),
             }),
           ),
         ),

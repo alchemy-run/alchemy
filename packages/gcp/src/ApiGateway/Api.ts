@@ -190,11 +190,9 @@ export const ApiProvider = () =>
           .createProjectsLocationsApis({
             parent: locationParent(env.project),
             apiId,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              managedService: news.managedService,
-            },
+            displayName,
+            labels: desiredLabels,
+            managedService: news.managedService,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -212,7 +210,8 @@ export const ApiProvider = () =>
         const operation = yield* apigateway.patchProjectsLocationsApis({
           name,
           updateMask: mask,
-          body: { displayName, labels: desiredLabels },
+          displayName,
+          labels: desiredLabels,
         });
         yield* waitForOperation(operation);
         current = yield* waitApiActive(name);

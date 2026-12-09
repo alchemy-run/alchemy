@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as AWSBindings from "../AWSBindings.ts";
+import { partitionOf } from "../Partition.ts";
 import { RegisterApiGatewayBinding } from "./BindingHttp.ts";
 
 export interface UpdateApiKeyRequest extends ag.UpdateApiKeyRequest {}
@@ -54,7 +55,7 @@ export const UpdateApiKeyHttp = Layer.effect(
         cap: "AWS.ApiGateway.UpdateApiKey",
         target: "",
         verb: "PATCH",
-        paths: (region) => [`arn:aws:apigateway:${region}::/apikeys/*`],
+        paths: (region) => [`arn:${partitionOf(region)}:apigateway:${region}::/apikeys/*`],
       });
       return Effect.fn("AWS.ApiGateway.UpdateApiKey")(function* (request: UpdateApiKeyRequest) {
         return yield* updateApiKey(request);

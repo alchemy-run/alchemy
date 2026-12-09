@@ -10,23 +10,23 @@ import type { CollectionsEnginesServingConfig } from "./CollectionsEnginesServin
 import type { DataStoresServingConfig } from "./DataStoresServingConfig.ts";
 
 export interface SearchServingConfigRequest extends Omit<
-  discoveryengine.SearchProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.SearchProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "servingConfig"
 > {}
 
 export type SearchServingConfigShape = (
   resource:
-    | DataStoresServingConfig
+    | CollectionsDataStoresServingConfig
     | CollectionsEnginesServingConfig
-    | CollectionsDataStoresServingConfig,
+    | DataStoresServingConfig,
 ) => Effect.Effect<
   (
     request?: SearchServingConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1SearchResponse,
-    | discoveryengine.SearchProjectsLocationsDataStoresServingConfigsError
+    | discoveryengine.SearchProjectsLocationsCollectionsDataStoresServingConfigsError
     | discoveryengine.SearchProjectsLocationsCollectionsEnginesServingConfigsError
-    | discoveryengine.SearchProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.SearchProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type SearchServingConfigShape = (
 /**
  * Performs a search.
  *
- * Bind it to a {@link DataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link CollectionsDataStoresServingConfig} and provide {@link SearchServingConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link DataStoresServingConfig} and provide {@link SearchServingConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.search`
  * ```typescript
- * const searchServingConfig = yield* GCP.DiscoveryEngine.SearchServingConfig(dataStoresServingConfig);
+ * const searchServingConfig = yield* GCP.DiscoveryEngine.SearchServingConfig(collectionsDataStoresServingConfig);
  * const response = yield* searchServingConfig();
  * ```
  *
@@ -69,8 +69,8 @@ export const SearchServingConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.SearchServingConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
-        operation: discoveryengine.searchProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
+        operation: discoveryengine.searchProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -81,8 +81,8 @@ export const SearchServingConfigHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
-        operation: discoveryengine.searchProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
+        operation: discoveryengine.searchProjectsLocationsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

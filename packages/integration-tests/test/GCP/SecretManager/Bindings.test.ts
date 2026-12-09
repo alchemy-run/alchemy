@@ -10,6 +10,9 @@ import SecretManagerBindingsHost, {
   AuditMarkers,
   GenRegionalSecret,
   GenSecret,
+  MOUNT_PATH,
+  MOUNTED_VALUE,
+  MountedSecret,
   OpsSecret,
   ReadOnlySecret,
   ReadWriteOnlySecret,
@@ -33,6 +36,7 @@ let secrets: {
   readWrite: string;
   gen: string;
   genRegional: string;
+  mounted: string;
 };
 
 const hostRoles = (policy: secretmanager.Policy) =>
@@ -92,6 +96,7 @@ describe(
               readWrite: (yield* ReadWriteOnlySecret).name,
               gen: (yield* GenSecret).name,
               genRegional: (yield* GenRegionalSecret).name,
+              mounted: (yield* MountedSecret).name,
             };
           }),
         );
@@ -106,12 +111,31 @@ describe(
           readWrite: out.readWrite,
           gen: out.gen,
           genRegional: out.genRegional,
+          mounted: out.mounted,
         };
       }),
       { timeout: 900_000 },
     );
 
     afterAll(sharedStack.destroy(), { timeout: 600_000 });
+
+    describe("MountSecret", () => {
+      test.provider(
+        "mounts the latest version as a file, granted secretAccessor on the secret only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ file: string; text: string }>(baseUrl, "mountSecret");
+            expect(out).toEqual({ file: `${MOUNT_PATH}/token`, text: MOUNTED_VALUE });
+            expect(yield* secretRoles(secrets.mounted)).toEqual([
+              "roles/secretmanager.secretAccessor",
+            ]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:secretmanager", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
 
     describe("AddSecretVersion / AccessSecretVersion", () => {
       test.provider(
@@ -175,10 +199,8 @@ describe(
         (_stack) =>
           Effect.gen(function* () {
             yield* secretmanager.addVersionProjectsSecrets({
+              payload: { data: btoa(SEEDED) },
               parent: secrets.readOnly,
-              body: {
-                payload: { data: btoa(SEEDED) },
-              },
             });
             const out = yield* expectProbe<{
               latest: string;
@@ -276,11 +298,11 @@ describe(
             // Seed one version per secret and disable the global one, out of band.
             const version = yield* secretmanager.addVersionProjectsSecrets({
               parent: secrets.gen,
-              body: { payload: { data: btoa("generated") } },
+              payload: { data: btoa("generated") },
             });
             yield* secretmanager.addVersionProjectsLocationsSecrets({
               parent: secrets.genRegional,
-              body: { payload: { data: btoa("generated") } },
+              payload: { data: btoa("generated") },
             });
             yield* secretmanager.disableProjectsSecretsVersions({ name: version.name! });
 
@@ -352,7 +374,7 @@ describe(
                   Effect.flatMap((policy) =>
                     secretmanager.setIamPolicyProjectsSecrets({
                       resource: secrets.gen,
-                      body: { policy },
+                      policy,
                     }),
                   ),
                 ),
@@ -367,7 +389,7 @@ describe(
                     Effect.flatMap((policy) =>
                       secretmanager.setIamPolicyProjectsLocationsSecrets({
                         resource: secrets.genRegional,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),

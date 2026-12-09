@@ -64,41 +64,6 @@ describe.skipIf(!!process.env.FAST)(
 
     afterAll(sharedStack.destroy(), { timeout: 1_800_000 });
 
-    describe("project", { concurrent: true }, () => {
-      test.provider(
-        "AggregateDbFrameworkComplianceReport (assuredworkloads.projects.locations.dbFrameworkComplianceReports.aggregate)",
-        () => probe("AggregateDbFrameworkComplianceReport", false),
-        {
-          tags: ["provider:gcp", "provider:gcp:assuredworkloads", "live"],
-          timeout: 600_000,
-        },
-      );
-      test.provider(
-        "FetchDbFrameworkComplianceReport (assuredworkloads.projects.locations.dbFrameworkComplianceReports.fetch)",
-        () => probe("FetchDbFrameworkComplianceReport", false),
-        {
-          tags: ["provider:gcp", "provider:gcp:assuredworkloads", "live"],
-          timeout: 600_000,
-        },
-      );
-      test.provider.skip(
-        "ListDbFindingSummaries (assuredworkloads.projects.locations.dbFindingSummaries.list): Compliance Manager summaries answer 400 INVALID_ARGUMENT for a project outside an organization, at every location (checked global, us, us-central1)",
-        () => Effect.void,
-      );
-      test.provider(
-        "ListDbFrameworkComplianceReportDbControlComplianceSummaries (assuredworkloads.projects.locations.dbFrameworkComplianceReports.dbControlComplianceSummaries.list)",
-        () => probe("ListDbFrameworkComplianceReportDbControlComplianceSummaries", false),
-        {
-          tags: ["provider:gcp", "provider:gcp:assuredworkloads", "live"],
-          timeout: 600_000,
-        },
-      );
-      test.provider.skip(
-        "ListDbFrameworkComplianceSummaries (assuredworkloads.projects.locations.dbFrameworkComplianceSummaries.list): Compliance Manager summaries answer 400 INVALID_ARGUMENT for a project outside an organization, at every location (checked global, us, us-central1)",
-        () => Effect.void,
-      );
-    });
-
     describe("Workload", { concurrent: true }, () => {
       test.provider.skip(
         "AcknowledgeWorkloadViolation (assuredworkloads.organizations.locations.workloads.violations.acknowledge): Workload: Workloads live under an organization the credentials administer. Set (GOOGLE_ORGANIZATION_ID)",
@@ -149,47 +114,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "assuredworkloads.organizations.locations.dbFrameworkComplianceSummaries.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.organizations.locations.dbFrameworkComplianceReports.fetch: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.organizations.locations.dbFrameworkComplianceReports.aggregate: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.organizations.locations.dbFrameworkComplianceReports.dbControlComplianceSummaries.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "assuredworkloads.organizations.locations.workloads.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.organizations.locations.dbFindingSummaries.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.folders.locations.dbFrameworkComplianceSummaries.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.folders.locations.dbFrameworkComplianceReports.fetch: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.folders.locations.dbFrameworkComplianceReports.aggregate: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.folders.locations.dbFrameworkComplianceReports.dbControlComplianceSummaries.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "assuredworkloads.folders.locations.dbFindingSummaries.list: addressed under `folders/`, not a project",
         () => Effect.void,
       );
     });

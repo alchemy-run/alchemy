@@ -84,10 +84,8 @@ export const ExchangeDebugTokenHttp = Layer.effect(
         function* (request?: ExchangeDebugTokenRequest) {
           return yield* exchange({
             app: yield* app,
-            body: {
-              debugToken: (yield* secret) ?? "",
-              limitedUse: request?.limitedUse === true ? true : undefined,
-            },
+            debugToken: (yield* secret) ?? "",
+            limitedUse: request?.limitedUse === true ? true : undefined,
           });
         },
       );

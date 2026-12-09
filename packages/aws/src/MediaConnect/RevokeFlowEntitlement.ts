@@ -3,6 +3,7 @@ import * as mediaconnect from "@distilled.cloud/aws/mediaconnect";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeMediaConnectFlowHttpBinding } from "./BindingHttp.ts";
 import type { Flow } from "./Flow.ts";
 
@@ -56,6 +57,6 @@ export const RevokeFlowEntitlementHttp = Layer.effect(
     tag: "AWS.MediaConnect.RevokeFlowEntitlement",
     operation: mediaconnect.revokeFlowEntitlement,
     actions: ["mediaconnect:RevokeFlowEntitlement"],
-    extraResources: ["arn:aws:mediaconnect:*:*:entitlement:*"],
+    extraResources: [AWSBindings.partitionArn("mediaconnect:*:*:entitlement:*")],
   }),
 );

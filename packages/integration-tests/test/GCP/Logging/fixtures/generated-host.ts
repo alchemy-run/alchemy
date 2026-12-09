@@ -34,27 +34,27 @@ export default class LoggingGeneratedHost extends GCP.Function<LoggingGeneratedH
     const p4 = yield* GCP.Logging.DeleteLog();
     const p5 = yield* GCP.Logging.DeleteMetric();
     const p6 = yield* GCP.Logging.DeleteSink();
-    const p7 = yield* GCP.Logging.GetBucket(ProbeLogBucket);
-    const p8 = yield* GCP.Logging.GetBucket(ProbeFolderBucket);
+    const p7 = yield* GCP.Logging.GetBucket(ProbeFolderBucket);
+    const p8 = yield* GCP.Logging.GetBucket(ProbeLogBucket);
     const p9 = yield* GCP.Logging.GetCmekSettings();
     const p10 = yield* GCP.Logging.GetExclusion(ProbeExclusion);
-    const p11 = yield* GCP.Logging.GetLink(ProbeLink);
-    const p12 = yield* GCP.Logging.GetLink(ProbeFolderLink);
-    const p13 = yield* GCP.Logging.GetLogScope(ProbeLogScope);
-    const p14 = yield* GCP.Logging.GetLogScope(ProbeFolderLogScope);
+    const p11 = yield* GCP.Logging.GetLink(ProbeFolderLink);
+    const p12 = yield* GCP.Logging.GetLink(ProbeLink);
+    const p13 = yield* GCP.Logging.GetLogScope(ProbeFolderLogScope);
+    const p14 = yield* GCP.Logging.GetLogScope(ProbeLogScope);
     const p15 = yield* GCP.Logging.GetMetric();
     const p16 = yield* GCP.Logging.GetProjectCmekSettings();
     const p17 = yield* GCP.Logging.GetProjectSettings();
     const p18 = yield* GCP.Logging.GetSavedQuery(ProbeSavedQuery);
     const p19 = yield* GCP.Logging.GetSettings();
     const p20 = yield* GCP.Logging.GetSink();
-    const p21 = yield* GCP.Logging.GetView(ProbeView);
-    const p22 = yield* GCP.Logging.GetView(ProbeFolderView);
-    const p23 = yield* GCP.Logging.ListBucketLinks(ProbeLogBucket);
-    const p24 = yield* GCP.Logging.ListBucketLinks(ProbeFolderBucket);
+    const p21 = yield* GCP.Logging.GetView(ProbeFolderView);
+    const p22 = yield* GCP.Logging.GetView(ProbeView);
+    const p23 = yield* GCP.Logging.ListBucketLinks(ProbeFolderBucket);
+    const p24 = yield* GCP.Logging.ListBucketLinks(ProbeLogBucket);
     const p25 = yield* GCP.Logging.ListBuckets();
-    const p26 = yield* GCP.Logging.ListBucketViews(ProbeLogBucket);
-    const p27 = yield* GCP.Logging.ListBucketViews(ProbeFolderBucket);
+    const p26 = yield* GCP.Logging.ListBucketViews(ProbeFolderBucket);
+    const p27 = yield* GCP.Logging.ListBucketViews(ProbeLogBucket);
     const p28 = yield* GCP.Logging.ListEntries();
     const p29 = yield* GCP.Logging.ListExclusions();
     const p30 = yield* GCP.Logging.ListLogs();
@@ -64,14 +64,14 @@ export default class LoggingGeneratedHost extends GCP.Function<LoggingGeneratedH
     const p34 = yield* GCP.Logging.ListRecentQueries();
     const p35 = yield* GCP.Logging.ListSavedQueries();
     const p36 = yield* GCP.Logging.ListSinks();
-    const p37 = yield* GCP.Logging.ListViewLogs(ProbeView);
-    const p38 = yield* GCP.Logging.ListViewLogs(ProbeFolderView);
+    const p37 = yield* GCP.Logging.ListViewLogs(ProbeFolderView);
+    const p38 = yield* GCP.Logging.ListViewLogs(ProbeView);
     const p39 = yield* GCP.Logging.PatchSink();
     const p40 = yield* GCP.Logging.TailEntry();
-    const p41 = yield* GCP.Logging.UndeleteBucket(ProbeLogBucket);
-    const p42 = yield* GCP.Logging.UndeleteBucket(ProbeFolderBucket);
-    const p43 = yield* GCP.Logging.UpdateBucketAsync(ProbeLogBucket);
-    const p44 = yield* GCP.Logging.UpdateBucketAsync(ProbeFolderBucket);
+    const p41 = yield* GCP.Logging.UndeleteBucket(ProbeFolderBucket);
+    const p42 = yield* GCP.Logging.UndeleteBucket(ProbeLogBucket);
+    const p43 = yield* GCP.Logging.UpdateBucketAsync(ProbeFolderBucket);
+    const p44 = yield* GCP.Logging.UpdateBucketAsync(ProbeLogBucket);
     const p45 = yield* GCP.Logging.UpdateCmekSettings();
     const p46 = yield* GCP.Logging.UpdateMetric();
     const p47 = yield* GCP.Logging.UpdateSettings();
@@ -79,44 +79,36 @@ export default class LoggingGeneratedHost extends GCP.Function<LoggingGeneratedH
     const p49 = yield* GCP.Logging.WriteEntry();
     return {
       fetch: serveProbes({
-        CopyEntry: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CopyEntry: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         CreateBucketAsync: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CreateMetric: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        CreateSink: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateMetric: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
+        CreateSink: probeOutcome(Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never))),
         DeleteLog: probeOutcome(Retry.none(p4({ log: "alchemy-missing" } as never))),
         DeleteMetric: probeOutcome(Retry.none(p5({ metric: "alchemy-missing" } as never))),
         DeleteSink: probeOutcome(Retry.none(p6({ sink: "alchemy-missing" } as never))),
-        "GetBucket@LogBucket": probeOutcome(Retry.none(p7({} as never))),
-        "GetBucket@FolderBucket": probeOutcome(Retry.none(p8({} as never))),
+        "GetBucket@FolderBucket": probeOutcome(Retry.none(p7({} as never))),
+        "GetBucket@LogBucket": probeOutcome(Retry.none(p8({} as never))),
         GetCmekSettings: probeOutcome(Retry.none(p9({} as never))),
         "GetExclusion@Exclusion": probeOutcome(Retry.none(p10({} as never))),
-        "GetLink@BucketsLink": probeOutcome(Retry.none(p11({} as never))),
-        "GetLink@FolderBucketsLink": probeOutcome(Retry.none(p12({} as never))),
-        "GetLogScope@LogScope": probeOutcome(Retry.none(p13({} as never))),
-        "GetLogScope@FolderLogScope": probeOutcome(Retry.none(p14({} as never))),
+        "GetLink@FolderBucketsLink": probeOutcome(Retry.none(p11({} as never))),
+        "GetLink@BucketsLink": probeOutcome(Retry.none(p12({} as never))),
+        "GetLogScope@FolderLogScope": probeOutcome(Retry.none(p13({} as never))),
+        "GetLogScope@LogScope": probeOutcome(Retry.none(p14({} as never))),
         GetMetric: probeOutcome(Retry.none(p15({ metric: "alchemy-missing" } as never))),
         GetProjectCmekSettings: probeOutcome(Retry.none(p16({} as never))),
         GetProjectSettings: probeOutcome(Retry.none(p17({} as never))),
         GetSavedQuery: probeOutcome(Retry.none(p18({} as never))),
         GetSettings: probeOutcome(Retry.none(p19({} as never))),
         GetSink: probeOutcome(Retry.none(p20({ sink: "alchemy-missing" } as never))),
-        "GetView@BucketsView": probeOutcome(Retry.none(p21({} as never))),
-        "GetView@FolderBucketsView": probeOutcome(Retry.none(p22({} as never))),
-        "ListBucketLinks@LogBucket": probeOutcome(Retry.none(p23({} as never))),
-        "ListBucketLinks@FolderBucket": probeOutcome(Retry.none(p24({} as never))),
+        "GetView@FolderBucketsView": probeOutcome(Retry.none(p21({} as never))),
+        "GetView@BucketsView": probeOutcome(Retry.none(p22({} as never))),
+        "ListBucketLinks@FolderBucket": probeOutcome(Retry.none(p23({} as never))),
+        "ListBucketLinks@LogBucket": probeOutcome(Retry.none(p24({} as never))),
         ListBuckets: probeOutcome(Retry.none(p25({ location: "us-central1" } as never))),
-        "ListBucketViews@LogBucket": probeOutcome(Retry.none(p26({} as never))),
-        "ListBucketViews@FolderBucket": probeOutcome(Retry.none(p27({} as never))),
+        "ListBucketViews@FolderBucket": probeOutcome(Retry.none(p26({} as never))),
+        "ListBucketViews@LogBucket": probeOutcome(Retry.none(p27({} as never))),
         ListEntries: probeOutcome(
           Retry.none(p28({ body: { resourceNames: [`projects/${yield* hostProject}`] } } as never)),
         ),
@@ -128,47 +120,35 @@ export default class LoggingGeneratedHost extends GCP.Function<LoggingGeneratedH
         ListRecentQueries: probeOutcome(Retry.none(p34({ location: "us-central1" } as never))),
         ListSavedQueries: probeOutcome(Retry.none(p35({ location: "us-central1" } as never))),
         ListSinks: probeOutcome(Retry.none(p36({} as never))),
-        "ListViewLogs@BucketsView": probeOutcome(Retry.none(p37({} as never))),
-        "ListViewLogs@FolderBucketsView": probeOutcome(Retry.none(p38({} as never))),
+        "ListViewLogs@FolderBucketsView": probeOutcome(Retry.none(p37({} as never))),
+        "ListViewLogs@BucketsView": probeOutcome(Retry.none(p38({} as never))),
         PatchSink: probeOutcome(
-          Retry.none(
-            p39({ sink: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p39({ sink: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        TailEntry: probeOutcome(
-          Retry.none(p40({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        TailEntry: probeOutcome(Retry.none(p40({ alchemyProbe: "alchemy-missing" } as never))),
+        "UndeleteBucket@FolderBucket": probeOutcome(
+          Retry.none(p41({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "UndeleteBucket@LogBucket": probeOutcome(
-          Retry.none(p41({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "UndeleteBucket@FolderBucket": probeOutcome(
-          Retry.none(p42({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "UpdateBucketAsync@LogBucket": probeOutcome(
-          Retry.none(p43({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p42({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "UpdateBucketAsync@FolderBucket": probeOutcome(
-          Retry.none(p44({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p43({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "UpdateBucketAsync@LogBucket": probeOutcome(
+          Retry.none(p44({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateCmekSettings: probeOutcome(
-          Retry.none(p45({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p45({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateMetric: probeOutcome(
-          Retry.none(
-            p46({ metric: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p46({ metric: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        UpdateSettings: probeOutcome(
-          Retry.none(p47({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        UpdateSettings: probeOutcome(Retry.none(p47({ alchemyProbe: "alchemy-missing" } as never))),
         UpdateSink: probeOutcome(
-          Retry.none(
-            p48({ sink: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p48({ sink: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        WriteEntry: probeOutcome(
-          Retry.none(p49({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        WriteEntry: probeOutcome(Retry.none(p49({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

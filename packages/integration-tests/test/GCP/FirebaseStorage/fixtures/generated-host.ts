@@ -24,20 +24,16 @@ export default class FirebaseStorageGeneratedHost extends GCP.Function<FirebaseS
     return {
       fetch: serveProbes({
         AddBucketFirebase: probeOutcome(
-          Retry.none(
-            p0({ bucket: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ bucket: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateDefaultBucket: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBucket: probeOutcome(Retry.none(p2({ bucket: "alchemy-missing" } as never))),
         GetProjectDefaultBucket: probeOutcome(Retry.none(p3({} as never))),
         ListBuckets: probeOutcome(Retry.none(p4({} as never))),
         RemoveBucketFirebase: probeOutcome(
-          Retry.none(
-            p5({ bucket: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p5({ bucket: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

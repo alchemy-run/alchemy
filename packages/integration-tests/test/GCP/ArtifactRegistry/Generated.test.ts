@@ -87,7 +87,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "artifactregistry.projects.locations.repositories.removePrewarmedArtifact: checks a permission no predefined Artifact Registry role grants (preview)",
+        "artifactregistry.projects.locations.repositories.prewarmArtifact: checks a permission no predefined Artifact Registry role grants (preview)",
         () => Effect.void,
       );
       test.provider.skip(
@@ -95,11 +95,23 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "artifactregistry.projects.locations.repositories.prewarmArtifact: checks a permission no predefined Artifact Registry role grants (preview)",
+        "artifactregistry.projects.locations.repositories.removePrewarmedArtifact: checks a permission no predefined Artifact Registry role grants (preview)",
         () => Effect.void,
       );
       test.provider.skip(
         "artifactregistry.projects.locations.repositories.kfpArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "artifactregistry.projects.locations.repositories.genericArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "artifactregistry.projects.locations.repositories.goModules.upload: a media upload; distilled sends only the request metadata, not the file body",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "artifactregistry.projects.locations.repositories.files.upload: a media upload; distilled sends only the request metadata, not the file body",
         () => Effect.void,
       );
       test.provider.skip(
@@ -111,23 +123,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "artifactregistry.projects.locations.repositories.yumArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "artifactregistry.projects.locations.repositories.aptArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
         () => Effect.void,
       );
       test.provider.skip(
-        "artifactregistry.projects.locations.repositories.files.upload: a media upload; distilled sends only the request metadata, not the file body",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "artifactregistry.projects.locations.repositories.genericArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "artifactregistry.projects.locations.repositories.goModules.upload: a media upload; distilled sends only the request metadata, not the file body",
+        "artifactregistry.projects.locations.repositories.yumArtifacts.upload: a media upload; distilled sends only the request metadata, not the file body",
         () => Effect.void,
       );
     });

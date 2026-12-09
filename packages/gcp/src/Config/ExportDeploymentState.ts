@@ -27,7 +27,7 @@ export type ExportDeploymentStateShape = () => Effect.Effect<
 >;
 
 /**
- * Exports Terraform state file from a given deployment.
+ * Exports state file from a given deployment.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ExportDeploymentStateHttp}. The host gets `roles/config.editor` on the project.

@@ -19,9 +19,7 @@ export default class PublicCAGeneratedHost extends GCP.Function<PublicCAGenerate
     return {
       fetch: serveProbes({
         CreateExternalAccountKey: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

@@ -76,14 +76,12 @@ export default class CloudTasksBindingsHost extends GCP.Function<CloudTasksBindi
         createTask: Effect.gen(function* () {
           const scheduleTime = yield* tomorrow;
           return yield* createTask({
-            body: {
-              task: {
-                scheduleTime,
-                httpRequest: {
-                  url: TASK_URL,
-                  httpMethod: "POST",
-                  body: btoa(JSON.stringify({ id: "1" })),
-                },
+            task: {
+              scheduleTime,
+              httpRequest: {
+                url: TASK_URL,
+                httpMethod: "POST",
+                body: btoa(JSON.stringify({ id: "1" })),
               },
             },
           });
@@ -96,28 +94,24 @@ export default class CloudTasksBindingsHost extends GCP.Function<CloudTasksBindi
           const taskId = yield* probeParam("task");
           return yield* bufferTask({
             taskId,
-            body: { body: { contentType: "text/plain", data: btoa("buffered") } },
+            body: { contentType: "text/plain", data: btoa("buffered") },
           });
         }),
         batchCreateTasks: Effect.gen(function* () {
           const { queue, names } = yield* taskNames;
           const scheduleTime = yield* tomorrow;
           return yield* batchCreateTasks({
-            body: {
-              requests: names.map((name) => ({
-                parent: queue,
-                task: { name, scheduleTime, httpRequest: { url: TASK_URL, httpMethod: "POST" } },
-              })),
-            },
+            requests: names.map((name) => ({
+              parent: queue,
+              task: { name, scheduleTime, httpRequest: { url: TASK_URL, httpMethod: "POST" } },
+            })),
           });
         }),
         listTasks: listTasks(),
         getTask: Effect.flatMap(probeParam("task"), (task) => getTask({ task })),
-        runTask: Effect.flatMap(probeParam("task"), (task) => runTask({ task, body: {} })),
+        runTask: Effect.flatMap(probeParam("task"), (task) => runTask({ task })),
         deleteTask: Effect.flatMap(probeParam("task"), (task) => deleteTask({ task })),
-        batchDeleteTasks: Effect.flatMap(taskNames, ({ names }) =>
-          batchDeleteTasks({ body: { names } }),
-        ),
+        batchDeleteTasks: Effect.flatMap(taskNames, ({ names }) => batchDeleteTasks({ names })),
       }),
     };
   }).pipe(

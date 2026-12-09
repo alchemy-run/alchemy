@@ -3,6 +3,7 @@ import * as memorydb from "@distilled.cloud/aws/memorydb";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as AWSBindings from "../AWSBindings.ts";
 import { makeMemoryDBAccountHttpBinding } from "./BindingHttp.ts";
 
 /**
@@ -51,6 +52,6 @@ export const BatchUpdateClusterHttp = Layer.effect(
     tag: "AWS.MemoryDB.BatchUpdateCluster",
     operation: memorydb.batchUpdateCluster,
     actions: ["memorydb:BatchUpdateCluster"],
-    resources: ["arn:aws:memorydb:*:*:cluster/*"],
+    resources: [AWSBindings.partitionArn("memorydb:*:*:cluster/*")],
   }),
 );

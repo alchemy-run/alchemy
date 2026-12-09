@@ -42,9 +42,12 @@
       },
       "withTs": {
         "identifier": "(fleet: Fleet) => fleet.fleetId",
-        "resources": "(fleet: Fleet) => [fleet.fleetArn, \"arn:aws:iotfleetwise:*:*:vehicle/*\"]"
+        "resources": "(fleet: Fleet) => [fleet.fleetArn, AWSBindings.partitionArn(\"iotfleetwise:*:*:vehicle/*\")]"
       },
-      "note": "The action authorizes on both the fleet and the vehicle; the vehicle is a runtime argument, so its grant is the account-wide pattern."
+      "note": "The action authorizes on both the fleet and the vehicle; the vehicle is a runtime argument, so its grant is the account-wide pattern.",
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "BatchCreateVehicle": {
       "operation": "batchCreateVehicle",
@@ -60,10 +63,13 @@
         "mode": "required"
       },
       "builder": "makeFleetWiseAccountHttpBinding",
-      "with": {
-        "resources": ["arn:aws:iotfleetwise:*:*:vehicle/*"]
+      "note": "The vehicle names are runtime arguments, so the grant is the account-wide vehicle pattern.",
+      "withTs": {
+        "resources": "[AWSBindings.partitionArn(\"iotfleetwise:*:*:vehicle/*\")]"
       },
-      "note": "The vehicle names are runtime arguments, so the grant is the account-wide vehicle pattern."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "DisassociateVehicleFleet": {
       "operation": "disassociateVehicleFleet",
@@ -78,7 +84,10 @@
       },
       "withTs": {
         "identifier": "(fleet: Fleet) => fleet.fleetId",
-        "resources": "(fleet: Fleet) => [fleet.fleetArn, \"arn:aws:iotfleetwise:*:*:vehicle/*\"]"
+        "resources": "(fleet: Fleet) => [fleet.fleetArn, AWSBindings.partitionArn(\"iotfleetwise:*:*:vehicle/*\")]"
+      },
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
       }
     },
     "GetVehicleStatus": {
@@ -94,9 +103,12 @@
       },
       "withTs": {
         "identifier": "(vehicle: Vehicle) => vehicle.vehicleName",
-        "resources": "(vehicle: Vehicle) => [vehicle.vehicleArn, \"arn:aws:iotfleetwise:*:*:campaign/*\"]"
+        "resources": "(vehicle: Vehicle) => [vehicle.vehicleArn, AWSBindings.partitionArn(\"iotfleetwise:*:*:campaign/*\")]"
       },
-      "note": "GetVehicleStatus authorizes on both the vehicle and its associated campaigns — the campaign ARNs are unknowable at deploy time."
+      "note": "GetVehicleStatus authorizes on both the vehicle and its associated campaigns \u2014 the campaign ARNs are unknowable at deploy time.",
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "ListDecoderManifestSignals": {
       "operation": "listDecoderManifestSignals",

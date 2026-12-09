@@ -31,75 +31,66 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
     const p4 = yield* GCP.ContactCenterInsights.BulkDatasetDownloadFeedbackLabels();
     const p5 = yield* GCP.ContactCenterInsights.BulkDatasetUploadFeedbackLabels();
     const p6 = yield* GCP.ContactCenterInsights.BulkSegmentAnalyze(ProbeConversation);
-    const p7 = yield* GCP.ContactCenterInsights.CalculateConversationStats();
-    const p8 = yield* GCP.ContactCenterInsights.CreateAssessmentNote(ProbeAssessment);
-    const p9 = yield* GCP.ContactCenterInsights.CreateDataset();
-    const p10 = yield* GCP.ContactCenterInsights.DeleteAssessmentNote(ProbeAssessment);
-    const p11 = yield* GCP.ContactCenterInsights.DeleteDataset();
-    const p12 = yield* GCP.ContactCenterInsights.DeleteDatasetConversation();
-    const p13 = yield* GCP.ContactCenterInsights.ExportDatasetInsightsdata();
-    const p14 = yield* GCP.ContactCenterInsights.FinalizeAssessment(ProbeAssessment);
-    const p15 = yield* GCP.ContactCenterInsights.GenerateConversationSignedAudio();
-    const p16 = yield* GCP.ContactCenterInsights.GetAnalyse(ProbeAnalysis);
-    const p17 = yield* GCP.ContactCenterInsights.GetAnalysisRule(ProbeAnalysisRule);
-    const p18 = yield* GCP.ContactCenterInsights.GetAssessment(ProbeAssessment);
-    const p19 = yield* GCP.ContactCenterInsights.GetConversation(ProbeConversation);
-    const p20 = yield* GCP.ContactCenterInsights.GetDataset();
-    const p21 = yield* GCP.ContactCenterInsights.GetDatasetConversation();
-    const p22 = yield* GCP.ContactCenterInsights.GetPhraseMatcher(ProbePhraseMatcher);
-    const p23 = yield* GCP.ContactCenterInsights.GetQaQuestionTag(ProbeQaQuestionTag);
-    const p24 = yield* GCP.ContactCenterInsights.GetView(ProbeView);
-    const p25 = yield* GCP.ContactCenterInsights.ImportIssueModel();
-    const p26 = yield* GCP.ContactCenterInsights.IngestConversation();
-    const p27 = yield* GCP.ContactCenterInsights.IngestDatasetConversation();
-    const p28 = yield* GCP.ContactCenterInsights.InitializeEncryptionSpec();
-    const p29 = yield* GCP.ContactCenterInsights.ListAnalysisRules();
-    const p30 = yield* GCP.ContactCenterInsights.ListAssessmentNotes(ProbeAssessment);
-    const p31 = yield* GCP.ContactCenterInsights.ListAssessmentRules();
-    const p32 = yield* GCP.ContactCenterInsights.ListAuthorizedViewSets();
-    const p33 = yield* GCP.ContactCenterInsights.ListConversationAnalyses(ProbeConversation);
-    const p34 = yield* GCP.ContactCenterInsights.ListConversationAssessments(ProbeConversation);
-    const p35 = yield* GCP.ContactCenterInsights.ListConversationFeedbackLabels(ProbeConversation);
-    const p36 = yield* GCP.ContactCenterInsights.ListConversations();
-    const p37 = yield* GCP.ContactCenterInsights.ListDatasetAllFeedbackLabels();
-    const p38 = yield* GCP.ContactCenterInsights.ListDatasetConversationFeedbackLabels();
-    const p39 = yield* GCP.ContactCenterInsights.ListDatasetConversations();
-    const p40 = yield* GCP.ContactCenterInsights.ListIssueModels();
-    const p41 = yield* GCP.ContactCenterInsights.ListPhraseMatchers();
-    const p42 = yield* GCP.ContactCenterInsights.ListQaQuestionTags();
-    const p43 = yield* GCP.ContactCenterInsights.ListQaScorecards();
-    const p44 = yield* GCP.ContactCenterInsights.ListViews();
-    const p45 = yield* GCP.ContactCenterInsights.PatchAssessmentNote(ProbeAssessment);
-    const p46 = yield* GCP.ContactCenterInsights.PatchDataset();
-    const p47 = yield* GCP.ContactCenterInsights.PublishAssessment(ProbeAssessment);
-    const p48 = yield* GCP.ContactCenterInsights.SampleConversation();
-    const p49 = yield* GCP.ContactCenterInsights.SampleDatasetConversation();
-    const p50 = yield* GCP.ContactCenterInsights.UploadConversation();
+    const p7 = yield* GCP.ContactCenterInsights.CreateAssessmentNote(ProbeAssessment);
+    const p8 = yield* GCP.ContactCenterInsights.CreateDataset();
+    const p9 = yield* GCP.ContactCenterInsights.DeleteAssessmentNote(ProbeAssessment);
+    const p10 = yield* GCP.ContactCenterInsights.DeleteDataset();
+    const p11 = yield* GCP.ContactCenterInsights.DeleteDatasetConversation();
+    const p12 = yield* GCP.ContactCenterInsights.ExportDatasetInsightsdata();
+    const p13 = yield* GCP.ContactCenterInsights.FinalizeAssessment(ProbeAssessment);
+    const p14 = yield* GCP.ContactCenterInsights.GenerateConversationSignedAudio(ProbeConversation);
+    const p15 = yield* GCP.ContactCenterInsights.GetAnalyse(ProbeAnalysis);
+    const p16 = yield* GCP.ContactCenterInsights.GetAnalysisRule(ProbeAnalysisRule);
+    const p17 = yield* GCP.ContactCenterInsights.GetAssessment(ProbeAssessment);
+    const p18 = yield* GCP.ContactCenterInsights.GetConversation(ProbeConversation);
+    const p19 = yield* GCP.ContactCenterInsights.GetDataset();
+    const p20 = yield* GCP.ContactCenterInsights.GetDatasetConversation();
+    const p21 = yield* GCP.ContactCenterInsights.GetPhraseMatcher(ProbePhraseMatcher);
+    const p22 = yield* GCP.ContactCenterInsights.GetQaQuestionTag(ProbeQaQuestionTag);
+    const p23 = yield* GCP.ContactCenterInsights.GetView(ProbeView);
+    const p24 = yield* GCP.ContactCenterInsights.ImportIssueModel();
+    const p25 = yield* GCP.ContactCenterInsights.IngestConversation();
+    const p26 = yield* GCP.ContactCenterInsights.IngestDatasetConversation();
+    const p27 = yield* GCP.ContactCenterInsights.InitializeEncryptionSpec();
+    const p28 = yield* GCP.ContactCenterInsights.ListAnalysisRules();
+    const p29 = yield* GCP.ContactCenterInsights.ListAssessmentNotes(ProbeAssessment);
+    const p30 = yield* GCP.ContactCenterInsights.ListAssessmentRules();
+    const p31 = yield* GCP.ContactCenterInsights.ListAuthorizedViewSets();
+    const p32 = yield* GCP.ContactCenterInsights.ListConversationAnalyses(ProbeConversation);
+    const p33 = yield* GCP.ContactCenterInsights.ListConversationAssessments(ProbeConversation);
+    const p34 = yield* GCP.ContactCenterInsights.ListConversationFeedbackLabels(ProbeConversation);
+    const p35 = yield* GCP.ContactCenterInsights.ListConversations();
+    const p36 = yield* GCP.ContactCenterInsights.ListDatasetAllFeedbackLabels();
+    const p37 = yield* GCP.ContactCenterInsights.ListDatasetConversationFeedbackLabels();
+    const p38 = yield* GCP.ContactCenterInsights.ListDatasetConversations();
+    const p39 = yield* GCP.ContactCenterInsights.ListIssueModels();
+    const p40 = yield* GCP.ContactCenterInsights.ListPhraseMatchers();
+    const p41 = yield* GCP.ContactCenterInsights.ListQaQuestionTags();
+    const p42 = yield* GCP.ContactCenterInsights.ListQaScorecards();
+    const p43 = yield* GCP.ContactCenterInsights.ListViews();
+    const p44 = yield* GCP.ContactCenterInsights.PatchAssessmentNote(ProbeAssessment);
+    const p45 = yield* GCP.ContactCenterInsights.PatchDataset();
+    const p46 = yield* GCP.ContactCenterInsights.PublishAssessment(ProbeAssessment);
+    const p47 = yield* GCP.ContactCenterInsights.SampleConversation();
+    const p48 = yield* GCP.ContactCenterInsights.SampleDatasetConversation();
+    const p49 = yield* GCP.ContactCenterInsights.UploadConversation();
     return {
       fetch: serveProbes({
         "AppealAssessment@ConversationsAssessment": probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkConversationAnalyze: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkConversationDelete: probeOutcome(
-          Retry.none(
-            p2({
-              dataset: "alchemy-missing",
-              location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
-          ),
+          Retry.none(p2({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkDatasetDeleteFeedbackLabels: probeOutcome(
           Retry.none(
             p3({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -108,7 +99,7 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
             p4({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -117,39 +108,28 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
             p5({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         BulkSegmentAnalyze: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        CalculateConversationStats: probeOutcome(
-          Retry.none(
-            p7({
-              dataset: "alchemy-missing",
-              location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
-          ),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "CreateAssessmentNote@ConversationsAssessment": probeOutcome(
-          Retry.none(p8({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateDataset: probeOutcome(
-          Retry.none(
-            p9({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p8({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         "DeleteAssessmentNote@ConversationsAssessment": probeOutcome(
-          Retry.none(p10({ note: "alchemy-missing" } as never)),
+          Retry.none(p9({ note: "alchemy-missing" } as never)),
         ),
         DeleteDataset: probeOutcome(
-          Retry.none(p11({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p10({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteDatasetConversation: probeOutcome(
           Retry.none(
-            p12({
+            p11({
               dataset: "alchemy-missing",
               conversation: "alchemy-missing",
               location: "us-central1",
@@ -158,82 +138,68 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
         ),
         ExportDatasetInsightsdata: probeOutcome(
           Retry.none(
-            p13({
+            p12({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         "FinalizeAssessment@ConversationsAssessment": probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        GenerateConversationSignedAudio: probeOutcome(
-          Retry.none(
-            p15({
-              dataset: "alchemy-missing",
-              conversation: "alchemy-missing",
-              location: "us-central1",
-            } as never),
-          ),
-        ),
-        GetAnalyse: probeOutcome(Retry.none(p16({} as never))),
-        GetAnalysisRule: probeOutcome(Retry.none(p17({} as never))),
-        "GetAssessment@ConversationsAssessment": probeOutcome(Retry.none(p18({} as never))),
-        GetConversation: probeOutcome(Retry.none(p19({} as never))),
+        "GenerateConversationSignedAudio@Conversation": probeOutcome(Retry.none(p14({} as never))),
+        GetAnalyse: probeOutcome(Retry.none(p15({} as never))),
+        GetAnalysisRule: probeOutcome(Retry.none(p16({} as never))),
+        "GetAssessment@ConversationsAssessment": probeOutcome(Retry.none(p17({} as never))),
+        GetConversation: probeOutcome(Retry.none(p18({} as never))),
         GetDataset: probeOutcome(
-          Retry.none(p20({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p19({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
         GetDatasetConversation: probeOutcome(
           Retry.none(
-            p21({
+            p20({
               dataset: "alchemy-missing",
               conversation: "alchemy-missing",
               location: "us-central1",
             } as never),
           ),
         ),
-        GetPhraseMatcher: probeOutcome(Retry.none(p22({} as never))),
-        GetQaQuestionTag: probeOutcome(Retry.none(p23({} as never))),
-        GetView: probeOutcome(Retry.none(p24({} as never))),
+        GetPhraseMatcher: probeOutcome(Retry.none(p21({} as never))),
+        GetQaQuestionTag: probeOutcome(Retry.none(p22({} as never))),
+        GetView: probeOutcome(Retry.none(p23({} as never))),
         ImportIssueModel: probeOutcome(
-          Retry.none(
-            p25({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p24({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         IngestConversation: probeOutcome(
-          Retry.none(
-            p26({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p25({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         IngestDatasetConversation: probeOutcome(
           Retry.none(
-            p27({
+            p26({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         InitializeEncryptionSpec: probeOutcome(
-          Retry.none(
-            p28({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p27({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ListAnalysisRules: probeOutcome(Retry.none(p29({ location: "us-central1" } as never))),
-        "ListAssessmentNotes@ConversationsAssessment": probeOutcome(Retry.none(p30({} as never))),
-        ListAssessmentRules: probeOutcome(Retry.none(p31({ location: "us-central1" } as never))),
-        ListAuthorizedViewSets: probeOutcome(Retry.none(p32({ location: "us-central1" } as never))),
-        ListConversationAnalyses: probeOutcome(Retry.none(p33({} as never))),
-        ListConversationAssessments: probeOutcome(Retry.none(p34({} as never))),
-        ListConversationFeedbackLabels: probeOutcome(Retry.none(p35({} as never))),
-        ListConversations: probeOutcome(Retry.none(p36({ location: "us-central1" } as never))),
+        ListAnalysisRules: probeOutcome(Retry.none(p28({ location: "us-central1" } as never))),
+        "ListAssessmentNotes@ConversationsAssessment": probeOutcome(Retry.none(p29({} as never))),
+        ListAssessmentRules: probeOutcome(Retry.none(p30({ location: "us-central1" } as never))),
+        ListAuthorizedViewSets: probeOutcome(Retry.none(p31({ location: "us-central1" } as never))),
+        ListConversationAnalyses: probeOutcome(Retry.none(p32({} as never))),
+        ListConversationAssessments: probeOutcome(Retry.none(p33({} as never))),
+        ListConversationFeedbackLabels: probeOutcome(Retry.none(p34({} as never))),
+        ListConversations: probeOutcome(Retry.none(p35({ location: "us-central1" } as never))),
         ListDatasetAllFeedbackLabels: probeOutcome(
-          Retry.none(p37({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p36({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
         ListDatasetConversationFeedbackLabels: probeOutcome(
           Retry.none(
-            p38({
+            p37({
               dataset: "alchemy-missing",
               conversation: "alchemy-missing",
               location: "us-central1",
@@ -241,48 +207,42 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
           ),
         ),
         ListDatasetConversations: probeOutcome(
-          Retry.none(p39({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p38({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
-        ListIssueModels: probeOutcome(Retry.none(p40({ location: "us-central1" } as never))),
-        ListPhraseMatchers: probeOutcome(Retry.none(p41({ location: "us-central1" } as never))),
-        ListQaQuestionTags: probeOutcome(Retry.none(p42({ location: "us-central1" } as never))),
-        ListQaScorecards: probeOutcome(Retry.none(p43({ location: "us-central1" } as never))),
-        ListViews: probeOutcome(Retry.none(p44({ location: "us-central1" } as never))),
+        ListIssueModels: probeOutcome(Retry.none(p39({ location: "us-central1" } as never))),
+        ListPhraseMatchers: probeOutcome(Retry.none(p40({ location: "us-central1" } as never))),
+        ListQaQuestionTags: probeOutcome(Retry.none(p41({ location: "us-central1" } as never))),
+        ListQaScorecards: probeOutcome(Retry.none(p42({ location: "us-central1" } as never))),
+        ListViews: probeOutcome(Retry.none(p43({ location: "us-central1" } as never))),
         "PatchAssessmentNote@ConversationsAssessment": probeOutcome(
-          Retry.none(
-            p45({ note: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p44({ note: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchDataset: probeOutcome(
           Retry.none(
-            p46({
+            p45({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         "PublishAssessment@ConversationsAssessment": probeOutcome(
-          Retry.none(p47({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p46({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SampleConversation: probeOutcome(
-          Retry.none(
-            p48({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p47({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SampleDatasetConversation: probeOutcome(
           Retry.none(
-            p49({
+            p48({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UploadConversation: probeOutcome(
-          Retry.none(
-            p50({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p49({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };
@@ -297,7 +257,6 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
           GCP.ContactCenterInsights.BulkDatasetDownloadFeedbackLabelsHttp,
           GCP.ContactCenterInsights.BulkDatasetUploadFeedbackLabelsHttp,
           GCP.ContactCenterInsights.BulkSegmentAnalyzeHttp,
-          GCP.ContactCenterInsights.CalculateConversationStatsHttp,
           GCP.ContactCenterInsights.CreateAssessmentNoteHttp,
           GCP.ContactCenterInsights.CreateDatasetHttp,
           GCP.ContactCenterInsights.DeleteAssessmentNoteHttp,
@@ -330,9 +289,9 @@ export default class ContactCenterInsightsGeneratedHost extends GCP.Function<Con
           GCP.ContactCenterInsights.ListDatasetAllFeedbackLabelsHttp,
           GCP.ContactCenterInsights.ListDatasetConversationFeedbackLabelsHttp,
           GCP.ContactCenterInsights.ListDatasetConversationsHttp,
+          GCP.ContactCenterInsights.ListIssueModelsHttp,
         ),
         Layer.mergeAll(
-          GCP.ContactCenterInsights.ListIssueModelsHttp,
           GCP.ContactCenterInsights.ListPhraseMatchersHttp,
           GCP.ContactCenterInsights.ListQaQuestionTagsHttp,
           GCP.ContactCenterInsights.ListQaScorecardsHttp,

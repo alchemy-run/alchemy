@@ -20,9 +20,7 @@ export default class BigQueryGeneratedHost extends GCP.Function<BigQueryGenerate
     const p2 = yield* GCP.BigQuery.ListJobs();
     return {
       fetch: serveProbes({
-        InsertJob: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        InsertJob: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         ListDatasets: probeOutcome(Retry.none(p1({} as never))),
         ListJobs: probeOutcome(Retry.none(p2({} as never))),
       }),

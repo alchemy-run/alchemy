@@ -31,7 +31,7 @@ export type GetDebugConfigShape = () => Effect.Effect<
  * **Example:** Call `debug.getConfig`
  * ```typescript
  * const getDebugConfig = yield* GCP.Dataflow.GetDebugConfig();
- * const response = yield* getDebugConfig({ jobId: "...", location: "..." });
+ * const response = yield* getDebugConfig({ location: "...", jobId: "..." });
  * ```
  *
  * @binding

@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ImportDataStoreCompletionSuggestionRequest extends Omit<
-  discoveryengine.ImportProjectsLocationsDataStoresCompletionSuggestionsRequest,
+  discoveryengine.ImportProjectsLocationsCollectionsDataStoresCompletionSuggestionsRequest,
   "parent"
 > {}
 
 export type ImportDataStoreCompletionSuggestionShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: ImportDataStoreCompletionSuggestionRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.ImportProjectsLocationsDataStoresCompletionSuggestionsError
-    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresCompletionSuggestionsError,
+    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresCompletionSuggestionsError
+    | discoveryengine.ImportProjectsLocationsDataStoresCompletionSuggestionsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type ImportDataStoreCompletionSuggestionShape = (
 /**
  * Imports CompletionSuggestions for a DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ImportDataStoreCompletionSuggestionHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ImportDataStoreCompletionSuggestionHttp}. The
  * host gets `roles/discoveryengine.admin` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `completionSuggestions.import`
  * ```typescript
- * const importDataStoreCompletionSuggestion = yield* GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion(dataStore);
+ * const importDataStoreCompletionSuggestion = yield* GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion(collectionsDataStore);
  * const response = yield* importDataStoreCompletionSuggestion();
  * ```
  *
@@ -65,15 +65,15 @@ export const ImportDataStoreCompletionSuggestionHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ImportDataStoreCompletionSuggestion",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.importProjectsLocationsDataStoresCompletionSuggestions,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation:
+          discoveryengine.importProjectsLocationsCollectionsDataStoresCompletionSuggestions,
         param: "parent",
         iam: { role: "roles/discoveryengine.admin" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation:
-          discoveryengine.importProjectsLocationsCollectionsDataStoresCompletionSuggestions,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.importProjectsLocationsDataStoresCompletionSuggestions,
         param: "parent",
         iam: { role: "roles/discoveryengine.admin" },
       },

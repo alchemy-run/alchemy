@@ -1,6 +1,7 @@
 {
   "discovery": "firebasestorage-v1beta",
   "module": "firebasestorage_v1beta",
+  "unstable": true,
   "resources": {},
   "probes": {
     "resources": {},

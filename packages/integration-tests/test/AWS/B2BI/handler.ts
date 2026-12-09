@@ -9,20 +9,10 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { stageHash } from "../../stageHash.ts";
 
 // Deterministic bucket for EDI input/output. B2BI accesses the bucket as the
 // service principal, authorized by the bucket policy below.
-// A short hash of the stage, like `testName` in test/names.ts (which this
-// handler can't import: it bundles into the Lambda): the full stage
-// (`test_$USER_<worktree>`) overflows S3's 63-character bucket names.
-const stageHash = (stage: string): string => {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < stage.length; i++) {
-    hash ^= stage.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
-};
 const stageSuffix = process.env.ALCHEMY_TEST_STAGE
   ? `-${stageHash(process.env.ALCHEMY_TEST_STAGE)}`
   : "";

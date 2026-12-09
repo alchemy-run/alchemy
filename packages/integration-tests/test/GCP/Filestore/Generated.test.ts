@@ -133,5 +133,57 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
     });
+
+    // Discovery methods with no binding, and why.
+    describe("not generated", () => {
+      test.provider.skip(
+        "file.projects.locations.volumePools.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.unfreeze: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "file.projects.locations.volumePools.volumes.createFromSource: no predefined role grants its permission",
+        () => Effect.void,
+      );
+    });
   },
 );

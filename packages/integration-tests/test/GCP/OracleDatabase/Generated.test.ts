@@ -171,6 +171,10 @@ describe.skipIf(!!process.env.FAST)(
         "ListOdbNetworkOdbSubnets (oracledatabase.projects.locations.odbNetworks.odbSubnets.list): Oracle Database@Google Cloud needs an Oracle Cloud subscription linked through the Marketplace, and Exadata infrastructure bills per hour",
         () => Effect.void,
       );
+      test.provider.skip(
+        "PatchOdbNetworkOdbDnsZone (oracledatabase.projects.locations.odbNetworks.odbDnsZones.patch): Oracle Database@Google Cloud needs an Oracle Cloud subscription linked through the Marketplace, and Exadata infrastructure bills per hour",
+        () => Effect.void,
+      );
     });
 
     describe("project", { concurrent: true }, () => {

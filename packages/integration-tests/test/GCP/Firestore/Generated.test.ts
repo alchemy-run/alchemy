@@ -115,6 +115,10 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "firestore.projects.databases.changeStreams.list: checks a permission no predefined Firestore role grants (preview)",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "firestore.projects.databases.changeStreams.delete: checks a permission no predefined Firestore role grants (preview)",
         () => Effect.void,
       );
@@ -123,15 +127,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "firestore.projects.databases.changeStreams.list: checks a permission no predefined Firestore role grants (preview)",
+        "firestore.projects.databases.documents.listen: a streaming (WebChannel) RPC, not a request/response call",
         () => Effect.void,
       );
       test.provider.skip(
         "firestore.projects.databases.documents.write: a streaming (WebChannel) RPC, not a request/response call",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "firestore.projects.databases.documents.listen: a streaming (WebChannel) RPC, not a request/response call",
         () => Effect.void,
       );
     });

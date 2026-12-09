@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface PatchTopicRequest extends Omit<pubsub.PatchProjectsTopicsRequest, "name"> {
-  /** Id of the topic (`topics/{topic}`). */
-  topic: string;
+  /** Id of the topic (`topics/{topicId}`). */
+  topicId: string;
 }
 
 export type PatchTopicShape = () => Effect.Effect<
@@ -27,7 +27,7 @@ export type PatchTopicShape = () => Effect.Effect<
  * **Example:** Call `topics.patch`
  * ```typescript
  * const patchTopic = yield* GCP.WorkspaceEvents.PatchTopic();
- * const response = yield* patchTopic({ topic: "..." });
+ * const response = yield* patchTopic({ topicId: "..." });
  * ```
  *
  * @binding
@@ -55,7 +55,7 @@ export const PatchTopicHttp = Layer.effect(
       {
         operation: pubsub.patchProjectsTopics,
         param: "name",
-        children: [["topics", "topic"]],
+        children: [["topics", "topicId"]],
         role: "roles/pubsub.editor",
       },
     ],

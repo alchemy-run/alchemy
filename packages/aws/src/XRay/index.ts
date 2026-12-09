@@ -21,3 +21,4 @@ export * from "./PutTraceSegments.ts";
 export * from "./ResourcePolicy.ts";
 export * from "./SamplingRule.ts";
 export * from "./StartTraceRetrieval.ts";
+export * from "./TransactionSearch.ts";

@@ -32,7 +32,7 @@ export default class NetworkManagementGeneratedHost extends GCP.Function<Network
           Retry.none(p4({ location: "us-central1" } as never)),
         ),
         RerunConnectivityTest: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

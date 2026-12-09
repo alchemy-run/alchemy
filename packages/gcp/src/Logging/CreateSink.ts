@@ -6,12 +6,12 @@ import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
-export interface CreateSinkRequest extends Omit<logging.CreateSinksRequest, "parent"> {}
+export interface CreateSinkRequest extends Omit<logging.CreateProjectsSinksRequest, "parent"> {}
 
 export type CreateSinkShape = () => Effect.Effect<
   (
     request?: CreateSinkRequest,
-  ) => Effect.Effect<logging.LogSink, logging.CreateSinksError, RuntimeContext>
+  ) => Effect.Effect<logging.LogSink, logging.CreateProjectsSinksError, RuntimeContext>
 >;
 
 /**
@@ -50,7 +50,7 @@ export const CreateSinkHttp = Layer.effect(
     tag: "GCP.Logging.CreateSink",
     variants: [
       {
-        operation: logging.createSinks,
+        operation: logging.createProjectsSinks,
         param: "parent",
         role: "roles/logging.configWriter",
       },

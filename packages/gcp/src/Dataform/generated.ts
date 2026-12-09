@@ -5,6 +5,7 @@ export * from "./CommitWorkspace.ts";
 export * from "./ComputeRepositoryAccessTokenStatus.ts";
 export * from "./CreateCompilationResultLongRunning.ts";
 export * from "./CreateRepositoryCompilationResult.ts";
+export * from "./CreateWorkspaceLongRunning.ts";
 export * from "./DeleteFolderTree.ts";
 export * from "./DeleteTeamFolderTree.ts";
 export * from "./FetchRepositoryHistory.ts";

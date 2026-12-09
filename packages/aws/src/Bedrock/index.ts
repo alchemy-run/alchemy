@@ -15,6 +15,7 @@ export * from "./InvokeModel.ts";
 export * from "./InvokeModelWithResponseStream.ts";
 export * from "./KnowledgeBase.ts";
 export * from "./LanguageModel.ts";
+export * from "./ModelInvocationLogging.ts";
 export * from "./ListIngestionJobs.ts";
 export * from "./ListKnowledgeBaseDocuments.ts";
 export * from "./ModelArns.ts";

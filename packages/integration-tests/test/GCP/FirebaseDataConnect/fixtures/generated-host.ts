@@ -38,29 +38,27 @@ export default class FirebaseDataConnectGeneratedHost extends GCP.Function<Fireb
     return {
       fetch: serveProbes({
         GenerateServiceQuery: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateServiceSchema: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetConnector: probeOutcome(Retry.none(p2({} as never))),
         GetSchema: probeOutcome(Retry.none(p3({} as never))),
         GetService: probeOutcome(Retry.none(p4({} as never))),
         ImpersonateConnectorMutation: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImpersonateConnectorQuery: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         IntrospectServiceGraphql: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListServiceConnectors: probeOutcome(Retry.none(p8({} as never))),
         ListServices: probeOutcome(Retry.none(p9({ location: "us-central1" } as never))),
         ListServiceSchemas: probeOutcome(Retry.none(p10({} as never))),
-        MigrateSchema: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        MigrateSchema: probeOutcome(Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never))),
         PostgrestDelete: probeOutcome(
           Retry.none(p12({ firebasedataconnectTable: "alchemy-missing" } as never)),
         ),
@@ -68,7 +66,7 @@ export default class FirebaseDataConnectGeneratedHost extends GCP.Function<Fireb
           Retry.none(
             p13({
               firebasedataconnectTable: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -76,7 +74,7 @@ export default class FirebaseDataConnectGeneratedHost extends GCP.Function<Fireb
           Retry.none(
             p14({
               firebasedataconnectFunction: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -90,7 +88,7 @@ export default class FirebaseDataConnectGeneratedHost extends GCP.Function<Fireb
           Retry.none(
             p17({
               firebasedataconnectTable: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -98,7 +96,7 @@ export default class FirebaseDataConnectGeneratedHost extends GCP.Function<Fireb
           Retry.none(
             p18({
               firebasedataconnectTable: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

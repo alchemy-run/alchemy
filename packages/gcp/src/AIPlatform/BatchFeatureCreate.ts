@@ -9,33 +9,33 @@ import type { FeatureGroup } from "./FeatureGroup.ts";
 import type { FeaturestoresEntityType } from "./FeaturestoresEntityType.ts";
 
 export interface BatchFeatureCreateRequest extends Omit<
-  aiplatform.BatchCreateProjectsLocationsFeaturestoresEntityTypesFeaturesRequest,
+  aiplatform.BatchCreateProjectsLocationsFeatureGroupsFeaturesRequest,
   "parent"
 > {}
 
 export type BatchFeatureCreateShape = (
-  resource: FeaturestoresEntityType | FeatureGroup,
+  resource: FeatureGroup | FeaturestoresEntityType,
 ) => Effect.Effect<
   (
     request?: BatchFeatureCreateRequest,
   ) => Effect.Effect<
     aiplatform.GoogleLongrunningOperation,
-    | aiplatform.BatchCreateProjectsLocationsFeaturestoresEntityTypesFeaturesError
-    | aiplatform.BatchCreateProjectsLocationsFeatureGroupsFeaturesError,
+    | aiplatform.BatchCreateProjectsLocationsFeatureGroupsFeaturesError
+    | aiplatform.BatchCreateProjectsLocationsFeaturestoresEntityTypesFeaturesError,
     RuntimeContext
   >
 >;
 
 /**
- * Creates a batch of Features in a given EntityType.
+ * Creates a batch of Features in a given FeatureGroup.
  *
- * Bind it to a {@link FeaturestoresEntityType} or {@link FeatureGroup} and provide {@link BatchFeatureCreateHttp}. The
+ * Bind it to a {@link FeatureGroup} or {@link FeaturestoresEntityType} and provide {@link BatchFeatureCreateHttp}. The
  * host gets `roles/aiplatform.entityTypeOwner` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `features.batchCreate`
  * ```typescript
- * const batchFeatureCreate = yield* GCP.AIPlatform.BatchFeatureCreate(featurestoresEntityType);
+ * const batchFeatureCreate = yield* GCP.AIPlatform.BatchFeatureCreate(featureGroup);
  * const response = yield* batchFeatureCreate();
  * ```
  *
@@ -64,14 +64,14 @@ export const BatchFeatureCreateHttp = Layer.effect(
     tag: "GCP.AIPlatform.BatchFeatureCreate",
     variants: [
       {
-        resource: "GCP.AIPlatform.FeaturestoresEntityType",
-        operation: aiplatform.batchCreateProjectsLocationsFeaturestoresEntityTypesFeatures,
+        resource: "GCP.AIPlatform.FeatureGroup",
+        operation: aiplatform.batchCreateProjectsLocationsFeatureGroupsFeatures,
         param: "parent",
         iam: { role: "roles/aiplatform.entityTypeOwner" },
       },
       {
-        resource: "GCP.AIPlatform.FeatureGroup",
-        operation: aiplatform.batchCreateProjectsLocationsFeatureGroupsFeatures,
+        resource: "GCP.AIPlatform.FeaturestoresEntityType",
+        operation: aiplatform.batchCreateProjectsLocationsFeaturestoresEntityTypesFeatures,
         param: "parent",
         iam: { role: "roles/aiplatform.entityTypeOwner" },
       },

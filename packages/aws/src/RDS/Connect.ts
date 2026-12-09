@@ -16,12 +16,13 @@ import { formatSqlConnectionUrl } from "../Connection/internal.ts";
 import type { SecurityGroupId } from "../EC2/SecurityGroup.ts";
 import type { SubnetId } from "../EC2/Subnet.ts";
 import type { Secret } from "../SecretsManager/Secret.ts";
+import type { Branch } from "./Branch.ts";
 import type { DBCluster } from "./DBCluster.ts";
 import type { DBInstance } from "./DBInstance.ts";
 import type { DBProxy } from "./DBProxy.ts";
 import type { DBProxyEndpoint } from "./DBProxyEndpoint.ts";
 
-export type ConnectResource = DBCluster | DBInstance | DBProxy | DBProxyEndpoint;
+export type ConnectResource = Branch | DBCluster | DBInstance | DBProxy | DBProxyEndpoint;
 
 export interface ConnectionInfo {
   host: string;
@@ -80,7 +81,7 @@ export interface SecretConnectOptions extends ConnectOptionsBase {
   auth?: "secret";
   /**
    * Secret whose JSON payload carries `username` and `password`. Required
-   * for a proxy. For a `DBInstance` or `DBCluster` it defaults to the
+   * for a proxy or a branch. For a `DBInstance` or `DBCluster` it defaults to the
    * database's RDS-managed master user secret (`manageMasterUserPassword:
    * true`); a managed secret encrypted with a customer-managed KMS key also
    * needs `kms:Decrypt` on that key.
@@ -106,8 +107,8 @@ export interface IamConnectOptions extends ConnectOptionsBase {
 export type ConnectOptions = SecretConnectOptions | IamConnectOptions;
 
 /**
- * Runtime binding that resolves connection settings for an Aurora cluster,
- * RDS instance, proxy, or proxy endpoint using a Secrets Manager secret or
+ * Runtime binding that resolves connection settings for an Aurora cluster or
+ * branch, RDS instance, proxy, or proxy endpoint using a Secrets Manager secret or
  * IAM database authentication.
  *
  * Binding it yields an Effect (not a callable) that resolves a
@@ -184,6 +185,22 @@ export type ConnectOptions = SecretConnectOptions | IamConnectOptions;
  * const info = yield* connect;
  * ```
  *
+ * ### Connecting to a Branch
+ * A branch has the database users of the cluster it was forked from, so the
+ * same secret or IAM user works at the branch's own endpoint.
+ *
+ * **Example:** Connect to an Aurora Branch
+ * ```typescript
+ * const branch = yield* AWS.RDS.Branch("Preview", { cluster: db.cluster });
+ * // a branch has no managed secret of its own — pass the cluster's
+ * const connect = yield* AWS.RDS.Connect(branch, {
+ *   secret: db.secret,
+ *   database: "app",
+ *   subnetIds: [subnetA.subnetId, subnetB.subnetId],
+ *   securityGroupIds: [appSecurityGroup.groupId],
+ * });
+ * ```
+ *
  * @binding
  */
 export interface Connect extends Binding.Service<
@@ -222,6 +239,7 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
 /**
  * The `rds-db:connect` resource for IAM database authentication.
  *
+ * - Branch — the branch's `BranchResourceId` (`br-XXXX`).
  * - DBCluster — the cluster's `DbClusterResourceId` (`cluster-XXXX`).
  * - DBInstance — the instance's `DbiResourceId` (`db-XXXX`).
  * - DBProxy — the proxy id (`prx-XXXX`), the last segment of the proxy ARN.
@@ -231,6 +249,11 @@ const rdsDbUserArn = (sourceArn: string, resourceId: string, username: string): 
  */
 const dbUserArn = (resource: ConnectResource, username: string) => {
   switch (resource.Type) {
+    case "AWS.RDS.Branch":
+      return Output.map(
+        Output.all(resource.branchArn, resource.branchResourceId),
+        ([arn, resourceId]) => rdsDbUserArn(arn, resourceId ?? "*", username),
+      );
     case "AWS.RDS.DBCluster":
       return Output.map(
         Output.all(resource.dbClusterArn, resource.dbClusterResourceId),
@@ -260,7 +283,10 @@ const managedSecretArn = (resource: ConnectResource): Output.Output<string, neve
         ? Effect.succeed(arn)
         : Effect.die(
             new ManagedMasterSecretNotFound({
-              message: `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
+              message:
+                resource.Type === "AWS.RDS.Branch"
+                  ? `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\`. A branch has no RDS-managed secret of its own: pass the \`secret\` of the cluster it was forked from, or use \`auth: "iam"\`.`
+                  : `AWS.RDS.Connect(${resource.LogicalId}) has no \`secret\` and ${resource.LogicalId} has no RDS-managed master user secret. Pass \`secret\`, set \`manageMasterUserPassword: true\`, or use \`auth: "iam"\`.`,
             }),
           ),
     ),
@@ -300,7 +326,7 @@ export const ConnectHttp = Layer.effect(
           ? yield* resource.endpointAddress
           : yield* resource.endpoint;
       const Port =
-        resource.Type === "AWS.RDS.DBCluster"
+        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.Branch"
           ? yield* resource.port
           : resource.Type === "AWS.RDS.DBInstance"
             ? yield* resource.endpointPort
@@ -308,7 +334,9 @@ export const ConnectHttp = Layer.effect(
       // Engine flavor drives the connection-URL scheme. Proxy endpoints
       // carry no engine attribute — they default to postgres below.
       const Engine =
-        resource.Type === "AWS.RDS.DBCluster" || resource.Type === "AWS.RDS.DBInstance"
+        resource.Type === "AWS.RDS.DBCluster" ||
+        resource.Type === "AWS.RDS.DBInstance" ||
+        resource.Type === "AWS.RDS.Branch"
           ? yield* resource.engine
           : resource.Type === "AWS.RDS.DBProxy"
             ? yield* resource.engineFamily

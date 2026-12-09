@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeBucketHttpBinding } from "./BindingHttp.ts";
@@ -34,7 +35,9 @@ export interface ListObjectsV2 extends Binding.Service<
   (
     bucket: Bucket,
   ) => Effect.Effect<
-    (request?: ListObjectsV2Request) => Effect.Effect<S3.ListObjectsV2Output, S3.ListObjectsV2Error>
+    (
+      request?: ListObjectsV2Request,
+    ) => Effect.Effect<S3.ListObjectsV2Output, S3.ListObjectsV2Error, RuntimeContext>
   >
 > {}
 

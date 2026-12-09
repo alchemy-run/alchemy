@@ -70,14 +70,12 @@ export const QueryHttp = Layer.effect(
       ) {
         return yield* queryJobs({
           projectId: yield* project,
-          body: {
-            useLegacySql: false,
-            location: yield* location,
-            ...request,
-            defaultDataset: request.defaultDataset ?? {
-              projectId: yield* project,
-              datasetId: yield* datasetId,
-            },
+          useLegacySql: false,
+          location: yield* location,
+          ...request,
+          defaultDataset: request.defaultDataset ?? {
+            projectId: yield* project,
+            datasetId: yield* datasetId,
           },
         });
       });

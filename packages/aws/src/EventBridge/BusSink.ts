@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import type * as Sink from "effect/Sink";
 import * as AWSBindings from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { EventBus } from "./EventBus.ts";
 import { PutEvents } from "./PutEvents.ts";
 
@@ -138,7 +139,7 @@ export const BusSinkHttp = Layer.effect(
         // by the engine before the host reconciles (see PutEventsHttp).
         const resource = bus
           ? Output.interpolate`${bus.eventBusArn}`
-          : (`arn:aws:events:${region}:${accountId}:event-bus/default` as const);
+          : (`arn:${partitionOf(region)}:events:${region}:${accountId}:event-bus/default` as const);
 
         yield* bind`AWS.EventBridge.BusSink(${bus ?? "default"})`({
           policyStatements: [

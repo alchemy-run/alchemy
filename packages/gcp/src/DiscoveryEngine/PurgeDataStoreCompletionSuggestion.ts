@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface PurgeDataStoreCompletionSuggestionRequest extends Omit<
-  discoveryengine.PurgeProjectsLocationsDataStoresCompletionSuggestionsRequest,
+  discoveryengine.PurgeProjectsLocationsCollectionsDataStoresCompletionSuggestionsRequest,
   "parent"
 > {}
 
 export type PurgeDataStoreCompletionSuggestionShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: PurgeDataStoreCompletionSuggestionRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.PurgeProjectsLocationsDataStoresCompletionSuggestionsError
-    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresCompletionSuggestionsError,
+    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresCompletionSuggestionsError
+    | discoveryengine.PurgeProjectsLocationsDataStoresCompletionSuggestionsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type PurgeDataStoreCompletionSuggestionShape = (
 /**
  * Permanently deletes all CompletionSuggestions for a DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link PurgeDataStoreCompletionSuggestionHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link PurgeDataStoreCompletionSuggestionHttp}. The
  * host gets `roles/discoveryengine.admin` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `completionSuggestions.purge`
  * ```typescript
- * const purgeDataStoreCompletionSuggestion = yield* GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion(dataStore);
+ * const purgeDataStoreCompletionSuggestion = yield* GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion(collectionsDataStore);
  * const response = yield* purgeDataStoreCompletionSuggestion();
  * ```
  *
@@ -65,14 +65,14 @@ export const PurgeDataStoreCompletionSuggestionHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.PurgeDataStoreCompletionSuggestion",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.purgeProjectsLocationsDataStoresCompletionSuggestions,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresCompletionSuggestions,
         param: "parent",
         iam: { role: "roles/discoveryengine.admin" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresCompletionSuggestions,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.purgeProjectsLocationsDataStoresCompletionSuggestions,
         param: "parent",
         iam: { role: "roles/discoveryengine.admin" },
       },

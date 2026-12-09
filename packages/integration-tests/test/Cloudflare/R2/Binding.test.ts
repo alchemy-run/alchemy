@@ -4,8 +4,10 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { CloudflareApiLive } from "@alchemy.run/cloudflare/Providers";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as accounts from "@distilled.cloud/cloudflare/accounts";
 import * as r2 from "@distilled.cloud/cloudflare/r2";
 import * as workers from "@distilled.cloud/cloudflare/workers";
+import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -269,6 +271,14 @@ const exercise = (
       const resumed = yield* (yield* post(writeBase, "mpu-resume", rk)).json;
       expect((resumed as { size: number }).size).toBe(expectedSize);
       expect((yield* headObject(readBase, rk)).size).toBe(expectedSize);
+
+      // a part for an upload that does not exist fails with R2's code on
+      // `R2Error.code`, parsed from the runtime's message
+      const missing = (yield* (yield* post(writeBase, "mpu-missing", `${prefix}mpu-missing`))
+        .json) as { failed: boolean; code: number | null; message: string };
+      expect(missing.failed).toBe(true);
+      expect(missing.message).toMatch(/\(\d+\)$/);
+      expect(missing.code).toBe(Number(/\((\d+)\)$/.exec(missing.message)![1]));
     }
   });
 
@@ -496,6 +506,57 @@ test(
     const out = yield* stack;
     yield* exercise("rw-http", out.readWriteHttp, out.readWriteHttp, false);
   }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "live"],
+    timeout: TEST_TIMEOUT,
+  },
+);
+
+test.provider(
+  "http token: each worker's token reaches only the bound bucket",
+  () =>
+    Effect.gen(function* () {
+      const out = yield* stack;
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const where = { stack: "R2BindingStack", stage: out.stage };
+      const state = yield* yield* State;
+      const rows = yield* Effect.forEach(yield* state.list(where), (fqn) =>
+        state.get({ ...where, fqn }),
+      );
+      const tokens = rows.filter(
+        (row): row is ResourceState =>
+          isResourceState(row) && row.resourceType === "Cloudflare.ApiToken.AccountApiToken",
+      );
+      const grants: Record<string, { groups: string[]; resources: string[] }> = {};
+      for (const row of tokens) {
+        const { tokenId } = row.attr as { tokenId: string };
+        const live = yield* accounts.getToken({ accountId, tokenId });
+        const policies = live.policies ?? [];
+        grants[row.logicalId] = {
+          groups: policies
+            .flatMap((policy) => policy.permissionGroups.map((group) => group.name ?? group.id))
+            .sort(),
+          resources: [...new Set(policies.flatMap((policy) => Object.keys(policy.resources)))],
+        };
+      }
+      // The bucket-scoped `Bucket Item` groups, never the account-wide
+      // `Workers R2 Storage` ones, which reach every bucket on the account.
+      const bucket = [`com.cloudflare.edge.r2.bucket.${accountId}_default_${out.bucketName}`];
+      expect(grants).toEqual({
+        R2ReadHttpWorkerToken: {
+          groups: ["Workers R2 Storage Bucket Item Read"],
+          resources: bucket,
+        },
+        R2WriteHttpWorkerToken: {
+          groups: ["Workers R2 Storage Bucket Item Write"],
+          resources: bucket,
+        },
+        R2ReadWriteHttpWorkerToken: {
+          groups: ["Workers R2 Storage Bucket Item Read", "Workers R2 Storage Bucket Item Write"],
+          resources: bucket,
+        },
+      });
+    }).pipe(Effect.provide(Cloudflare.state()), logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "live"],
     timeout: TEST_TIMEOUT,

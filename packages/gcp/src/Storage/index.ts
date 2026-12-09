@@ -18,3 +18,4 @@ export * from "./ReadBucket.ts";
 export * from "./WriteBucket.ts";
 export * from "./ReadWriteBucket.ts";
 export * from "./generated.ts";
+export * from "./MountBucket.ts";

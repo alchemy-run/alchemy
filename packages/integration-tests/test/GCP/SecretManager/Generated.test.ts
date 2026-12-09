@@ -75,5 +75,33 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
     });
+
+    // Discovery methods with no binding, and why.
+    describe("not generated", () => {
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.restore: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "secretmanager.projects.locations.backups.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+    });
   },
 );

@@ -1,6 +1,7 @@
 {
   "discovery": "apim-v1alpha",
   "module": "apim_v1alpha",
+  "unstable": true,
   "resources": {
     "ObservationJob": {
       "pattern": "projects/*/locations/*/observationJobs/*"

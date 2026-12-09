@@ -30,9 +30,7 @@ export default class ParameterManagerGeneratedHost extends GCP.Function<Paramete
     return {
       fetch: serveProbes({
         CreateTemplate: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteTemplate: probeOutcome(
           Retry.none(p1({ template: "alchemy-missing", location: "us-central1" } as never)),
@@ -69,7 +67,7 @@ export default class ParameterManagerGeneratedHost extends GCP.Function<Paramete
             p9({
               template: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -79,7 +77,7 @@ export default class ParameterManagerGeneratedHost extends GCP.Function<Paramete
               template: "alchemy-missing",
               version: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

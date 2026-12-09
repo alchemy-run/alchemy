@@ -31,14 +31,11 @@ export default class RecaptchaEnterpriseGeneratedHost extends GCP.Function<Recap
     return {
       fetch: serveProbes({
         AddKeyIpOverride: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AnnotateAssessment: probeOutcome(
           Retry.none(
-            p1({
-              assessment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ assessment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         GetKey: probeOutcome(Retry.none(p2({} as never))),
@@ -48,18 +45,16 @@ export default class RecaptchaEnterpriseGeneratedHost extends GCP.Function<Recap
         ListKeyIpOverrides: probeOutcome(Retry.none(p6({} as never))),
         ListKeys: probeOutcome(Retry.none(p7({} as never))),
         RemoveKeyIpOverride: probeOutcome(
-          Retry.none(p8({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p8({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReorderFirewallpolicy: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchRelatedaccountgroupmembership: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateKeyPolicy: probeOutcome(
-          Retry.none(
-            p11({ key: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p11({ key: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

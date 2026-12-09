@@ -10,20 +10,20 @@ import type { CollectionsEnginesControl } from "./CollectionsEnginesControl.ts";
 import type { DataStoresControl } from "./DataStoresControl.ts";
 
 export interface GetControlRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresControlsRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresControlsRequest,
   "name"
 > {}
 
 export type GetControlShape = (
-  resource: DataStoresControl | CollectionsEnginesControl | CollectionsDataStoresControl,
+  resource: CollectionsDataStoresControl | CollectionsEnginesControl | DataStoresControl,
 ) => Effect.Effect<
   (
     request?: GetControlRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1Control,
-    | discoveryengine.GetProjectsLocationsDataStoresControlsError
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresControlsError
     | discoveryengine.GetProjectsLocationsCollectionsEnginesControlsError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresControlsError,
+    | discoveryengine.GetProjectsLocationsDataStoresControlsError,
     RuntimeContext
   >
 >;
@@ -31,13 +31,13 @@ export type GetControlShape = (
 /**
  * Gets a Control.
  *
- * Bind it to a {@link DataStoresControl} or {@link CollectionsEnginesControl} or {@link CollectionsDataStoresControl} and provide {@link GetControlHttp}. The
+ * Bind it to a {@link CollectionsDataStoresControl} or {@link CollectionsEnginesControl} or {@link DataStoresControl} and provide {@link GetControlHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `controls.get`
  * ```typescript
- * const getControl = yield* GCP.DiscoveryEngine.GetControl(dataStoresControl);
+ * const getControl = yield* GCP.DiscoveryEngine.GetControl(collectionsDataStoresControl);
  * const response = yield* getControl();
  * ```
  *
@@ -64,8 +64,8 @@ export const GetControlHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetControl",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresControl",
-        operation: discoveryengine.getProjectsLocationsDataStoresControls,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresControl",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresControls,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -76,8 +76,8 @@ export const GetControlHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresControl",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresControls,
+        resource: "GCP.DiscoveryEngine.DataStoresControl",
+        operation: discoveryengine.getProjectsLocationsDataStoresControls,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

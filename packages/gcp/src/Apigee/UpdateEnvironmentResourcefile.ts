@@ -34,7 +34,7 @@ export type UpdateEnvironmentResourcefileShape = (
  * **Example:** Call `resourcefiles.update`
  * ```typescript
  * const updateEnvironmentResourcefile = yield* GCP.Apigee.UpdateEnvironmentResourcefile(environment);
- * const response = yield* updateEnvironmentResourcefile({ type: "...", name: "..." });
+ * const response = yield* updateEnvironmentResourcefile({ name: "...", type: "..." });
  * ```
  *
  * @binding

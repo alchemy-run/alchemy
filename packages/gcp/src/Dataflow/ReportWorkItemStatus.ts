@@ -31,7 +31,7 @@ export type ReportWorkItemStatusShape = () => Effect.Effect<
  * **Example:** Call `workItems.reportStatus`
  * ```typescript
  * const reportWorkItemStatus = yield* GCP.Dataflow.ReportWorkItemStatus();
- * const response = yield* reportWorkItemStatus({ location: "...", jobId: "..." });
+ * const response = yield* reportWorkItemStatus({ jobId: "...", location: "..." });
  * ```
  *
  * @binding

@@ -131,6 +131,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "ReportInstanceTelemetry (notebooks.projects.locations.instances.reportTelemetry)",
+        () => probe("ReportInstanceTelemetry", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:notebooks", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "ResetInstance (notebooks.projects.locations.instances.reset)",
         () => probe("ResetInstance", false),
         {

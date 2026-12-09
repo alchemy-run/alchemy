@@ -123,65 +123,57 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
           const a = yield* docName("a");
           const b = yield* docName("b");
           return yield* commit({
-            body: {
-              writes: [
-                { update: { name: a, fields: { n: { integerValue: "1" } } } },
-                { update: { name: b, fields: { n: { integerValue: "2" } } } },
-              ],
-            },
+            writes: [
+              { update: { name: a, fields: { n: { integerValue: "1" } } } },
+              { update: { name: b, fields: { n: { integerValue: "2" } } } },
+            ],
           });
         }),
         batchGet: Effect.gen(function* () {
           const documents = [yield* docName("a"), yield* docName("b")];
-          return yield* batchGet({ body: { documents } });
+          return yield* batchGet({ documents });
         }),
         batchWrite: Effect.gen(function* () {
           const c = yield* docName("c");
           return yield* batchWrite({
-            body: { writes: [{ update: { name: c, fields: { n: { integerValue: "3" } } } }] },
+            writes: [{ update: { name: c, fields: { n: { integerValue: "3" } } } }],
           });
         }),
         transaction: Effect.gen(function* () {
-          const begun = yield* beginTransaction({ body: {} });
-          yield* rollback({ body: { transaction: begun.transaction } });
+          const begun = yield* beginTransaction({});
+          yield* rollback({ transaction: begun.transaction });
           return { transaction: begun.transaction !== undefined };
         }),
         listDocuments: listDocuments({ collectionId: "gen" }),
-        listCollectionIds: listCollectionIds({ body: {} }),
+        listCollectionIds: listCollectionIds({}),
         count: runAggregationQuery({
-          body: {
-            structuredAggregationQuery: {
-              structuredQuery: thingsQuery,
-              aggregations: [{ alias: "total", count: {} }],
-            },
+          structuredAggregationQuery: {
+            structuredQuery: thingsQuery,
+            aggregations: [{ alias: "total", count: {} }],
           },
         }),
         partitionQuery: partitionQuery({
-          body: {
-            partitionCount: "2",
-            structuredQuery: {
-              from: [{ collectionId: "gen", allDescendants: true }],
-              orderBy: [{ field: { fieldPath: "__name__" } }],
-            },
+          partitionCount: "2",
+          structuredQuery: {
+            from: [{ collectionId: "gen", allDescendants: true }],
+            orderBy: [{ field: { fieldPath: "__name__" } }],
           },
         }),
-        executePipeline: outcome(executePipeline({ body: {} })),
-        bulkDelete: bulkDelete({ body: { collectionIds: ["gen-doomed"] } }),
+        executePipeline: outcome(executePipeline({})),
+        bulkDelete: bulkDelete({ collectionIds: ["gen-doomed"] }),
         exportImport: Effect.all({
-          export: outcome(exportDocuments({ body: { outputUriPrefix: MISSING_GCS } })),
-          import: outcome(importDocuments({ body: { inputUriPrefix: MISSING_GCS } })),
+          export: outcome(exportDocuments({ outputUriPrefix: MISSING_GCS })),
+          import: outcome(importDocuments({ inputUriPrefix: MISSING_GCS })),
         }),
         // Conflict: distilled retried a create the server had already accepted.
         createIndex: outcome(
           createIndex({
             collectionGroup: "gen",
-            body: {
-              queryScope: "COLLECTION",
-              fields: [
-                { fieldPath: "n", order: "ASCENDING" },
-                { fieldPath: "m", order: "DESCENDING" },
-              ],
-            },
+            queryScope: "COLLECTION",
+            fields: [
+              { fieldPath: "n", order: "ASCENDING" },
+              { fieldPath: "m", order: "DESCENDING" },
+            ],
           }),
         ),
         listIndexes: listIndexes({ collectionGroup: "gen" }),
@@ -199,10 +191,11 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
           collectionGroup: "gen",
           field: "expireAt",
           updateMask: "ttlConfig",
-          body: { ttlConfig: {} },
+          ttlConfig: {},
         }),
         createSchedule: createSchedule({
-          body: { retention: "604800s", dailyRecurrence: {} },
+          retention: "604800s",
+          dailyRecurrence: {},
         }),
         listSchedules: listSchedules(),
         getSchedule: Effect.flatMap(probeParam("schedule"), (backupSchedule) =>
@@ -212,7 +205,7 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
           patchSchedule({
             backupSchedule,
             updateMask: "retention",
-            body: { retention: "1209600s" },
+            retention: "1209600s",
           }),
         ),
         deleteSchedule: Effect.flatMap(probeParam("schedule"), (backupSchedule) =>
@@ -220,7 +213,7 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
         ),
         // A credential's lifecycle on the Enterprise database.
         createUserCred: Effect.flatMap(probeParam("id"), (id) =>
-          createUserCred({ userCredsId: id, body: {} }),
+          createUserCred({ userCredsId: id }),
         ),
         listUserCreds: listUserCreds(),
         getUserCred: Effect.flatMap(probeParam("id"), (id) => getUserCred({ userCred: id })),
@@ -235,8 +228,8 @@ export default class FirestoreBindingsHost extends GCP.Function<FirestoreBinding
         ),
         deleteUserCred: Effect.flatMap(probeParam("id"), (id) => deleteUserCred({ userCred: id })),
         patchDocument: patchDocument({
+          fields: { name: { stringValue: "Alice" } },
           documentPath: PATCHED,
-          body: { fields: { name: { stringValue: "Alice" } } },
         }),
         getDocument: getDocument({ documentPath: SEEDED_GET }),
         deleteDocument: deleteDocument({ documentPath: SEEDED_DELETE }),

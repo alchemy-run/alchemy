@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface CreateBucketAsyncRequest extends Omit<
-  logging.CreateAsyncProjectsLocationsBucketsRequest,
+  logging.CreateAsyncLocationsBucketsRequest,
   "parent"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
@@ -17,11 +17,7 @@ export interface CreateBucketAsyncRequest extends Omit<
 export type CreateBucketAsyncShape = () => Effect.Effect<
   (
     request: CreateBucketAsyncRequest,
-  ) => Effect.Effect<
-    logging.Operation,
-    logging.CreateAsyncProjectsLocationsBucketsError,
-    RuntimeContext
-  >
+  ) => Effect.Effect<logging.Operation, logging.CreateAsyncLocationsBucketsError, RuntimeContext>
 >;
 
 /**
@@ -62,7 +58,7 @@ export const CreateBucketAsyncHttp = Layer.effect(
     tag: "GCP.Logging.CreateBucketAsync",
     variants: [
       {
-        operation: logging.createAsyncProjectsLocationsBuckets,
+        operation: logging.createAsyncLocationsBuckets,
         param: "parent",
         location: true,
         role: "roles/logging.configWriter",

@@ -11,8 +11,8 @@ export interface UpdateSchemaRegistryModeRequest extends Omit<
   managedkafka.UpdateProjectsLocationsSchemaRegistriesModeRequest,
   "name"
 > {
-  /** Id of the mode under the bound resource (`mode/{mode}`). */
-  mode: string;
+  /** Id of the mode under the bound resource (`mode/{modeId}`). */
+  modeId: string;
 }
 
 export type UpdateSchemaRegistryModeShape = (
@@ -37,7 +37,7 @@ export type UpdateSchemaRegistryModeShape = (
  * **Example:** Call `mode.update`
  * ```typescript
  * const updateSchemaRegistryMode = yield* GCP.ManagedKafka.UpdateSchemaRegistryMode(schemaRegistry);
- * const response = yield* updateSchemaRegistryMode({ mode: "..." });
+ * const response = yield* updateSchemaRegistryMode({ modeId: "..." });
  * ```
  *
  * @binding
@@ -68,7 +68,7 @@ export const UpdateSchemaRegistryModeHttp = Layer.effect(
         resource: "GCP.ManagedKafka.SchemaRegistry",
         operation: managedkafka.updateProjectsLocationsSchemaRegistriesMode,
         param: "name",
-        children: [["mode", "mode"]],
+        children: [["mode", "modeId"]],
         iam: { role: "roles/managedkafka.schemaRegistryAdmin" },
       },
     ],

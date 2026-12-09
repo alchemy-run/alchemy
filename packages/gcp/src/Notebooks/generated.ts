@@ -7,6 +7,7 @@ export * from "./GetInstance.ts";
 export * from "./GetInstanceConfig.ts";
 export * from "./ListInstances.ts";
 export * from "./ReportInstanceInfoSystem.ts";
+export * from "./ReportInstanceTelemetry.ts";
 export * from "./ResetInstance.ts";
 export * from "./ResizeInstanceDisk.ts";
 export * from "./RestoreInstance.ts";

@@ -10,23 +10,23 @@ import type { CollectionsEnginesServingConfig } from "./CollectionsEnginesServin
 import type { DataStoresServingConfig } from "./DataStoresServingConfig.ts";
 
 export interface GetServingConfigRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "name"
 > {}
 
 export type GetServingConfigShape = (
   resource:
-    | DataStoresServingConfig
+    | CollectionsDataStoresServingConfig
     | CollectionsEnginesServingConfig
-    | CollectionsDataStoresServingConfig,
+    | DataStoresServingConfig,
 ) => Effect.Effect<
   (
     request?: GetServingConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ServingConfig,
-    | discoveryengine.GetProjectsLocationsDataStoresServingConfigsError
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresServingConfigsError
     | discoveryengine.GetProjectsLocationsCollectionsEnginesServingConfigsError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.GetProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type GetServingConfigShape = (
 /**
  * Gets a ServingConfig.
  *
- * Bind it to a {@link DataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link CollectionsDataStoresServingConfig} and provide {@link GetServingConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link DataStoresServingConfig} and provide {@link GetServingConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.get`
  * ```typescript
- * const getServingConfig = yield* GCP.DiscoveryEngine.GetServingConfig(dataStoresServingConfig);
+ * const getServingConfig = yield* GCP.DiscoveryEngine.GetServingConfig(collectionsDataStoresServingConfig);
  * const response = yield* getServingConfig();
  * ```
  *
@@ -69,8 +69,8 @@ export const GetServingConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetServingConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
-        operation: discoveryengine.getProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -81,8 +81,8 @@ export const GetServingConfigHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
+        operation: discoveryengine.getProjectsLocationsDataStoresServingConfigs,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

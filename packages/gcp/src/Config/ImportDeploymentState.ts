@@ -27,7 +27,7 @@ export type ImportDeploymentStateShape = () => Effect.Effect<
 >;
 
 /**
- * Imports Terraform state file in a given deployment.
+ * Imports state file in a given deployment.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ImportDeploymentStateHttp}. The host gets `roles/config.editor` on the project.

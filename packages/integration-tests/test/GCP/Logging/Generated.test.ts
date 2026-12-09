@@ -114,7 +114,7 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("BucketsLink", { concurrent: true }, () => {
       test.provider(
-        "GetLink@BucketsLink (logging.projects.locations.buckets.links.get)",
+        "GetLink@BucketsLink (logging.locations.buckets.links.get)",
         () => probe("GetLink@BucketsLink", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -125,7 +125,7 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("BucketsView", { concurrent: true }, () => {
       test.provider(
-        "GetView@BucketsView (logging.projects.locations.buckets.views.get)",
+        "GetView@BucketsView (logging.locations.buckets.views.get)",
         () => probe("GetView@BucketsView", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -144,7 +144,7 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("Exclusion", { concurrent: true }, () => {
       test.provider(
-        "GetExclusion@Exclusion (logging.projects.exclusions.get)",
+        "GetExclusion@Exclusion (logging.exclusions.get)",
         () => probe("GetExclusion@Exclusion", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -246,7 +246,7 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("LogBucket", { concurrent: true }, () => {
       test.provider(
-        "GetBucket@LogBucket (logging.projects.locations.buckets.get)",
+        "GetBucket@LogBucket (logging.locations.buckets.get)",
         () => probe("GetBucket@LogBucket", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -254,7 +254,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "ListBucketLinks@LogBucket (logging.projects.locations.buckets.links.list)",
+        "ListBucketLinks@LogBucket (logging.locations.buckets.links.list)",
         () => probe("ListBucketLinks@LogBucket", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -262,7 +262,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "ListBucketViews@LogBucket (logging.projects.locations.buckets.views.list)",
+        "ListBucketViews@LogBucket (logging.locations.buckets.views.list)",
         () => probe("ListBucketViews@LogBucket", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -270,7 +270,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "UndeleteBucket@LogBucket (logging.projects.locations.buckets.undelete)",
+        "UndeleteBucket@LogBucket (logging.locations.buckets.undelete)",
         () => probe("UndeleteBucket@LogBucket", false),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -278,7 +278,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "UpdateBucketAsync@LogBucket (logging.projects.locations.buckets.updateAsync)",
+        "UpdateBucketAsync@LogBucket (logging.locations.buckets.updateAsync)",
         () => probe("UpdateBucketAsync@LogBucket", false),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -359,7 +359,7 @@ describe.skipIf(!!process.env.FAST)(
         timeout: 600_000,
       });
       test.provider(
-        "CreateBucketAsync (logging.projects.locations.buckets.createAsync)",
+        "CreateBucketAsync (logging.locations.buckets.createAsync)",
         () => probe("CreateBucketAsync", false),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -374,10 +374,14 @@ describe.skipIf(!!process.env.FAST)(
           timeout: 600_000,
         },
       );
-      test.provider("CreateSink (logging.sinks.create)", () => probe("CreateSink", false), {
-        tags: ["provider:gcp", "provider:gcp:logging", "live"],
-        timeout: 600_000,
-      });
+      test.provider(
+        "CreateSink (logging.projects.sinks.create)",
+        () => probe("CreateSink", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:logging", "live"],
+          timeout: 600_000,
+        },
+      );
       test.provider("DeleteLog (logging.logs.delete)", () => probe("DeleteLog", false), {
         tags: ["provider:gcp", "provider:gcp:logging", "live"],
         timeout: 600_000,
@@ -390,10 +394,14 @@ describe.skipIf(!!process.env.FAST)(
           timeout: 600_000,
         },
       );
-      test.provider("DeleteSink (logging.sinks.delete)", () => probe("DeleteSink", false), {
-        tags: ["provider:gcp", "provider:gcp:logging", "live"],
-        timeout: 600_000,
-      });
+      test.provider(
+        "DeleteSink (logging.projects.sinks.delete)",
+        () => probe("DeleteSink", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:logging", "live"],
+          timeout: 600_000,
+        },
+      );
       test.provider(
         "GetCmekSettings (logging.getCmekSettings)",
         () => probe("GetCmekSettings", false),
@@ -426,12 +434,12 @@ describe.skipIf(!!process.env.FAST)(
         tags: ["provider:gcp", "provider:gcp:logging", "live"],
         timeout: 600_000,
       });
-      test.provider("GetSink (logging.sinks.get)", () => probe("GetSink", false), {
+      test.provider("GetSink (logging.projects.sinks.get)", () => probe("GetSink", false), {
         tags: ["provider:gcp", "provider:gcp:logging", "live"],
         timeout: 600_000,
       });
       test.provider(
-        "ListBuckets (logging.projects.locations.buckets.list)",
+        "ListBuckets (logging.locations.buckets.list)",
         () => probe("ListBuckets", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -443,7 +451,7 @@ describe.skipIf(!!process.env.FAST)(
         timeout: 600_000,
       });
       test.provider(
-        "ListExclusions (logging.projects.exclusions.list)",
+        "ListExclusions (logging.exclusions.list)",
         () => probe("ListExclusions", true),
         {
           tags: ["provider:gcp", "provider:gcp:logging", "live"],
@@ -494,7 +502,7 @@ describe.skipIf(!!process.env.FAST)(
           timeout: 600_000,
         },
       );
-      test.provider("ListSinks (logging.sinks.list)", () => probe("ListSinks", true), {
+      test.provider("ListSinks (logging.projects.sinks.list)", () => probe("ListSinks", true), {
         tags: ["provider:gcp", "provider:gcp:logging", "live"],
         timeout: 600_000,
       });
@@ -530,10 +538,14 @@ describe.skipIf(!!process.env.FAST)(
           timeout: 600_000,
         },
       );
-      test.provider("UpdateSink (logging.sinks.update)", () => probe("UpdateSink", false), {
-        tags: ["provider:gcp", "provider:gcp:logging", "live"],
-        timeout: 600_000,
-      });
+      test.provider(
+        "UpdateSink (logging.projects.sinks.update)",
+        () => probe("UpdateSink", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:logging", "live"],
+          timeout: 600_000,
+        },
+      );
       test.provider("WriteEntry (logging.entries.write)", () => probe("WriteEntry", false), {
         tags: ["provider:gcp", "provider:gcp:logging", "live"],
         timeout: 600_000,
@@ -554,218 +566,6 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "logging.billingAccounts.getCmekSettings: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.getSettings: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.exclusions.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.locations.recentQueries.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.locations.savedQueries.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.locations.savedQueries.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.locations.buckets.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.locations.buckets.createAsync: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.update: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.create: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.delete: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.patch: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.sinks.get: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.logs.delete: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.billingAccounts.logs.list: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.getSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.updateCmekSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.getCmekSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.updateSettings: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.delete: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.get: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.patch: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.update: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.create: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.sinks.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.exclusions.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.savedQueries.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.savedQueries.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.buckets.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.buckets.createAsync: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.recentQueries.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.locations.logScopes.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.logs.delete: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.organizations.logs.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.logs.delete: name collision on DeleteLog",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.logs.list: name collision on ListLogs",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.sinks.get: name collision on GetSink",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.sinks.list: name collision on ListSinks",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.sinks.update: name collision on UpdateSink",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.sinks.create: name collision on CreateSink",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.projects.sinks.delete: name collision on DeleteSink",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.exclusions.list: name collision on ListExclusions",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.exclusions.get: name collision on GetExclusion",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.get: name collision on GetBucket",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.updateAsync: name collision on UpdateBucketAsync",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.list: name collision on ListBuckets",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.undelete: name collision on UndeleteBucket",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.createAsync: name collision on CreateBucketAsync",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.views.get: name collision on GetView",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.views.list: name collision on ListBucketViews",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.links.list: name collision on ListBucketLinks",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.locations.buckets.links.get: name collision on GetLink",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "logging.folders.getCmekSettings: addressed under `folders/`, not a project",
         () => Effect.void,
       );
@@ -778,11 +578,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "logging.folders.sinks.delete: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.sinks.patch: addressed under `folders/`, not a project",
+        "logging.folders.sinks.create: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -790,11 +586,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "logging.folders.sinks.create: addressed under `folders/`, not a project",
+        "logging.folders.sinks.list: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "logging.folders.sinks.list: addressed under `folders/`, not a project",
+        "logging.folders.sinks.patch: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -802,27 +598,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "logging.folders.locations.savedQueries.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.locations.savedQueries.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.locations.buckets.createAsync: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.locations.buckets.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.locations.recentQueries.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "logging.folders.locations.logScopes.list: addressed under `folders/`, not a project",
+        "logging.folders.sinks.delete: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -837,6 +613,227 @@ describe.skipIf(!!process.env.FAST)(
         "logging.folders.logs.list: addressed under `folders/`, not a project",
         () => Effect.void,
       );
+      test.provider.skip(
+        "logging.folders.locations.buckets.createAsync: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.folders.locations.buckets.list: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.folders.locations.logScopes.list: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.folders.locations.recentQueries.list: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.folders.locations.savedQueries.list: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.folders.locations.savedQueries.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.getSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.updateSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.getCmekSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.updateCmekSettings: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.logScopes.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.savedQueries.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.savedQueries.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.recentQueries.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.buckets.createAsync: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.locations.buckets.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.logs.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.logs.delete: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.create: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.get: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.patch: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.update: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.sinks.delete: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.organizations.exclusions.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.createAsync: name collision on CreateBucketAsync",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.undelete: name collision on UndeleteBucket",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.get: name collision on GetBucket",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.list: name collision on ListBuckets",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.updateAsync: name collision on UpdateBucketAsync",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.views.list: name collision on ListBucketViews",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.views.get: name collision on GetView",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.links.get: name collision on GetLink",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.locations.buckets.links.list: name collision on ListBucketLinks",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.exclusions.get: name collision on GetExclusion",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.exclusions.list: name collision on ListExclusions",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.logs.list: name collision on ListLogs",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.projects.logs.delete: name collision on DeleteLog",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.getCmekSettings: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.getSettings: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.create: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.patch: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.get: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.update: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.sinks.delete: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.locations.buckets.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.locations.buckets.createAsync: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.locations.savedQueries.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.locations.savedQueries.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.locations.recentQueries.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.exclusions.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.logs.delete: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "logging.billingAccounts.logs.list: addressed under `billingAccounts/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip("logging.sinks.list: name collision on ListSinks", () => Effect.void);
+      test.provider.skip("logging.sinks.create: name collision on CreateSink", () => Effect.void);
+      test.provider.skip("logging.sinks.get: name collision on GetSink", () => Effect.void);
+      test.provider.skip("logging.sinks.update: name collision on UpdateSink", () => Effect.void);
+      test.provider.skip("logging.sinks.delete: name collision on DeleteSink", () => Effect.void);
     });
   },
 );

@@ -33,9 +33,7 @@ export default class ObservabilityGeneratedHost extends GCP.Function<Observabili
     return {
       fetch: serveProbes({
         CreateBucket: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBucket: probeOutcome(
           Retry.none(p1({ bucket: "alchemy-missing", location: "us-central1" } as never)),
@@ -91,7 +89,7 @@ export default class ObservabilityGeneratedHost extends GCP.Function<Observabili
             p11({
               bucket: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -100,7 +98,7 @@ export default class ObservabilityGeneratedHost extends GCP.Function<Observabili
             p12({
               scope: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -109,7 +107,7 @@ export default class ObservabilityGeneratedHost extends GCP.Function<Observabili
             p13({
               bucket: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface WriteDataStoreUserEventRequest extends Omit<
-  discoveryengine.WriteProjectsLocationsDataStoresUserEventsRequest,
+  discoveryengine.WriteProjectsLocationsCollectionsDataStoresUserEventsRequest,
   "parent"
 > {}
 
 export type WriteDataStoreUserEventShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: WriteDataStoreUserEventRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1UserEvent,
-    | discoveryengine.WriteProjectsLocationsDataStoresUserEventsError
-    | discoveryengine.WriteProjectsLocationsCollectionsDataStoresUserEventsError,
+    | discoveryengine.WriteProjectsLocationsCollectionsDataStoresUserEventsError
+    | discoveryengine.WriteProjectsLocationsDataStoresUserEventsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type WriteDataStoreUserEventShape = (
 /**
  * Writes a single user event.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link WriteDataStoreUserEventHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link WriteDataStoreUserEventHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `userEvents.write`
  * ```typescript
- * const writeDataStoreUserEvent = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(dataStore);
+ * const writeDataStoreUserEvent = yield* GCP.DiscoveryEngine.WriteDataStoreUserEvent(collectionsDataStore);
  * const response = yield* writeDataStoreUserEvent();
  * ```
  *
@@ -64,14 +64,14 @@ export const WriteDataStoreUserEventHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.WriteDataStoreUserEvent",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.writeProjectsLocationsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.writeProjectsLocationsCollectionsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.writeProjectsLocationsCollectionsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.writeProjectsLocationsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

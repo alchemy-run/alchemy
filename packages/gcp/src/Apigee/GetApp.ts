@@ -12,17 +12,17 @@ import type { Organization } from "./Organization.ts";
 export interface GetAppRequest extends Omit<apigee.GetOrganizationsDevelopersAppsRequest, "name"> {}
 
 export type GetAppShape = (
-  resource: DevelopersApp | Organization | AppgroupsApp,
+  resource: DevelopersApp | AppgroupsApp | Organization,
 ) => Effect.Effect<
   (
     request?: GetAppRequest,
   ) => Effect.Effect<
     | apigee.GoogleCloudApigeeV1DeveloperApp
-    | apigee.GoogleCloudApigeeV1App
-    | apigee.GoogleCloudApigeeV1AppGroupApp,
+    | apigee.GoogleCloudApigeeV1AppGroupApp
+    | apigee.GoogleCloudApigeeV1App,
     | apigee.GetOrganizationsDevelopersAppsError
-    | apigee.GetOrganizationsAppsError
-    | apigee.GetOrganizationsAppgroupsAppsError,
+    | apigee.GetOrganizationsAppgroupsAppsError
+    | apigee.GetOrganizationsAppsError,
     RuntimeContext
   >
 >;
@@ -30,7 +30,7 @@ export type GetAppShape = (
 /**
  * Returns the details for a developer app.
  *
- * Bind it to a {@link DevelopersApp} or {@link Organization} or {@link AppgroupsApp} and provide {@link GetAppHttp}. The
+ * Bind it to a {@link DevelopersApp} or {@link AppgroupsApp} or {@link Organization} and provide {@link GetAppHttp}. The
  * host gets `roles/apigee.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
@@ -65,16 +65,16 @@ export const GetAppHttp = Layer.effect(
         iam: { role: "roles/apigee.viewer" },
       },
       {
+        resource: "GCP.Apigee.AppgroupsApp",
+        operation: apigee.getOrganizationsAppgroupsApps,
+        param: "name",
+        iam: { role: "roles/apigee.viewer" },
+      },
+      {
         resource: "GCP.Apigee.Organization",
         operation: apigee.getOrganizationsApps,
         param: "name",
         children: [["apps", "app"]],
-        iam: { role: "roles/apigee.viewer" },
-      },
-      {
-        resource: "GCP.Apigee.AppgroupsApp",
-        operation: apigee.getOrganizationsAppgroupsApps,
-        param: "name",
         iam: { role: "roles/apigee.viewer" },
       },
     ],

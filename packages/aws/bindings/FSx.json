@@ -45,10 +45,13 @@
         "inline": true
       },
       "builder": "makeFSxFileSystemHttpBinding",
-      "with": {
-        "extraResourceArns": ["arn:aws:fsx:*:*:backup/*"]
+      "note": "CreateBackup also authorizes on the new backup's own ARN, which is unknowable at deploy time.",
+      "withTs": {
+        "extraResourceArns": "[AWSBindings.partitionArn(\"fsx:*:*:backup/*\")]"
       },
-      "note": "CreateBackup also authorizes on the new backup's own ARN, which is unknowable at deploy time."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "CreateDataRepositoryTask": {
       "operation": "createDataRepositoryTask",
@@ -59,10 +62,13 @@
         "inline": true
       },
       "builder": "makeFSxFileSystemHttpBinding",
-      "with": {
-        "extraResourceArns": ["arn:aws:fsx:*:*:task/*"]
+      "note": "The operation also authorizes on the new task's own ARN, which is unknowable at deploy time.",
+      "withTs": {
+        "extraResourceArns": "[AWSBindings.partitionArn(\"fsx:*:*:task/*\")]"
       },
-      "note": "The operation also authorizes on the new task's own ARN, which is unknowable at deploy time."
+      "imports": {
+        "../AWSBindings.ts": "* as AWSBindings"
+      }
     },
     "CreateSnapshot": {
       "operation": "createSnapshot",

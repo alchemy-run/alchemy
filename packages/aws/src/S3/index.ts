@@ -13,6 +13,8 @@ export * from "./GetObjectAttributes.ts";
 export * from "./GetObjectLegalHold.ts";
 export * from "./GetObjectRetention.ts";
 export * from "./GetObjectTagging.ts";
+export * from "./GetPart.ts";
+export * from "./GetPartHttp.ts";
 export * from "./HeadObject.ts";
 export * from "./ListMultipartUploads.ts";
 export * from "./ListObjectsV2.ts";

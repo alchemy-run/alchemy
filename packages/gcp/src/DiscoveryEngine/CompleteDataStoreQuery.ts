@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface CompleteDataStoreQueryRequest extends Omit<
-  discoveryengine.CompleteQueryProjectsLocationsDataStoresRequest,
+  discoveryengine.CompleteQueryProjectsLocationsCollectionsDataStoresRequest,
   "dataStore"
 > {}
 
 export type CompleteDataStoreQueryShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: CompleteDataStoreQueryRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1CompleteQueryResponse,
-    | discoveryengine.CompleteQueryProjectsLocationsDataStoresError
-    | discoveryengine.CompleteQueryProjectsLocationsCollectionsDataStoresError,
+    | discoveryengine.CompleteQueryProjectsLocationsCollectionsDataStoresError
+    | discoveryengine.CompleteQueryProjectsLocationsDataStoresError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type CompleteDataStoreQueryShape = (
 /**
  * Completes the specified user input with keyword suggestions.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link CompleteDataStoreQueryHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link CompleteDataStoreQueryHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `dataStores.completeQuery`
  * ```typescript
- * const completeDataStoreQuery = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(dataStore);
+ * const completeDataStoreQuery = yield* GCP.DiscoveryEngine.CompleteDataStoreQuery(collectionsDataStore);
  * const response = yield* completeDataStoreQuery();
  * ```
  *
@@ -64,14 +64,14 @@ export const CompleteDataStoreQueryHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.CompleteDataStoreQuery",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.completeQueryProjectsLocationsDataStores,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.completeQueryProjectsLocationsCollectionsDataStores,
         param: "dataStore",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.completeQueryProjectsLocationsCollectionsDataStores,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.completeQueryProjectsLocationsDataStores,
         param: "dataStore",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

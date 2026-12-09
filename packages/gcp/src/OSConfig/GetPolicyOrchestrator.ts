@@ -10,37 +10,37 @@ import type { OrganizationsLocationsGlobalPolicyOrchestrator } from "./Organizat
 import type { ProjectsLocationsGlobalPolicyOrchestrator } from "./ProjectsLocationsGlobalPolicyOrchestrator.ts";
 
 export interface GetPolicyOrchestratorRequest extends Omit<
-  osconfig.GetFoldersLocationsGlobalPolicyOrchestratorsRequest,
+  osconfig.GetOrganizationsLocationsGlobalPolicyOrchestratorsRequest,
   "name"
 > {}
 
 export type GetPolicyOrchestratorShape = (
   resource:
+    | OrganizationsLocationsGlobalPolicyOrchestrator
     | FoldersLocationsGlobalPolicyOrchestrator
-    | ProjectsLocationsGlobalPolicyOrchestrator
-    | OrganizationsLocationsGlobalPolicyOrchestrator,
+    | ProjectsLocationsGlobalPolicyOrchestrator,
 ) => Effect.Effect<
   (
     request?: GetPolicyOrchestratorRequest,
   ) => Effect.Effect<
     osconfig.GoogleCloudOsconfigV2__PolicyOrchestrator,
+    | osconfig.GetOrganizationsLocationsGlobalPolicyOrchestratorsError
     | osconfig.GetFoldersLocationsGlobalPolicyOrchestratorsError
-    | osconfig.GetProjectsLocationsGlobalPolicyOrchestratorsError
-    | osconfig.GetOrganizationsLocationsGlobalPolicyOrchestratorsError,
+    | osconfig.GetProjectsLocationsGlobalPolicyOrchestratorsError,
     RuntimeContext
   >
 >;
 
 /**
- * Retrieves an existing policy orchestrator, parented by a folder.
+ * Retrieves an existing policy orchestrator, parented by an organization.
  *
- * Bind it to a {@link FoldersLocationsGlobalPolicyOrchestrator} or {@link ProjectsLocationsGlobalPolicyOrchestrator} or {@link OrganizationsLocationsGlobalPolicyOrchestrator} and provide {@link GetPolicyOrchestratorHttp}. The
+ * Bind it to a {@link OrganizationsLocationsGlobalPolicyOrchestrator} or {@link FoldersLocationsGlobalPolicyOrchestrator} or {@link ProjectsLocationsGlobalPolicyOrchestrator} and provide {@link GetPolicyOrchestratorHttp}. The
  * host gets `roles/osconfig.policyOrchestratorViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `policyOrchestrators.get`
  * ```typescript
- * const getPolicyOrchestrator = yield* GCP.OSConfig.GetPolicyOrchestrator(foldersLocationsGlobalPolicyOrchestrator);
+ * const getPolicyOrchestrator = yield* GCP.OSConfig.GetPolicyOrchestrator(organizationsLocationsGlobalPolicyOrchestrator);
  * const response = yield* getPolicyOrchestrator();
  * ```
  *
@@ -69,6 +69,12 @@ export const GetPolicyOrchestratorHttp = Layer.effect(
     tag: "GCP.OSConfig.GetPolicyOrchestrator",
     variants: [
       {
+        resource: "GCP.OSConfig.OrganizationsLocationsGlobalPolicyOrchestrator",
+        operation: osconfig.getOrganizationsLocationsGlobalPolicyOrchestrators,
+        param: "name",
+        iam: { role: "roles/osconfig.policyOrchestratorViewer" },
+      },
+      {
         resource: "GCP.OSConfig.FoldersLocationsGlobalPolicyOrchestrator",
         operation: osconfig.getFoldersLocationsGlobalPolicyOrchestrators,
         param: "name",
@@ -77,12 +83,6 @@ export const GetPolicyOrchestratorHttp = Layer.effect(
       {
         resource: "GCP.OSConfig.ProjectsLocationsGlobalPolicyOrchestrator",
         operation: osconfig.getProjectsLocationsGlobalPolicyOrchestrators,
-        param: "name",
-        iam: { role: "roles/osconfig.policyOrchestratorViewer" },
-      },
-      {
-        resource: "GCP.OSConfig.OrganizationsLocationsGlobalPolicyOrchestrator",
-        operation: osconfig.getOrganizationsLocationsGlobalPolicyOrchestrators,
         param: "name",
         iam: { role: "roles/osconfig.policyOrchestratorViewer" },
       },

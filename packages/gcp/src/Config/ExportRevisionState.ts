@@ -29,7 +29,7 @@ export type ExportRevisionStateShape = () => Effect.Effect<
 >;
 
 /**
- * Exports Terraform state file from a given revision.
+ * Exports state file from a given revision.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ExportRevisionStateHttp}. The host gets `roles/config.editor` on the project.

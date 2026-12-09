@@ -10,8 +10,8 @@ export interface PatchInstanceConfigRequest extends Omit<
   spanner.PatchProjectsInstanceConfigsRequest,
   "name"
 > {
-  /** Id of the instanceConfig (`instanceConfigs/{instanceConfig}`). */
-  instanceConfig: string;
+  /** Id of the instanceConfig (`instanceConfigs/{instanceConfigId}`). */
+  instanceConfigId: string;
 }
 
 export type PatchInstanceConfigShape = () => Effect.Effect<
@@ -30,7 +30,7 @@ export type PatchInstanceConfigShape = () => Effect.Effect<
  * **Example:** Call `instanceConfigs.patch`
  * ```typescript
  * const patchInstanceConfig = yield* GCP.Spanner.PatchInstanceConfig();
- * const response = yield* patchInstanceConfig({ instanceConfig: "..." });
+ * const response = yield* patchInstanceConfig({ instanceConfigId: "..." });
  * ```
  *
  * @binding
@@ -60,7 +60,7 @@ export const PatchInstanceConfigHttp = Layer.effect(
       {
         operation: spanner.patchProjectsInstanceConfigs,
         param: "name",
-        children: [["instanceConfigs", "instanceConfig"]],
+        children: [["instanceConfigs", "instanceConfigId"]],
         role: "roles/spanner.editor",
       },
     ],

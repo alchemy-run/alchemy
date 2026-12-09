@@ -21,7 +21,7 @@ export type ResumeAnywhereCacheShape = (
 >;
 
 /**
- * Resumes a paused or disabled Anywhere Cache instance.
+ * Resumes a disabled Anywhere Cache instance.
  *
  * Bind it to a {@link Bucket} and provide {@link ResumeAnywhereCacheHttp}. The
  * host gets `roles/storage.legacyBucketOwner` on the bound resource.

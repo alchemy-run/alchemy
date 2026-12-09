@@ -51,21 +51,17 @@ export default class AgentRegistryGeneratedHost extends GCP.Function<AgentRegist
     return {
       fetch: serveProbes({
         CreateService: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateSkill: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateSkillRevision: probeOutcome(
           Retry.none(
             p2({
               skill: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -163,7 +159,7 @@ export default class AgentRegistryGeneratedHost extends GCP.Function<AgentRegist
             p28({
               service: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -172,19 +168,15 @@ export default class AgentRegistryGeneratedHost extends GCP.Function<AgentRegist
             p29({
               skill: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SearchAgent: probeOutcome(
-          Retry.none(
-            p30({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p30({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchMcpServer: probeOutcome(
-          Retry.none(
-            p31({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p31({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchSkill: probeOutcome(Retry.none(p32({ location: "us-central1" } as never))),
       }),

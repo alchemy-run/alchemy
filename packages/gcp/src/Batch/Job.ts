@@ -243,14 +243,12 @@ export const JobProvider = () =>
           .createProjectsLocationsJobs({
             parent: `projects/${env.project}/locations/${location}`,
             jobId,
-            body: {
-              taskGroups: news.taskGroups,
-              allocationPolicy: news.allocationPolicy,
-              logsPolicy: news.logsPolicy,
-              notifications: news.notifications,
-              priority: news.priority,
-              labels: { ...toLabels(news.labels), ...(yield* createInternalLabels(id)) },
-            },
+            taskGroups: news.taskGroups,
+            allocationPolicy: news.allocationPolicy,
+            logsPolicy: news.logsPolicy,
+            notifications: news.notifications,
+            priority: news.priority,
+            labels: { ...toLabels(news.labels), ...(yield* createInternalLabels(id)) },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
       }

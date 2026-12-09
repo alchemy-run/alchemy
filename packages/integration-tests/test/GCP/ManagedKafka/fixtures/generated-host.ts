@@ -81,15 +81,10 @@ export default class ManagedKafkaGeneratedHost extends GCP.Function<ManagedKafka
     const p54 = yield* GCP.ManagedKafka.UpdateSchemaRegistryMode(Schemas);
     return {
       fetch: serveProbes({
-        AddAclEntry: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        AddAclEntry: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         CheckCompatibility: probeOutcome(
           Retry.none(
-            p1({
-              compatibility: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ compatibility: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteClusterConsumerGroup: probeOutcome(
@@ -189,44 +184,31 @@ export default class ManagedKafkaGeneratedHost extends GCP.Function<ManagedKafka
           Retry.none(p43({} as never)),
         ),
         LookupSubjectVersion: probeOutcome(
-          Retry.none(
-            p44({ subject: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p44({ subject: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchClusterConsumerGroup: probeOutcome(
           Retry.none(
-            p45({
-              consumerGroup: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p45({ consumerGroup: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
-        PauseConnector: probeOutcome(
-          Retry.none(p46({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        RemoveAclEntry: probeOutcome(
-          Retry.none(p47({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        PauseConnector: probeOutcome(Retry.none(p46({ alchemyProbe: "alchemy-missing" } as never))),
+        RemoveAclEntry: probeOutcome(Retry.none(p47({ alchemyProbe: "alchemy-missing" } as never))),
         RestartConnector: probeOutcome(
-          Retry.none(p48({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p48({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResumeConnector: probeOutcome(
-          Retry.none(p49({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p49({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        StopConnector: probeOutcome(
-          Retry.none(p50({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        StopConnector: probeOutcome(Retry.none(p50({ alchemyProbe: "alchemy-missing" } as never))),
         UpdateSchemaRegistryConfig: probeOutcome(
-          Retry.none(
-            p51({ config: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p51({ config: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateSchemaRegistryContextConfig: probeOutcome(
           Retry.none(
             p52({
               context: "alchemy-missing",
               config: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -234,15 +216,13 @@ export default class ManagedKafkaGeneratedHost extends GCP.Function<ManagedKafka
           Retry.none(
             p53({
               context: "alchemy-missing",
-              mode: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              modeId: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UpdateSchemaRegistryMode: probeOutcome(
-          Retry.none(
-            p54({ mode: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p54({ modeId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

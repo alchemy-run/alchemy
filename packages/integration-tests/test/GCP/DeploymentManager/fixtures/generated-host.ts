@@ -28,18 +28,15 @@ export default class DeploymentManagerGeneratedHost extends GCP.Function<Deploym
       fetch: serveProbes({
         CancelDeploymentPreview: probeOutcome(
           Retry.none(
-            p0({
-              deployment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ deployment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         GetDeployment: probeOutcome(Retry.none(p1({ deployment: "alchemy-missing" } as never))),
         GetManifest: probeOutcome(
-          Retry.none(p2({ deployment: "alchemy-missing", manifest: "alchemy-missing" } as never)),
+          Retry.none(p2({ manifest: "alchemy-missing", deployment: "alchemy-missing" } as never)),
         ),
         GetResource: probeOutcome(
-          Retry.none(p3({ resource: "alchemy-missing", deployment: "alchemy-missing" } as never)),
+          Retry.none(p3({ deployment: "alchemy-missing", resource: "alchemy-missing" } as never)),
         ),
         ListDeployments: probeOutcome(Retry.none(p4({} as never))),
         ListManifests: probeOutcome(Retry.none(p5({ deployment: "alchemy-missing" } as never))),
@@ -47,10 +44,7 @@ export default class DeploymentManagerGeneratedHost extends GCP.Function<Deploym
         ListTypes: probeOutcome(Retry.none(p7({} as never))),
         StopDeployment: probeOutcome(
           Retry.none(
-            p8({
-              deployment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p8({ deployment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
       }),

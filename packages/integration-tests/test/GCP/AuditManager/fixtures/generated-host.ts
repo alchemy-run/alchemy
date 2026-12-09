@@ -28,19 +28,13 @@ export default class AuditManagerGeneratedHost extends GCP.Function<AuditManager
     return {
       fetch: serveProbes({
         CreateAuditSchedule: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateAuditReport: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateAuditScopeReport: probeOutcome(
-          Retry.none(
-            p2({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p2({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAuditReport: probeOutcome(
           Retry.none(p3({ auditReport: "alchemy-missing", location: "us-central1" } as never)),
@@ -63,7 +57,7 @@ export default class AuditManagerGeneratedHost extends GCP.Function<AuditManager
             p9({
               auditSchedule: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

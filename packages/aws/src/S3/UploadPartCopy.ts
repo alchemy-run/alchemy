@@ -1,5 +1,6 @@
 import * as S3 from "@distilled.cloud/aws/s3";
 import * as Binding from "alchemy/Binding";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeBucketHttpBinding } from "./BindingHttp.ts";
@@ -41,7 +42,7 @@ export interface UploadPartCopy extends Binding.Service<
   ) => Effect.Effect<
     (
       request: UploadPartCopyRequest,
-    ) => Effect.Effect<S3.UploadPartCopyOutput, S3.UploadPartCopyError>
+    ) => Effect.Effect<S3.UploadPartCopyOutput, S3.UploadPartCopyError, RuntimeContext>
   >
 > {}
 export const UploadPartCopy = Binding.Service<UploadPartCopy>("AWS.S3.UploadPartCopy");

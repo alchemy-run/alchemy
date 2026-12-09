@@ -34,10 +34,7 @@ export default class SpannerGeneratedHost extends GCP.Function<SpannerGeneratedH
         ListInstances: probeOutcome(Retry.none(p4({} as never))),
         PatchInstanceConfig: probeOutcome(
           Retry.none(
-            p5({
-              instanceConfig: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p5({ instanceConfigId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
       }),

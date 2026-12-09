@@ -3,6 +3,7 @@ import { ObjectRequestFailed } from "@alchemy.run/gcp/Storage/ObjectMedia";
 import type { Input } from "alchemy/Input";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { recordAuditLogs } from "../../auditLogs.ts";
 import { outcome, probeParam, serveProbes } from "../../bindingHost.ts";
@@ -37,6 +38,15 @@ export const GetAssets = seeded("GetAssets");
 export const PutAssets = bucket("PutAssets");
 export const DeleteAssets = seeded("DeleteAssets");
 export const SignAssets = seeded("SignAssets");
+export const MountReadAssets = seeded("MountReadAssets");
+export const MountWriteAssets = bucket("MountWriteAssets");
+
+/** Where the host mounts the two `MountBucket` buckets. */
+export const MOUNT_READ_PATH = "/mnt/read-assets";
+export const MOUNT_WRITE_PATH = "/mnt/write-assets";
+/** Object the host writes through the writable mount. */
+export const MOUNT_WRITE_KEY = "mounted/written.txt";
+export const MOUNT_WRITE_TEXT = "hello through Cloud Storage FUSE";
 
 /** Objects the generated object bindings compose, copy, patch and restore. */
 export const GEN_SEED = "gen/seed.txt";
@@ -133,6 +143,15 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
     const putObject = yield* GCP.Storage.PutObject(PutAssets);
     const deleteObject = yield* GCP.Storage.DeleteObject(DeleteAssets);
     const signGetObjectUrl = yield* GCP.Storage.SignGetObjectUrl(SignAssets);
+    const mountedRead = yield* GCP.Storage.MountBucket(yield* MountReadAssets, {
+      path: MOUNT_READ_PATH,
+      readOnly: true,
+    });
+    const mountedWrite = yield* GCP.Storage.MountBucket(yield* MountWriteAssets, {
+      path: MOUNT_WRITE_PATH,
+      mountOptions: ["implicit-dirs"],
+    });
+    const fs = yield* FileSystem.FileSystem;
 
     const S = GCP.Storage;
     const getBucket = yield* S.GetBucket(GenAssets);
@@ -191,7 +210,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
         missingNotification: outcome(getNotification({ notification: "0" })),
         missingCache: outcome(getCache({ anywhereCacheId: "us-central1-a" })),
         updateMissingCache: outcome(
-          updateCache({ anywhereCacheId: "us-central1-a", body: { ttl: "86400s" } }),
+          updateCache({ anywhereCacheId: "us-central1-a", ttl: "86400s" }),
         ),
         resumeMissingCache: outcome(resumeCache({ anywhereCacheId: "us-central1-a" })),
         disableMissingCache: outcome(disableCache({ anywhereCacheId: "us-central1-a" })),
@@ -202,7 +221,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
           const bucketName = yield* probeParam("bucket");
           const composed = yield* composeObject({
             destinationObject: "gen/composed.txt",
-            body: { sourceObjects: [{ name: GEN_SEED }, { name: GEN_PART }] },
+            sourceObjects: [{ name: GEN_SEED }, { name: GEN_PART }],
           });
           const copied = yield* copyObject({
             sourceObject: GEN_SEED,
@@ -216,11 +235,12 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
           });
           const patched = yield* patchObject({
             object: GEN_SEED,
-            body: { metadata: { patched: "yes" } },
+            metadata: { patched: "yes" },
           });
           const updated = yield* updateObject({
             object: GEN_PART,
-            body: { contentType: "text/plain", metadata: { updated: "yes" } },
+            contentType: "text/plain",
+            metadata: { updated: "yes" },
           });
           return {
             composed: composed.name,
@@ -234,7 +254,8 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
           const generation = yield* probeParam("generation");
           const restored = yield* restoreObject({ object: GEN_RESTORE, generation });
           const bulk = yield* bulkRestore({
-            body: { matchGlobs: ["gen/never-*"], allowOverwrite: false },
+            matchGlobs: ["gen/never-*"],
+            allowOverwrite: false,
           });
           return { restored: restored.name, bulk: bulk.name !== undefined };
         }),
@@ -346,6 +367,20 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
         ),
         deleteObject: deleteObject({ object: SEED_KEY }).pipe(Effect.as({ deleted: SEED_KEY })),
         deleteObjectMissing: deleteObject({ object: "missing.txt" }),
+        mountBucketRead: Effect.gen(function* () {
+          const text = yield* fs.readFileString(`${mountedRead.path}/${SEED_KEY}`);
+          // A read-only mount refuses writes.
+          const write = yield* fs
+            .writeFileString(`${mountedRead.path}/refused.txt`, "no")
+            .pipe(Effect.result);
+          return { text, writeRefused: write._tag === "Failure" };
+        }),
+        mountBucketWrite: Effect.gen(function* () {
+          const file = `${mountedWrite.path}/${MOUNT_WRITE_KEY}`;
+          yield* fs.makeDirectory(`${mountedWrite.path}/mounted`, { recursive: true });
+          yield* fs.writeFileString(file, MOUNT_WRITE_TEXT);
+          return { text: yield* fs.readFileString(file) };
+        }),
         signGetObjectUrl: signGetObjectUrl({
           object: SEED_KEY,
           expiresIn: 600,
@@ -403,6 +438,7 @@ export default class StorageBindingsHost extends GCP.Function<StorageBindingsHos
         GCP.Storage.ListBucketsHttp,
         GCP.Logging.AuditLogEventSourceLive.pipe(Layer.provideMerge(GCP.Run.TopicEventSource)),
         GCP.Storage.PutObjectHttp,
+        GCP.Storage.MountBucketLive,
       ),
     ),
   ),

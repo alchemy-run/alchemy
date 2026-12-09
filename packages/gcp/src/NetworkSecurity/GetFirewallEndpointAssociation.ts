@@ -25,7 +25,7 @@ export type GetFirewallEndpointAssociationShape = (
 >;
 
 /**
- * Gets details of a single FirewallEndpointAssociation.
+ * Gets details of a single firewall endpoint association.
  *
  * Bind it to a {@link FirewallEndpointAssociation} and provide {@link GetFirewallEndpointAssociationHttp}. The
  * host gets `roles/networksecurity.viewer` on the project (the service has no per-resource IAM policy).

@@ -9,19 +9,19 @@ import type { CollectionsDataStoresBranchesDocument } from "./CollectionsDataSto
 import type { DataStoresBranchesDocument } from "./DataStoresBranchesDocument.ts";
 
 export interface GetDocumentRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresBranchesDocumentsRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresBranchesDocumentsRequest,
   "name"
 > {}
 
 export type GetDocumentShape = (
-  resource: DataStoresBranchesDocument | CollectionsDataStoresBranchesDocument,
+  resource: CollectionsDataStoresBranchesDocument | DataStoresBranchesDocument,
 ) => Effect.Effect<
   (
     request?: GetDocumentRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1Document,
-    | discoveryengine.GetProjectsLocationsDataStoresBranchesDocumentsError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresBranchesDocumentsError,
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresBranchesDocumentsError
+    | discoveryengine.GetProjectsLocationsDataStoresBranchesDocumentsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type GetDocumentShape = (
 /**
  * Gets a Document.
  *
- * Bind it to a {@link DataStoresBranchesDocument} or {@link CollectionsDataStoresBranchesDocument} and provide {@link GetDocumentHttp}. The
+ * Bind it to a {@link CollectionsDataStoresBranchesDocument} or {@link DataStoresBranchesDocument} and provide {@link GetDocumentHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `documents.get`
  * ```typescript
- * const getDocument = yield* GCP.DiscoveryEngine.GetDocument(dataStoresBranchesDocument);
+ * const getDocument = yield* GCP.DiscoveryEngine.GetDocument(collectionsDataStoresBranchesDocument);
  * const response = yield* getDocument();
  * ```
  *
@@ -62,14 +62,14 @@ export const GetDocumentHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetDocument",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresBranchesDocument",
-        operation: discoveryengine.getProjectsLocationsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresBranchesDocument",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresBranchesDocuments,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresBranchesDocument",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.DataStoresBranchesDocument",
+        operation: discoveryengine.getProjectsLocationsDataStoresBranchesDocuments,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

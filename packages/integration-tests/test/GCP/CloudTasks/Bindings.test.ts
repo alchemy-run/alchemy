@@ -197,12 +197,12 @@ describe(
                 name: genQueueName,
                 method: "SetIamPolicy",
                 trigger: cloudtasks
-                  .getIamPolicyProjectsLocationsQueues({ resource: genQueueName, body: {} })
+                  .getIamPolicyProjectsLocationsQueues({ resource: genQueueName })
                   .pipe(
                     Effect.flatMap((policy) =>
                       cloudtasks.setIamPolicyProjectsLocationsQueues({
                         resource: genQueueName,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),

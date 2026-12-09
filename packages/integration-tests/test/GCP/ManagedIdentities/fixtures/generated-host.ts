@@ -39,25 +39,25 @@ export default class ManagedIdentitiesGeneratedHost extends GCP.Function<Managed
     return {
       fetch: serveProbes({
         AttachDomainTrust: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CheckDomainMigrationPermission: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DetachDomainTrust: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DisableDomainMigration: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DomainJoinMachine: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnableDomainMigration: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExtendDomainSchema: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBackup: probeOutcome(Retry.none(p7({} as never))),
         GetDomain: probeOutcome(Retry.none(p8({} as never))),
@@ -70,19 +70,17 @@ export default class ManagedIdentitiesGeneratedHost extends GCP.Function<Managed
         ListDomainSqlIntegrations: probeOutcome(Retry.none(p13({} as never))),
         ListPeerings: probeOutcome(Retry.none(p14({ location: "global" } as never))),
         ReconfigureDomainTrust: probeOutcome(
-          Retry.none(p15({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p15({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResetDomainAdminPassword: probeOutcome(
-          Retry.none(p16({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p16({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RestoreDomain: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestoreDomain: probeOutcome(Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never))),
         UpdateDomainLdapssettings: probeOutcome(
-          Retry.none(p18({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ValidateDomainTrust: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

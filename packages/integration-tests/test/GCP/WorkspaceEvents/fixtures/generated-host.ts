@@ -53,37 +53,23 @@ export default class WorkspaceEventsGeneratedHost extends GCP.Function<Workspace
       fetch: serveProbes({
         AcknowledgeSubscription: probeOutcome(
           Retry.none(
-            p0({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CommitSchema: probeOutcome(
-          Retry.none(
-            p1({ schema: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ schemaId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CreateSchema: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateSchema: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
         CreateSnapshot: probeOutcome(
-          Retry.none(
-            p3({ snapshot: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ snapshot: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateSubscription: probeOutcome(
           Retry.none(
-            p4({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p4({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateTopic: probeOutcome(
-          Retry.none(
-            p5({ topic: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p5({ topic: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteSchema: probeOutcome(Retry.none(p6({ schema: "alchemy-missing" } as never))),
         DeleteSchemaRevision: probeOutcome(Retry.none(p7({ schema: "alchemy-missing" } as never))),
@@ -112,72 +98,46 @@ export default class WorkspaceEventsGeneratedHost extends GCP.Function<Workspace
         ),
         ModifySubscriptionAckDeadline: probeOutcome(
           Retry.none(
-            p23({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p23({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         ModifySubscriptionPushConfig: probeOutcome(
           Retry.none(
-            p24({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p24({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchSnapshot: probeOutcome(
           Retry.none(
-            p25({
-              snapshot: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p25({ snapshotId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchSubscription: probeOutcome(
           Retry.none(
-            p26({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p26({ subscriptionId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchTopic: probeOutcome(
-          Retry.none(
-            p27({ topic: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p27({ topicId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PublishTopic: probeOutcome(
-          Retry.none(
-            p28({ topic: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p28({ topic: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PullSubscription: probeOutcome(
           Retry.none(
-            p29({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p29({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         RollbackSchema: probeOutcome(
-          Retry.none(
-            p30({ schema: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p30({ schema: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SeekSubscription: probeOutcome(
           Retry.none(
-            p31({
-              subscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p31({ subscription: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
-        ValidateSchema: probeOutcome(
-          Retry.none(p32({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ValidateSchema: probeOutcome(Retry.none(p32({ alchemyProbe: "alchemy-missing" } as never))),
         ValidateSchemaMessage: probeOutcome(
-          Retry.none(p33({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

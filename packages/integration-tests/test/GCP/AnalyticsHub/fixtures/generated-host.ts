@@ -53,7 +53,7 @@ export default class AnalyticsHubGeneratedHost extends GCP.Function<AnalyticsHub
             p11({
               subscription: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -62,7 +62,7 @@ export default class AnalyticsHubGeneratedHost extends GCP.Function<AnalyticsHub
             p12({
               subscription: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -77,7 +77,7 @@ export default class AnalyticsHubGeneratedHost extends GCP.Function<AnalyticsHub
           ),
         ),
         SubscribeListing: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

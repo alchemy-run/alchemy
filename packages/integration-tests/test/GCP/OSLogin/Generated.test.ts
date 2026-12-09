@@ -67,15 +67,15 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "oslogin.users.getLoginProfile: addressed under `users/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "oslogin.users.importSshPublicKey: addressed under `users/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "oslogin.users.projects.delete: addressed under `users/`, not a project",
+        "oslogin.users.getLoginProfile: addressed under `users/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "oslogin.users.sshPublicKeys.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -83,7 +83,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "oslogin.users.sshPublicKeys.get: no predefined role grants its permission",
+        "oslogin.users.projects.delete: addressed under `users/`, not a project",
         () => Effect.void,
       );
     });

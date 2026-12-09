@@ -10,19 +10,19 @@ import type { EnvironmentsKeyvaluemap } from "./EnvironmentsKeyvaluemap.ts";
 import type { Keyvaluemap } from "./Keyvaluemap.ts";
 
 export interface ListKeyvaluemapEntriesRequest extends Omit<
-  apigee.ListOrganizationsKeyvaluemapsEntriesRequest,
+  apigee.ListOrganizationsApisKeyvaluemapsEntriesRequest,
   "parent"
 > {}
 
 export type ListKeyvaluemapEntriesShape = (
-  resource: Keyvaluemap | ApisKeyvaluemap | EnvironmentsKeyvaluemap,
+  resource: ApisKeyvaluemap | Keyvaluemap | EnvironmentsKeyvaluemap,
 ) => Effect.Effect<
   (
     request?: ListKeyvaluemapEntriesRequest,
   ) => Effect.Effect<
     apigee.GoogleCloudApigeeV1ListKeyValueEntriesResponse,
-    | apigee.ListOrganizationsKeyvaluemapsEntriesError
     | apigee.ListOrganizationsApisKeyvaluemapsEntriesError
+    | apigee.ListOrganizationsKeyvaluemapsEntriesError
     | apigee.ListOrganizationsEnvironmentsKeyvaluemapsEntriesError,
     RuntimeContext
   >
@@ -31,13 +31,13 @@ export type ListKeyvaluemapEntriesShape = (
 /**
  * Lists key value entries for key values maps scoped to an organization, environment, or API proxy.
  *
- * Bind it to a {@link Keyvaluemap} or {@link ApisKeyvaluemap} or {@link EnvironmentsKeyvaluemap} and provide {@link ListKeyvaluemapEntriesHttp}. The
+ * Bind it to a {@link ApisKeyvaluemap} or {@link Keyvaluemap} or {@link EnvironmentsKeyvaluemap} and provide {@link ListKeyvaluemapEntriesHttp}. The
  * host gets `roles/apigee.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `entries.list`
  * ```typescript
- * const listKeyvaluemapEntries = yield* GCP.Apigee.ListKeyvaluemapEntries(keyvaluemap);
+ * const listKeyvaluemapEntries = yield* GCP.Apigee.ListKeyvaluemapEntries(apisKeyvaluemap);
  * const response = yield* listKeyvaluemapEntries();
  * ```
  *
@@ -66,14 +66,14 @@ export const ListKeyvaluemapEntriesHttp = Layer.effect(
     tag: "GCP.Apigee.ListKeyvaluemapEntries",
     variants: [
       {
-        resource: "GCP.Apigee.Keyvaluemap",
-        operation: apigee.listOrganizationsKeyvaluemapsEntries,
+        resource: "GCP.Apigee.ApisKeyvaluemap",
+        operation: apigee.listOrganizationsApisKeyvaluemapsEntries,
         param: "parent",
         iam: { role: "roles/apigee.viewer" },
       },
       {
-        resource: "GCP.Apigee.ApisKeyvaluemap",
-        operation: apigee.listOrganizationsApisKeyvaluemapsEntries,
+        resource: "GCP.Apigee.Keyvaluemap",
+        operation: apigee.listOrganizationsKeyvaluemapsEntries,
         param: "parent",
         iam: { role: "roles/apigee.viewer" },
       },

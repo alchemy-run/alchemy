@@ -2,6 +2,7 @@ import * as eventbridge from "@distilled.cloud/aws/eventbridge";
 import * as Binding from "alchemy/Binding";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { partitionOf } from "../Partition.ts";
 import { makeEventBridgeAccountHttpBinding } from "./BindingHttp.ts";
 
 export interface CancelReplayRequest extends eventbridge.CancelReplayRequest {}
@@ -48,6 +49,8 @@ export const CancelReplayHttp = Layer.effect(
     tag: "AWS.EventBridge.CancelReplay",
     operation: eventbridge.cancelReplay,
     actions: ["events:CancelReplay"],
-    resources: ({ accountId, region }) => [`arn:aws:events:${region}:${accountId}:replay/*`],
+    resources: ({ accountId, region }) => [
+      `arn:${partitionOf(region)}:events:${region}:${accountId}:replay/*`,
+    ],
   }),
 );

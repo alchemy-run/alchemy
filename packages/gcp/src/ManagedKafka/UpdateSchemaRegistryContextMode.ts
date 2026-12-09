@@ -13,8 +13,8 @@ export interface UpdateSchemaRegistryContextModeRequest extends Omit<
 > {
   /** Id of the context under the bound resource (`contexts/{context}`). */
   context: string;
-  /** Id of the mode under the bound resource (`mode/{mode}`). */
-  mode: string;
+  /** Id of the mode under the bound resource (`mode/{modeId}`). */
+  modeId: string;
 }
 
 export type UpdateSchemaRegistryContextModeShape = (
@@ -39,7 +39,7 @@ export type UpdateSchemaRegistryContextModeShape = (
  * **Example:** Call `mode.update`
  * ```typescript
  * const updateSchemaRegistryContextMode = yield* GCP.ManagedKafka.UpdateSchemaRegistryContextMode(schemaRegistry);
- * const response = yield* updateSchemaRegistryContextMode({ context: "...", mode: "..." });
+ * const response = yield* updateSchemaRegistryContextMode({ context: "...", modeId: "..." });
  * ```
  *
  * @binding
@@ -72,7 +72,7 @@ export const UpdateSchemaRegistryContextModeHttp = Layer.effect(
         param: "name",
         children: [
           ["contexts", "context"],
-          ["mode", "mode"],
+          ["mode", "modeId"],
         ],
         iam: { role: "roles/managedkafka.schemaRegistryAdmin" },
       },
