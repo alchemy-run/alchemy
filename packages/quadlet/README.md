@@ -38,7 +38,13 @@ export default Alchemy.Stack(
 | `Quadlet.Pod`       | `x.pod`       | `x-pod.service`     |
 | `Quadlet.Network`   | `x.network`   | `x-network.service` |
 | `Quadlet.Volume`    | `x.volume`    | `x-volume.service`  |
+| `Quadlet.Image`     | `x.image`     | `x-image.service`   |
+| `Quadlet.Build`     | `x.build`     | `x-build.service`   |
+| `Quadlet.Kube`      | `x.kube`      | `x.service`         |
+| `Quadlet.Artifact`  | `x.artifact`  | `x-artifact.service` |
 | `Quadlet.Secret`    | none          | a Podman secret     |
+
+`Quadlet.Build` builds a `context` and `dockerfile` on the host, as `Docker.Image` does: Alchemy copies the context (honoring `.dockerignore`) to `~/.local/share/alchemy/quadlet` (`/var/lib/alchemy/quadlet` for system units), and a changed file rebuilds the image. Pass the resource as a container's `image` and the container restarts on the rebuilt image. `Quadlet.Kube` stages its manifest the same way. Registry credentials go in `auth`: they are written to a `0600` `auth.json` and passed as `AuthFile=`, never to the unit file. `.artifact` files are experimental in Podman and need 5.7 or newer.
 
 Typed props cover the common keys: `environment`, `secrets`, `ports`, `volumes`, `networks`, `pod`, `healthCheck`, `restart` and more. The `container`, `pod`, `unit` and `service` sections take any other Quadlet key, and a key set there replaces the typed one of the same name.
 
