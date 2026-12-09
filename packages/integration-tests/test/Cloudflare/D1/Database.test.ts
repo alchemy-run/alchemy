@@ -1,6 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
-import { DrizzleV0LayoutError } from "@alchemy.run/sql/Migrations";
 import { hashMigrations } from "@alchemy.run/sql/SqlFile";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -19,6 +18,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -676,9 +676,10 @@ test.provider(
 );
 
 /** Whether a plan failed with `DrizzleV0LayoutError`: a typed failure, not a defect. */
-const refusedV0Layout = (cause: Cause.Cause<unknown>): boolean =>
+const refusedV0Layout = <E>(cause: Cause.Cause<E>): boolean =>
   cause.reasons.some(
-    (reason) => Cause.isFailReason(reason) && reason.error instanceof DrizzleV0LayoutError,
+    (reason) =>
+      Cause.isFailReason(reason) && Predicate.isTagged(reason.error, "DrizzleV0LayoutError"),
   );
 
 /** A migrations directory in drizzle-kit 0.x's layout: flat files plus `meta/_journal.json`. */
