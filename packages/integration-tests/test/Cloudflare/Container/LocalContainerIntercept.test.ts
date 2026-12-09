@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { INTERCEPT_HOST } from "./fixtures/intercept/object.ts";
+import { EGRESS_HOST, INTERCEPT_HOST } from "./fixtures/intercept/object.ts";
 import InterceptStack, { state } from "./fixtures/intercept/stack.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -59,6 +59,17 @@ describe(
         expect(result.error).toBeUndefined();
         expect(result.status).toBe(200);
         expect(result.body).toBe(`intercepted ${INTERCEPT_HOST}/hello`);
+      }).pipe(logLevel),
+      { tags: ["local"], timeout: TEST_TIMEOUT },
+    );
+
+    test(
+      "interceptOutboundHttp routes requests to a Worker entrypoint with the call's props",
+      Effect.gen(function* () {
+        const result = yield* probe("/probe/egress");
+        expect(result.error).toBeUndefined();
+        expect(result.status).toBe(200);
+        expect(result.body).toBe(`egress for acme ${EGRESS_HOST}/hello`);
       }).pipe(logLevel),
       { tags: ["local"], timeout: TEST_TIMEOUT },
     );

@@ -6,6 +6,7 @@ import {
   type WorkerBuild as SharedWorkerBuild,
 } from "alchemy/Workers/Worker";
 import {
+  makeEntrypointBridge as makeWorkerdEntrypointBridge,
   makeWorkerBridge as makeWorkerdWorkerBridge,
   workerdBuildOptions,
 } from "alchemy/Workers/Workerd/WorkerBridge";
@@ -63,6 +64,28 @@ export const makeWorkerBridge = (
     prewarm,
     buildOptions,
     handlers: ExportedHandlerMethods,
+    services: (ctx, env, built) =>
+      Layer.mergeAll(
+        Layer.succeed(WorkerExecutionContext, fromExecutionContext(ctx as any, env)),
+        Layer.succeed(RuntimeContext, built.runtimeContext),
+      ),
+  });
+
+/**
+ * Makes a factory of named `WorkerEntrypoint` classes, one per
+ * `Cloudflare.WorkerEntrypoint` the Worker declares: `EntrypointBridge("Gateway")`
+ * is the class the generated entry exports as `Gateway`. Each call runs
+ * through the same per-event pipeline as the default export (a request
+ * scope, telemetry, `WorkerExecutionContext` with this call's `ctx.props`).
+ */
+export const makeEntrypointBridge = (
+  Base: typeof WorkerEntrypoint,
+  { stack, entrypoint }: { stack: { name: string; stage: string }; entrypoint: any },
+) =>
+  makeWorkerdEntrypointBridge<WorkerRuntimeContext>(Base, {
+    entrypoint,
+    stack,
+    buildOptions,
     services: (ctx, env, built) =>
       Layer.mergeAll(
         Layer.succeed(WorkerExecutionContext, fromExecutionContext(ctx as any, env)),

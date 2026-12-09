@@ -393,11 +393,12 @@ export type ServiceProps = PlatformProps & {
   build?: Bundle.BundleConfig & BuildCacheOptions & { install?: PackageInstall };
   /**
    * Host files or directories baked into the image next to `main`
-   * (`dest` is relative to `/app`; `"."` merges into `/app`). When set on
-   * an external (non-Effect) `main`, the program is not bundled: `main`
-   * is copied as-is and run by `node` on `node:26-slim`. Content-hashed,
-   * so a changed file rolls out a new revision. `GCP.Website.*` uses this
-   * to ship framework build output.
+   * (`dest` is relative to `/app`; `"."` merges into `/app`), e.g. a web
+   * app's build output an Effect program serves with `HttpStaticServer`.
+   * When set on an external (non-Effect) `main`, the program is not
+   * bundled: `main` is copied as-is and run by `node` on `node:26-slim`.
+   * Content-hashed, so a changed file rolls out a new revision.
+   * `GCP.Website.*` uses this to ship framework build output.
    */
   extraFiles?: ReadonlyArray<ExtraFile>;
 };

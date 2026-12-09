@@ -344,6 +344,9 @@ const runFrameworkSite = Effect.fn("Railway.Website.FrameworkSite")(function* (
     ? yield* props.environment
     : (props.environment ?? project);
   const service = yield* Service("Service", {
+    // Run the site's own entrypoint: clear a start command the service had
+    // before the site took it over, which Railway would otherwise keep.
+    startCommand: null,
     project,
     environment,
     name: props.name,
