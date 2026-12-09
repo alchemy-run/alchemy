@@ -381,7 +381,7 @@ it(
   () => {
     const classes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"];
     const deletes = classes.map((name) => ({
-      name: `namespace app_${name}`,
+      name: `app_${name}`,
       type: "Cloudflare.DurableObject",
     }));
     const tree = new PlanTree(
@@ -393,7 +393,7 @@ it(
     // and each deletion is drawn under it like a deleted resource.
     expect(lines).toContain("~ App (Test.Resource)");
     for (const name of classes) {
-      expect(lines).toContain(`  - namespace app_${name} (Cloudflare.DurableObject)`);
+      expect(lines).toContain(`  - app_${name} (Cloudflare.DurableObject)`);
     }
   },
   { tags: ["unit", "local"] },

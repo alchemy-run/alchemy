@@ -6847,7 +6847,7 @@ const plannedClassDeletions = (
   return deletedClassCandidates
     .filter((className) => !notHere.has(className))
     .map((className) => ({
-      name: `namespace ${output.workerName}_${className}`,
+      name: `${output.workerName}_${className}`,
       type: "Cloudflare.DurableObject",
     }));
 };

@@ -3534,7 +3534,7 @@ export default {
           const dropped = yield* stack.plan(classesWorker(["A"]));
           expect(dropped.resources.PlanDeletesWorker?.action).toBe("update");
           expect(deletesOf(dropped, "PlanDeletesWorker")).toEqual([
-            { name: `namespace ${worker.workerName}_B`, type: "Cloudflare.DurableObject" },
+            { name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" },
           ]);
 
           // A plan that keeps every class deletes nothing.
@@ -3546,9 +3546,7 @@ export default {
           // deploy creates) doesn't hide the deletion.
           expect(
             deletesOf(yield* stack.plan(classesWorker(["A"], { kv: true })), "PlanDeletesWorker"),
-          ).toEqual([
-            { name: `namespace ${worker.workerName}_B`, type: "Cloudflare.DurableObject" },
-          ]);
+          ).toEqual([{ name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" }]);
 
           yield* stack.destroy();
         }).pipe(logLevel),
