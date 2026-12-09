@@ -334,6 +334,22 @@ test.provider(
       expect(volume.serviceId).toEqual(created.stage.serviceId);
       expect(volume.mountPath).toEqual("/var/lib/postgresql/data");
 
+      // Dropping the staging Postgres must only delete its instance.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          yield* Railway.Environment("Staging", { project });
+          return yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        }),
+      );
+      const prodInstance = yield* readServiceInstance(
+        created.prod.environmentId,
+        created.prod.serviceId,
+      );
+      expect(prodInstance.serviceId).toEqual(created.prod.serviceId);
+      const prodVolume = yield* readVolumeInstance(created.prod.volumeInstanceId);
+      expect(prodVolume.serviceId).toEqual(created.prod.serviceId);
+
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
     }).pipe(logLevel),

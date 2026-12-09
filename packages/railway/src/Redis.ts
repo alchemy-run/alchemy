@@ -19,8 +19,9 @@ import * as Schedule from "effect/Schedule";
 import {
   addServiceInstance,
   environmentServiceInstances,
-  waitUntilDeleted,
   projectServices,
+  sharedWithOtherEnvironments,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
@@ -419,7 +420,12 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
   Railway.serviceInstanceDeployV2({ environmentId, serviceId }),
 );
 
-const serviceDelete = Query.fn((id: string) => Railway.serviceDelete({ id }));
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 
 const getById = (serviceId: string) =>
   readService(serviceId).pipe(
@@ -829,12 +835,23 @@ export const RedisProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       const serviceId = output.serviceId;
+      const environmentId = output.environmentId;
       if (serviceId.length === 0) return;
-      yield* serviceDelete(serviceId).pipe(Effect.catchTag("RailwayNotFound", () => Effect.void));
+      // A database another environment shares (see addServiceInstance)
+      // keeps its service: delete only this environment's instance.
+      const shared =
+        environmentId.length > 0 && (yield* sharedWithOtherEnvironments(serviceId, environmentId));
+      yield* serviceDelete(serviceId, shared ? environmentId : undefined).pipe(
+        Effect.catchTag("RailwayNotFound", () => Effect.void),
+      );
       yield* waitUntilDeleted(
         "Service",
         serviceId,
-        getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+        shared
+          ? getInstance(environmentId, serviceId).pipe(
+              Effect.map((instance) => instance === undefined),
+            )
+          : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
       );
     }),
   });

@@ -73,6 +73,22 @@ export const addServiceInstance = (environmentId: string, serviceId: string, ima
     }),
   );
 
+/**
+ * Whether an environment other than `environmentId` holds an instance of the
+ * service. A database {@link addServiceInstance} shared with another
+ * environment keeps its service and volume when this environment's copy is
+ * deleted.
+ */
+export const sharedWithOtherEnvironments = (serviceId: string, environmentId: string) =>
+  collect(
+    Railway.service({ id: serviceId })
+      .serviceInstances({ first: 50 })
+      .pipe(Query.map((instance) => instance.environmentId)),
+  ).pipe(
+    Effect.map((environmentIds) => environmentIds.some((id) => id !== environmentId)),
+    Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
+  );
+
 const environmentDeleted = Query.fn((id: string, projectId: string) => ({
   deletedAt: Railway.environment({ id, projectId }).deletedAt,
 }));

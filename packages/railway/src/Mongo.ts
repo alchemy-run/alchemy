@@ -25,9 +25,10 @@ import * as Stream from "effect/Stream";
 import {
   addServiceInstance,
   environmentServiceInstances,
-  waitUntilDeleted,
-  projectServices,
   environmentVolumes,
+  projectServices,
+  sharedWithOtherEnvironments,
+  waitUntilDeleted,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
@@ -108,7 +109,12 @@ const serviceInstanceDeployV2 = Query.fn((args: { environmentId: string; service
   Railway.serviceInstanceDeployV2(args),
 );
 const deploymentCancel = Query.fn((args: { id: string }) => Railway.deploymentCancel(args));
-const serviceDelete = Query.fn((args: { id: string }) => Railway.serviceDelete(args));
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
+const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
+  Railway.serviceDelete({ id, environmentId }),
+);
 const createVolume = Query.fn((args: { input: VolumeCreateInput }) => {
   const volume = Railway.volumeCreate(args);
   return { id: volume.id, name: volume.name };
@@ -1269,15 +1275,25 @@ export const MongoProvider = () =>
           );
         }
       }
+      // A database another environment shares (see addServiceInstance) keeps
+      // its service and volume: delete only this environment's instance.
+      const shared =
+        serviceId.length > 0 &&
+        environmentId.length > 0 &&
+        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Delete the SERVICE next — its teardown cascades onto the proxies.
       if (serviceId.length > 0) {
-        yield* serviceDelete({ id: serviceId }).pipe(
+        yield* serviceDelete(serviceId, shared ? environmentId : undefined).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
         yield* waitUntilDeleted(
           "Service",
           serviceId,
-          getById(serviceId).pipe(Effect.map((service) => service === undefined)),
+          shared
+            ? getInstance(environmentId, serviceId).pipe(
+                Effect.map((instance) => instance === undefined),
+              )
+            : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
       // Proxies usually disappear with the service; wait for the cascade
@@ -1300,7 +1316,7 @@ export const MongoProvider = () =>
       } else if (output.tcpProxyId !== undefined && output.tcpProxyId.length > 0) {
         yield* deleteProxy(output.tcpProxyId);
       }
-      if (output.volumeId.length > 0) {
+      if (output.volumeId.length > 0 && !shared) {
         yield* volumeDelete({ volumeId: output.volumeId }).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
