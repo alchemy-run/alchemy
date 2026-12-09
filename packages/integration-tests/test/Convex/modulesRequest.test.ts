@@ -1563,7 +1563,8 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
               () => import(`${outside}/${file}`),
             );
             for (const value of Object.values(exports)) {
-              if (!isAnyModule(value) || value.kind !== "functions") continue;
+              if (!isAnyModule(value) || value.kind !== "functions" || Convex.isServedModule(value))
+                continue;
               const [first] = value.functions;
               if (first !== undefined)
                 modules[first.path.slice(0, first.path.indexOf(":"))] = value;
