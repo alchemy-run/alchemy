@@ -1,3 +1,4 @@
+import * as Webhooks from "@distilled.cloud/github/Webhooks";
 import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import { Random } from "alchemy/Random";
@@ -105,15 +106,21 @@ const handleDelivery = <Req>(
       return new Response("method not allowed", { status: 405 });
     }
 
-    const body = yield* Effect.promise(() => request.text());
+    const read = yield* Effect.tryPromise(() => request.text()).pipe(Effect.option);
+    if (read._tag === "None") return new Response("unreadable body", { status: 400 });
+    const body = read.value;
 
     const resolved = yield* secret;
-    const signature = request.headers.get("x-hub-signature-256") ?? undefined;
-    const valid = yield* verifySignature(
-      resolved ? Redacted.value(resolved) : undefined,
-      body,
-      signature,
-    );
+    const valid = resolved
+      ? yield* Webhooks.verifySignature({
+          payload: body,
+          signature: request.headers.get("x-hub-signature-256"),
+          secret: resolved,
+        }).pipe(
+          Effect.as(true),
+          Effect.catchTag("GithubWebhookSignatureError", () => Effect.succeed(false)),
+        )
+      : false;
     if (!valid) {
       return new Response("invalid signature", { status: 401 });
     }
@@ -135,44 +142,3 @@ const handleDelivery = <Req>(
 
     return new Response(null, { status: 202 });
   });
-
-const verifySignature = (
-  secret: string | undefined,
-  body: string,
-  signature: string | undefined,
-): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
-    if (!secret || !signature || !signature.startsWith("sha256=")) {
-      return false;
-    }
-    const expected = yield* Effect.promise(async () => {
-      const encoder = new TextEncoder();
-      const key = await crypto.subtle.importKey(
-        "raw",
-        encoder.encode(secret),
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"],
-      );
-      const digest = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
-      const hex = Array.from(new Uint8Array(digest))
-        .map((byte) => byte.toString(16).padStart(2, "0"))
-        .join("");
-      return `sha256=${hex}`;
-    });
-    return timingSafeEqual(expected, signature);
-  });
-
-/**
- * Constant-time string comparison. Avoids leaking signature bytes through
- * early-exit timing differences. `crypto.subtle.timingSafeEqual` isn't
- * available on Workers without `nodejs_compat`, so we roll a small one.
- */
-const timingSafeEqual = (a: string, b: string): boolean => {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return mismatch === 0;
-};

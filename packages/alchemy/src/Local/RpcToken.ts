@@ -1,3 +1,4 @@
+import * as Mac from "effect/crypto/Mac";
 import * as Effect from "effect/Effect";
 
 /**
@@ -31,14 +32,10 @@ export const rpcSubpath = (url: string | URL, path: string): string => {
   return next.toString();
 };
 
-const constantTimeEqual = (left: string, right: string): boolean => {
-  if (left.length !== right.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < left.length; i++) {
-    mismatch |= left.charCodeAt(i) ^ right.charCodeAt(i);
-  }
-  return mismatch === 0;
-};
+const encoder = /*@__PURE__*/ new TextEncoder();
+
+const constantTimeEqual = (left: string, right: string): boolean =>
+  Mac.timingSafeEqual(encoder.encode(left), encoder.encode(right));
 
 /**
  * The rest of `pathname` after the `/<token>` prefix (`""` for the root,
