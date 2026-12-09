@@ -86,6 +86,105 @@ const TERMINAL: [string, string, Tone?][] = [
   ["", "url: https://api.example.workers.dev", "runtime"],
 ];
 
+type LayerId = "infra" | "domain" | "ai";
+const LAYERS: { id: LayerId; name: string; what: string; t: Tone }[] = [
+  { id: "ai", name: "AI", what: "agentic processes, tools, sandboxes", t: "ai" },
+  {
+    id: "domain",
+    name: "Domain",
+    what: "business rules and behaviour, cloud agnostic",
+    t: "domain",
+  },
+  { id: "infra", name: "Infrastructure", what: "resources and bindings, on any cloud", t: "iac" },
+];
+
+/** Three platforms, one on top of the other. The talk climbs them from the bottom. */
+const Layers: React.FC<{ active: LayerId | "all" }> = ({ active }) => {
+  const W = 860;
+  const H = 250;
+  const T = 46;
+  const STEP = 196;
+  const cx = 480;
+  return (
+    <div style={{ position: "relative", width: 1700, height: 2 * STEP + H + T + 10 }}>
+      <svg width={1700} height={2 * STEP + H + T + 10} style={{ position: "absolute", inset: 0 }}>
+        {[...LAYERS].reverse().map((layer) => {
+          const y = LAYERS.indexOf(layer) * STEP + 4;
+          const on = active === "all" || active === layer.id;
+          const hue = tone[layer.t];
+          const top = `${cx},${y} ${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx - W / 2},${y + H / 2}`;
+          const left = `${cx - W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx - W / 2},${y + H / 2 + T}`;
+          const right = `${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx + W / 2},${y + H / 2 + T}`;
+          const stroke = on ? hue : brand.border;
+          return (
+            <g key={layer.id}>
+              <polygon
+                points={left}
+                style={{ fill: on ? `color-mix(in srgb, ${hue} 55%, black)` : brand.bgElevated }}
+                stroke={stroke}
+                strokeWidth={3}
+                strokeLinejoin="round"
+              />
+              <polygon
+                points={right}
+                style={{ fill: on ? `color-mix(in srgb, ${hue} 38%, black)` : brand.bg }}
+                stroke={stroke}
+                strokeWidth={3}
+                strokeLinejoin="round"
+              />
+              <polygon
+                points={top}
+                style={{ fill: on ? hue : brand.panel }}
+                stroke={stroke}
+                strokeWidth={3}
+                strokeLinejoin="round"
+              />
+              <line
+                x1={cx + W / 2 + 12}
+                y1={y + H / 2 + T / 2}
+                x2={1010}
+                y2={y + H / 2 + T / 2}
+                stroke={stroke}
+                strokeWidth={3}
+                strokeDasharray={on ? undefined : "4 8"}
+              />
+            </g>
+          );
+        })}
+      </svg>
+      {LAYERS.map((layer, i) => {
+        const on = active === "all" || active === layer.id;
+        return (
+          <div
+            key={layer.id}
+            style={{
+              position: "absolute",
+              left: 1034,
+              top: i * STEP + 4 + H / 2 + T / 2 - 58,
+              width: 660,
+            }}
+          >
+            <div
+              style={{
+                fontFamily: serif,
+                fontSize: 68,
+                fontWeight: 600,
+                lineHeight: 1.05,
+                color: on ? tone[layer.t] : brand.fgDim,
+              }}
+            >
+              {layer.name}
+            </div>
+            <div style={{ fontSize: 30, marginTop: 6, color: on ? brand.fg : brand.fgDim }}>
+              {layer.what}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const slides: Slide[] = [
   {
     id: "title",
@@ -563,12 +662,21 @@ export const slides: Slide[] = [
     },
   },
   {
+    id: "layer-infra",
+    title: "The bottom layer: infrastructure",
+    heading: "The bottom layer: infrastructure",
+    notes:
+      "Now, I've been saying Layer a lot, with a capital L. There's another kind of layer in this talk. A service is built in layers too. Infrastructure at the bottom. The business on top of that. AI on top of that. I'm going to build one from the bottom up, and at every level it's the pattern you just saw. Start at the bottom: infrastructure.",
+    build: "Raise and light the active platform; the others stay dim.",
+    body: () => <Layers active="infra" />,
+  },
+  {
     id: "constructor",
     act: "Infrastructure",
     title: "Your own service: declare it once, implement it on R2",
     heading: "Your own service: declare it once, implement it on R2",
     notes:
-      "So let's use it. First: your own services. Same Storage interface as before. This Layer builds it on an R2 bucket: it yields the bucket, a resource, and read access to it, a binding, and get closes over them. The interface says nothing about a bucket. But the Layer's type does. It still needs two things from whoever uses it: an implementation of that read binding, and a provider, which is the code that knows how to create an R2 bucket. So the Layer carries its infrastructure requirements with it.",
+      "First: your own services. Same Storage interface as before. This Layer builds it on an R2 bucket: it yields the bucket, a resource, and read access to it, a binding, and get closes over them. The interface says nothing about a bucket. But the Layer's type does. It still needs two things from whoever uses it: an implementation of that read binding, and a provider, which is the code that knows how to create an R2 bucket. So the Layer carries its infrastructure requirements with it.",
     body: () => (
       <Code
         code={K.STORAGE_R2_TYPED}
@@ -688,7 +796,7 @@ export const slides: Slide[] = [
     title: "And now it deploys",
     heading: "And now it deploys",
     notes:
-      "And that's a complete program, so deploy it. Alchemy runs the constructors, works out the plan, and creates the bucket and the Worker, with the binding between them. One command, and there's a URL. Nobody wrote a config file. So that's the bottom layer: effectful constructors abstracting the infrastructure. Now let's build on top of it.",
+      "And that's a complete program, so deploy it. Alchemy runs the constructors, works out the plan, and creates the bucket and the Worker, with the binding between them. One command, and there's a URL. Nobody wrote a config file.",
     build: "Type the command, then reveal the plan and the results line by line.",
     body: () => (
       <div
@@ -718,12 +826,21 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "layer-domain",
+    title: "The middle layer: the domain model",
+    heading: "The middle layer: the domain model",
+    notes:
+      "So that's the bottom layer: effectful constructors abstracting the infrastructure. Up one. The domain model is the business itself: its rules and its behaviour. It doesn't know which cloud it's on. It reaches the layer below only through interfaces, and Layers plug the two together.",
+    build: "Raise and light the active platform; the others stay dim.",
+    body: () => <Layers active="domain" />,
+  },
+  {
     id: "domain-intro",
     act: "The domain, built on top",
     title: "A domain model: the business, in its own terms",
     heading: "A domain model: the business, in its own terms",
     notes:
-      "Now that the infrastructure is hidden behind interfaces, we can build the business on top of it. Alchemy Domain models a business in its own terms. A command asks for a change: withdraw money. An aggregate decides, and what happened is recorded as an event: money withdrawn. Then three things follow each event. A view answers questions. A projection feeds your own stores. A policy decides what happens next. And a saga runs a process that takes several steps, as an Effect workflow, sending commands as it goes. Five building blocks. Let's look at each, and watch where the effectful constructor shows up.",
+      "Alchemy Domain models a business in its own terms. A command asks for a change: withdraw money. An aggregate decides, and what happened is recorded as an event: money withdrawn. Then three things follow each event. A view answers questions. A projection feeds your own stores. A policy decides what happens next. And a saga runs a process that takes several steps, as an Effect workflow, sending commands as it goes. Five building blocks. Let's look at each, and watch where the effectful constructor shows up.",
     body: () => (
       <DomainGraph
         nodes={[
@@ -931,12 +1048,21 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "layer-ai",
+    title: "The top layer: AI",
+    heading: "The top layer: AI",
+    notes:
+      "Up one more. The top layer is AI: agentic processes that work across everything below. They call the domain's commands, they use tools, they run code in sandboxes. And it's built the way the other two were.",
+    build: "Raise and light the active platform; the others stay dim.",
+    body: () => <Layers active="ai" />,
+  },
+  {
     id: "tool",
     act: "AI, across all of it",
     title: "Giving AI a tool: a declaration and a constructor",
     heading: "Giving AI a tool: a declaration and a constructor",
     notes:
-      "And the last layer sits across all of it: AI. A tool's declaration is its name and its arguments, which is all the model sees. Its implementation is an effectful constructor: it yields a bucket and permission to write to it, once, and returns the function that runs on every call. The model can call the tool. It can't see the bucket.",
+      "Start with a tool. A tool's declaration is its name and its arguments, which is all the model sees. Its implementation is an effectful constructor: it yields a bucket and permission to write to it, once, and returns the function that runs on every call. The model can call the tool. It can't see the bucket.",
     body: () => (
       <Code
         code={K.TOOL}
@@ -1059,77 +1185,13 @@ export const slides: Slide[] = [
     ),
   },
   {
-    id: "graph",
-    act: "The whole system",
-    title: "It all comes together as one graph",
-    heading: "It all comes together as one graph",
+    id: "layer-all",
+    title: "Three layers, one type-safe stack",
+    heading: "Three layers, one type-safe stack",
     notes:
-      "So let's put it together. An AI process on the left. It can use a tool, send commands to the bank, and run code in a sandbox. Each of those reaches further: the tool writes to a bucket, the account feeds a ledger in a database, the sandbox calls out through its gateway. Infrastructure, the business, and AI, in one program. Every box is a declaration. Every arrow is something an effectful constructor took and closed over. And because it's all declared this way, there's one more thing we can do with it, and it's the one I'm most excited about: we can verify it.",
-    body: () => (
-      <DomainGraph
-        nodes={[
-          {
-            id: "assistant",
-            kind: "process",
-            label: "Assistant",
-            type: "an AI process",
-            col: 0,
-            row: 1,
-          },
-          { id: "tool", kind: "tool", label: "SaveStatement", type: "a tool", col: 1, row: 0 },
-          {
-            id: "account",
-            kind: "aggregate",
-            label: "Account",
-            type: "an aggregate",
-            col: 1,
-            row: 1,
-          },
-          {
-            id: "sandbox",
-            kind: "sandbox",
-            label: "Sandbox",
-            type: "runs untrusted code",
-            col: 1,
-            row: 2,
-          },
-          { id: "bucket", kind: "resource", label: "Statements", type: "a bucket", col: 2, row: 0 },
-          {
-            id: "ledger",
-            kind: "projection",
-            label: "Ledger",
-            type: "a projection",
-            col: 2,
-            row: 1,
-          },
-          {
-            id: "gateway",
-            kind: "resource",
-            label: "Gateway",
-            type: "holds the credentials",
-            col: 2,
-            row: 2,
-          },
-          {
-            id: "db",
-            kind: "resource",
-            label: "LedgerDatabase",
-            type: "a database",
-            col: 3,
-            row: 1,
-          },
-        ]}
-        edges={[
-          { from: "assistant", to: "tool" },
-          { from: "assistant", to: "account" },
-          { from: "assistant", to: "sandbox" },
-          { from: "tool", to: "bucket" },
-          { from: "account", to: "ledger" },
-          { from: "sandbox", to: "gateway" },
-          { from: "ledger", to: "db" },
-        ]}
-      />
-    ),
+      "So that's a whole service. Agentic processes on top. The business in the middle. Infrastructure underneath. Three layers, and every piece in every one of them is a declaration and an effectful constructor. So it's one program. It type-checks as one unit, and it deploys as one unit. And because of that, there's one more thing we can do with it, and it's the one I'm most excited about: we can verify it as one unit.",
+    build: "Raise and light the active platform; the others stay dim.",
+    body: () => <Layers active="all" />,
   },
   {
     id: "story",
@@ -1264,6 +1326,79 @@ export const cut: Slide[] = [
         marks={[
           { find: "yield* Assistant", t: "ai", label: "a whole AI agent, as a dependency" },
           { find: "Effect.provide(Live)", t: "construct", label: "everything below, closed over" },
+        ]}
+      />
+    ),
+  },
+  {
+    id: "graph",
+    act: "The whole system",
+    title: "It all comes together as one graph",
+    heading: "It all comes together as one graph",
+    notes:
+      "So let's put it together. An AI process on the left. It can use a tool, send commands to the bank, and run code in a sandbox. Each of those reaches further: the tool writes to a bucket, the account feeds a ledger in a database, the sandbox calls out through its gateway. Infrastructure, the business, and AI, in one program. Every box is a declaration. Every arrow is something an effectful constructor took and closed over. And because it's all declared this way, there's one more thing we can do with it, and it's the one I'm most excited about: we can verify it.",
+    body: () => (
+      <DomainGraph
+        nodes={[
+          {
+            id: "assistant",
+            kind: "process",
+            label: "Assistant",
+            type: "an AI process",
+            col: 0,
+            row: 1,
+          },
+          { id: "tool", kind: "tool", label: "SaveStatement", type: "a tool", col: 1, row: 0 },
+          {
+            id: "account",
+            kind: "aggregate",
+            label: "Account",
+            type: "an aggregate",
+            col: 1,
+            row: 1,
+          },
+          {
+            id: "sandbox",
+            kind: "sandbox",
+            label: "Sandbox",
+            type: "runs untrusted code",
+            col: 1,
+            row: 2,
+          },
+          { id: "bucket", kind: "resource", label: "Statements", type: "a bucket", col: 2, row: 0 },
+          {
+            id: "ledger",
+            kind: "projection",
+            label: "Ledger",
+            type: "a projection",
+            col: 2,
+            row: 1,
+          },
+          {
+            id: "gateway",
+            kind: "resource",
+            label: "Gateway",
+            type: "holds the credentials",
+            col: 2,
+            row: 2,
+          },
+          {
+            id: "db",
+            kind: "resource",
+            label: "LedgerDatabase",
+            type: "a database",
+            col: 3,
+            row: 1,
+          },
+        ]}
+        edges={[
+          { from: "assistant", to: "tool" },
+          { from: "assistant", to: "account" },
+          { from: "assistant", to: "sandbox" },
+          { from: "tool", to: "bucket" },
+          { from: "account", to: "ledger" },
+          { from: "sandbox", to: "gateway" },
+          { from: "ledger", to: "db" },
         ]}
       />
     ),
