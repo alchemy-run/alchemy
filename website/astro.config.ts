@@ -57,6 +57,7 @@ function providersSidebarEntry() {
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
       { label: "Stripe", link: "/stripe" },
+      { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
       { label: "Kubernetes", link: "/kubernetes" },
       { label: "Rivet", link: "/rivet" },
@@ -2006,6 +2007,71 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Stripe"),
+          ],
+        },
+        {
+          label: "Polar",
+          items: [
+            { label: "Overview", link: "/polar" },
+            { label: "What is Polar?", link: "/polar/what-is-polar" },
+            { label: "Setup", link: "/polar/setup" },
+            {
+              label: "Tutorial",
+              items: [
+                { label: "Part 1: Track usage", link: "/polar/tutorial/part-1" },
+                { label: "Part 2: Set up the catalog", link: "/polar/tutorial/part-2" },
+                { label: "Part 3: Checkout and customers", link: "/polar/tutorial/part-3" },
+                { label: "Part 4: Sync customer state", link: "/polar/tutorial/part-4" },
+                { label: "Part 5: Go live", link: "/polar/tutorial/part-5" },
+              ],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                { label: "Organizations and tokens", link: "/polar/organizations-and-tokens" },
+              ],
+            },
+            {
+              label: "Usage",
+              items: [
+                { label: "Events", link: "/polar/usage/events" },
+                { label: "Meters", link: "/polar/usage/meters" },
+                { label: "Credits", link: "/polar/usage/credits" },
+              ],
+            },
+            {
+              label: "Catalog",
+              items: [
+                { label: "Products and pricing", link: "/polar/catalog/products" },
+                { label: "Benefits", link: "/polar/catalog/benefits" },
+                { label: "License keys", link: "/polar/catalog/license-keys" },
+                { label: "Discounts", link: "/polar/catalog/discounts" },
+                { label: "Pricing as Code and Alchemy", link: "/polar/catalog/pricing-as-code" },
+              ],
+            },
+            {
+              label: "Checkout & customers",
+              items: [
+                { label: "Checkout", link: "/polar/customers/checkout" },
+                { label: "Customers and customer state", link: "/polar/customers/customers" },
+                { label: "Customer portal", link: "/polar/customers/customer-portal" },
+                { label: "Seats and teams", link: "/polar/customers/seats" },
+              ],
+            },
+            {
+              label: "Billing",
+              items: [
+                { label: "Subscriptions", link: "/polar/billing/subscriptions" },
+                {
+                  label: "Orders, refunds and disputes",
+                  link: "/polar/billing/orders-refunds-disputes",
+                },
+                { label: "Money flow", link: "/polar/billing/money-flow" },
+              ],
+            },
+            { label: "Webhooks", link: "/polar/webhooks" },
+            { label: "Metrics", link: "/polar/metrics" },
+            providerResourcesEntry("Polar"),
           ],
         },
         {

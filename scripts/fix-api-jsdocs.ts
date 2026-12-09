@@ -41,6 +41,7 @@ const packages = [
   "fly",
   "github",
   "stripe",
+  "polar",
   "cloudflare",
   "gcp",
   "azure",

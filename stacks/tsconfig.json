@@ -24,6 +24,7 @@
     { "path": "../packages/prisma/tsconfig.json" },
     { "path": "../packages/railway/tsconfig.json" },
     { "path": "../packages/stripe/tsconfig.json" },
+    { "path": "../packages/polar/tsconfig.json" },
     { "path": "../packages/turso/tsconfig.json" },
     { "path": "../packages/convex/tsconfig.json" },
     { "path": "../packages/daytona/tsconfig.json" },

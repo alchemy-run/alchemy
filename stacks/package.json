@@ -22,6 +22,7 @@
     "@alchemy.run/neon": "workspace:*",
     "@alchemy.run/pkg": "workspace:*",
     "@alchemy.run/planetscale": "workspace:*",
+    "@alchemy.run/polar": "workspace:*",
     "@alchemy.run/prisma": "workspace:*",
     "@alchemy.run/railway": "workspace:*",
     "@alchemy.run/stripe": "workspace:*",

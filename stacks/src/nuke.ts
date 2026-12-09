@@ -13,6 +13,7 @@ import * as Hetzner from "@alchemy.run/hetzner";
 import * as Modal from "@alchemy.run/modal";
 import * as Neon from "@alchemy.run/neon";
 import * as Planetscale from "@alchemy.run/planetscale";
+import * as Polar from "@alchemy.run/polar";
 import * as Prisma from "@alchemy.run/prisma";
 import * as Railway from "@alchemy.run/railway";
 import * as Stripe from "@alchemy.run/stripe";
@@ -38,6 +39,7 @@ export default Alchemy.Stack(
       Prisma.providers(),
       Railway.providers(),
       Stripe.providers(),
+      Polar.providers(),
       Turso.providers(),
       E2B.providers(),
       Archil.providers(),
