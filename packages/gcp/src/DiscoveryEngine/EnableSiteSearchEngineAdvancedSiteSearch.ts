@@ -7,11 +7,13 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface EnableSiteSearchEngineAdvancedSiteSearchRequest extends Omit<
-  discoveryengine.EnableAdvancedSiteSearchProjectsLocationsDataStoresSiteSearchEngineRequest,
+  discoveryengine.EnableAdvancedSiteSearchProjectsLocationsCollectionsDataStoresSiteSearchEngineRequest,
   "siteSearchEngine"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
   /** Id of the dataStore (`dataStores/{dataStore}`). */
   dataStore: string;
 }
@@ -21,7 +23,7 @@ export type EnableSiteSearchEngineAdvancedSiteSearchShape = () => Effect.Effect<
     request: EnableSiteSearchEngineAdvancedSiteSearchRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    discoveryengine.EnableAdvancedSiteSearchProjectsLocationsDataStoresSiteSearchEngineError,
+    discoveryengine.EnableAdvancedSiteSearchProjectsLocationsCollectionsDataStoresSiteSearchEngineError,
     RuntimeContext
   >
 >;
@@ -36,7 +38,7 @@ export type EnableSiteSearchEngineAdvancedSiteSearchShape = () => Effect.Effect<
  * **Example:** Call `siteSearchEngine.enableAdvancedSiteSearch`
  * ```typescript
  * const enableSiteSearchEngineAdvancedSiteSearch = yield* GCP.DiscoveryEngine.EnableSiteSearchEngineAdvancedSiteSearch();
- * const response = yield* enableSiteSearchEngineAdvancedSiteSearch({ location: "us-central1", dataStore: "..." });
+ * const response = yield* enableSiteSearchEngineAdvancedSiteSearch({ location: "us-central1", collection: "...", dataStore: "..." });
  * ```
  *
  * @binding
@@ -66,10 +68,11 @@ export const EnableSiteSearchEngineAdvancedSiteSearchHttp = Layer.effect(
     variants: [
       {
         operation:
-          discoveryengine.enableAdvancedSiteSearchProjectsLocationsDataStoresSiteSearchEngine,
+          discoveryengine.enableAdvancedSiteSearchProjectsLocationsCollectionsDataStoresSiteSearchEngine,
         param: "siteSearchEngine",
         location: true,
         children: [
+          ["collections", "collection"],
           ["dataStores", "dataStore"],
           ["siteSearchEngine", ""],
         ],

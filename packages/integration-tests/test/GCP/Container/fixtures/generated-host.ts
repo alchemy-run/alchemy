@@ -46,13 +46,13 @@ export default class ContainerGeneratedHost extends GCP.Function<ContainerGenera
       fetch: serveProbes({
         CheckClusterAutopilotCompatibility: probeOutcome(Retry.none(p0({} as never))),
         CompleteClusterControlPlaneUpgrade: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CompleteClusterIpRotation: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CompleteNodePoolUpgrade: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchClusterUpgradeInfo: probeOutcome(Retry.none(p4({} as never))),
         FetchNodePoolUpgradeInfo: probeOutcome(Retry.none(p5({} as never))),
@@ -62,49 +62,49 @@ export default class ContainerGeneratedHost extends GCP.Function<ContainerGenera
         ListClusterNodePools: probeOutcome(Retry.none(p9({} as never))),
         ListClusters: probeOutcome(Retry.none(p10({ location: "us-central1" } as never))),
         RollbackNodePool: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterAddons: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterLegacyAbac: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterLocations: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterLogging: probeOutcome(
-          Retry.none(p15({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p15({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterMaintenancePolicy: probeOutcome(
-          Retry.none(p16({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p16({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterMasterAuth: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterMonitoring: probeOutcome(
-          Retry.none(p18({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterNetworkPolicy: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetClusterResourceLabels: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetNodePoolAutoscaling: probeOutcome(
-          Retry.none(p21({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p21({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetNodePoolManagement: probeOutcome(
-          Retry.none(p22({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p22({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetNodePoolSize: probeOutcome(
-          Retry.none(p23({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p23({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartClusterIpRotation: probeOutcome(
-          Retry.none(p24({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p24({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateClusterMaster: probeOutcome(
-          Retry.none(p25({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p25({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

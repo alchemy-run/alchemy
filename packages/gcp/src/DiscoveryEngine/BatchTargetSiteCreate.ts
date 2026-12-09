@@ -7,11 +7,13 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface BatchTargetSiteCreateRequest extends Omit<
-  discoveryengine.BatchCreateProjectsLocationsDataStoresSiteSearchEngineTargetSitesRequest,
+  discoveryengine.BatchCreateProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSitesRequest,
   "parent"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
   /** Id of the dataStore (`dataStores/{dataStore}`). */
   dataStore: string;
 }
@@ -21,7 +23,7 @@ export type BatchTargetSiteCreateShape = () => Effect.Effect<
     request: BatchTargetSiteCreateRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    discoveryengine.BatchCreateProjectsLocationsDataStoresSiteSearchEngineTargetSitesError,
+    discoveryengine.BatchCreateProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSitesError,
     RuntimeContext
   >
 >;
@@ -36,7 +38,7 @@ export type BatchTargetSiteCreateShape = () => Effect.Effect<
  * **Example:** Call `targetSites.batchCreate`
  * ```typescript
  * const batchTargetSiteCreate = yield* GCP.DiscoveryEngine.BatchTargetSiteCreate();
- * const response = yield* batchTargetSiteCreate({ location: "us-central1", dataStore: "..." });
+ * const response = yield* batchTargetSiteCreate({ location: "us-central1", collection: "...", dataStore: "..." });
  * ```
  *
  * @binding
@@ -65,10 +67,11 @@ export const BatchTargetSiteCreateHttp = Layer.effect(
     variants: [
       {
         operation:
-          discoveryengine.batchCreateProjectsLocationsDataStoresSiteSearchEngineTargetSites,
+          discoveryengine.batchCreateProjectsLocationsCollectionsDataStoresSiteSearchEngineTargetSites,
         param: "parent",
         location: true,
         children: [
+          ["collections", "collection"],
           ["dataStores", "dataStore"],
           ["siteSearchEngine", ""],
         ],

@@ -284,14 +284,12 @@ export const RagCorporaProvider = () =>
 
       if (current === undefined) {
         const created = yield* aiplatform.createProjectsLocationsRagCorpora({
+          displayName,
+          description: stampedDescription,
+          encryptionSpec: news.encryptionSpec,
+          vertexAiSearchConfig: news.vertexAiSearchConfig,
+          vectorDbConfig: news.vectorDbConfig,
           parent,
-          body: {
-            displayName,
-            description: stampedDescription,
-            encryptionSpec: news.encryptionSpec,
-            vertexAiSearchConfig: news.vertexAiSearchConfig,
-            vectorDbConfig: news.vectorDbConfig,
-          },
         });
         yield* waitForOperation(created, { alreadyExistsOk: true });
         const createdName = resourceNameFromOperation(created);
@@ -314,18 +312,15 @@ export const RagCorporaProvider = () =>
 
       if (displayChanged || descriptionChanged) {
         const patched = yield* aiplatform.patchProjectsLocationsRagCorpora({
-          name: observedName,
+          displayName,
+          description: stampedDescription,
           // The patch replaces the whole corpus: echo its (immutable) vector
           // store, or the API reads the default as a change ("The vector db
           // type is immutable"). Serverless corpora never get here: a change
           // to them replaces the corpus.
-          body: {
-            name: observedName,
-            displayName,
-            description: stampedDescription,
-            vectorDbConfig: current.vectorDbConfig,
-            vertexAiSearchConfig: current.vertexAiSearchConfig,
-          },
+          vectorDbConfig: current.vectorDbConfig,
+          vertexAiSearchConfig: current.vertexAiSearchConfig,
+          name: observedName,
         });
         yield* waitForOperation(patched);
         current = yield* getByName(observedName);

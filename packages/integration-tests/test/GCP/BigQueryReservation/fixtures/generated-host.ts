@@ -31,13 +31,13 @@ export default class BigQueryReservationGeneratedHost extends GCP.Function<BigQu
     return {
       fetch: serveProbes({
         CreateReservationAssignment: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteReservationAssignment: probeOutcome(
           Retry.none(p1({ assignment: "alchemy-missing" } as never)),
         ),
         FailoverReservation: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetReservation: probeOutcome(Retry.none(p3({} as never))),
         GetReservationGroup: probeOutcome(Retry.none(p4({} as never))),
@@ -46,24 +46,16 @@ export default class BigQueryReservationGeneratedHost extends GCP.Function<BigQu
         ListReservationGroups: probeOutcome(Retry.none(p7({ location: "us-central1" } as never))),
         ListReservations: probeOutcome(Retry.none(p8({ location: "us-central1" } as never))),
         MergeCapacityCommitment: probeOutcome(
-          Retry.none(
-            p9({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p9({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         MoveReservationAssignment: probeOutcome(
           Retry.none(
-            p10({
-              assignment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p10({ assignment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchReservationAssignment: probeOutcome(
           Retry.none(
-            p11({
-              assignment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p11({ assignment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
       }),

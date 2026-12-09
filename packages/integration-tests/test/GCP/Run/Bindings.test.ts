@@ -13,9 +13,11 @@ import RunBindingsHost, {
   Api,
   AuditMarkers,
   Callee,
+  DISK_PATH,
   GenApi,
   GenJob,
   GenWorkers,
+  MEMORY_PATH,
   Migrate,
   Workers,
 } from "./fixtures/bindings-host.ts";
@@ -30,6 +32,7 @@ let baseUrl: string;
 let auditMarkers: string;
 let member: string;
 let names: {
+  host: string;
   api: string;
   callee: string;
   calleeUri: string;
@@ -65,6 +68,7 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
           const host = yield* RunBindingsHost;
           const callee = yield* Callee;
           return {
+            host: host.name,
             uri: host.uri,
             serviceAccount: host.serviceAccount,
             auditMarkers: (yield* AuditMarkers).bucketName,
@@ -129,6 +133,59 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
         tags: ["provider:gcp", "provider:gcp:run", "live"],
         timeout: 600_000,
       },
+    );
+  });
+
+  /** The host's live revision template: its volumes and main container's mounts. */
+  const hostTemplate = () =>
+    cloudrun
+      .getProjectsLocationsServices({ name: names.host })
+      .pipe(Effect.map((service) => service.template));
+
+  describe("MountInMemoryVolume", () => {
+    test.provider(
+      "mounts a memory-backed volume the host writes and reads",
+      (_stack) =>
+        Effect.gen(function* () {
+          const out = yield* expectProbe<{ path: string; text: string }>(
+            baseUrl,
+            "mountInMemoryVolume",
+          );
+          expect(out).toEqual({ path: MEMORY_PATH, text: `written to ${MEMORY_PATH}` });
+
+          const template = yield* hostTemplate();
+          const mount = template?.containers?.[0]?.volumeMounts?.find(
+            (item) => item.mountPath === MEMORY_PATH,
+          );
+          expect(mount?.name).toEqual(expect.stringMatching(/^alchemy-/));
+          expect(template?.volumes?.find((item) => item.name === mount?.name)?.emptyDir).toEqual(
+            expect.objectContaining({ medium: "MEMORY", sizeLimit: "64Mi" }),
+          );
+        }),
+      { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
+    );
+  });
+
+  describe("MountEphemeralDisk", () => {
+    test.provider(
+      "mounts a disk-backed volume the host writes and reads",
+      (_stack) =>
+        Effect.gen(function* () {
+          const out = yield* expectProbe<{ path: string; text: string }>(
+            baseUrl,
+            "mountEphemeralDisk",
+          );
+          expect(out).toEqual({ path: DISK_PATH, text: `written to ${DISK_PATH}` });
+
+          const template = yield* hostTemplate();
+          const mount = template?.containers?.[0]?.volumeMounts?.find(
+            (item) => item.mountPath === DISK_PATH,
+          );
+          expect(template?.volumes?.find((item) => item.name === mount?.name)?.emptyDir).toEqual(
+            expect.objectContaining({ medium: "DISK", sizeLimit: "1Gi" }),
+          );
+        }),
+      { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
     );
   });
 
@@ -202,7 +259,6 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
           // Start an execution out of band; the bindings only read and manage it.
           const started = yield* cloudrun.runProjectsLocationsJobs({
             name: names.genJob,
-            body: {},
           });
           const executionName = String(started.metadata?.name);
           const id = executionName.split("/").at(-1)!;
@@ -310,7 +366,7 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
                   Effect.flatMap((policy) =>
                     cloudrun.setIamPolicyProjectsLocationsServices({
                       resource: names.genApi,
-                      body: { policy },
+                      policy,
                     }),
                   ),
                 ),
@@ -323,7 +379,7 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
                 Effect.flatMap((policy) =>
                   cloudrun.setIamPolicyProjectsLocationsJobs({
                     resource: names.genJob,
-                    body: { policy },
+                    policy,
                   }),
                 ),
               ),
@@ -338,7 +394,7 @@ describe("Run Bindings", { tags: ["provider:gcp", "provider:gcp:run", "live"] },
                   Effect.flatMap((policy) =>
                     cloudrun.setIamPolicyProjectsLocationsWorkerPools({
                       resource: names.genWorkers,
-                      body: { policy },
+                      policy,
                     }),
                   ),
                 ),

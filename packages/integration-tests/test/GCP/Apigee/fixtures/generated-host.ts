@@ -19,7 +19,7 @@ export default class ApigeeGeneratedHost extends GCP.Function<ApigeeGeneratedHos
     return {
       fetch: serveProbes({
         ProvisionProjectOrganization: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

@@ -1,6 +1,7 @@
 {
   "discovery": "sasportal-v1alpha1",
   "module": "sasportal_v1alpha1",
+  "unstable": true,
   "resources": {
     "CustomersDeployment": {
       "pattern": "customers/*/deployments/*"

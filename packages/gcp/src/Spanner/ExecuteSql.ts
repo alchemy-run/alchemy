@@ -78,7 +78,7 @@ export const ExecuteSqlHttp = Layer.effect(
           if (cached !== undefined && cached !== stale) return cached;
           const session = yield* createSession({
             database,
-            body: { session: { multiplexed: true } },
+            session: { multiplexed: true },
           });
           const name = session.name ?? "";
           sessions.set(database, name);
@@ -100,11 +100,11 @@ export const ExecuteSqlHttp = Layer.effect(
       ) {
         const databaseName = yield* name;
         const session = yield* sessionFor(databaseName);
-        return yield* executeSql({ session, body: request }).pipe(
+        return yield* executeSql({ session, ...request }).pipe(
           Effect.catchTag("SessionNotFound", () =>
             Effect.gen(function* () {
               const fresh = yield* sessionFor(databaseName, session);
-              return yield* executeSql({ session: fresh, body: request });
+              return yield* executeSql({ session: fresh, ...request });
             }),
           ),
         );

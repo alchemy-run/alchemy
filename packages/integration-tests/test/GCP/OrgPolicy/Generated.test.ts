@@ -109,11 +109,31 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
+        'orgpolicy.projects.policies.patch: changing a project\'s policy needs roles/orgpolicy.policyAdmin, which IAM grants only on an organization ("Role roles/orgpolicy.policyAdmin is not supported for this resource" on a project)',
+        () => Effect.void,
+      );
+      test.provider.skip(
         'orgpolicy.projects.policies.delete: changing a project\'s policy needs roles/orgpolicy.policyAdmin, which IAM grants only on an organization ("Role roles/orgpolicy.policyAdmin is not supported for this resource" on a project)',
         () => Effect.void,
       );
       test.provider.skip(
-        'orgpolicy.projects.policies.patch: changing a project\'s policy needs roles/orgpolicy.policyAdmin, which IAM grants only on an organization ("Role roles/orgpolicy.policyAdmin is not supported for this resource" on a project)',
+        "orgpolicy.organizations.policies.getEffectivePolicy: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "orgpolicy.organizations.policies.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "orgpolicy.organizations.policies.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "orgpolicy.organizations.customConstraints.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "orgpolicy.organizations.constraints.list: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -121,11 +141,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "orgpolicy.folders.policies.getEffectivePolicy: addressed under `folders/`, not a project",
+        "orgpolicy.folders.policies.get: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
         "orgpolicy.folders.policies.delete: addressed under `folders/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "orgpolicy.folders.policies.getEffectivePolicy: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -134,30 +158,6 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "orgpolicy.folders.policies.list: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.folders.policies.get: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.organizations.constraints.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.organizations.customConstraints.list: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.organizations.policies.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.organizations.policies.getEffectivePolicy: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "orgpolicy.organizations.policies.list: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
     });

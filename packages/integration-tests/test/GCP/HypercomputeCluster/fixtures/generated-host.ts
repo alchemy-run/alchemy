@@ -23,9 +23,7 @@ export default class HypercomputeClusterGeneratedHost extends GCP.Function<Hyper
     return {
       fetch: serveProbes({
         CreateCluster: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteCluster: probeOutcome(
           Retry.none(p1({ cluster: "alchemy-missing", location: "us-central1" } as never)),
@@ -39,7 +37,7 @@ export default class HypercomputeClusterGeneratedHost extends GCP.Function<Hyper
             p4({
               cluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

@@ -67,15 +67,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "servicenetworking.services.validate: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "servicenetworking.services.enableVpcServiceControls: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.searchRange: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -83,15 +75,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "servicenetworking.services.validate: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "servicenetworking.services.disableVpcServiceControls: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.connections.create: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.connections.list: addressed under `services/`, not a project",
+        "servicenetworking.services.searchRange: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -103,11 +95,35 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.getVpcServiceControls: addressed under `services/`, not a project",
+        "servicenetworking.services.connections.list: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.get: addressed under `services/`, not a project",
+        "servicenetworking.services.connections.create: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.dnsRecordSets.add: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.dnsRecordSets.get: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.dnsRecordSets.remove: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.dnsRecordSets.update: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.dnsRecordSets.list: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.roles.add: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -115,15 +131,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.peeredDnsDomains.create: addressed under `services/`, not a project",
+        "servicenetworking.services.projects.global.networks.get: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.peeredDnsDomains.list: addressed under `services/`, not a project",
+        "servicenetworking.services.projects.global.networks.getVpcServiceControls: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.peeredDnsDomains.delete: addressed under `services/`, not a project",
+        "servicenetworking.services.projects.global.networks.dnsZones.list: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -131,7 +147,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "servicenetworking.services.projects.global.networks.dnsZones.list: addressed under `services/`, not a project",
+        "servicenetworking.services.projects.global.networks.peeredDnsDomains.delete: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.projects.global.networks.peeredDnsDomains.list: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicenetworking.services.projects.global.networks.peeredDnsDomains.create: addressed under `services/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -140,30 +164,6 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "servicenetworking.services.dnsZones.remove: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.roles.add: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.dnsRecordSets.update: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.dnsRecordSets.get: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.dnsRecordSets.list: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.dnsRecordSets.remove: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicenetworking.services.dnsRecordSets.add: addressed under `services/`, not a project",
         () => Effect.void,
       );
     });

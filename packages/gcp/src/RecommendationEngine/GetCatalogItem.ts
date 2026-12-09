@@ -1,5 +1,5 @@
 import { Credentials } from "@distilled.cloud/gcp/Credentials";
-import * as recommendationengine from "@distilled.cloud/gcp/recommendationengine_v1beta1";
+import * as recommendationengine from "@distilled.cloud/gcp/unstable/recommendationengine_v1beta1";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";

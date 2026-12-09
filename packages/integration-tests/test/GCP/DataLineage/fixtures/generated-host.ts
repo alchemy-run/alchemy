@@ -34,9 +34,7 @@ export default class DataLineageGeneratedHost extends GCP.Function<DataLineageGe
         ListProcessRuns: probeOutcome(Retry.none(p5({} as never))),
         ListRunLineageEvents: probeOutcome(Retry.none(p6({} as never))),
         PatchConfig: probeOutcome(
-          Retry.none(
-            p7({ location: "global", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p7({ location: "global", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

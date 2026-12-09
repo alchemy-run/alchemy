@@ -10,22 +10,19 @@ import type { FolderBucket } from "./FolderBucket.ts";
 import type { LogBucket } from "./LogBucket.ts";
 import type { OrganizationLogBucket } from "./OrganizationLogBucket.ts";
 
-export interface GetBucketRequest extends Omit<
-  logging.GetBillingAccountsLocationsBucketsRequest,
-  "name"
-> {}
+export interface GetBucketRequest extends Omit<logging.GetFoldersLocationsBucketsRequest, "name"> {}
 
 export type GetBucketShape = (
-  resource: BillingBucket | OrganizationLogBucket | LogBucket | FolderBucket,
+  resource: FolderBucket | OrganizationLogBucket | LogBucket | BillingBucket,
 ) => Effect.Effect<
   (
     request?: GetBucketRequest,
   ) => Effect.Effect<
     logging.LogBucket,
-    | logging.GetBillingAccountsLocationsBucketsError
+    | logging.GetFoldersLocationsBucketsError
     | logging.GetOrganizationsLocationsBucketsError
-    | logging.GetProjectsLocationsBucketsError
-    | logging.GetFoldersLocationsBucketsError,
+    | logging.GetLocationsBucketsError
+    | logging.GetBillingAccountsLocationsBucketsError,
     RuntimeContext
   >
 >;
@@ -33,13 +30,13 @@ export type GetBucketShape = (
 /**
  * Gets a log bucket.
  *
- * Bind it to a {@link BillingBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link FolderBucket} and provide {@link GetBucketHttp}. The
+ * Bind it to a {@link FolderBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link BillingBucket} and provide {@link GetBucketHttp}. The
  * host gets `roles/logging.privateLogViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `buckets.get`
  * ```typescript
- * const getBucket = yield* GCP.Logging.GetBucket(billingBucket);
+ * const getBucket = yield* GCP.Logging.GetBucket(folderBucket);
  * const response = yield* getBucket();
  * ```
  *
@@ -66,8 +63,8 @@ export const GetBucketHttp = Layer.effect(
     tag: "GCP.Logging.GetBucket",
     variants: [
       {
-        resource: "GCP.Logging.BillingBucket",
-        operation: logging.getBillingAccountsLocationsBuckets,
+        resource: "GCP.Logging.FolderBucket",
+        operation: logging.getFoldersLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },
@@ -79,13 +76,13 @@ export const GetBucketHttp = Layer.effect(
       },
       {
         resource: "GCP.Logging.LogBucket",
-        operation: logging.getProjectsLocationsBuckets,
+        operation: logging.getLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },
       {
-        resource: "GCP.Logging.FolderBucket",
-        operation: logging.getFoldersLocationsBuckets,
+        resource: "GCP.Logging.BillingBucket",
+        operation: logging.getBillingAccountsLocationsBuckets,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },

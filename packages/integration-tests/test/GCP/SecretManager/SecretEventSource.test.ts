@@ -46,15 +46,15 @@ test.provider(
       // Out of band: every subscribed kind of change, plus one filtered out.
       const version = yield* secretmanager.addVersionProjectsSecrets({
         parent: out.secret,
-        body: { payload: { data: btoa("v1") } },
+        payload: { data: btoa("v1") },
       });
-      yield* secretmanager.disableProjectsSecretsVersions({ name: version.name!, body: {} });
-      yield* secretmanager.enableProjectsSecretsVersions({ name: version.name!, body: {} });
-      yield* secretmanager.destroyProjectsSecretsVersions({ name: version.name!, body: {} });
+      yield* secretmanager.disableProjectsSecretsVersions({ name: version.name! });
+      yield* secretmanager.enableProjectsSecretsVersions({ name: version.name! });
+      yield* secretmanager.destroyProjectsSecretsVersions({ name: version.name! });
       yield* secretmanager.patchProjectsSecrets({
         name: out.secret,
         updateMask: "annotations",
-        body: { annotations: { touched: "yes" } },
+        annotations: { touched: "yes" },
       });
 
       const media = yield* makeObjectMedia;

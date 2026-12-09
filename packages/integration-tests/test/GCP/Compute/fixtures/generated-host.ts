@@ -709,72 +709,69 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
     return {
       fetch: serveProbes({
         AbandonInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AbandonRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddBackendBucketSignedUrlKey: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddBackendServiceSignedUrlKey: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddDiskResourcePolicies: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddInstanceAccessConfig: probeOutcome(
           Retry.none(
-            p5({
-              networkInterface: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p5({ networkInterface: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         AddInstanceGroupInstances: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddInstanceNetworkInterface: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddInstanceResourcePolicies: probeOutcome(
-          Retry.none(p8({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p8({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddNetworkFirewallPolicyAssociation: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddNetworkFirewallPolicyPacketMirroringRule: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddNetworkFirewallPolicyRule: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddNetworkPeering: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddNodeGroupNodes: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddRegionDiskResourcePolicies: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddRegionNetworkFirewallPolicyAssociation: probeOutcome(
-          Retry.none(p15({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p15({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddRegionNetworkFirewallPolicyRule: probeOutcome(
-          Retry.none(p16({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p16({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddRegionSecurityPolicyRule: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddSecurityPolicyRule: probeOutcome(
-          Retry.none(p18({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddTargetPoolHealthCheck: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddTargetPoolInstance: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AggregatedAcceleratorTypeList: probeOutcome(Retry.none(p21({} as never))),
         AggregatedAddressList: probeOutcome(Retry.none(p22({} as never))),
@@ -829,86 +826,70 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         AggregatedVpnGatewayList: probeOutcome(Retry.none(p71({} as never))),
         AggregatedVpnTunnelList: probeOutcome(Retry.none(p72({} as never))),
         ApplyInstanceGroupManagerUpdatesToInstances: probeOutcome(
-          Retry.none(p73({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p73({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ApplyRegionInstanceGroupManagerUpdatesToInstances: probeOutcome(
-          Retry.none(p74({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p74({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AttachGlobalNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p75({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p75({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AttachInstanceDisk: probeOutcome(
-          Retry.none(p76({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p76({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AttachNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p77({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p77({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AttachRegionNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p78({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p78({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkDiskInsert: probeOutcome(
-          Retry.none(
-            p79({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p79({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkDiskSetLabels: probeOutcome(
-          Retry.none(
-            p80({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p80({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkInstanceInsert: probeOutcome(
-          Retry.none(
-            p81({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p81({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkRegionDiskInsert: probeOutcome(
-          Retry.none(
-            p82({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p82({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BulkRegionInstanceInsert: probeOutcome(
-          Retry.none(
-            p83({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p83({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CalendarAdviceMode: probeOutcome(
-          Retry.none(
-            p84({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p84({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelInstanceGroupManagerResizeRequest: probeOutcome(
           Retry.none(p85({ resizeRequest: "alchemy-missing" } as never)),
         ),
         CancelNetworkRequestRemovePeering: probeOutcome(
-          Retry.none(p86({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p86({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelRegionInstanceGroupManagerResizeRequest: probeOutcome(
           Retry.none(p87({ resizeRequest: "alchemy-missing" } as never)),
         ),
         CancelRollout: probeOutcome(Retry.none(p88({ rollout: "alchemy-missing" } as never))),
         CapacityAdvice: probeOutcome(
-          Retry.none(
-            p89({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p89({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CapacityAdviceHistory: probeOutcome(
-          Retry.none(
-            p90({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p90({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CloneNetworkFirewallPolicyRules: probeOutcome(Retry.none(p91({} as never))),
         CloneRegionNetworkFirewallPolicyRules: probeOutcome(Retry.none(p92({} as never))),
         CreateDiskSnapshot: probeOutcome(
-          Retry.none(p93({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p93({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p94({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p94({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateRegionDiskSnapshot: probeOutcome(
-          Retry.none(p95({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p95({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p96({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p96({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteBackendBucketSignedUrlKey: probeOutcome(
           Retry.none(p97({ keyName: "alchemy-missing" } as never)),
@@ -918,49 +899,49 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         ),
         DeleteInstanceAccessConfig: probeOutcome(
           Retry.none(
-            p99({ accessConfig: "alchemy-missing", networkInterface: "alchemy-missing" } as never),
+            p99({ networkInterface: "alchemy-missing", accessConfig: "alchemy-missing" } as never),
           ),
         ),
         DeleteInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p100({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p100({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p101({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p101({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteInstanceNetworkInterface: probeOutcome(
           Retry.none(p102({ networkInterfaceName: "alchemy-missing" } as never)),
         ),
         DeleteNodeGroupNodes: probeOutcome(
-          Retry.none(p103({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p103({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p104({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p104({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteRegionInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p105({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p105({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteRouterNamedSet: probeOutcome(Retry.none(p106({} as never))),
         DeleteRouterRoutePolicy: probeOutcome(Retry.none(p107({} as never))),
         DeprecateImage: probeOutcome(
-          Retry.none(p108({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p108({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DetachGlobalNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p109({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p109({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DetachInstanceDisk: probeOutcome(
           Retry.none(p110({ deviceName: "alchemy-missing" } as never)),
         ),
         DetachNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p111({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p111({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DetachRegionNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p112({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p112({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExpandSubnetworkIpCidrRange: probeOutcome(
-          Retry.none(p113({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p113({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAcceleratorType: probeOutcome(
-          Retry.none(p114({ zone: "us-central1-a", acceleratorType: "alchemy-missing" } as never)),
+          Retry.none(p114({ acceleratorType: "alchemy-missing", zone: "us-central1-a" } as never)),
         ),
         GetAddress: probeOutcome(Retry.none(p115({} as never))),
         GetAutoscaler: probeOutcome(Retry.none(p116({} as never))),
@@ -968,12 +949,12 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetBackendService: probeOutcome(Retry.none(p118({} as never))),
         GetBackendServiceEffectiveSecurityPolicies: probeOutcome(Retry.none(p119({} as never))),
         GetBackendServiceHealth: probeOutcome(
-          Retry.none(p120({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p120({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetCrossSiteNetwork: probeOutcome(Retry.none(p121({} as never))),
         GetDisk: probeOutcome(Retry.none(p122({} as never))),
         GetDiskType: probeOutcome(
-          Retry.none(p123({ diskType: "alchemy-missing", zone: "us-central1-a" } as never)),
+          Retry.none(p123({ zone: "us-central1-a", diskType: "alchemy-missing" } as never)),
         ),
         GetExternalVpnGateway: probeOutcome(Retry.none(p124({} as never))),
         GetFirewall: probeOutcome(Retry.none(p125({} as never))),
@@ -998,7 +979,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
               zone: "us-central1-a",
               host: "alchemy-missing",
               association: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -1031,7 +1012,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetLicenseCode: probeOutcome(Retry.none(p152({ licenseCode: "alchemy-missing" } as never))),
         GetMachineImage: probeOutcome(Retry.none(p153({} as never))),
         GetMachineType: probeOutcome(
-          Retry.none(p154({ zone: "us-central1-a", machineType: "alchemy-missing" } as never)),
+          Retry.none(p154({ machineType: "alchemy-missing", zone: "us-central1-a" } as never)),
         ),
         GetManagedRuleset: probeOutcome(
           Retry.none(p155({ managedRuleset: "alchemy-missing" } as never)),
@@ -1050,7 +1031,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetNodeGroup: probeOutcome(Retry.none(p165({} as never))),
         GetNodeTemplate: probeOutcome(Retry.none(p166({} as never))),
         GetNodeType: probeOutcome(
-          Retry.none(p167({ nodeType: "alchemy-missing", zone: "us-central1-a" } as never)),
+          Retry.none(p167({ zone: "us-central1-a", nodeType: "alchemy-missing" } as never)),
         ),
         GetPacketMirroring: probeOutcome(Retry.none(p168({} as never))),
         GetPreviewFeature: probeOutcome(
@@ -1062,7 +1043,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetRegionBackendBucket: probeOutcome(Retry.none(p173({} as never))),
         GetRegionBackendService: probeOutcome(Retry.none(p174({} as never))),
         GetRegionBackendServiceHealth: probeOutcome(
-          Retry.none(p175({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p175({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetRegionCommitment: probeOutcome(
           Retry.none(p176({ commitment: "alchemy-missing", region: "us-central1" } as never)),
@@ -1078,7 +1059,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetRegionHealthSource: probeOutcome(Retry.none(p183({} as never))),
         GetRegionHealthSourceHealth: probeOutcome(Retry.none(p184({} as never))),
         GetRegionInstanceGroup: probeOutcome(
-          Retry.none(p185({ instanceGroup: "alchemy-missing", region: "us-central1" } as never)),
+          Retry.none(p185({ region: "us-central1", instanceGroup: "alchemy-missing" } as never)),
         ),
         GetRegionInstanceGroupManager: probeOutcome(Retry.none(p186({} as never))),
         GetRegionInstanceGroupManagerResizeRequest: probeOutcome(
@@ -1091,7 +1072,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetRegionNetworkFirewallPolicy: probeOutcome(Retry.none(p192({} as never))),
         GetRegionNetworkFirewallPolicyAssociation: probeOutcome(Retry.none(p193({} as never))),
         GetRegionNetworkFirewallPolicyEffectiveFirewalls: probeOutcome(
-          Retry.none(p194({ region: "us-central1", network: "alchemy-missing" } as never)),
+          Retry.none(p194({ network: "alchemy-missing", region: "us-central1" } as never)),
         ),
         GetRegionNetworkFirewallPolicyRule: probeOutcome(Retry.none(p195({} as never))),
         GetRegionSecurityPolicy: probeOutcome(Retry.none(p196({} as never))),
@@ -1116,9 +1097,9 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetReservationSlot: probeOutcome(
           Retry.none(
             p209({
-              zone: "us-central1-a",
               parentName: "alchemy-missing",
               reservationSlot: "alchemy-missing",
+              zone: "us-central1-a",
             } as never),
           ),
         ),
@@ -1126,18 +1107,18 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
           Retry.none(
             p210({
               parentName: "alchemy-missing",
-              zone: "us-central1-a",
               reservationSlot: "alchemy-missing",
+              zone: "us-central1-a",
             } as never),
           ),
         ),
         GetReservationSlotVersion: probeOutcome(
           Retry.none(
             p211({
-              zone: "us-central1-a",
               parentName: "alchemy-missing",
+              zone: "us-central1-a",
               reservationSlot: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -1169,7 +1150,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetTargetInstance: probeOutcome(Retry.none(p235({} as never))),
         GetTargetPool: probeOutcome(Retry.none(p236({} as never))),
         GetTargetPoolHealth: probeOutcome(
-          Retry.none(p237({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p237({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetTargetSslProxy: probeOutcome(Retry.none(p238({} as never))),
         GetTargetTcpProxy: probeOutcome(Retry.none(p239({} as never))),
@@ -1182,7 +1163,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         GetZone: probeOutcome(Retry.none(p246({ zone: "us-central1-a" } as never))),
         GetZoneVmExtensionPolicy: probeOutcome(Retry.none(p247({} as never))),
         InvalidateUrlMapCache: probeOutcome(
-          Retry.none(p248({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p248({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListAcceleratorTypes: probeOutcome(Retry.none(p249({ zone: "us-central1-a" } as never))),
         ListAddresses: probeOutcome(Retry.none(p250({ region: "us-central1" } as never))),
@@ -1212,7 +1193,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         ListHttpsHealthChecks: probeOutcome(Retry.none(p272({} as never))),
         ListImages: probeOutcome(Retry.none(p273({} as never))),
         ListInstanceGroupInstances: probeOutcome(
-          Retry.none(p274({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p274({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListInstanceGroupManagerErrors: probeOutcome(Retry.none(p275({} as never))),
         ListInstanceGroupManagerManagedInstances: probeOutcome(Retry.none(p276({} as never))),
@@ -1243,7 +1224,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
         ListManagedRulesets: probeOutcome(Retry.none(p295({} as never))),
         ListNetworkAttachments: probeOutcome(Retry.none(p296({ region: "us-central1" } as never))),
         ListNetworkEndpointGroupNetworkEndpoints: probeOutcome(
-          Retry.none(p297({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p297({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListNetworkEndpointGroups: probeOutcome(
           Retry.none(p298({ zone: "us-central1-a" } as never)),
@@ -1294,7 +1275,7 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
             p324({
               instanceGroup: "alchemy-missing",
               region: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -1394,15 +1375,13 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
           Retry.none(p385({ zone: "us-central1-a" } as never)),
         ),
         PatchAutoscaler: probeOutcome(
-          Retry.none(
-            p386({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p386({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchGlobalFrontendSetting: probeOutcome(
-          Retry.none(p387({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p387({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p388({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p388({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchInstanceSetting: probeOutcome(
           Retry.none(
@@ -1410,155 +1389,142 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
           ),
         ),
         PatchNetworkFirewallPolicyPacketMirroringRule: probeOutcome(
-          Retry.none(p390({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p390({ rulePriority: 1, alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchNetworkFirewallPolicyRule: probeOutcome(
-          Retry.none(p391({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p391({ rulePriority: 1, alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionAutoscaler: probeOutcome(
-          Retry.none(
-            p392({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p392({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p393({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p393({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionNetworkFirewallPolicyAssociation: probeOutcome(
-          Retry.none(p394({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p394({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionNetworkFirewallPolicyRule: probeOutcome(
-          Retry.none(p395({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p395({ rulePriority: 1, alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionSecurityPolicyRule: probeOutcome(
-          Retry.none(p396({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p396({ rulePriority: 1, alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRegionSnapshotSetting: probeOutcome(
-          Retry.none(
-            p397({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p397({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRouterNamedSet: probeOutcome(
-          Retry.none(p398({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p398({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchRouterRoutePolicy: probeOutcome(
-          Retry.none(p399({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p399({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchSecurityPolicyRule: probeOutcome(
-          Retry.none(p400({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p400({ rulePriority: 1, alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchSnapshotSetting: probeOutcome(
-          Retry.none(p401({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p401({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PerformInstanceMaintenance: probeOutcome(Retry.none(p402({} as never))),
         PerformNodeGroupMaintenance: probeOutcome(
-          Retry.none(p403({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p403({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PerformReservationBlockMaintenance: probeOutcome(
           Retry.none(
-            p404({
-              reservationBlock: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p404({ reservationBlock: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PerformReservationMaintenance: probeOutcome(
-          Retry.none(p405({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p405({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        PreviewRouter: probeOutcome(
-          Retry.none(p406({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        PreviewRouter: probeOutcome(Retry.none(p406({ alchemyProbe: "alchemy-missing" } as never))),
         RecreateInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p407({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p407({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RecreateRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p408({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p408({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveDiskResourcePolicies: probeOutcome(
-          Retry.none(p409({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p409({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveInstanceGroupInstances: probeOutcome(
-          Retry.none(p410({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p410({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveInstanceResourcePolicies: probeOutcome(
-          Retry.none(p411({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p411({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveNetworkFirewallPolicyAssociation: probeOutcome(Retry.none(p412({} as never))),
         RemoveNetworkFirewallPolicyPacketMirroringRule: probeOutcome(Retry.none(p413({} as never))),
         RemoveNetworkFirewallPolicyRule: probeOutcome(Retry.none(p414({} as never))),
         RemoveNetworkPeering: probeOutcome(
-          Retry.none(p415({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p415({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveRegionDiskResourcePolicies: probeOutcome(
-          Retry.none(p416({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p416({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveRegionNetworkFirewallPolicyAssociation: probeOutcome(Retry.none(p417({} as never))),
         RemoveRegionNetworkFirewallPolicyRule: probeOutcome(Retry.none(p418({} as never))),
         RemoveRegionSecurityPolicyRule: probeOutcome(Retry.none(p419({} as never))),
         RemoveSecurityPolicyRule: probeOutcome(Retry.none(p420({} as never))),
         RemoveTargetPoolHealthCheck: probeOutcome(
-          Retry.none(p421({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p421({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveTargetPoolInstance: probeOutcome(
-          Retry.none(p422({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p422({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RequestNetworkRemovePeering: probeOutcome(
-          Retry.none(p423({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p423({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResetInstance: probeOutcome(Retry.none(p424({} as never))),
-        ResizeDisk: probeOutcome(
-          Retry.none(p425({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ResizeDisk: probeOutcome(Retry.none(p425({ alchemyProbe: "alchemy-missing" } as never))),
         ResizeInstanceGroupManager: probeOutcome(Retry.none(p426({ size: 0 } as never))),
         ResizeRegionDisk: probeOutcome(
-          Retry.none(p427({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p427({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResizeRegionInstanceGroupManager: probeOutcome(Retry.none(p428({ size: 0 } as never))),
         ResizeReservation: probeOutcome(
-          Retry.none(p429({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p429({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResumeInstance: probeOutcome(Retry.none(p430({} as never))),
         ResumeInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p431({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p431({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResumeRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p432({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p432({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SendInstanceDiagnosticInterrupt: probeOutcome(Retry.none(p433({} as never))),
         SetAddressLabels: probeOutcome(
-          Retry.none(p434({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p434({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetBackendBucketEdgeSecurityPolicy: probeOutcome(
-          Retry.none(p435({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p435({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetBackendServiceEdgeSecurityPolicy: probeOutcome(
-          Retry.none(p436({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p436({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetBackendServiceSecurityPolicy: probeOutcome(
-          Retry.none(p437({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p437({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        SetDiskLabels: probeOutcome(
-          Retry.none(p438({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        SetDiskLabels: probeOutcome(Retry.none(p438({ alchemyProbe: "alchemy-missing" } as never))),
         SetExternalVpnGatewayLabels: probeOutcome(
-          Retry.none(p439({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p439({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetForwardingRuleLabels: probeOutcome(
-          Retry.none(p440({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p440({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetForwardingRuleTarget: probeOutcome(
-          Retry.none(p441({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p441({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetGlobalAddressLabels: probeOutcome(
-          Retry.none(p442({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p442({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetGlobalForwardingRuleLabels: probeOutcome(
-          Retry.none(p443({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p443({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetGlobalForwardingRuleTarget: probeOutcome(
-          Retry.none(p444({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p444({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetImageLabels: probeOutcome(
-          Retry.none(p445({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p445({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceDeletionProtection: probeOutcome(
           Retry.none(p446({ deletionProtection: false } as never)),
@@ -1567,52 +1533,52 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
           Retry.none(p447({ autoDelete: false, deviceName: "alchemy-missing" } as never)),
         ),
         SetInstanceGroupManagerInstanceTemplate: probeOutcome(
-          Retry.none(p448({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p448({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceGroupManagerTargetPools: probeOutcome(
-          Retry.none(p449({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p449({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceGroupNamedPorts: probeOutcome(
-          Retry.none(p450({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p450({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceLabels: probeOutcome(
-          Retry.none(p451({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p451({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceMachineResources: probeOutcome(
-          Retry.none(p452({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p452({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceMachineType: probeOutcome(
-          Retry.none(p453({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p453({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceMetadata: probeOutcome(
-          Retry.none(p454({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p454({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceMinCpuPlatform: probeOutcome(
-          Retry.none(p455({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p455({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceName: probeOutcome(
-          Retry.none(p456({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p456({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceScheduling: probeOutcome(
-          Retry.none(p457({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p457({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceSecurityPolicy: probeOutcome(
-          Retry.none(p458({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p458({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceServiceAccount: probeOutcome(
-          Retry.none(p459({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p459({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstanceTags: probeOutcome(
-          Retry.none(p460({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p460({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetInstantSnapshotLabels: probeOutcome(
-          Retry.none(p461({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p461({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetMachineImageLabels: probeOutcome(
-          Retry.none(p462({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p462({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetNodeGroupNodeTemplate: probeOutcome(
-          Retry.none(p463({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p463({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetProjectCloudArmorTier: probeOutcome(
           Retry.none(p464({ body: { cloudArmorTier: "NOT_A_TIER" } } as never)),
@@ -1621,246 +1587,223 @@ export default class ComputeGeneratedHost extends GCP.Function<ComputeGeneratedH
           Retry.none(p465({ body: { networkTier: "NOT_A_TIER" } } as never)),
         ),
         SetRegionBackendServiceSecurityPolicy: probeOutcome(
-          Retry.none(p466({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p466({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionDiskLabels: probeOutcome(
-          Retry.none(p467({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p467({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionInstanceGroupManagerInstanceTemplate: probeOutcome(
-          Retry.none(p468({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p468({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionInstanceGroupManagerTargetPools: probeOutcome(
-          Retry.none(p469({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p469({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionInstanceGroupNamedPorts: probeOutcome(
           Retry.none(
             p470({
-              region: "us-central1",
               instanceGroup: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              region: "us-central1",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SetRegionInstantSnapshotLabels: probeOutcome(
-          Retry.none(p471({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p471({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionSecurityPolicyLabels: probeOutcome(
-          Retry.none(p472({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p472({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionSnapshotLabels: probeOutcome(
-          Retry.none(p473({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p473({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionTargetHttpProxyUrlMap: probeOutcome(
-          Retry.none(p474({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p474({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionTargetHttpsProxySslCertificates: probeOutcome(
-          Retry.none(p475({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p475({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetRegionTargetHttpsProxyUrlMap: probeOutcome(
-          Retry.none(p476({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p476({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetSecurityPolicyLabels: probeOutcome(
-          Retry.none(p477({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p477({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetShieldedInstanceIntegrityPolicy: probeOutcome(
-          Retry.none(p478({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p478({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetSnapshotLabels: probeOutcome(
-          Retry.none(p479({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p479({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetSubnetworkPrivateIpGoogleAccess: probeOutcome(
-          Retry.none(p480({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p480({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetHttpProxyUrlMap: probeOutcome(
           Retry.none(
-            p481({
-              targetHttpProxy: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p481({ targetHttpProxy: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         SetTargetHttpsProxyCertificateMap: probeOutcome(
-          Retry.none(p482({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p482({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetHttpsProxyQuicOverride: probeOutcome(
-          Retry.none(p483({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p483({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetHttpsProxySslCertificates: probeOutcome(
           Retry.none(
-            p484({
-              targetHttpsProxy: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p484({ targetHttpsProxy: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         SetTargetHttpsProxySslPolicy: probeOutcome(
-          Retry.none(p485({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p485({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetHttpsProxyUrlMap: probeOutcome(
           Retry.none(
-            p486({
-              targetHttpsProxy: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p486({ targetHttpsProxy: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         SetTargetInstanceSecurityPolicy: probeOutcome(
-          Retry.none(p487({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p487({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetPoolBackup: probeOutcome(
-          Retry.none(p488({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p488({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetPoolSecurityPolicy: probeOutcome(
-          Retry.none(p489({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p489({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetSslProxyBackendService: probeOutcome(
-          Retry.none(p490({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p490({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetSslProxyCertificateMap: probeOutcome(
-          Retry.none(p491({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p491({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetSslProxyProxyHeader: probeOutcome(
-          Retry.none(p492({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p492({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetSslProxySslCertificates: probeOutcome(
-          Retry.none(p493({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p493({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetSslProxySslPolicy: probeOutcome(
-          Retry.none(p494({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p494({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetTcpProxyBackendService: probeOutcome(
-          Retry.none(p495({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p495({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetTcpProxyProxyHeader: probeOutcome(
-          Retry.none(p496({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p496({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetTargetVpnGatewayLabels: probeOutcome(
-          Retry.none(p497({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p497({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetVpnGatewayLabels: probeOutcome(
-          Retry.none(p498({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p498({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetVpnTunnelLabels: probeOutcome(
-          Retry.none(p499({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p499({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SimulateInstanceMaintenanceEvent: probeOutcome(Retry.none(p500({} as never))),
         SimulateNodeGroupMaintenanceEvent: probeOutcome(
-          Retry.none(p501({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p501({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartDiskAsyncReplication: probeOutcome(
-          Retry.none(p502({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p502({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p503({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p503({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartInstanceWithEncryptionKey: probeOutcome(
-          Retry.none(p504({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p504({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartRegionDiskAsyncReplication: probeOutcome(
-          Retry.none(p505({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p505({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p506({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p506({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopDiskAsyncReplication: probeOutcome(Retry.none(p507({} as never))),
         StopDiskGroupAsyncReplication: probeOutcome(
-          Retry.none(
-            p508({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p508({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p509({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p509({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopRegionDiskAsyncReplication: probeOutcome(Retry.none(p510({} as never))),
         StopRegionDiskGroupAsyncReplication: probeOutcome(
-          Retry.none(
-            p511({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p511({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p512({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p512({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SuspendInstance: probeOutcome(Retry.none(p513({} as never))),
         SuspendInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p514({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p514({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SuspendRegionInstanceGroupManagerInstances: probeOutcome(
-          Retry.none(p515({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p515({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SwitchNetworkToCustomMode: probeOutcome(Retry.none(p516({} as never))),
         UpdateAutoscaler: probeOutcome(
-          Retry.none(
-            p517({ zone: "us-central1-a", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p517({ zone: "us-central1-a", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateDiskKmsKey: probeOutcome(
-          Retry.none(p518({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p518({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateInstanceAccessConfig: probeOutcome(
           Retry.none(
-            p519({
-              networkInterface: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p519({ networkInterface: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         UpdateInstanceDisplayDevice: probeOutcome(
-          Retry.none(p520({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p520({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p521({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p521({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateInstanceNetworkInterface: probeOutcome(
           Retry.none(
-            p522({
-              networkInterface: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p522({ networkInterface: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         UpdateNetworkPeering: probeOutcome(
-          Retry.none(p523({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p523({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRegionAutoscaler: probeOutcome(
-          Retry.none(
-            p524({ region: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p524({ region: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRegionCommitment: probeOutcome(
           Retry.none(
             p525({
-              region: "us-central1",
               commitment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              region: "us-central1",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UpdateRegionDiskKmsKey: probeOutcome(
-          Retry.none(p526({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p526({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRegionInstanceGroupManagerPerInstanceConfigs: probeOutcome(
-          Retry.none(p527({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p527({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRegionSnapshotKmsKey: probeOutcome(
-          Retry.none(p528({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p528({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRouterNamedSet: probeOutcome(
-          Retry.none(p529({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p529({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateRouterRoutePolicy: probeOutcome(
-          Retry.none(p530({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p530({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateShieldedInstanceConfig: probeOutcome(
-          Retry.none(p531({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p531({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateSnapshotKmsKey: probeOutcome(
-          Retry.none(p532({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p532({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ValidateRegionUrlMap: probeOutcome(
-          Retry.none(p533({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p533({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ValidateUrlMap: probeOutcome(
-          Retry.none(p534({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p534({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

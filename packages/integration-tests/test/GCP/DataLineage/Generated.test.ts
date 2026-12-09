@@ -143,7 +143,11 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "datalineage.folders.locations.config.get: addressed under `folders/`, not a project",
+        "datalineage.organizations.locations.config.patch: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "datalineage.organizations.locations.config.get: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -151,11 +155,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "datalineage.organizations.locations.config.patch: addressed under `organizations/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "datalineage.organizations.locations.config.get: addressed under `organizations/`, not a project",
+        "datalineage.folders.locations.config.get: addressed under `folders/`, not a project",
         () => Effect.void,
       );
     });

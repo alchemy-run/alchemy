@@ -23,19 +23,19 @@ export default class LanguageGeneratedHost extends GCP.Function<LanguageGenerate
     return {
       fetch: serveProbes({
         AnalyzeDocumentEntities: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AnalyzeDocumentSentiment: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AnnotateDocumentText: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ClassifyDocumentText: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ModerateDocumentText: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

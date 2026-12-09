@@ -29,7 +29,7 @@ export default class FirebaseAppHostingGeneratedHost extends GCP.Function<Fireba
             p2({
               backend: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

@@ -54,13 +54,13 @@ export default class DataMigrationGeneratedHost extends GCP.Function<DataMigrati
     return {
       fetch: serveProbes({
         ApplyConversionWorkspace: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CommitConversionWorkspace: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ConvertConversionWorkspace: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DescribeConversionWorkspaceDatabaseEntities: probeOutcome(Retry.none(p3({} as never))),
         DescribeConversionWorkspaceRevisions: probeOutcome(Retry.none(p4({} as never))),
@@ -71,7 +71,7 @@ export default class DataMigrationGeneratedHost extends GCP.Function<DataMigrati
         GetMappingRule: probeOutcome(Retry.none(p9({} as never))),
         GetPrivateConnection: probeOutcome(Retry.none(p10({} as never))),
         ImportConversionWorkspaceMappingRule: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListConnectionProfiles: probeOutcome(Retry.none(p12({ location: "us-central1" } as never))),
         ListConversionWorkspaceMappingRules: probeOutcome(Retry.none(p13({} as never))),
@@ -81,14 +81,14 @@ export default class DataMigrationGeneratedHost extends GCP.Function<DataMigrati
         ListMigrationJobs: probeOutcome(Retry.none(p15({ location: "us-central1" } as never))),
         ListPrivateConnections: probeOutcome(Retry.none(p16({ location: "us-central1" } as never))),
         RollbackConversionWorkspace: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchConversionWorkspaceBackgroundJobs: probeOutcome(Retry.none(p18({} as never))),
         SeedConversionWorkspace: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SetConversionWorkspaceDraftEntityDdl: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

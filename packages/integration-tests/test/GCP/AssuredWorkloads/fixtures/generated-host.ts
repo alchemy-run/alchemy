@@ -2,7 +2,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Retry from "@distilled.cloud/gcp/Retry";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { probeOutcome, serveProbes } from "../../bindingHost.ts";
 
 /**
@@ -15,38 +14,8 @@ export default class AssuredWorkloadsGeneratedHost extends GCP.Function<AssuredW
   "AssuredWorkloadsGeneratedHost",
   { main: import.meta.url, invokerIamDisabled: true },
   Effect.gen(function* () {
-    const p0 = yield* GCP.AssuredWorkloads.AggregateDbFrameworkComplianceReport();
-    const p1 = yield* GCP.AssuredWorkloads.FetchDbFrameworkComplianceReport();
-    const p2 =
-      yield* GCP.AssuredWorkloads.ListDbFrameworkComplianceReportDbControlComplianceSummaries();
     return {
-      fetch: serveProbes({
-        AggregateDbFrameworkComplianceReport: probeOutcome(
-          Retry.none(
-            p0({ dbFrameworkComplianceReport: "alchemy-missing", location: "global" } as never),
-          ),
-        ),
-        FetchDbFrameworkComplianceReport: probeOutcome(
-          Retry.none(
-            p1({ dbFrameworkComplianceReport: "alchemy-missing", location: "global" } as never),
-          ),
-        ),
-        ListDbFrameworkComplianceReportDbControlComplianceSummaries: probeOutcome(
-          Retry.none(
-            p2({ dbFrameworkComplianceReport: "alchemy-missing", location: "global" } as never),
-          ),
-        ),
-      }),
+      fetch: serveProbes({}),
     };
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mergeAll(
-          GCP.AssuredWorkloads.AggregateDbFrameworkComplianceReportHttp,
-          GCP.AssuredWorkloads.FetchDbFrameworkComplianceReportHttp,
-          GCP.AssuredWorkloads.ListDbFrameworkComplianceReportDbControlComplianceSummariesHttp,
-        ),
-      ),
-    ),
-  ),
+  }),
 ) {}

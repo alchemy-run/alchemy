@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ListDataStoreServingConfigsRequest extends Omit<
-  discoveryengine.ListProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.ListProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "parent"
 > {}
 
 export type ListDataStoreServingConfigsShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: ListDataStoreServingConfigsRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ListServingConfigsResponse,
-    | discoveryengine.ListProjectsLocationsDataStoresServingConfigsError
-    | discoveryengine.ListProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.ListProjectsLocationsCollectionsDataStoresServingConfigsError
+    | discoveryengine.ListProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type ListDataStoreServingConfigsShape = (
 /**
  * Lists all ServingConfigs linked to this dataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ListDataStoreServingConfigsHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ListDataStoreServingConfigsHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.list`
  * ```typescript
- * const listDataStoreServingConfigs = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(dataStore);
+ * const listDataStoreServingConfigs = yield* GCP.DiscoveryEngine.ListDataStoreServingConfigs(collectionsDataStore);
  * const response = yield* listDataStoreServingConfigs();
  * ```
  *
@@ -64,14 +64,14 @@ export const ListDataStoreServingConfigsHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ListDataStoreServingConfigs",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.listProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.listProjectsLocationsDataStoresServingConfigs,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

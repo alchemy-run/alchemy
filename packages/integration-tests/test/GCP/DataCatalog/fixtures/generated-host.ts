@@ -28,18 +28,12 @@ export default class DataCatalogGeneratedHost extends GCP.Function<DataCatalogGe
         ExportTaxonomy: probeOutcome(Retry.none(p0({ location: "us-central1" } as never))),
         GetTaxonomy: probeOutcome(Retry.none(p1({} as never))),
         ImportTaxonomy: probeOutcome(
-          Retry.none(
-            p2({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p2({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListTaxonomies: probeOutcome(Retry.none(p3({ location: "us-central1" } as never))),
         ListTaxonomyPolicyTags: probeOutcome(Retry.none(p4({} as never))),
-        ReplaceTaxonomy: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        SearchCatalog: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ReplaceTaxonomy: probeOutcome(Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never))),
+        SearchCatalog: probeOutcome(Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

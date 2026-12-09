@@ -6,13 +6,13 @@ import { isResolved } from "alchemy/Diff";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { LookupMethod, Resource, ResourceBinding } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import {
@@ -155,7 +155,8 @@ export type SpriteRuntimeContext = FlyHostRuntimeContext;
  *
  * `main: import.meta.url` is the bundle entrypoint. Alchemy bundles
  * this file with Rolldown, writes it onto the Sprite, and runs it as
- * a Sprite service on {@link port}. Auth is `FLY_API_TOKEN`.
+ * a Sprite service on {@link port}. Auth is a Sprites token (`SPRITES_TOKEN`,
+ * or `spritesToken` in the Fly profile): the Sprites API rejects a Fly token.
  *
  * **Example:** Class + main
  * ```typescript
@@ -421,14 +422,7 @@ const retryTransient = <A, E extends { readonly _tag: string }, R>(
     }),
   );
 
-const toEnv = (env: Record<string, any> | undefined): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env ?? {}).flatMap(([key, value]) => {
-      if (value === undefined || value === null) return [];
-      const raw = Redacted.isRedacted(value) ? Redacted.value(value) : value;
-      return [[key, String(raw)]];
-    }),
-  );
+const toEnv = envStrings;
 
 const collectBindingEnv = (bindings: readonly ResourceBinding<SpriteBinding>[]) => {
   const active = bindings.filter(
@@ -463,7 +457,7 @@ const writeRemoteFile = (input: { name: string; path: string; body: Uint8Array }
       name: input.name,
       path: input.path,
       workingDir: "/",
-      mkdir: true,
+      mkdirParents: true,
       body: input.body,
     }),
   );

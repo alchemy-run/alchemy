@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface PatchDataStoreWidgetConfigRequest extends Omit<
-  discoveryengine.PatchProjectsLocationsDataStoresWidgetConfigsRequest,
+  discoveryengine.PatchProjectsLocationsCollectionsDataStoresWidgetConfigsRequest,
   "name"
 > {
   /** Id of the widgetConfig under the bound resource (`widgetConfigs/{widgetConfig}`). */
@@ -17,14 +17,14 @@ export interface PatchDataStoreWidgetConfigRequest extends Omit<
 }
 
 export type PatchDataStoreWidgetConfigShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: PatchDataStoreWidgetConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1WidgetConfig,
-    | discoveryengine.PatchProjectsLocationsDataStoresWidgetConfigsError
-    | discoveryengine.PatchProjectsLocationsCollectionsDataStoresWidgetConfigsError,
+    | discoveryengine.PatchProjectsLocationsCollectionsDataStoresWidgetConfigsError
+    | discoveryengine.PatchProjectsLocationsDataStoresWidgetConfigsError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type PatchDataStoreWidgetConfigShape = (
 /**
  * Update a WidgetConfig.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link PatchDataStoreWidgetConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link PatchDataStoreWidgetConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `widgetConfigs.patch`
  * ```typescript
- * const patchDataStoreWidgetConfig = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(dataStore);
+ * const patchDataStoreWidgetConfig = yield* GCP.DiscoveryEngine.PatchDataStoreWidgetConfig(collectionsDataStore);
  * const response = yield* patchDataStoreWidgetConfig({ widgetConfig: "..." });
  * ```
  *
@@ -67,15 +67,15 @@ export const PatchDataStoreWidgetConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.PatchDataStoreWidgetConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.patchProjectsLocationsDataStoresWidgetConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.patchProjectsLocationsCollectionsDataStoresWidgetConfigs,
         param: "name",
         children: [["widgetConfigs", "widgetConfig"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.patchProjectsLocationsCollectionsDataStoresWidgetConfigs,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.patchProjectsLocationsDataStoresWidgetConfigs,
         param: "name",
         children: [["widgetConfigs", "widgetConfig"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },

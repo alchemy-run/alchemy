@@ -43,19 +43,15 @@ export default class FirebaseGeneratedHost extends GCP.Function<FirebaseGenerate
     return {
       fetch: serveProbes({
         AddProjectFirebase: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddProjectGoogleAnalytics: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CreateIosApp: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        CreateWebApp: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateIosApp: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
+        CreateWebApp: probeOutcome(Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never))),
         FinalizeDefaultLocation: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAndroidAppConfig: probeOutcome(
           Retry.none(p5({ androidApp: "alchemy-missing" } as never)),
@@ -73,35 +69,23 @@ export default class FirebaseGeneratedHost extends GCP.Function<FirebaseGenerate
         ListProjects: probeOutcome(Retry.none(p16({} as never))),
         ListWebApps: probeOutcome(Retry.none(p17({} as never))),
         PatchIosApp: probeOutcome(
-          Retry.none(
-            p18({ iosApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p18({ iosApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchWebApp: probeOutcome(
-          Retry.none(
-            p19({ webApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p19({ webApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveIosApp: probeOutcome(
-          Retry.none(
-            p20({ iosApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p20({ iosApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveWebApp: probeOutcome(
-          Retry.none(
-            p21({ webApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p21({ webApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchProjectApps: probeOutcome(Retry.none(p22({} as never))),
         UndeleteIosApp: probeOutcome(
-          Retry.none(
-            p23({ iosApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p23({ iosApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UndeleteWebApp: probeOutcome(
-          Retry.none(
-            p24({ webApp: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p24({ webApp: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

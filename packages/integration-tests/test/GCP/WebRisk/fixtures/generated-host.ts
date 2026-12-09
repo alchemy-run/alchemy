@@ -23,7 +23,7 @@ export default class WebRiskGeneratedHost extends GCP.Function<WebRiskGeneratedH
       fetch: serveProbes({
         ComputeThreatListDiff: probeOutcome(Retry.none(p0({} as never))),
         CreateSubmission: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchHashe: probeOutcome(Retry.none(p2({} as never))),
         SearchUri: probeOutcome(Retry.none(p3({} as never))),

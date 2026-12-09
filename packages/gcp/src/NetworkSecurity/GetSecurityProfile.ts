@@ -27,7 +27,7 @@ export type GetSecurityProfileShape = (
 >;
 
 /**
- * Gets details of a single SecurityProfile.
+ * Gets details of a single security profile.
  *
  * Bind it to a {@link SecurityProfile} or {@link OrganizationsSecurityProfile} and provide {@link GetSecurityProfileHttp}. The
  * host gets `roles/networksecurity.viewer` on the project (the service has no per-resource IAM policy).

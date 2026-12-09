@@ -34,34 +34,22 @@ export default class GKEOnPremGeneratedHost extends GCP.Function<GKEOnPremGenera
     return {
       fetch: serveProbes({
         CreateBareMetalAdminCluster: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateVmwareAdminCluster: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnrollBareMetalAdminCluster: probeOutcome(
-          Retry.none(
-            p2({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p2({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnrollBareMetalCluster: probeOutcome(
-          Retry.none(
-            p3({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnrollVmwareAdminCluster: probeOutcome(
-          Retry.none(
-            p4({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p4({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnrollVmwareCluster: probeOutcome(
-          Retry.none(
-            p5({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p5({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBareMetalAdminCluster: probeOutcome(
           Retry.none(
@@ -86,7 +74,7 @@ export default class GKEOnPremGeneratedHost extends GCP.Function<GKEOnPremGenera
             p12({
               bareMetalAdminCluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -95,7 +83,7 @@ export default class GKEOnPremGeneratedHost extends GCP.Function<GKEOnPremGenera
             p13({
               vmwareAdminCluster: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

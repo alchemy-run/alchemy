@@ -38,7 +38,7 @@ export default class TPUGeneratedHost extends GCP.Function<TPUGeneratedHost>()(
         ListQueuedResources: probeOutcome(Retry.none(p4({ location: "us-central1-a" } as never))),
         ListRuntimeVersions: probeOutcome(Retry.none(p5({ location: "us-central1-a" } as never))),
         ResetQueuedResource: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

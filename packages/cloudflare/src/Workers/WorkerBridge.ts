@@ -47,11 +47,20 @@ const buildOptions: SharedBuildOptions = {
  */
 export const makeWorkerBridge = (
   Base: typeof WorkerEntrypoint | typeof DurableObject,
-  { stack, entrypoint }: { stack: { name: string; stage: string }; entrypoint: any },
+  {
+    stack,
+    entrypoint,
+    prewarm,
+  }: {
+    stack: { name: string; stage: string };
+    entrypoint: any;
+    prewarm?: boolean;
+  },
 ) =>
   makeWorkerdWorkerBridge<WorkerRuntimeContext>(Base, {
     entrypoint,
     stack,
+    prewarm,
     buildOptions,
     handlers: ExportedHandlerMethods,
     services: (ctx, env, built) =>

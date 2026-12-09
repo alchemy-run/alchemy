@@ -30,15 +30,11 @@ export default class FirebaseAppDistributionGeneratedHost extends GCP.Function<F
     return {
       fetch: serveProbes({
         BatchReleaseDelete: probeOutcome(
-          Retry.none(
-            p0({ app: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ app: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        BatchTesterAdd: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        BatchTesterAdd: probeOutcome(Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never))),
         BatchTesterRemove: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteAppReleaseFeedbackReport: probeOutcome(
           Retry.none(
@@ -54,7 +50,7 @@ export default class FirebaseAppDistributionGeneratedHost extends GCP.Function<F
             p4({
               app: "alchemy-missing",
               release: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -80,14 +76,12 @@ export default class FirebaseAppDistributionGeneratedHost extends GCP.Function<F
             p10({
               app: "alchemy-missing",
               release: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchTester: probeOutcome(
-          Retry.none(
-            p11({ tester: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p11({ tester: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

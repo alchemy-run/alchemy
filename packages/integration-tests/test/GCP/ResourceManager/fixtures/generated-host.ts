@@ -28,7 +28,7 @@ export default class ResourceManagerGeneratedHost extends GCP.Function<ResourceM
     return {
       fetch: serveProbes({
         CreateTagValueTagHold: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteTagValueTagHold: probeOutcome(
           Retry.none(p1({ tagHold: "alchemy-missing" } as never)),

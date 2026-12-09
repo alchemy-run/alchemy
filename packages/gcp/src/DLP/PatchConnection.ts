@@ -12,8 +12,8 @@ export interface PatchConnectionRequest extends Omit<
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
-  /** Id of the connection (`connections/{connection}`). */
-  connection: string;
+  /** Id of the connection (`connections/{connectionId}`). */
+  connectionId: string;
 }
 
 export type PatchConnectionShape = () => Effect.Effect<
@@ -36,7 +36,7 @@ export type PatchConnectionShape = () => Effect.Effect<
  * **Example:** Call `connections.patch`
  * ```typescript
  * const patchConnection = yield* GCP.DLP.PatchConnection();
- * const response = yield* patchConnection({ location: "us-central1", connection: "..." });
+ * const response = yield* patchConnection({ location: "us-central1", connectionId: "..." });
  * ```
  *
  * @binding
@@ -65,7 +65,7 @@ export const PatchConnectionHttp = Layer.effect(
         operation: dlp.patchProjectsLocationsConnections,
         param: "name",
         location: true,
-        children: [["connections", "connection"]],
+        children: [["connections", "connectionId"]],
         role: "roles/dlp.connectionsAdmin",
       },
     ],

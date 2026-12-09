@@ -14,8 +14,8 @@ export interface CountModelTokensRequest extends Omit<
   location: string;
   /** Id of the publisher (`publishers/{publisher}`). */
   publisher: string;
-  /** Id of the model (`models/{model}`). */
-  model: string;
+  /** Id of the model (`models/{modelId}`). */
+  modelId: string;
 }
 
 export type CountModelTokensShape = () => Effect.Effect<
@@ -38,7 +38,7 @@ export type CountModelTokensShape = () => Effect.Effect<
  * **Example:** Call `models.countTokens`
  * ```typescript
  * const countModelTokens = yield* GCP.AIPlatform.CountModelTokens();
- * const response = yield* countModelTokens({ location: "us-central1", publisher: "...", model: "..." });
+ * const response = yield* countModelTokens({ location: "us-central1", publisher: "...", modelId: "..." });
  * ```
  *
  * @binding
@@ -71,7 +71,7 @@ export const CountModelTokensHttp = Layer.effect(
         location: true,
         children: [
           ["publishers", "publisher"],
-          ["models", "model"],
+          ["models", "modelId"],
         ],
         role: "roles/aiplatform.viewer",
       },

@@ -15,7 +15,7 @@ export interface GetEntityTypeRequest extends Omit<
 > {}
 
 export type GetEntityTypeShape = (
-  resource: AgentsSessionsEntityType | AgentsEnvironmentsSessionsEntityType | AgentsEntityType,
+  resource: AgentsSessionsEntityType | AgentsEntityType | AgentsEnvironmentsSessionsEntityType,
 ) => Effect.Effect<
   (
     request?: GetEntityTypeRequest,
@@ -23,8 +23,8 @@ export type GetEntityTypeShape = (
     | dialogflow.GoogleCloudDialogflowCxV3SessionEntityType
     | dialogflow.GoogleCloudDialogflowCxV3EntityType,
     | dialogflow.GetProjectsLocationsAgentsSessionsEntityTypesError
-    | dialogflow.GetProjectsLocationsAgentsEnvironmentsSessionsEntityTypesError
-    | dialogflow.GetProjectsLocationsAgentsEntityTypesError,
+    | dialogflow.GetProjectsLocationsAgentsEntityTypesError
+    | dialogflow.GetProjectsLocationsAgentsEnvironmentsSessionsEntityTypesError,
     RuntimeContext
   >
 >;
@@ -32,7 +32,7 @@ export type GetEntityTypeShape = (
 /**
  * Runtime binding for `dialogflow.projects.locations.agents.sessions.entityTypes.get`.
  *
- * Bind it to a {@link AgentsSessionsEntityType} or {@link AgentsEnvironmentsSessionsEntityType} or {@link AgentsEntityType} and provide {@link GetEntityTypeHttp}. The
+ * Bind it to a {@link AgentsSessionsEntityType} or {@link AgentsEntityType} or {@link AgentsEnvironmentsSessionsEntityType} and provide {@link GetEntityTypeHttp}. The
  * host gets `roles/dialogflow.reader` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
@@ -71,14 +71,14 @@ export const GetEntityTypeHttp = Layer.effect(
         iam: { role: "roles/dialogflow.reader" },
       },
       {
-        resource: "GCP.Dialogflow.AgentsEnvironmentsSessionsEntityType",
-        operation: dialogflow.getProjectsLocationsAgentsEnvironmentsSessionsEntityTypes,
+        resource: "GCP.Dialogflow.AgentsEntityType",
+        operation: dialogflow.getProjectsLocationsAgentsEntityTypes,
         param: "name",
         iam: { role: "roles/dialogflow.reader" },
       },
       {
-        resource: "GCP.Dialogflow.AgentsEntityType",
-        operation: dialogflow.getProjectsLocationsAgentsEntityTypes,
+        resource: "GCP.Dialogflow.AgentsEnvironmentsSessionsEntityType",
+        operation: dialogflow.getProjectsLocationsAgentsEnvironmentsSessionsEntityTypes,
         param: "name",
         iam: { role: "roles/dialogflow.reader" },
       },

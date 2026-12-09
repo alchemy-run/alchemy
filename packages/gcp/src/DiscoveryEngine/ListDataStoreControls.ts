@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ListDataStoreControlsRequest extends Omit<
-  discoveryengine.ListProjectsLocationsDataStoresControlsRequest,
+  discoveryengine.ListProjectsLocationsCollectionsDataStoresControlsRequest,
   "parent"
 > {}
 
 export type ListDataStoreControlsShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: ListDataStoreControlsRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ListControlsResponse,
-    | discoveryengine.ListProjectsLocationsDataStoresControlsError
-    | discoveryengine.ListProjectsLocationsCollectionsDataStoresControlsError,
+    | discoveryengine.ListProjectsLocationsCollectionsDataStoresControlsError
+    | discoveryengine.ListProjectsLocationsDataStoresControlsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type ListDataStoreControlsShape = (
 /**
  * Lists all Controls by their parent DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ListDataStoreControlsHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ListDataStoreControlsHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `controls.list`
  * ```typescript
- * const listDataStoreControls = yield* GCP.DiscoveryEngine.ListDataStoreControls(dataStore);
+ * const listDataStoreControls = yield* GCP.DiscoveryEngine.ListDataStoreControls(collectionsDataStore);
  * const response = yield* listDataStoreControls();
  * ```
  *
@@ -64,14 +64,14 @@ export const ListDataStoreControlsHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ListDataStoreControls",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.listProjectsLocationsDataStoresControls,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresControls,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresControls,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.listProjectsLocationsDataStoresControls,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

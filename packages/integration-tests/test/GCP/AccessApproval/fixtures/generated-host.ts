@@ -27,18 +27,12 @@ export default class AccessApprovalGeneratedHost extends GCP.Function<AccessAppr
       fetch: serveProbes({
         ApproveApprovalRequest: probeOutcome(
           Retry.none(
-            p0({
-              approvalRequest: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ approvalRequest: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DismissApprovalRequest: probeOutcome(
           Retry.none(
-            p1({
-              approvalRequest: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ approvalRequest: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         GetApprovalRequest: probeOutcome(
@@ -48,15 +42,12 @@ export default class AccessApprovalGeneratedHost extends GCP.Function<AccessAppr
         GetProjectServiceAccount: probeOutcome(Retry.none(p4({} as never))),
         InvalidateApprovalRequest: probeOutcome(
           Retry.none(
-            p5({
-              approvalRequest: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p5({ approvalRequest: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         ListApprovalRequests: probeOutcome(Retry.none(p6({} as never))),
         UpdateProjectAccessApprovalSettings: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

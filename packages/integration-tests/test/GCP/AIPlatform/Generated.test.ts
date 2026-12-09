@@ -1022,6 +1022,14 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("project", { concurrent: true }, () => {
       test.provider(
+        "AggregateMonitoredAgentAnalyzedSession (aiplatform.projects.locations.monitoredAgents.analyzedSessions.aggregate)",
+        () => probe("AggregateMonitoredAgentAnalyzedSession", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "AssignNotebookRuntime (aiplatform.projects.locations.notebookRuntimes.assign)",
         () => probe("AssignNotebookRuntime", false),
         {
@@ -1070,6 +1078,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "ClearMonitoredAgentTrainingData (aiplatform.projects.locations.monitoredAgents.clearTrainingData)",
+        () => probe("ClearMonitoredAgentTrainingData", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "ComputeModelTokens (aiplatform.projects.locations.publishers.models.computeTokens)",
         () => probe("ComputeModelTokens", false),
         {
@@ -1094,6 +1110,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "CreateAgentAnomalyDetectionScope (aiplatform.projects.locations.agentAnomalyDetectionScopes.create)",
+        () => probe("CreateAgentAnomalyDetectionScope", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "CreateEvaluationMetric (aiplatform.projects.locations.evaluationMetrics.create)",
         () => probe("CreateEvaluationMetric", false),
         {
@@ -1104,6 +1128,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "CreateInteraction (aiplatform.projects.locations.interactions.create)",
         () => probe("CreateInteraction", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "DeleteAgentAnomalyDetectionScope (aiplatform.projects.locations.agentAnomalyDetectionScopes.delete)",
+        () => probe("DeleteAgentAnomalyDetectionScope", false),
         {
           tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
           timeout: 600_000,
@@ -1190,8 +1222,24 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "DisableMonitoredAgent (aiplatform.projects.locations.monitoredAgents.disable)",
+        () => probe("DisableMonitoredAgent", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "EmbedModelContent (aiplatform.projects.locations.publishers.models.embedContent)",
         () => probe("EmbedModelContent", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "EnableMonitoredAgent (aiplatform.projects.locations.monitoredAgents.enable)",
+        () => probe("EnableMonitoredAgent", false),
         {
           tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
           timeout: 600_000,
@@ -1224,6 +1272,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "GenerateMemoryBankMemory (aiplatform.projects.locations.memoryBanks.memories.generate)",
         () => probe("GenerateMemoryBankMemory", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "GetAgentAnomalyDetectionScope (aiplatform.projects.locations.agentAnomalyDetectionScopes.get)",
+        () => probe("GetAgentAnomalyDetectionScope", false),
         {
           tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
           timeout: 600_000,
@@ -1286,6 +1342,30 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "GetMonitoredAgent (aiplatform.projects.locations.monitoredAgents.get)",
+        () => probe("GetMonitoredAgent", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "GetMonitoredAgentAnalyzedSession (aiplatform.projects.locations.monitoredAgents.analyzedSessions.get)",
+        () => probe("GetMonitoredAgentAnalyzedSession", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "GetMonitoredAgentAnalyzedSessionAnalyzedInvocation (aiplatform.projects.locations.monitoredAgents.analyzedSessions.analyzedInvocations.get)",
+        () => probe("GetMonitoredAgentAnalyzedSessionAnalyzedInvocation", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "GetNotebookRuntime (aiplatform.projects.locations.notebookRuntimes.get)",
         () => probe("GetNotebookRuntime", false),
         {
@@ -1336,6 +1416,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "InvokePublisherModelInvoke (aiplatform.projects.locations.publishers.models.invoke.invoke)",
         () => probe("InvokePublisherModelInvoke", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "ListAgentAnomalyDetectionScopes (aiplatform.projects.locations.agentAnomalyDetectionScopes.list)",
+        () => probe("ListAgentAnomalyDetectionScopes", true),
         {
           tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
           timeout: 600_000,
@@ -1574,6 +1662,30 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "ListMonitoredAgentAnalyzedSessionAnalyzedInvocations (aiplatform.projects.locations.monitoredAgents.analyzedSessions.analyzedInvocations.list)",
+        () => probe("ListMonitoredAgentAnalyzedSessionAnalyzedInvocations", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "ListMonitoredAgentAnalyzedSessions (aiplatform.projects.locations.monitoredAgents.analyzedSessions.list)",
+        () => probe("ListMonitoredAgentAnalyzedSessions", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "ListMonitoredAgents (aiplatform.projects.locations.monitoredAgents.list)",
+        () => probe("ListMonitoredAgents", true),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "ListNasJobs (aiplatform.projects.locations.nasJobs.list)",
         () => probe("ListNasJobs", true),
         {
@@ -1796,6 +1908,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "RollbackMemoryBankMemory (aiplatform.projects.locations.memoryBanks.memories.rollback)",
         () => probe("RollbackMemoryBankMemory", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "SearchAgent (aiplatform.projects.locations.agents.search)",
+        () => probe("SearchAgent", false),
         {
           tags: ["provider:gcp", "provider:gcp:aiplatform", "live"],
           timeout: 600_000,
@@ -2523,43 +2643,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "aiplatform.media.upload: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.generateContent: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.fetchPredictOperation: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.streamGenerateContent: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.predictLongRunning: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.countTokens: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.predict: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.computeTokens: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.publishers.models.get: addressed under `publishers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.batchPredictionJobs.get: addressed under `batchPredictionJobs/`, not a project",
+        "aiplatform.endpoints.computeTokens: addressed under `endpoints/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2567,15 +2651,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.endpoints.streamGenerateContent: addressed under `endpoints/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.endpoints.computeTokens: addressed under `endpoints/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.endpoints.generateContent: addressed under `endpoints/`, not a project",
+        "aiplatform.endpoints.predictLongRunning: addressed under `endpoints/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2583,7 +2659,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.endpoints.predictLongRunning: addressed under `endpoints/`, not a project",
+        "aiplatform.endpoints.streamGenerateContent: addressed under `endpoints/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2591,23 +2667,19 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "aiplatform.endpoints.generateContent: addressed under `endpoints/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "aiplatform.endpoints.chat.completions: addressed under `endpoints/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.interactions.getStream: addressed under `interactions/`, not a project",
+        "aiplatform.media.upload: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.interactions.getPoll: addressed under `interactions/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.interactions.cancel: addressed under `interactions/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.reasoningEngines.executeCode: addressed under `reasoningEngines/`, not a project",
+        "aiplatform.reasoningEngines.asyncQuery: addressed under `reasoningEngines/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2615,7 +2687,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.reasoningEngines.asyncQuery: addressed under `reasoningEngines/`, not a project",
+        "aiplatform.reasoningEngines.delete: addressed under `reasoningEngines/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.reasoningEngines.executeCode: addressed under `reasoningEngines/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2627,7 +2703,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.reasoningEngines.delete: addressed under `reasoningEngines/`, not a project",
+        "aiplatform.reasoningEngines.sandboxEnvironmentTemplates.list: addressed under `reasoningEngines/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.reasoningEngines.sandboxEnvironmentTemplates.delete: addressed under `reasoningEngines/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2643,19 +2723,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.reasoningEngines.sandboxEnvironmentSnapshots.list: addressed under `reasoningEngines/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "aiplatform.reasoningEngines.sandboxEnvironmentSnapshots.get: addressed under `reasoningEngines/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.reasoningEngines.sandboxEnvironmentTemplates.list: addressed under `reasoningEngines/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.reasoningEngines.sandboxEnvironmentTemplates.delete: addressed under `reasoningEngines/`, not a project",
+        "aiplatform.reasoningEngines.sandboxEnvironmentSnapshots.list: addressed under `reasoningEngines/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2663,67 +2735,35 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.files.upload: no predefined role grants its permission",
+        "aiplatform.projects.locations.interactionsHttp.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.files.download: no predefined role grants its permission",
+        "aiplatform.projects.locations.interactionsHttp.create: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.files.get: no predefined role grants its permission",
+        "aiplatform.projects.locations.interactionsHttp.cancel: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.files.delete: no predefined role grants its permission",
+        "aiplatform.projects.locations.voices.delete: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.files.list: no predefined role grants its permission",
+        "aiplatform.projects.locations.voices.list: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.v1.responses: no predefined role grants its permission",
+        "aiplatform.projects.locations.voices.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.v1.responses.get: `projects/*/locations/*/publishers/*/v1/responses/*` has no Alchemy resource to bind",
+        "aiplatform.projects.locations.voices.create: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.publishers.v1.responses.compact: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.publishers.v1.responses.delete: `projects/*/locations/*/publishers/*/v1/responses/*` has no Alchemy resource to bind",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.servingProfiles.patch: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.servingProfiles.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.servingProfiles.delete: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.servingProfiles.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.servingProfiles.create: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.agents.list: no distilled operation listProjectsLocationsAgents",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.projects.locations.agents.get: no distilled operation getProjectsLocationsAgents",
+        "aiplatform.projects.locations.interactions.createStream: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2739,7 +2779,51 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "aiplatform.projects.locations.persistentResources.reboot: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.files.upload: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.files.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.files.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.files.download: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.files.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.v1.responses: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.v1.responses.get: `projects/*/locations/*/publishers/*/v1/responses/*` has no Alchemy resource to bind",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.v1.responses.delete: `projects/*/locations/*/publishers/*/v1/responses/*` has no Alchemy resource to bind",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.publishers.v1.responses.compact: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "aiplatform.projects.locations.endpoints.google.science.inference: `projects/*/locations/*/endpoints/google` has no Alchemy resource to bind",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.endpoints.openapi.embeddings: `projects/*/locations/*/endpoints/openapi` has no Alchemy resource to bind",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2751,11 +2835,31 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.endpoints.openapi.embeddings: `projects/*/locations/*/endpoints/openapi` has no Alchemy resource to bind",
+        "aiplatform.projects.locations.agents.get: no distilled operation getProjectsLocationsAgents",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.persistentResources.reboot: no predefined role grants its permission",
+        "aiplatform.projects.locations.agents.list: no distilled operation listProjectsLocationsAgents",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.servingProfiles.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.servingProfiles.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.servingProfiles.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.servingProfiles.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.projects.locations.servingProfiles.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2763,7 +2867,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.datasets.datasetVersions.get: name collision on GetDatasetVersion",
+        "aiplatform.projects.locations.datasets.datasetVersions.restore: name collision on RestoreDatasetVersion",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2771,36 +2875,76 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.datasets.datasetVersions.restore: name collision on RestoreDatasetVersion",
+        "aiplatform.projects.locations.datasets.datasetVersions.get: name collision on GetDatasetVersion",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.interactions.createStream: no predefined role grants its permission",
+        "aiplatform.interactions.getStream: addressed under `interactions/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.interactionsHttp.create: no predefined role grants its permission",
+        "aiplatform.interactions.cancel: addressed under `interactions/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.interactionsHttp.get: no predefined role grants its permission",
+        "aiplatform.interactions.getPoll: addressed under `interactions/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.projects.locations.interactionsHttp.cancel: no predefined role grants its permission",
+        "aiplatform.batchPredictionJobs.get: addressed under `batchPredictionJobs/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "aiplatform.batchPredictionJobs.create: its path names no project",
+        "aiplatform.publishers.models.predictLongRunning: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.streamGenerateContent: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.countTokens: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.get: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.predict: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.computeTokens: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.generateContent: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.publishers.models.fetchPredictOperation: addressed under `publishers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip("aiplatform.datasets.list: its path names no project", () => Effect.void);
+      test.provider.skip(
+        "aiplatform.datasets.create: its path names no project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.reasoningEngines.list: its path names no project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "aiplatform.reasoningEngines.create: its path names no project",
         () => Effect.void,
       );
       test.provider.skip(
         "aiplatform.batchPredictionJobs.list: its path names no project",
         () => Effect.void,
       );
-      test.provider.skip("aiplatform.datasets.list: its path names no project", () => Effect.void);
       test.provider.skip(
-        "aiplatform.datasets.create: its path names no project",
+        "aiplatform.batchPredictionJobs.create: its path names no project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -2813,14 +2957,6 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "aiplatform.generateInstanceRubrics: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.reasoningEngines.create: its path names no project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "aiplatform.reasoningEngines.list: its path names no project",
         () => Effect.void,
       );
     });

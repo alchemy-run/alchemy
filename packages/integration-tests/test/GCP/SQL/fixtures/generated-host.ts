@@ -71,21 +71,17 @@ export default class SQLGeneratedHost extends GCP.Function<SQLGeneratedHost>()(
     return {
       fetch: serveProbes({
         AcquireInstanceSsrsLease: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddInstanceEntraIdCertificate: probeOutcome(Retry.none(p1({} as never))),
         AddInstanceServerCa: probeOutcome(Retry.none(p2({} as never))),
         AddInstanceServerCertificate: probeOutcome(Retry.none(p3({} as never))),
-        CloneInstance: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CloneInstance: probeOutcome(Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never))),
         CreateBlueGreenDeployment: probeOutcome(
-          Retry.none(
-            p5({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p5({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateSslCertEphemeral: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteBlueGreenDeployment: probeOutcome(
           Retry.none(
@@ -93,20 +89,16 @@ export default class SQLGeneratedHost extends GCP.Function<SQLGeneratedHost>()(
           ),
         ),
         DeleteUser: probeOutcome(Retry.none(p8({} as never))),
-        DemoteInstance: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        DemoteInstance: probeOutcome(Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never))),
         DemoteInstanceMaster: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ExportInstance: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ExportInstance: probeOutcome(Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never))),
         FailoverInstance: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateConnectEphemeralCert: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetBlueGreenDeployment: probeOutcome(
           Retry.none(
@@ -118,9 +110,7 @@ export default class SQLGeneratedHost extends GCP.Function<SQLGeneratedHost>()(
         GetInstanceDiskShrinkConfig: probeOutcome(Retry.none(p17({} as never))),
         GetInstanceLatestRecoveryTime: probeOutcome(Retry.none(p18({} as never))),
         GetSslCert: probeOutcome(Retry.none(p19({ sha1Fingerprint: "alchemy-missing" } as never))),
-        ImportInstance: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ImportInstance: probeOutcome(Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never))),
         ListBackupRuns: probeOutcome(Retry.none(p21({} as never))),
         ListBlueGreenDeployments: probeOutcome(
           Retry.none(p22({ location: "us-central1" } as never)),
@@ -131,73 +121,68 @@ export default class SQLGeneratedHost extends GCP.Function<SQLGeneratedHost>()(
         ListSslCerts: probeOutcome(Retry.none(p26({} as never))),
         ListUsers: probeOutcome(Retry.none(p27({} as never))),
         PerformInstanceDiskShrink: probeOutcome(
-          Retry.none(p28({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p28({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PointInstanceInTimeRestore: probeOutcome(
-          Retry.none(p29({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p29({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PreInstanceCheckMajorVersionUpgrade: probeOutcome(
-          Retry.none(p30({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p30({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PromoteInstanceReplica: probeOutcome(Retry.none(p31({} as never))),
         ReencryptInstance: probeOutcome(
-          Retry.none(p32({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p32({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReleaseInstanceSsrsLease: probeOutcome(Retry.none(p33({} as never))),
         RescheduleInstanceMaintenance: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p34({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResetInstanceReplicaSize: probeOutcome(
-          Retry.none(p35({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p35({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResetInstanceSslConfig: probeOutcome(Retry.none(p36({} as never))),
         RestartInstance: probeOutcome(Retry.none(p37({} as never))),
         RestoreInstanceBackup: probeOutcome(
-          Retry.none(p38({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p38({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RotateInstanceServerCa: probeOutcome(
-          Retry.none(p39({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p39({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartInstanceExternalSync: probeOutcome(
-          Retry.none(p40({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p40({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartInstanceReplica: probeOutcome(Retry.none(p41({} as never))),
         StartWorkloadCapture: probeOutcome(
-          Retry.none(p42({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p42({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartWorkloadCaptureReplay: probeOutcome(
           Retry.none(
-            p43({
-              workloadId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p43({ workloadId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         StopInstanceReplica: probeOutcome(Retry.none(p44({} as never))),
         StopWorkloadCapture: probeOutcome(
-          Retry.none(p45({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p45({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopWorkloadCaptureReplay: probeOutcome(
-          Retry.none(p46({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p46({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SwitchoverBlueGreenDeployment: probeOutcome(
           Retry.none(
             p47({
               blueGreenDeployment: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SwitchoverInstance: probeOutcome(Retry.none(p48({} as never))),
         TruncateInstanceLog: probeOutcome(
-          Retry.none(p49({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p49({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        UpdateUser: probeOutcome(
-          Retry.none(p50({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        UpdateUser: probeOutcome(Retry.none(p50({ alchemyProbe: "alchemy-missing" } as never))),
         VerifyInstanceExternalSyncSettings: probeOutcome(
-          Retry.none(p51({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p51({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

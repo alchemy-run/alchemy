@@ -24,55 +24,53 @@ export default class NotebooksGeneratedHost extends GCP.Function<NotebooksGenera
     const p5 = yield* GCP.Notebooks.GetInstanceConfig();
     const p6 = yield* GCP.Notebooks.ListInstances();
     const p7 = yield* GCP.Notebooks.ReportInstanceInfoSystem(ProbeInstance);
-    const p8 = yield* GCP.Notebooks.ResetInstance(ProbeInstance);
-    const p9 = yield* GCP.Notebooks.ResizeInstanceDisk(ProbeInstance);
-    const p10 = yield* GCP.Notebooks.RestoreInstance(ProbeInstance);
-    const p11 = yield* GCP.Notebooks.RollbackInstance(ProbeInstance);
-    const p12 = yield* GCP.Notebooks.StartInstance(ProbeInstance);
-    const p13 = yield* GCP.Notebooks.StopInstance(ProbeInstance);
-    const p14 = yield* GCP.Notebooks.UpgradeInstance(ProbeInstance);
-    const p15 = yield* GCP.Notebooks.UpgradeInstanceSystem(ProbeInstance);
+    const p8 = yield* GCP.Notebooks.ReportInstanceTelemetry(ProbeInstance);
+    const p9 = yield* GCP.Notebooks.ResetInstance(ProbeInstance);
+    const p10 = yield* GCP.Notebooks.ResizeInstanceDisk(ProbeInstance);
+    const p11 = yield* GCP.Notebooks.RestoreInstance(ProbeInstance);
+    const p12 = yield* GCP.Notebooks.RollbackInstance(ProbeInstance);
+    const p13 = yield* GCP.Notebooks.StartInstance(ProbeInstance);
+    const p14 = yield* GCP.Notebooks.StopInstance(ProbeInstance);
+    const p15 = yield* GCP.Notebooks.UpgradeInstance(ProbeInstance);
+    const p16 = yield* GCP.Notebooks.UpgradeInstanceSystem(ProbeInstance);
     return {
       fetch: serveProbes({
         CheckInstanceAuthorization: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CheckInstanceUpgradability: probeOutcome(Retry.none(p1({} as never))),
         DiagnoseInstance: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateInstanceAccessToken: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetInstance: probeOutcome(Retry.none(p4({} as never))),
         GetInstanceConfig: probeOutcome(Retry.none(p5({ location: "us-central1-a" } as never))),
         ListInstances: probeOutcome(Retry.none(p6({ location: "us-central1-a" } as never))),
         ReportInstanceInfoSystem: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ResetInstance: probeOutcome(
-          Retry.none(p8({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        ReportInstanceTelemetry: probeOutcome(
+          Retry.none(p8({ alchemyProbe: "alchemy-missing" } as never)),
         ),
+        ResetInstance: probeOutcome(Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never))),
         ResizeInstanceDisk: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RestoreInstance: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RollbackInstance: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        StartInstance: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        StopInstance: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        StartInstance: probeOutcome(Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never))),
+        StopInstance: probeOutcome(Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never))),
         UpgradeInstance: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p15({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpgradeInstanceSystem: probeOutcome(
-          Retry.none(p15({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p16({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };
@@ -88,6 +86,7 @@ export default class NotebooksGeneratedHost extends GCP.Function<NotebooksGenera
           GCP.Notebooks.GetInstanceConfigHttp,
           GCP.Notebooks.ListInstancesHttp,
           GCP.Notebooks.ReportInstanceInfoSystemHttp,
+          GCP.Notebooks.ReportInstanceTelemetryHttp,
           GCP.Notebooks.ResetInstanceHttp,
           GCP.Notebooks.ResizeInstanceDiskHttp,
           GCP.Notebooks.RestoreInstanceHttp,

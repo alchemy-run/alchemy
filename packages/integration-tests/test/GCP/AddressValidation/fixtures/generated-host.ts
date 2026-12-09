@@ -20,11 +20,9 @@ export default class AddressValidationGeneratedHost extends GCP.Function<Address
     return {
       fetch: serveProbes({
         ProvideValidationFeedback: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ValidateAddress: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ValidateAddress: probeOutcome(Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

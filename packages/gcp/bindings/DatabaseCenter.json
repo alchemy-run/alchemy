@@ -1,6 +1,7 @@
 {
   "discovery": "databasecenter-v1beta",
   "module": "databasecenter_v1beta",
+  "unstable": true,
   "resources": {},
   "probes": {
     "resources": {},

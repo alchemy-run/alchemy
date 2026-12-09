@@ -160,7 +160,7 @@ export const RagEngineConfigProvider = () =>
       ) {
         const operation = yield* aiplatform.updateRagEngineConfigProjectsLocations({
           name,
-          body: { name, ragManagedDbConfig: desiredConfig(news.mode, spannerTier) },
+          ragManagedDbConfig: desiredConfig(news.mode, spannerTier),
         });
         yield* waitForOperation(operation);
       }

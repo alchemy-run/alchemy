@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface CommitSchemaRequest extends Omit<pubsub.CommitProjectsSchemasRequest, "name"> {
-  /** Id of the schema (`schemas/{schema}`). */
-  schema: string;
+  /** Id of the schema (`schemas/{schemaId}`). */
+  schemaId: string;
 }
 
 export type CommitSchemaShape = () => Effect.Effect<
@@ -27,7 +27,7 @@ export type CommitSchemaShape = () => Effect.Effect<
  * **Example:** Call `schemas.commit`
  * ```typescript
  * const commitSchema = yield* GCP.WorkspaceEvents.CommitSchema();
- * const response = yield* commitSchema({ schema: "..." });
+ * const response = yield* commitSchema({ schemaId: "..." });
  * ```
  *
  * @binding
@@ -55,7 +55,7 @@ export const CommitSchemaHttp = Layer.effect(
       {
         operation: pubsub.commitProjectsSchemas,
         param: "name",
-        children: [["schemas", "schema"]],
+        children: [["schemas", "schemaId"]],
         role: "roles/pubsub.editor",
       },
     ],

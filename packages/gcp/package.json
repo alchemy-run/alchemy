@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/gcp",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Google Cloud resources, Cloud Run, Cloud Functions and GKE for Alchemy.",
   "keywords": [
     "alchemy",
@@ -100,7 +100,6 @@
     "./Dataflow": "./src/Dataflow/index.ts",
     "./Dataform": "./src/Dataform/index.ts",
     "./DataFusion": "./src/DataFusion/index.ts",
-    "./DataLabeling": "./src/DataLabeling/index.ts",
     "./DataLineage": "./src/DataLineage/index.ts",
     "./DataManager": "./src/DataManager/index.ts",
     "./DataMigration": "./src/DataMigration/index.ts",
@@ -154,7 +153,6 @@
     "./ManagedIdentities": "./src/ManagedIdentities/index.ts",
     "./ManagedKafka": "./src/ManagedKafka/index.ts",
     "./Memcache": "./src/Memcache/index.ts",
-    "./MerchantApiReviews": "./src/MerchantApiReviews/index.ts",
     "./Metastore": "./src/Metastore/index.ts",
     "./MigrationCenter": "./src/MigrationCenter/index.ts",
     "./ML": "./src/ML/index.ts",
@@ -220,7 +218,6 @@
     "./Transcoder": "./src/Transcoder/index.ts",
     "./Translate": "./src/Translate/index.ts",
     "./Vault": "./src/Vault/index.ts",
-    "./VideoIntelligence": "./src/VideoIntelligence/index.ts",
     "./Vision": "./src/Vision/index.ts",
     "./VMMigration": "./src/VMMigration/index.ts",
     "./VMwareEngine": "./src/VMwareEngine/index.ts",
@@ -602,11 +599,6 @@
         "bun": "./src/DataFusion/index.ts",
         "default": "./lib/DataFusion/index.js"
       },
-      "./DataLabeling": {
-        "types": "./lib/DataLabeling/index.d.ts",
-        "bun": "./src/DataLabeling/index.ts",
-        "default": "./lib/DataLabeling/index.js"
-      },
       "./DataLineage": {
         "types": "./lib/DataLineage/index.d.ts",
         "bun": "./src/DataLineage/index.ts",
@@ -871,11 +863,6 @@
         "types": "./lib/Memcache/index.d.ts",
         "bun": "./src/Memcache/index.ts",
         "default": "./lib/Memcache/index.js"
-      },
-      "./MerchantApiReviews": {
-        "types": "./lib/MerchantApiReviews/index.d.ts",
-        "bun": "./src/MerchantApiReviews/index.ts",
-        "default": "./lib/MerchantApiReviews/index.js"
       },
       "./Metastore": {
         "types": "./lib/Metastore/index.d.ts",
@@ -1201,11 +1188,6 @@
         "types": "./lib/Vault/index.d.ts",
         "bun": "./src/Vault/index.ts",
         "default": "./lib/Vault/index.js"
-      },
-      "./VideoIntelligence": {
-        "types": "./lib/VideoIntelligence/index.d.ts",
-        "bun": "./src/VideoIntelligence/index.ts",
-        "default": "./lib/VideoIntelligence/index.js"
       },
       "./Vision": {
         "types": "./lib/Vision/index.d.ts",

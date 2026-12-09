@@ -123,11 +123,23 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "spanner.projects.instanceConfigs.create: creates long-lived infrastructure that belongs in a resource, not a runtime call",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "spanner.projects.instances.databases.getScans: Key Visualizer scans; no predefined role grants the permission it checks",
         () => Effect.void,
       );
       test.provider.skip(
         "spanner.projects.instances.databases.dropDatabase: drops the database, which its provider owns",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "spanner.projects.instances.databases.sessions.batchWrite: a streaming RPC (chunked JSON); the request/response client can't consume it",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "spanner.projects.instances.databases.sessions.streamingRead: a streaming RPC (chunked JSON); the request/response client can't consume it",
         () => Effect.void,
       );
       test.provider.skip(
@@ -139,19 +151,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "spanner.projects.instances.databases.sessions.streamingRead: a streaming RPC (chunked JSON); the request/response client can't consume it",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "spanner.projects.instances.databases.sessions.batchWrite: a streaming RPC (chunked JSON); the request/response client can't consume it",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "spanner.projects.instances.databases.sessions.executeStreamingSql: a streaming RPC (chunked JSON); the request/response client can't consume it",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "spanner.projects.instanceConfigs.create: creates long-lived infrastructure that belongs in a resource, not a runtime call",
         () => Effect.void,
       );
     });

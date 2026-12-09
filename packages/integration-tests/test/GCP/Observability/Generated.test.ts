@@ -188,5 +188,33 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
     });
+
+    // Discovery methods with no binding, and why.
+    describe("not generated", () => {
+      test.provider.skip(
+        "observability.projects.locations.reports.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "observability.projects.locations.reports.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "observability.projects.locations.reports.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "observability.projects.locations.reports.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "observability.projects.locations.reports.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "observability.projects.locations.reports.send: no predefined role grants its permission",
+        () => Effect.void,
+      );
+    });
   },
 );

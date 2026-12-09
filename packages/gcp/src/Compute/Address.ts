@@ -120,8 +120,6 @@ export type Address = Resource<
     addressId: string | undefined;
     /** Resource self-link. */
     selfLink: string | undefined;
-    /** `RESERVING`, `RESERVED`, or `IN_USE`. */
-    status: string | undefined;
     /** `EXTERNAL` or `INTERNAL`. */
     addressType: string | undefined;
     /** `IPV4` or `IPV6`. */
@@ -146,8 +144,6 @@ export type Address = Resource<
     labels: Record<string, string>;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
-    /** Self-links of resources using this address. */
-    users: ReadonlyArray<string>;
   },
   never,
   Providers,
@@ -283,7 +279,8 @@ const toAttrs = (address: compute.Address, project: string) => ({
   address: address.address,
   addressId: address.id,
   selfLink: address.selfLink,
-  status: address.status,
+  // `status` and `users` are left out on purpose: both change when something
+  // attaches to the address, which would read as drift on an untouched address.
   addressType: address.addressType,
   ipVersion: address.ipVersion,
   prefixLength: address.prefixLength,
@@ -296,7 +293,6 @@ const toAttrs = (address: compute.Address, project: string) => ({
   description: address.description,
   labels: userLabels(address.labels),
   creationTimestamp: address.creationTimestamp,
-  users: address.users ?? [],
 });
 
 const getByName = (project: string, region: string, address: string) =>
@@ -481,22 +477,20 @@ export const AddressProvider = () =>
       if (current === undefined) {
         const created = yield* compute
           .insertAddresses({
+            name: addressName,
+            description: news.description,
+            address: news.address,
+            addressType: news.addressType,
+            ipVersion: news.ipVersion,
+            prefixLength: news.prefixLength,
+            purpose: news.purpose,
+            network: news.network,
+            subnetwork: news.subnetwork,
+            networkTier: news.networkTier,
+            ipv6EndpointType: news.ipv6EndpointType,
+            ipCollection: news.ipCollection,
             project: env.project,
             region,
-            body: {
-              name: addressName,
-              description: news.description,
-              address: news.address,
-              addressType: news.addressType,
-              ipVersion: news.ipVersion,
-              prefixLength: news.prefixLength,
-              purpose: news.purpose,
-              network: news.network,
-              subnetwork: news.subnetwork,
-              networkTier: news.networkTier,
-              ipv6EndpointType: news.ipv6EndpointType,
-              ipCollection: news.ipCollection,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -525,13 +519,11 @@ export const AddressProvider = () =>
           const latest = (yield* getByName(env.project, region, addressName)) ?? resolved;
           yield* compute
             .setLabelsAddresses({
+              labels: desiredLabels,
+              labelFingerprint: latest.labelFingerprint,
               project: env.project,
               region,
               resource: addressName,
-              body: {
-                labels: desiredLabels,
-                labelFingerprint: latest.labelFingerprint,
-              },
             })
             .pipe(
               Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),

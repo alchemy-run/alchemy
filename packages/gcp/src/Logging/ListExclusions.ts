@@ -6,19 +6,12 @@ import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
-export interface ListExclusionsRequest extends Omit<
-  logging.ListProjectsExclusionsRequest,
-  "parent"
-> {}
+export interface ListExclusionsRequest extends Omit<logging.ListExclusionsRequest, "parent"> {}
 
 export type ListExclusionsShape = () => Effect.Effect<
   (
     request?: ListExclusionsRequest,
-  ) => Effect.Effect<
-    logging.ListExclusionsResponse,
-    logging.ListProjectsExclusionsError,
-    RuntimeContext
-  >
+  ) => Effect.Effect<logging.ListExclusionsResponse, logging.ListExclusionsError, RuntimeContext>
 >;
 
 /**
@@ -57,7 +50,7 @@ export const ListExclusionsHttp = Layer.effect(
     tag: "GCP.Logging.ListExclusions",
     variants: [
       {
-        operation: logging.listProjectsExclusions,
+        operation: logging.listExclusions,
         param: "parent",
         role: "roles/logging.privateLogViewer",
       },

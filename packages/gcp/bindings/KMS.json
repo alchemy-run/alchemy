@@ -29,8 +29,6 @@
   "names": {
     "AsymmetricCryptoKeyVersionDecrypt": "AsymmetricDecrypt",
     "AsymmetricCryptoKeyVersionSign": "AsymmetricSign",
-    "MacCryptoKeyVersionSign": "MacSign",
-    "MacCryptoKeyVersionVerify": "MacVerify",
     "RawCryptoKeyVersionDecrypt": "RawDecrypt",
     "RawCryptoKeyVersionEncrypt": "RawEncrypt",
     "DecapsulateCryptoKeyVersion": "Decapsulate",

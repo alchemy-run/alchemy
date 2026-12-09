@@ -10,20 +10,20 @@ import type { CollectionsEnginesSession } from "./CollectionsEnginesSession.ts";
 import type { DataStoresSession } from "./DataStoresSession.ts";
 
 export interface GetSessionRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresSessionsRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsRequest,
   "name"
 > {}
 
 export type GetSessionShape = (
-  resource: DataStoresSession | CollectionsEnginesSession | CollectionsDataStoresSession,
+  resource: CollectionsDataStoresSession | CollectionsEnginesSession | DataStoresSession,
 ) => Effect.Effect<
   (
     request?: GetSessionRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1Session,
-    | discoveryengine.GetProjectsLocationsDataStoresSessionsError
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsError
     | discoveryengine.GetProjectsLocationsCollectionsEnginesSessionsError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresSessionsError,
+    | discoveryengine.GetProjectsLocationsDataStoresSessionsError,
     RuntimeContext
   >
 >;
@@ -31,13 +31,13 @@ export type GetSessionShape = (
 /**
  * Gets a Session.
  *
- * Bind it to a {@link DataStoresSession} or {@link CollectionsEnginesSession} or {@link CollectionsDataStoresSession} and provide {@link GetSessionHttp}. The
+ * Bind it to a {@link CollectionsDataStoresSession} or {@link CollectionsEnginesSession} or {@link DataStoresSession} and provide {@link GetSessionHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `sessions.get`
  * ```typescript
- * const getSession = yield* GCP.DiscoveryEngine.GetSession(dataStoresSession);
+ * const getSession = yield* GCP.DiscoveryEngine.GetSession(collectionsDataStoresSession);
  * const response = yield* getSession();
  * ```
  *
@@ -64,8 +64,8 @@ export const GetSessionHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetSession",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresSession",
-        operation: discoveryengine.getProjectsLocationsDataStoresSessions,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSession",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSessions,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -76,8 +76,8 @@ export const GetSessionHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresSession",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresSessions,
+        resource: "GCP.DiscoveryEngine.DataStoresSession",
+        operation: discoveryengine.getProjectsLocationsDataStoresSessions,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

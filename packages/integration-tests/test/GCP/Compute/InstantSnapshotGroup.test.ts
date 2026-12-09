@@ -38,14 +38,11 @@ test.provider(
       const { project } = yield* GcpEnvironment.current;
       const error = yield* Effect.flip(
         compute.insertInstantSnapshotGroups({
+          name: "alchemy-isg-probe",
+          description: "alchemy entitlement probe",
           project,
           zone,
           sourceConsistencyGroup: "does-not-exist",
-          body: {
-            name: "alchemy-isg-probe",
-            description: "alchemy entitlement probe",
-            sourceConsistencyGroup: "does-not-exist",
-          },
         }),
       );
       expect(error._tag).toEqual("BadRequest");

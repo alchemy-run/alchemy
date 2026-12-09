@@ -31,7 +31,7 @@ export type ListJobMessagesShape = () => Effect.Effect<
  * **Example:** Call `messages.list`
  * ```typescript
  * const listJobMessages = yield* GCP.Dataflow.ListJobMessages();
- * const response = yield* listJobMessages({ location: "...", jobId: "..." });
+ * const response = yield* listJobMessages({ jobId: "...", location: "..." });
  * ```
  *
  * @binding

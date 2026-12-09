@@ -8,8 +8,13 @@ import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface McpCollectionDataConnectorRequest extends Omit<
   discoveryengine.McpProjectsLocationsCollectionsDataConnectorRequest,
-  "projectsId"
-> {}
+  "name"
+> {
+  /** Location to call in (`projects/{project}/locations/{location}`). */
+  location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
+}
 
 export type McpCollectionDataConnectorShape = () => Effect.Effect<
   (
@@ -24,14 +29,14 @@ export type McpCollectionDataConnectorShape = () => Effect.Effect<
 /**
  * ServeMcpDeleteRequest serves a MCP DELETE request.
  *
- * A call on the stack's project, so it takes no resource.
+ * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link McpCollectionDataConnectorHttp}. The host gets `roles/discoveryengine.agentspaceEditor` on the project.
  *
  * ### Usage
  * **Example:** Call `dataConnector.mcp`
  * ```typescript
  * const mcpCollectionDataConnector = yield* GCP.DiscoveryEngine.McpCollectionDataConnector();
- * const response = yield* mcpCollectionDataConnector({ collectionsId: "...", locationsId: "..." });
+ * const response = yield* mcpCollectionDataConnector({ location: "us-central1", collection: "..." });
  * ```
  *
  * @binding
@@ -60,7 +65,12 @@ export const McpCollectionDataConnectorHttp = Layer.effect(
     variants: [
       {
         operation: discoveryengine.mcpProjectsLocationsCollectionsDataConnector,
-        projectField: "projectsId",
+        param: "name",
+        location: true,
+        children: [
+          ["collections", "collection"],
+          ["dataConnector", ""],
+        ],
         role: "roles/discoveryengine.agentspaceEditor",
       },
     ],

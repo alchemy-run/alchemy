@@ -895,7 +895,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "BatchTargetSiteCreate (discoveryengine.projects.locations.dataStores.siteSearchEngine.targetSites.batchCreate)",
+        "BatchTargetSiteCreate (discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.targetSites.batchCreate)",
         () => probe("BatchTargetSiteCreate", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -927,7 +927,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "CompleteCompletionConfigQuery (discoveryengine.projects.locations.dataStores.completionConfig.completeQuery)",
+        "CompleteCompletionConfigQuery (discoveryengine.projects.locations.collections.dataStores.completionConfig.completeQuery)",
         () => probe("CompleteCompletionConfigQuery", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -975,7 +975,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "DisableSiteSearchEngineAdvancedSiteSearch (discoveryengine.projects.locations.dataStores.siteSearchEngine.disableAdvancedSiteSearch)",
+        "DisableSiteSearchEngineAdvancedSiteSearch (discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.disableAdvancedSiteSearch)",
         () => probe("DisableSiteSearchEngineAdvancedSiteSearch", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -983,7 +983,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "EnableSiteSearchEngineAdvancedSiteSearch (discoveryengine.projects.locations.dataStores.siteSearchEngine.enableAdvancedSiteSearch)",
+        "EnableSiteSearchEngineAdvancedSiteSearch (discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.enableAdvancedSiteSearch)",
         () => probe("EnableSiteSearchEngineAdvancedSiteSearch", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -1031,7 +1031,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "GetDataStoreSiteSearchEngine (discoveryengine.projects.locations.dataStores.getSiteSearchEngine)",
+        "GetDataStoreSiteSearchEngine (discoveryengine.projects.locations.collections.dataStores.getSiteSearchEngine)",
         () => probe("GetDataStoreSiteSearchEngine", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -1191,7 +1191,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "RecrawlSiteSearchEngineUris (discoveryengine.projects.locations.dataStores.siteSearchEngine.recrawlUris)",
+        "RecrawlSiteSearchEngineUris (discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.recrawlUris)",
         () => probe("RecrawlSiteSearchEngineUris", false),
         {
           tags: ["provider:gcp", "provider:gcp:discoveryengine", "live"],
@@ -1219,39 +1219,11 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "discoveryengine.billingAccounts.billingAccountLicenseConfigs.retractLicenseConfig: addressed under `billingAccounts/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "discoveryengine.billingAccounts.billingAccountLicenseConfigs.distributeLicenseConfig: addressed under `billingAccounts/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "discoveryengine.projects.locations.dataStores.siteSearchEngine.sitemaps.delete: `projects/*/locations/*/dataStores/*/siteSearchEngine/sitemaps/*` has no Alchemy resource to bind",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.engines.completionConfig.completeQuery: name collision on CompleteCompletionConfigQuery",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.getSiteSearchEngine: name collision on GetDataStoreSiteSearchEngine",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.completionConfig.completeQuery: name collision on CompleteCompletionConfigQuery",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.enableAdvancedSiteSearch: name collision on EnableSiteSearchEngineAdvancedSiteSearch",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.disableAdvancedSiteSearch: name collision on DisableSiteSearchEngineAdvancedSiteSearch",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.recrawlUris: name collision on RecrawlSiteSearchEngineUris",
+        "discoveryengine.billingAccounts.billingAccountLicenseConfigs.retractLicenseConfig: addressed under `billingAccounts/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -1259,7 +1231,35 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "discoveryengine.projects.locations.collections.dataStores.siteSearchEngine.targetSites.batchCreate: name collision on BatchTargetSiteCreate",
+        "discoveryengine.projects.locations.collections.engines.completionConfig.completeQuery: name collision on CompleteCompletionConfigQuery",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.getSiteSearchEngine: name collision on GetDataStoreSiteSearchEngine",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.siteSearchEngine.disableAdvancedSiteSearch: name collision on DisableSiteSearchEngineAdvancedSiteSearch",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.siteSearchEngine.recrawlUris: name collision on RecrawlSiteSearchEngineUris",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.siteSearchEngine.enableAdvancedSiteSearch: name collision on EnableSiteSearchEngineAdvancedSiteSearch",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.siteSearchEngine.targetSites.batchCreate: name collision on BatchTargetSiteCreate",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.siteSearchEngine.sitemaps.delete: `projects/*/locations/*/dataStores/*/siteSearchEngine/sitemaps/*` has no Alchemy resource to bind",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "discoveryengine.projects.locations.dataStores.completionConfig.completeQuery: name collision on CompleteCompletionConfigQuery",
         () => Effect.void,
       );
     });

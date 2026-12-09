@@ -36,24 +36,18 @@ export default class AlloyDBGeneratedHost extends GCP.Function<AlloyDBGeneratedH
     return {
       fetch: serveProbes({
         CreatesecondaryCluster: probeOutcome(
-          Retry.none(
-            p0({ location: "us-west1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-west1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreatesecondaryClusterInstance: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ExportCluster: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ExportCluster: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
         FailoverInstance: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ImportCluster: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ImportCluster: probeOutcome(Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never))),
         InjectInstanceFault: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListBackups: probeOutcome(Retry.none(p6({ location: "us-west1" } as never))),
         ListClusterInstances: probeOutcome(Retry.none(p7({} as never))),
@@ -62,28 +56,20 @@ export default class AlloyDBGeneratedHost extends GCP.Function<AlloyDBGeneratedH
         ListSupportedDatabaseFlags: probeOutcome(
           Retry.none(p10({ location: "us-west1" } as never)),
         ),
-        PromoteCluster: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        PromoteCluster: probeOutcome(Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never))),
         RestartInstance: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RestoreCluster: probeOutcome(
-          Retry.none(
-            p13({ location: "us-west1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p13({ location: "us-west1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RestoreClusterFromCloudSQL: probeOutcome(
-          Retry.none(
-            p14({ location: "us-west1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p14({ location: "us-west1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SwitchoverCluster: probeOutcome(
-          Retry.none(p15({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p15({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        UpgradeCluster: probeOutcome(
-          Retry.none(p16({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        UpgradeCluster: probeOutcome(Retry.none(p16({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

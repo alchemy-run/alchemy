@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface PatchSnapshotRequest extends Omit<pubsub.PatchProjectsSnapshotsRequest, "name"> {
-  /** Id of the snapshot (`snapshots/{snapshot}`). */
-  snapshot: string;
+  /** Id of the snapshot (`snapshots/{snapshotId}`). */
+  snapshotId: string;
 }
 
 export type PatchSnapshotShape = () => Effect.Effect<
@@ -27,7 +27,7 @@ export type PatchSnapshotShape = () => Effect.Effect<
  * **Example:** Call `snapshots.patch`
  * ```typescript
  * const patchSnapshot = yield* GCP.WorkspaceEvents.PatchSnapshot();
- * const response = yield* patchSnapshot({ snapshot: "..." });
+ * const response = yield* patchSnapshot({ snapshotId: "..." });
  * ```
  *
  * @binding
@@ -55,7 +55,7 @@ export const PatchSnapshotHttp = Layer.effect(
       {
         operation: pubsub.patchProjectsSnapshots,
         param: "name",
-        children: [["snapshots", "snapshot"]],
+        children: [["snapshots", "snapshotId"]],
         role: "roles/pubsub.editor",
       },
     ],

@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ListDataStoreConversationsRequest extends Omit<
-  discoveryengine.ListProjectsLocationsDataStoresConversationsRequest,
+  discoveryengine.ListProjectsLocationsCollectionsDataStoresConversationsRequest,
   "parent"
 > {}
 
 export type ListDataStoreConversationsShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: ListDataStoreConversationsRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ListConversationsResponse,
-    | discoveryengine.ListProjectsLocationsDataStoresConversationsError
-    | discoveryengine.ListProjectsLocationsCollectionsDataStoresConversationsError,
+    | discoveryengine.ListProjectsLocationsCollectionsDataStoresConversationsError
+    | discoveryengine.ListProjectsLocationsDataStoresConversationsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type ListDataStoreConversationsShape = (
 /**
  * Lists all Conversations by their parent DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ListDataStoreConversationsHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ListDataStoreConversationsHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `conversations.list`
  * ```typescript
- * const listDataStoreConversations = yield* GCP.DiscoveryEngine.ListDataStoreConversations(dataStore);
+ * const listDataStoreConversations = yield* GCP.DiscoveryEngine.ListDataStoreConversations(collectionsDataStore);
  * const response = yield* listDataStoreConversations();
  * ```
  *
@@ -64,14 +64,14 @@ export const ListDataStoreConversationsHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ListDataStoreConversations",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.listProjectsLocationsDataStoresConversations,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresConversations,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresConversations,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.listProjectsLocationsDataStoresConversations,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

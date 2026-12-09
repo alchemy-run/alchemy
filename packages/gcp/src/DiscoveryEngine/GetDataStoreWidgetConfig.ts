@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface GetDataStoreWidgetConfigRequest extends Omit<
-  discoveryengine.GetProjectsLocationsDataStoresWidgetConfigsRequest,
+  discoveryengine.GetProjectsLocationsCollectionsDataStoresWidgetConfigsRequest,
   "name"
 > {
   /** Id of the widgetConfig under the bound resource (`widgetConfigs/{widgetConfig}`). */
@@ -17,14 +17,14 @@ export interface GetDataStoreWidgetConfigRequest extends Omit<
 }
 
 export type GetDataStoreWidgetConfigShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: GetDataStoreWidgetConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1WidgetConfig,
-    | discoveryengine.GetProjectsLocationsDataStoresWidgetConfigsError
-    | discoveryengine.GetProjectsLocationsCollectionsDataStoresWidgetConfigsError,
+    | discoveryengine.GetProjectsLocationsCollectionsDataStoresWidgetConfigsError
+    | discoveryengine.GetProjectsLocationsDataStoresWidgetConfigsError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type GetDataStoreWidgetConfigShape = (
 /**
  * Gets a WidgetConfig.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link GetDataStoreWidgetConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link GetDataStoreWidgetConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `widgetConfigs.get`
  * ```typescript
- * const getDataStoreWidgetConfig = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(dataStore);
+ * const getDataStoreWidgetConfig = yield* GCP.DiscoveryEngine.GetDataStoreWidgetConfig(collectionsDataStore);
  * const response = yield* getDataStoreWidgetConfig({ widgetConfig: "..." });
  * ```
  *
@@ -67,15 +67,15 @@ export const GetDataStoreWidgetConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetDataStoreWidgetConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.getProjectsLocationsDataStoresWidgetConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresWidgetConfigs,
         param: "name",
         children: [["widgetConfigs", "widgetConfig"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.getProjectsLocationsCollectionsDataStoresWidgetConfigs,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.getProjectsLocationsDataStoresWidgetConfigs,
         param: "name",
         children: [["widgetConfigs", "widgetConfig"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },

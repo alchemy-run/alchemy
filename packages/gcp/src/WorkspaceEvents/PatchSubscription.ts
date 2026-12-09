@@ -10,8 +10,8 @@ export interface PatchSubscriptionRequest extends Omit<
   pubsub.PatchProjectsSubscriptionsRequest,
   "name"
 > {
-  /** Id of the subscription (`subscriptions/{subscription}`). */
-  subscription: string;
+  /** Id of the subscription (`subscriptions/{subscriptionId}`). */
+  subscriptionId: string;
 }
 
 export type PatchSubscriptionShape = () => Effect.Effect<
@@ -30,7 +30,7 @@ export type PatchSubscriptionShape = () => Effect.Effect<
  * **Example:** Call `subscriptions.patch`
  * ```typescript
  * const patchSubscription = yield* GCP.WorkspaceEvents.PatchSubscription();
- * const response = yield* patchSubscription({ subscription: "..." });
+ * const response = yield* patchSubscription({ subscriptionId: "..." });
  * ```
  *
  * @binding
@@ -60,7 +60,7 @@ export const PatchSubscriptionHttp = Layer.effect(
       {
         operation: pubsub.patchProjectsSubscriptions,
         param: "name",
-        children: [["subscriptions", "subscription"]],
+        children: [["subscriptions", "subscriptionId"]],
         role: "roles/pubsub.editor",
       },
     ],

@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface PurgeDataStoreBranchDocumentRequest extends Omit<
-  discoveryengine.PurgeProjectsLocationsDataStoresBranchesDocumentsRequest,
+  discoveryengine.PurgeProjectsLocationsCollectionsDataStoresBranchesDocumentsRequest,
   "parent"
 > {
   /** Id of the branch under the bound resource (`branches/{branch}`). */
@@ -17,14 +17,14 @@ export interface PurgeDataStoreBranchDocumentRequest extends Omit<
 }
 
 export type PurgeDataStoreBranchDocumentShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: PurgeDataStoreBranchDocumentRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.PurgeProjectsLocationsDataStoresBranchesDocumentsError
-    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresBranchesDocumentsError,
+    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresBranchesDocumentsError
+    | discoveryengine.PurgeProjectsLocationsDataStoresBranchesDocumentsError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type PurgeDataStoreBranchDocumentShape = (
 /**
  * Permanently deletes all selected Documents in a branch.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link PurgeDataStoreBranchDocumentHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link PurgeDataStoreBranchDocumentHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `documents.purge`
  * ```typescript
- * const purgeDataStoreBranchDocument = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(dataStore);
+ * const purgeDataStoreBranchDocument = yield* GCP.DiscoveryEngine.PurgeDataStoreBranchDocument(collectionsDataStore);
  * const response = yield* purgeDataStoreBranchDocument({ branch: "..." });
  * ```
  *
@@ -67,15 +67,15 @@ export const PurgeDataStoreBranchDocumentHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.PurgeDataStoreBranchDocument",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.purgeProjectsLocationsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.purgeProjectsLocationsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },

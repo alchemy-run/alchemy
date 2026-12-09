@@ -41,14 +41,11 @@ export default class DocumentAIGeneratedHost extends GCP.Function<DocumentAIGene
     return {
       fetch: serveProbes({
         BatchProcessorProcess: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchProcessorVersionProcess: probeOutcome(
           Retry.none(
-            p1({
-              processorVersion: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ processorVersion: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteProcessorVersion: probeOutcome(
@@ -56,28 +53,20 @@ export default class DocumentAIGeneratedHost extends GCP.Function<DocumentAIGene
         ),
         DeployProcessorVersion: probeOutcome(
           Retry.none(
-            p3({
-              processorVersion: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p3({ processorVersion: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DisableProcessor: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        EnableProcessor: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        EnableProcessor: probeOutcome(Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never))),
         EvaluateProcessorVersion: probeOutcome(
           Retry.none(
-            p6({
-              processorVersion: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p6({ processorVersion: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         GenerateSchemaVersion: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetProcessorType: probeOutcome(
           Retry.none(p8({ processorType: "alchemy-missing", location: "us" } as never)),
@@ -100,10 +89,7 @@ export default class DocumentAIGeneratedHost extends GCP.Function<DocumentAIGene
         ListSchemaVersions: probeOutcome(Retry.none(p16({} as never))),
         ProcessProcessorVersion: probeOutcome(
           Retry.none(
-            p17({
-              processorVersion: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p17({ processorVersion: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         ReviewHumanReviewConfigDocument: probeOutcome(
@@ -111,22 +97,19 @@ export default class DocumentAIGeneratedHost extends GCP.Function<DocumentAIGene
             p18({
               processor: "alchemy-missing",
               location: "us",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SetDefaultProcessorVersion: probeOutcome(
-          Retry.none(p19({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p19({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         TrainProcessorVersion: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p20({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UndeployProcessorVersion: probeOutcome(
           Retry.none(
-            p21({
-              processorVersion: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p21({ processorVersion: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
       }),

@@ -11,6 +11,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
+import type { Plan } from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
@@ -1055,6 +1056,58 @@ describe.concurrent(
       { tags: ["live"] },
     );
 
+    // #4040: a binding to a resource created in the same deploy leaves the
+    // Worker's props unresolved at plan time. An explicit rename must still
+    // replace the Worker instead of updating it under its old name.
+    test.provider(
+      "renaming replaces the worker while its bindings are unresolved",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const nameV1 = testName("alchemy-test-worker-rename-a");
+          const nameV2 = testName("alchemy-test-worker-rename-b");
+
+          yield* stack.destroy();
+
+          const v1 = yield* stack.deploy(
+            Effect.gen(function* () {
+              const kv = yield* Cloudflare.KV.Namespace("RenameKvA");
+              return yield* Cloudflare.Worker("RenamedWorker", {
+                main,
+                name: nameV1,
+                workersDev: false,
+                compatibility: { date: "2024-01-01" },
+                env: { KV: kv },
+              });
+            }),
+          );
+          expect(v1.workerName).toEqual(nameV1);
+
+          const program = Effect.gen(function* () {
+            yield* Cloudflare.KV.Namespace("RenameKvA");
+            const kv = yield* Cloudflare.KV.Namespace("RenameKvB");
+            return yield* Cloudflare.Worker("RenamedWorker", {
+              main,
+              name: nameV2,
+              workersDev: false,
+              compatibility: { date: "2024-01-01" },
+              env: { KV: kv },
+            });
+          });
+          const plan = yield* stack.plan(program);
+          expect(plan.resources.RenamedWorker!.action).toEqual("replace");
+
+          const v2 = yield* stack.deploy(program);
+          expect(v2.workerName).toEqual(nameV2);
+          yield* expectWorkerExists(nameV2, accountId);
+          yield* waitForWorkerToBeDeleted(nameV1, accountId);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(nameV2, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"] },
+    );
+
     // #2198: unresolved props bypass the plan probe, and the self-binding forces
     // precreate. A binding-only cycle with resolved props would not test this path.
     for (const scopedAdopt of [undefined, false]) {
@@ -1180,6 +1233,65 @@ describe.concurrent(
               type: "plain_text",
               name: "SELF_NAME",
               text: adopted.workerName,
+            }),
+          );
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(adopted.workerName, accountId);
+        }).pipe(adopt(false), logLevel),
+      { tags: ["live"], timeout: 120_000 },
+    );
+
+    // #3590: precreate reused an adopted Worker that hosted no Durable
+    // Objects, then waited (for hours) for namespaces nothing would create.
+    test.provider(
+      "cyclic precreate adopts a Worker without Durable Objects into one hosting them",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+          const original = yield* stack.deploy(
+            Cloudflare.Worker("CyclicDoOriginal", {
+              script: `export default { fetch() { return new Response("original"); } };\n`,
+              workersDev: false,
+            }),
+          );
+          yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "CyclicDoOriginal" });
+          }).pipe(Effect.provide(stack.state));
+
+          const program = Effect.gen(function* () {
+            const kv = yield* Cloudflare.KV.Namespace("CyclicDoKv");
+            const worker = yield* Cloudflare.Worker("CyclicDoAdopt", {
+              script: `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch() { return new Response("adopted"); } };
+`,
+              name: original.workerName,
+              workersDev: false,
+              env: {
+                KV: kv,
+                Counter: Cloudflare.DurableObject("Counter", { className: "Counter" }),
+              },
+            }).pipe(adopt(true));
+            yield* worker.bind`SELF_NAME`({
+              bindings: [{ type: "plain_text", name: "SELF_NAME", text: worker.workerName }],
+            });
+            return worker;
+          });
+          const adopted = yield* stack.deploy(program);
+          expect(adopted.workerName).toBe(original.workerName);
+          expect(adopted.durableObjectNamespaces.Counter).toBeTruthy();
+          const settings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: adopted.workerName,
+          });
+          expect(settings.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "durable_object_namespace",
+              name: "Counter",
+              className: "Counter",
+              namespaceId: adopted.durableObjectNamespaces.Counter,
             }),
           );
           yield* stack.destroy();
@@ -1619,6 +1731,68 @@ describe.concurrent(
       { tags: ["live"] },
     );
 
+    // #3720: `read` must reproduce the preview URLs a deploy recorded in
+    // `urls`, or the Worker reports drift on every check.
+    test.provider(
+      "previews-only Worker does not drift",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const worker = yield* stack.deploy(
+            Cloudflare.Worker("PreviewDriftWorker", {
+              main,
+              workersDev: { enabled: false, previewsEnabled: true },
+              compatibility: { date: "2024-01-01" },
+            }),
+          );
+          expect(worker.urls).toHaveLength(1);
+
+          const detected = yield* Drift.detect(stack).pipe(Effect.provide(stack.state));
+          expect(detected.resources.PreviewDriftWorker?.action).toBe("unchanged");
+          expect(detected.resources.PreviewDriftWorker?.attr.urls).toEqual(worker.urls);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"] },
+    );
+
+    test.provider(
+      "gradual rollout with an aliased preview URL does not drift",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const program = (marker: string, version?: { traffic: number; alias: string }) =>
+            Cloudflare.Worker("RolloutPreviewWorker", {
+              script: `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+              workersDev: { enabled: true, previewsEnabled: true },
+              version,
+            });
+
+          // A greenfield gradual rollout takes 100% of traffic, so deploy a
+          // stable version first.
+          yield* stack.deploy(program("stable"));
+          const worker = yield* stack.deploy(program("canary", { traffic: 50, alias: "canary" }));
+          expect(worker.urls).toContainEqual(
+            expect.stringMatching(new RegExp(`^https://canary-${worker.workerName}\\.`)),
+          );
+
+          const detected = yield* Drift.detect(stack).pipe(Effect.provide(stack.state));
+          expect(detected.resources.RolloutPreviewWorker?.action).toBe("unchanged");
+          expect(detected.resources.RolloutPreviewWorker?.attr.urls).toEqual(worker.urls);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 120_000 },
+    );
+
     // Dev mode: no workers.dev or custom-domain URLs exist, so the local dev
     // server's localhost URL leads `allUrls` and is the `url`.
     devTest.provider(
@@ -1855,6 +2029,19 @@ describe.concurrent(
             text: "set-outside-alchemy",
             type: "secret_text",
           });
+
+          // The plan shows the dropped secret: the Worker updates and the
+          // secret's binding is planned for removal (`[Worker/DROPPED] unbind`).
+          const droppedPlan = yield* stack.plan(program({ KEPT: Redacted.make("kept") }));
+          const droppedNode = Object.values(droppedPlan.resources).find(
+            (node) => node.resource.LogicalId === "RemovedSecretWorker",
+          );
+          expect(droppedNode?.action).toBe("update");
+          expect(
+            Object.fromEntries(
+              (droppedNode?.bindings ?? []).map((binding) => [binding.sid, binding.action]),
+            ),
+          ).toEqual({ DROPPED: "delete", KEPT: "noop" });
 
           const v2 = yield* stack.deploy(program({ KEPT: Redacted.make("kept") }));
           expect(yield* secretBindings(v2.workerName)).toEqual(["KEPT", "OUTSIDE"]);
@@ -3318,6 +3505,136 @@ export default {
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 360_000 },
+    );
+
+    // A plan names the Durable Object namespaces a deploy deletes.
+    /**
+     * A Worker hosting a SQLite Durable Object class per name; with `kv`, also
+     * bound to a KV namespace the same deploy creates, so its binding is
+     * unresolved at plan time.
+     */
+    const classesWorker = (classes: string[], options?: { kv?: boolean }) =>
+      Effect.gen(function* () {
+        const kv: Record<string, Cloudflare.KV.Namespace> = options?.kv
+          ? { KV: yield* Cloudflare.KV.Namespace("PlanDeletesKv") }
+          : {};
+        return {
+          worker: yield* Cloudflare.Worker("PlanDeletesWorker", {
+            script: `import { DurableObject } from "cloudflare:workers";\n${classes
+              .map((c) => `export class ${c} extends DurableObject {}`)
+              .join("\n")}\nexport default { fetch: () => new Response("ok") };\n`,
+            env: {
+              ...Object.fromEntries(classes.map((c) => [c, Cloudflare.DurableObject(c)])),
+              ...kv,
+            },
+          }),
+        };
+      });
+
+    /** What the plan says a resource's update deletes. */
+    const deletesOf = (plan: Plan, id: string) => {
+      const node = plan.resources[id];
+      return node?.action === "update" ? node.deletes : undefined;
+    };
+
+    test.provider(
+      "a plan that drops a hosted Durable Object class names its namespace as deleted",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const { worker } = yield* stack.deploy(classesWorker(["A", "B"]));
+
+          const dropped = yield* stack.plan(classesWorker(["A"]));
+          expect(dropped.resources.PlanDeletesWorker?.action).toBe("update");
+          expect(deletesOf(dropped, "PlanDeletesWorker")).toEqual([
+            { name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" },
+          ]);
+
+          // A plan that keeps every class deletes nothing.
+          expect(
+            deletesOf(yield* stack.plan(classesWorker(["A", "B"])), "PlanDeletesWorker"),
+          ).toBeUndefined();
+
+          // Another binding still unresolved at plan time (a namespace this
+          // deploy creates) doesn't hide the deletion.
+          expect(
+            deletesOf(yield* stack.plan(classesWorker(["A"], { kv: true })), "PlanDeletesWorker"),
+          ).toEqual([{ name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" }]);
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
+    );
+
+    const counterScript = `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch: () => new Response("ok") };
+`;
+
+    test.provider(
+      "a plan names neither a class renamed with renamedFrom nor one moved to another Worker as deleted",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const v1 = yield* stack.deploy(
+            Effect.gen(function* () {
+              return {
+                ...(yield* classesWorker(["A", "B"])),
+                from: yield* Cloudflare.Worker("PlanMoveFrom", {
+                  script: counterScript,
+                  env: { Counter: Cloudflare.DurableObject("Counter") },
+                }),
+                // The new host exists already, so its name resolves at plan time.
+                to: yield* Cloudflare.Worker("PlanMoveTo", {
+                  script: `export default { fetch: () => new Response("ok") };\n`,
+                }),
+              };
+            }),
+          );
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              // A becomes E under a new binding: the deploy renames it.
+              const worker = yield* Cloudflare.Worker("PlanDeletesWorker", {
+                script: `import { DurableObject } from "cloudflare:workers";
+export class E extends DurableObject {}
+export class B extends DurableObject {}
+export default { fetch: () => new Response("ok") };
+`,
+                env: {
+                  Gauge: Cloudflare.DurableObject("Gauge", { className: "E", renamedFrom: "A" }),
+                  B: Cloudflare.DurableObject("B"),
+                },
+              });
+              // Counter moves to another Worker, declared there; the former
+              // host binds it across scripts (#799).
+              const to = yield* Cloudflare.Worker("PlanMoveTo", {
+                script: counterScript,
+                env: {
+                  Counter: Cloudflare.DurableObject("Counter", {
+                    transferredFrom: "PlanMoveFrom",
+                  }),
+                },
+              });
+              // By its script name, as a move across stacks names it: known
+              // at plan time.
+              const from = yield* Cloudflare.Worker("PlanMoveFrom", {
+                script: counterScript,
+                env: {
+                  Counter: Cloudflare.DurableObject("Counter", { scriptName: v1.to.workerName }),
+                },
+              });
+              return { worker, to, from };
+            }),
+          );
+          expect(plan.resources.PlanDeletesWorker?.action).toBe("update");
+          expect(deletesOf(plan, "PlanDeletesWorker")).toBeUndefined();
+          expect(plan.resources.PlanMoveFrom?.action).toBe("update");
+          expect(deletesOf(plan, "PlanMoveFrom")).toBeUndefined();
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
     );
   },
 );

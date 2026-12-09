@@ -4,26 +4,27 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeGcpProjectBinding } from "../HttpBinding.ts";
+import { makeGcpBinding } from "../HttpBinding.ts";
+import type { AuthorizedViewSetsAuthorizedView } from "./AuthorizedViewSetsAuthorizedView.ts";
+import type { Conversation } from "./Conversation.ts";
 
 export interface GenerateConversationSignedAudioRequest extends Omit<
-  contactcenterinsights.GenerateSignedAudioProjectsLocationsDatasetsConversationsRequest,
+  contactcenterinsights.GenerateSignedAudioProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsRequest,
   "name"
 > {
-  /** Location to call in (`projects/{project}/locations/{location}`). */
-  location: string;
-  /** Id of the dataset (`datasets/{dataset}`). */
-  dataset: string;
-  /** Id of the conversation (`conversations/{conversation}`). */
+  /** Id of the conversation under the bound resource (`conversations/{conversation}`). */
   conversation: string;
 }
 
-export type GenerateConversationSignedAudioShape = () => Effect.Effect<
+export type GenerateConversationSignedAudioShape = (
+  resource: AuthorizedViewSetsAuthorizedView | Conversation,
+) => Effect.Effect<
   (
     request: GenerateConversationSignedAudioRequest,
   ) => Effect.Effect<
     contactcenterinsights.GoogleCloudContactcenterinsightsV1GenerateConversationSignedAudioResponse,
-    contactcenterinsights.GenerateSignedAudioProjectsLocationsDatasetsConversationsError,
+    | contactcenterinsights.GenerateSignedAudioProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsError
+    | contactcenterinsights.GenerateSignedAudioProjectsLocationsConversationsError,
     RuntimeContext
   >
 >;
@@ -31,14 +32,14 @@ export type GenerateConversationSignedAudioShape = () => Effect.Effect<
 /**
  * Gets the signed URI for the audio for the given conversation.
  *
- * A call on the stack's project or one of its locations, so it takes no resource.
- * Provide {@link GenerateConversationSignedAudioHttp}. The host gets `roles/contactcenterinsights.viewer` on the project.
+ * Bind it to a {@link AuthorizedViewSetsAuthorizedView} or {@link Conversation} and provide {@link GenerateConversationSignedAudioHttp}. The
+ * host gets `roles/contactcenterinsights.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `conversations.generateSignedAudio`
  * ```typescript
- * const generateConversationSignedAudio = yield* GCP.ContactCenterInsights.GenerateConversationSignedAudio();
- * const response = yield* generateConversationSignedAudio({ location: "us-central1", dataset: "...", conversation: "..." });
+ * const generateConversationSignedAudio = yield* GCP.ContactCenterInsights.GenerateConversationSignedAudio(authorizedViewSetsAuthorizedView);
+ * const response = yield* generateConversationSignedAudio({ conversation: "..." });
  * ```
  *
  * @binding
@@ -62,18 +63,22 @@ export const GenerateConversationSignedAudio = Binding.Service<GenerateConversat
  */
 export const GenerateConversationSignedAudioHttp = Layer.effect(
   GenerateConversationSignedAudio,
-  makeGcpProjectBinding<GenerateConversationSignedAudioShape>({
+  makeGcpBinding<GenerateConversationSignedAudioShape>({
     tag: "GCP.ContactCenterInsights.GenerateConversationSignedAudio",
     variants: [
       {
-        operation: contactcenterinsights.generateSignedAudioProjectsLocationsDatasetsConversations,
+        resource: "GCP.ContactCenterInsights.AuthorizedViewSetsAuthorizedView",
+        operation:
+          contactcenterinsights.generateSignedAudioProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversations,
         param: "name",
-        location: true,
-        children: [
-          ["datasets", "dataset"],
-          ["conversations", "conversation"],
-        ],
-        role: "roles/contactcenterinsights.viewer",
+        children: [["conversations", "conversation"]],
+        iam: { role: "roles/contactcenterinsights.viewer" },
+      },
+      {
+        resource: "GCP.ContactCenterInsights.Conversation",
+        operation: contactcenterinsights.generateSignedAudioProjectsLocationsConversations,
+        param: "name",
+        iam: { role: "roles/contactcenterinsights.viewer" },
       },
     ],
   }),

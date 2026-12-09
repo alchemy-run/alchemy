@@ -11,21 +11,21 @@ import type { FolderBucketsLink } from "./FolderBucketsLink.ts";
 import type { OrganizationBucketsLink } from "./OrganizationBucketsLink.ts";
 
 export interface GetLinkRequest extends Omit<
-  logging.GetBillingAccountsLocationsBucketsLinksRequest,
+  logging.GetFoldersLocationsBucketsLinksRequest,
   "name"
 > {}
 
 export type GetLinkShape = (
-  resource: BillingBucketsLink | OrganizationBucketsLink | BucketsLink | FolderBucketsLink,
+  resource: FolderBucketsLink | OrganizationBucketsLink | BucketsLink | BillingBucketsLink,
 ) => Effect.Effect<
   (
     request?: GetLinkRequest,
   ) => Effect.Effect<
     logging.Link,
-    | logging.GetBillingAccountsLocationsBucketsLinksError
+    | logging.GetFoldersLocationsBucketsLinksError
     | logging.GetOrganizationsLocationsBucketsLinksError
-    | logging.GetProjectsLocationsBucketsLinksError
-    | logging.GetFoldersLocationsBucketsLinksError,
+    | logging.GetLocationsBucketsLinksError
+    | logging.GetBillingAccountsLocationsBucketsLinksError,
     RuntimeContext
   >
 >;
@@ -33,13 +33,13 @@ export type GetLinkShape = (
 /**
  * Gets a link.
  *
- * Bind it to a {@link BillingBucketsLink} or {@link OrganizationBucketsLink} or {@link BucketsLink} or {@link FolderBucketsLink} and provide {@link GetLinkHttp}. The
+ * Bind it to a {@link FolderBucketsLink} or {@link OrganizationBucketsLink} or {@link BucketsLink} or {@link BillingBucketsLink} and provide {@link GetLinkHttp}. The
  * host gets `roles/logging.linkViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `links.get`
  * ```typescript
- * const getLink = yield* GCP.Logging.GetLink(billingBucketsLink);
+ * const getLink = yield* GCP.Logging.GetLink(folderBucketsLink);
  * const response = yield* getLink();
  * ```
  *
@@ -62,8 +62,8 @@ export const GetLinkHttp = Layer.effect(
     tag: "GCP.Logging.GetLink",
     variants: [
       {
-        resource: "GCP.Logging.BillingBucketsLink",
-        operation: logging.getBillingAccountsLocationsBucketsLinks,
+        resource: "GCP.Logging.FolderBucketsLink",
+        operation: logging.getFoldersLocationsBucketsLinks,
         param: "name",
         iam: { role: "roles/logging.linkViewer" },
       },
@@ -75,13 +75,13 @@ export const GetLinkHttp = Layer.effect(
       },
       {
         resource: "GCP.Logging.BucketsLink",
-        operation: logging.getProjectsLocationsBucketsLinks,
+        operation: logging.getLocationsBucketsLinks,
         param: "name",
         iam: { role: "roles/logging.linkViewer" },
       },
       {
-        resource: "GCP.Logging.FolderBucketsLink",
-        operation: logging.getFoldersLocationsBucketsLinks,
+        resource: "GCP.Logging.BillingBucketsLink",
+        operation: logging.getBillingAccountsLocationsBucketsLinks,
         param: "name",
         iam: { role: "roles/logging.linkViewer" },
       },

@@ -9,34 +9,34 @@ import type { AgentsPlaybooksVersion } from "./AgentsPlaybooksVersion.ts";
 import type { AgentsToolsVersion } from "./AgentsToolsVersion.ts";
 
 export interface RestoreVersionRequest extends Omit<
-  dialogflow.RestoreProjectsLocationsAgentsPlaybooksVersionsRequest,
+  dialogflow.RestoreProjectsLocationsAgentsToolsVersionsRequest,
   "name"
 > {}
 
 export type RestoreVersionShape = (
-  resource: AgentsPlaybooksVersion | AgentsToolsVersion,
+  resource: AgentsToolsVersion | AgentsPlaybooksVersion,
 ) => Effect.Effect<
   (
     request?: RestoreVersionRequest,
   ) => Effect.Effect<
-    | dialogflow.GoogleCloudDialogflowCxV3RestorePlaybookVersionResponse
-    | dialogflow.GoogleCloudDialogflowCxV3RestoreToolVersionResponse,
-    | dialogflow.RestoreProjectsLocationsAgentsPlaybooksVersionsError
-    | dialogflow.RestoreProjectsLocationsAgentsToolsVersionsError,
+    | dialogflow.GoogleCloudDialogflowCxV3RestoreToolVersionResponse
+    | dialogflow.GoogleCloudDialogflowCxV3RestorePlaybookVersionResponse,
+    | dialogflow.RestoreProjectsLocationsAgentsToolsVersionsError
+    | dialogflow.RestoreProjectsLocationsAgentsPlaybooksVersionsError,
     RuntimeContext
   >
 >;
 
 /**
- * Runtime binding for `dialogflow.projects.locations.agents.playbooks.versions.restore`.
+ * Runtime binding for `dialogflow.projects.locations.agents.tools.versions.restore`.
  *
- * Bind it to a {@link AgentsPlaybooksVersion} or {@link AgentsToolsVersion} and provide {@link RestoreVersionHttp}. The
+ * Bind it to a {@link AgentsToolsVersion} or {@link AgentsPlaybooksVersion} and provide {@link RestoreVersionHttp}. The
  * host gets `roles/dialogflow.flowEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `versions.restore`
  * ```typescript
- * const restoreVersion = yield* GCP.Dialogflow.RestoreVersion(agentsPlaybooksVersion);
+ * const restoreVersion = yield* GCP.Dialogflow.RestoreVersion(agentsToolsVersion);
  * const response = yield* restoreVersion();
  * ```
  *
@@ -63,14 +63,14 @@ export const RestoreVersionHttp = Layer.effect(
     tag: "GCP.Dialogflow.RestoreVersion",
     variants: [
       {
-        resource: "GCP.Dialogflow.AgentsPlaybooksVersion",
-        operation: dialogflow.restoreProjectsLocationsAgentsPlaybooksVersions,
+        resource: "GCP.Dialogflow.AgentsToolsVersion",
+        operation: dialogflow.restoreProjectsLocationsAgentsToolsVersions,
         param: "name",
         iam: { role: "roles/dialogflow.flowEditor" },
       },
       {
-        resource: "GCP.Dialogflow.AgentsToolsVersion",
-        operation: dialogflow.restoreProjectsLocationsAgentsToolsVersions,
+        resource: "GCP.Dialogflow.AgentsPlaybooksVersion",
+        operation: dialogflow.restoreProjectsLocationsAgentsPlaybooksVersions,
         param: "name",
         iam: { role: "roles/dialogflow.flowEditor" },
       },

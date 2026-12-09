@@ -66,18 +66,12 @@ export default class WorkflowsBindingsHost extends GCP.Function<WorkflowsBinding
         listWorkflows: listWorkflows({ location: "us-central1", pageSize: 1000 }).pipe(
           Effect.map((page) => (page.workflows ?? []).map((workflow) => workflow.name)),
         ),
-        createExecution: createExecution({
-          body: { argument: JSON.stringify({ name: "alchemy" }) },
-        }),
-        startWaiting: createExecution({
-          body: { argument: JSON.stringify({ name: "waiter", wait: true }) },
-        }),
+        createExecution: createExecution({ argument: JSON.stringify({ name: "alchemy" }) }),
+        startWaiting: createExecution({ argument: JSON.stringify({ name: "waiter", wait: true }) }),
         workflow: Effect.all({ workflow: getWorkflow(), revisions: listRevisions() }),
         listExecutions: listExecutions(),
         getExecution: Effect.flatMap(execution, (execution) => getExecution({ execution })),
-        cancelExecution: Effect.flatMap(execution, (execution) =>
-          cancelExecution({ execution, body: {} }),
-        ),
+        cancelExecution: Effect.flatMap(execution, (execution) => cancelExecution({ execution })),
         stepEntries: Effect.gen(function* () {
           const id = yield* execution;
           const listed = yield* listStepEntries({ execution: id });
@@ -88,22 +82,20 @@ export default class WorkflowsBindingsHost extends GCP.Function<WorkflowsBinding
         // The push Eventarc delivers for a Cloud Storage notification; the
         // execution's argument is the CloudEvent built from it.
         triggerPubsub: triggerPubsub({
-          body: {
-            GCPCloudEventsMode: "GCS_NOTIFICATION",
-            subscription: "projects/alchemy/subscriptions/workflows-binding",
-            message: {
-              messageId: "1",
-              publishTime: "2026-01-01T00:00:00Z",
-              data: btoa(JSON.stringify({ kind: "storage#object", bucket: "b", name: "o" })),
-              attributes: {
-                eventType: "OBJECT_FINALIZE",
-                bucketId: "b",
-                objectId: "o",
-                payloadFormat: "JSON_API_V1",
-                notificationConfig: "projects/_/buckets/b/notificationConfigs/1",
-                objectGeneration: "1",
-                eventTime: "2026-01-01T00:00:00Z",
-              },
+          GCPCloudEventsMode: "GCS_NOTIFICATION",
+          subscription: "projects/alchemy/subscriptions/workflows-binding",
+          message: {
+            messageId: "1",
+            publishTime: "2026-01-01T00:00:00Z",
+            data: btoa(JSON.stringify({ kind: "storage#object", bucket: "b", name: "o" })),
+            attributes: {
+              eventType: "OBJECT_FINALIZE",
+              bucketId: "b",
+              objectId: "o",
+              payloadFormat: "JSON_API_V1",
+              notificationConfig: "projects/_/buckets/b/notificationConfigs/1",
+              objectGeneration: "1",
+              eventTime: "2026-01-01T00:00:00Z",
             },
           },
         }),

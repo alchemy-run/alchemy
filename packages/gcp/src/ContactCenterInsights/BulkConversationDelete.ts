@@ -7,13 +7,11 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface BulkConversationDeleteRequest extends Omit<
-  contactcenterinsights.BulkDeleteProjectsLocationsDatasetsConversationsRequest,
+  contactcenterinsights.BulkDeleteProjectsLocationsConversationsRequest,
   "parent"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
-  /** Id of the dataset (`datasets/{dataset}`). */
-  dataset: string;
 }
 
 export type BulkConversationDeleteShape = () => Effect.Effect<
@@ -21,7 +19,7 @@ export type BulkConversationDeleteShape = () => Effect.Effect<
     request: BulkConversationDeleteRequest,
   ) => Effect.Effect<
     contactcenterinsights.GoogleLongrunningOperation,
-    contactcenterinsights.BulkDeleteProjectsLocationsDatasetsConversationsError,
+    contactcenterinsights.BulkDeleteProjectsLocationsConversationsError,
     RuntimeContext
   >
 >;
@@ -36,7 +34,7 @@ export type BulkConversationDeleteShape = () => Effect.Effect<
  * **Example:** Call `conversations.bulkDelete`
  * ```typescript
  * const bulkConversationDelete = yield* GCP.ContactCenterInsights.BulkConversationDelete();
- * const response = yield* bulkConversationDelete({ location: "us-central1", dataset: "..." });
+ * const response = yield* bulkConversationDelete({ location: "us-central1" });
  * ```
  *
  * @binding
@@ -64,10 +62,9 @@ export const BulkConversationDeleteHttp = Layer.effect(
     tag: "GCP.ContactCenterInsights.BulkConversationDelete",
     variants: [
       {
-        operation: contactcenterinsights.bulkDeleteProjectsLocationsDatasetsConversations,
+        operation: contactcenterinsights.bulkDeleteProjectsLocationsConversations,
         param: "parent",
         location: true,
-        children: [["datasets", "dataset"]],
         role: "roles/contactcenterinsights.editor",
       },
     ],

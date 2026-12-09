@@ -7,11 +7,13 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface GetDataStoreSiteSearchEngineRequest extends Omit<
-  discoveryengine.GetSiteSearchEngineProjectsLocationsDataStoresRequest,
+  discoveryengine.GetSiteSearchEngineProjectsLocationsCollectionsDataStoresRequest,
   "name"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
   /** Id of the dataStore (`dataStores/{dataStore}`). */
   dataStore: string;
 }
@@ -21,7 +23,7 @@ export type GetDataStoreSiteSearchEngineShape = () => Effect.Effect<
     request: GetDataStoreSiteSearchEngineRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1SiteSearchEngine,
-    discoveryengine.GetSiteSearchEngineProjectsLocationsDataStoresError,
+    discoveryengine.GetSiteSearchEngineProjectsLocationsCollectionsDataStoresError,
     RuntimeContext
   >
 >;
@@ -36,7 +38,7 @@ export type GetDataStoreSiteSearchEngineShape = () => Effect.Effect<
  * **Example:** Call `dataStores.getSiteSearchEngine`
  * ```typescript
  * const getDataStoreSiteSearchEngine = yield* GCP.DiscoveryEngine.GetDataStoreSiteSearchEngine();
- * const response = yield* getDataStoreSiteSearchEngine({ location: "us-central1", dataStore: "..." });
+ * const response = yield* getDataStoreSiteSearchEngine({ location: "us-central1", collection: "...", dataStore: "..." });
  * ```
  *
  * @binding
@@ -64,10 +66,11 @@ export const GetDataStoreSiteSearchEngineHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.GetDataStoreSiteSearchEngine",
     variants: [
       {
-        operation: discoveryengine.getSiteSearchEngineProjectsLocationsDataStores,
+        operation: discoveryengine.getSiteSearchEngineProjectsLocationsCollectionsDataStores,
         param: "name",
         location: true,
         children: [
+          ["collections", "collection"],
           ["dataStores", "dataStore"],
           ["siteSearchEngine", ""],
         ],

@@ -30,20 +30,16 @@ export default class FilestoreGeneratedHost extends GCP.Function<FilestoreGenera
         ListInstances: probeOutcome(Retry.none(p1({ location: "us-central1" } as never))),
         ListInstanceSnapshots: probeOutcome(Retry.none(p2({} as never))),
         PauseInstanceReplica: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PromoteInstanceReplica: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RestoreInstance: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestoreInstance: probeOutcome(Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never))),
         ResumeInstanceReplica: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RevertInstance: probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RevertInstance: probeOutcome(Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

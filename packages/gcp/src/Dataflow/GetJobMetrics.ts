@@ -31,7 +31,7 @@ export type GetJobMetricsShape = () => Effect.Effect<
  * **Example:** Call `jobs.getMetrics`
  * ```typescript
  * const getJobMetrics = yield* GCP.Dataflow.GetJobMetrics();
- * const response = yield* getJobMetrics({ jobId: "...", location: "..." });
+ * const response = yield* getJobMetrics({ location: "...", jobId: "..." });
  * ```
  *
  * @binding

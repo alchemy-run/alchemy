@@ -37,16 +37,16 @@ export default class PrivateCAGeneratedHost extends GCP.Function<PrivateCAGenera
     return {
       fetch: serveProbes({
         ActivateCertificateAuthority: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateCaPoolCertificate: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DisableCertificateAuthority: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         EnableCertificateAuthority: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchCertificateAuthority: probeOutcome(Retry.none(p4({} as never))),
         GetCaPool: probeOutcome(Retry.none(p5({} as never))),
@@ -68,30 +68,24 @@ export default class PrivateCAGeneratedHost extends GCP.Function<PrivateCAGenera
         ),
         PatchCaPoolCertificate: probeOutcome(
           Retry.none(
-            p14({
-              certificate: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p14({ certificate: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchCertificateAuthorityCertificateRevocationList: probeOutcome(
           Retry.none(
             p15({
               certificateRevocationList: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RevokeCaPoolCertificate: probeOutcome(
           Retry.none(
-            p16({
-              certificate: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p16({ certificate: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         UndeleteCertificateAuthority: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p17({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

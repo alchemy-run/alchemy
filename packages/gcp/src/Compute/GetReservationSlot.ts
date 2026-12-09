@@ -31,7 +31,7 @@ export type GetReservationSlotShape = () => Effect.Effect<
  * **Example:** Call `reservationSlots.get`
  * ```typescript
  * const getReservationSlot = yield* GCP.Compute.GetReservationSlot();
- * const response = yield* getReservationSlot({ zone: "...", parentName: "...", reservationSlot: "..." });
+ * const response = yield* getReservationSlot({ parentName: "...", reservationSlot: "...", zone: "..." });
  * ```
  *
  * @binding

@@ -26,7 +26,7 @@ export default class DataFusionGeneratedHost extends GCP.Function<DataFusionGene
     return {
       fetch: serveProbes({
         CreateInstanceDnsPeering: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteInstanceDnsPeering: probeOutcome(
           Retry.none(p1({ dnsPeering: "alchemy-missing" } as never)),
@@ -35,9 +35,7 @@ export default class DataFusionGeneratedHost extends GCP.Function<DataFusionGene
         ListInstanceDnsPeerings: probeOutcome(Retry.none(p3({} as never))),
         ListInstances: probeOutcome(Retry.none(p4({ location: "us-central1" } as never))),
         ListVersions: probeOutcome(Retry.none(p5({ location: "us-central1" } as never))),
-        RestartInstance: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestartInstance: probeOutcome(Retry.none(p6({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

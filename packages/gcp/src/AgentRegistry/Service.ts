@@ -219,7 +219,7 @@ export const ServiceProvider = () =>
           registry.createProjectsLocationsServices({
             parent: locationParent(env.project, location),
             serviceId,
-            body,
+            ...body,
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) yield* waitForOperation(created);
@@ -245,9 +245,9 @@ export const ServiceProvider = () =>
       if (mask.length > 0) {
         const patched = yield* retryTransient(
           registry.patchProjectsLocationsServices({
-            name: current.name ?? name,
             updateMask: mask,
-            body: { ...body, name: current.name ?? name },
+            ...body,
+            name: current.name ?? name,
           }),
         );
         yield* waitForOperation(patched);

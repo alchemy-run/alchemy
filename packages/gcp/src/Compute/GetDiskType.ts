@@ -24,7 +24,7 @@ export type GetDiskTypeShape = () => Effect.Effect<
  * **Example:** Call `diskTypes.get`
  * ```typescript
  * const getDiskType = yield* GCP.Compute.GetDiskType();
- * const response = yield* getDiskType({ diskType: "...", zone: "..." });
+ * const response = yield* getDiskType({ zone: "...", diskType: "..." });
  * ```
  *
  * @binding

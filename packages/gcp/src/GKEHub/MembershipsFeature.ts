@@ -339,12 +339,10 @@ export const MembershipsFeatureProvider = () =>
       if (current === undefined) {
         const created = yield* gkehub
           .createProjectsLocationsMembershipsFeatures({
+            labels: desiredLabels,
+            spec: news.spec,
             parent: membership,
             featureId,
-            body: {
-              labels: desiredLabels,
-              spec: news.spec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -369,9 +367,9 @@ export const MembershipsFeatureProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* gkehub.patchProjectsLocationsMembershipsFeatures({
+          spec: news.spec,
           name: current.name ?? name,
           updateMask: mask,
-          body: { spec: news.spec },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

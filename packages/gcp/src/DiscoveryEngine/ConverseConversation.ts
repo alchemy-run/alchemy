@@ -10,23 +10,23 @@ import type { CollectionsEnginesConversation } from "./CollectionsEnginesConvers
 import type { DataStoresConversation } from "./DataStoresConversation.ts";
 
 export interface ConverseConversationRequest extends Omit<
-  discoveryengine.ConverseProjectsLocationsDataStoresConversationsRequest,
+  discoveryengine.ConverseProjectsLocationsCollectionsDataStoresConversationsRequest,
   "name"
 > {}
 
 export type ConverseConversationShape = (
   resource:
-    | DataStoresConversation
+    | CollectionsDataStoresConversation
     | CollectionsEnginesConversation
-    | CollectionsDataStoresConversation,
+    | DataStoresConversation,
 ) => Effect.Effect<
   (
     request?: ConverseConversationRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ConverseConversationResponse,
-    | discoveryengine.ConverseProjectsLocationsDataStoresConversationsError
+    | discoveryengine.ConverseProjectsLocationsCollectionsDataStoresConversationsError
     | discoveryengine.ConverseProjectsLocationsCollectionsEnginesConversationsError
-    | discoveryengine.ConverseProjectsLocationsCollectionsDataStoresConversationsError,
+    | discoveryengine.ConverseProjectsLocationsDataStoresConversationsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type ConverseConversationShape = (
 /**
  * Converses a conversation.
  *
- * Bind it to a {@link DataStoresConversation} or {@link CollectionsEnginesConversation} or {@link CollectionsDataStoresConversation} and provide {@link ConverseConversationHttp}. The
+ * Bind it to a {@link CollectionsDataStoresConversation} or {@link CollectionsEnginesConversation} or {@link DataStoresConversation} and provide {@link ConverseConversationHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `conversations.converse`
  * ```typescript
- * const converseConversation = yield* GCP.DiscoveryEngine.ConverseConversation(dataStoresConversation);
+ * const converseConversation = yield* GCP.DiscoveryEngine.ConverseConversation(collectionsDataStoresConversation);
  * const response = yield* converseConversation();
  * ```
  *
@@ -69,8 +69,8 @@ export const ConverseConversationHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ConverseConversation",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresConversation",
-        operation: discoveryengine.converseProjectsLocationsDataStoresConversations,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresConversation",
+        operation: discoveryengine.converseProjectsLocationsCollectionsDataStoresConversations,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -81,8 +81,8 @@ export const ConverseConversationHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresConversation",
-        operation: discoveryengine.converseProjectsLocationsCollectionsDataStoresConversations,
+        resource: "GCP.DiscoveryEngine.DataStoresConversation",
+        operation: discoveryengine.converseProjectsLocationsDataStoresConversations,
         param: "name",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

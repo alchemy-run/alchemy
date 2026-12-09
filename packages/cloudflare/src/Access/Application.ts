@@ -45,7 +45,9 @@ export type ApplicationType =
   | "infrastructure"
   | "app_launcher"
   | "biso"
-  | "dash_sso";
+  | "dash_sso"
+  | "mcp"
+  | "mcp_portal";
 
 /**
  * A destination that this Access application protects.
@@ -474,6 +476,45 @@ export type ApplicationLookup =
  * });
  * ```
  *
+ * ### MCP server portals
+ * Gate an MCP server portal with a `mcp_portal` app, and each server behind
+ * it with a `mcp` app. Adding a server to the portal itself is configured
+ * outside Alchemy.
+ *
+ * **Example:** Gate an MCP portal and a server behind it
+ * ```typescript
+ * const allowTeam = yield* Cloudflare.Access.Policy("AllowTeam", {
+ *   name: "Allow example.com",
+ *   decision: "allow",
+ *   include: [{ emailDomain: { domain: "example.com" } }],
+ * });
+ *
+ * const portal = yield* Cloudflare.Access.McpPortal("Portal", {
+ *   portalId: "team",
+ *   hostname: "mcp.example.com",
+ * });
+ * yield* Cloudflare.Access.Application("PortalAccess", {
+ *   type: "mcp_portal",
+ *   destinations: [{ type: "public", uri: portal.hostname }],
+ *   policies: [allowTeam],
+ *   oauthConfiguration: {
+ *     enabled: true,
+ *     dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+ *   },
+ * });
+ *
+ * const server = yield* Cloudflare.Access.McpServer("Docs", {
+ *   serverId: "docs",
+ *   hostname: "https://docs.example.com/mcp",
+ *   authType: "unauthenticated",
+ * });
+ * yield* Cloudflare.Access.Application("DocsAccess", {
+ *   type: "mcp",
+ *   destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+ *   policies: [allowTeam],
+ * });
+ * ```
+ *
  * ### Adopting an existing application
  * **Example:** Take over an application by its Cloudflare id
  * ```typescript
@@ -819,35 +860,37 @@ export const ApplicationProvider = () =>
           (body.domain === undefined || body.domain === observed.domain
             ? observed.destinations
             : undefined);
-        const updated = yield* zeroTrust
-          .updateAccessApplicationForAccount({
-            ...preservedSettings(observed),
-            accountId,
-            appId: observed.id,
-            domain: body.domain ?? observed.domain,
-            type: news.type,
-            name: resolvedName,
-            ...definedOnly({
-              sessionDuration: body.sessionDuration,
-              allowedIdps:
-                body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
-              autoRedirectToIdentity: body.autoRedirectToIdentity,
-              appLauncherVisible: body.appLauncherVisible,
-              tags: body.tags === undefined ? undefined : Array.from(body.tags),
-              policies: toRequestPolicies(
-                attachObservedPolicyIds(body.policies, observed.policies),
-              ),
-              destinations: destinations === undefined ? undefined : Array.from(destinations),
-              // Merge a partial managed OAuth configuration over the live one.
-              oauthConfiguration: toRequestOAuthConfiguration(
-                mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
-              ),
-            }),
-            ...mergeSettings(observed, settingsOf(body)),
-          })
-          // A just-added policy reference may still be propagating, or the
-          // call may be throttled (403) — ride out both.
-          .pipe(retryTransientAccessError);
+        const updated = yield* (
+          zeroTrust
+            .updateAccessApplicationForAccount({
+              ...preservedSettings(observed),
+              accountId,
+              appId: observed.id,
+              domain: body.domain ?? observed.domain,
+              type: news.type,
+              name: resolvedName,
+              ...definedOnly({
+                sessionDuration: body.sessionDuration,
+                allowedIdps:
+                  body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
+                autoRedirectToIdentity: body.autoRedirectToIdentity,
+                appLauncherVisible: body.appLauncherVisible,
+                tags: body.tags === undefined ? undefined : Array.from(body.tags),
+                policies: toRequestPolicies(
+                  attachObservedPolicyIds(body.policies, observed.policies),
+                ),
+                destinations: destinations === undefined ? undefined : Array.from(destinations),
+                // Merge a partial managed OAuth configuration over the live one.
+                oauthConfiguration: toRequestOAuthConfiguration(
+                  mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
+                ),
+              }),
+              ...mergeSettings(observed, settingsOf(body)),
+            })
+            // A just-added policy reference may still be propagating, or the
+            // call may be throttled (403) — ride out both.
+            .pipe(retryTransientAccessError)
+        );
         observed = narrowApp(updated as Parameters<typeof narrowApp>[0]);
       }
 
@@ -1054,9 +1097,7 @@ const toAttributes = (
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
-const undefArr = <T>(
-  v: ReadonlyArray<T | null> | null | undefined,
-): ReadonlyArray<T> | undefined =>
+const undefArr = <T>(v: ReadonlyArray<T | null> | null | undefined): ReadonlyArray<T> | undefined =>
   v == null ? undefined : (v.filter((x) => x != null) as ReadonlyArray<T>);
 
 interface RawOAuthConfiguration {

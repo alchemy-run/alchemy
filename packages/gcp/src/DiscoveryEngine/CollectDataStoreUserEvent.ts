@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface CollectDataStoreUserEventRequest extends Omit<
-  discoveryengine.CollectProjectsLocationsDataStoresUserEventsRequest,
+  discoveryengine.CollectProjectsLocationsCollectionsDataStoresUserEventsRequest,
   "parent"
 > {}
 
 export type CollectDataStoreUserEventShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: CollectDataStoreUserEventRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleApiHttpBody,
-    | discoveryengine.CollectProjectsLocationsDataStoresUserEventsError
-    | discoveryengine.CollectProjectsLocationsCollectionsDataStoresUserEventsError,
+    | discoveryengine.CollectProjectsLocationsCollectionsDataStoresUserEventsError
+    | discoveryengine.CollectProjectsLocationsDataStoresUserEventsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type CollectDataStoreUserEventShape = (
 /**
  * Writes a single user event from the browser.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link CollectDataStoreUserEventHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link CollectDataStoreUserEventHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `userEvents.collect`
  * ```typescript
- * const collectDataStoreUserEvent = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(dataStore);
+ * const collectDataStoreUserEvent = yield* GCP.DiscoveryEngine.CollectDataStoreUserEvent(collectionsDataStore);
  * const response = yield* collectDataStoreUserEvent();
  * ```
  *
@@ -64,14 +64,14 @@ export const CollectDataStoreUserEventHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.CollectDataStoreUserEvent",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.collectProjectsLocationsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.collectProjectsLocationsCollectionsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.collectProjectsLocationsCollectionsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.collectProjectsLocationsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

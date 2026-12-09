@@ -21,17 +21,13 @@ export default class CloudProfilerGeneratedHost extends GCP.Function<CloudProfil
     const p3 = yield* GCP.CloudProfiler.PatchProfile();
     return {
       fetch: serveProbes({
-        CreateProfile: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateProfile: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         CreateProfileOffline: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListProfiles: probeOutcome(Retry.none(p2({} as never))),
         PatchProfile: probeOutcome(
-          Retry.none(
-            p3({ profile: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ profile: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

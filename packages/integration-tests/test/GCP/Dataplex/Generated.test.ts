@@ -223,6 +223,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "ListEntryGroupEntryLinks (dataplex.projects.locations.entryGroups.entryLinks.list)",
+        () => probe("ListEntryGroupEntryLinks", true),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "RequestEntryGroupBatchMetadataChange (dataplex.projects.locations.entryGroups.requestBatchMetadataChange)",
         () => probe("RequestEntryGroupBatchMetadataChange", false),
         {
@@ -505,6 +513,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "CreateEntryLinkType (dataplex.projects.locations.entryLinkTypes.create)",
+        () => probe("CreateEntryLinkType", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "CreateMetadataJob (dataplex.projects.locations.metadataJobs.create)",
         () => probe("CreateMetadataJob", false),
         {
@@ -521,8 +537,24 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "DeleteEntryLinkType (dataplex.projects.locations.entryLinkTypes.delete)",
+        () => probe("DeleteEntryLinkType", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "GetChangeRequest (dataplex.projects.locations.changeRequests.get)",
         () => probe("GetChangeRequest", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "GetEntryLinkType (dataplex.projects.locations.entryLinkTypes.get)",
+        () => probe("GetEntryLinkType", false),
         {
           tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
           timeout: 600_000,
@@ -585,6 +617,14 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
+        "ListEntryLinkTypes (dataplex.projects.locations.entryLinkTypes.list)",
+        () => probe("ListEntryLinkTypes", true),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
         "ListEntryTypes (dataplex.projects.locations.entryTypes.list)",
         () => probe("ListEntryTypes", true),
         {
@@ -627,6 +667,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "PatchChangeRequest (dataplex.projects.locations.changeRequests.patch)",
         () => probe("PatchChangeRequest", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "PatchEntryLinkType (dataplex.projects.locations.entryLinkTypes.patch)",
+        () => probe("PatchEntryLinkType", false),
         {
           tags: ["provider:gcp", "provider:gcp:dataplex", "live"],
           timeout: 600_000,

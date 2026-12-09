@@ -277,6 +277,8 @@ interface DiscoveryMethod {
   httpMethod?: string;
   description?: string;
   parameters?: Record<string, { pattern?: string; location?: string }>;
+  /** The request body's schema. */
+  request?: { $ref: string };
 }
 
 interface DiscoveryResource {
@@ -406,30 +408,50 @@ type OperationMetas = {
  */
 const PROPOSALS: Record<string, Record<string, { actions: string[]; roles: string[] }>> = {};
 
-/** Required member names of an interface in the distilled module. */
-const requiredMembers = (source: string, name: string): string[] => {
-  const start = source.indexOf(`export interface ${name} {`);
-  if (start === -1) return [];
-  const end = source.indexOf("\n}", start);
-  return [...source.slice(start, end).matchAll(/^ {2}"?([\w.$]+)"?: /gm)].map((m) => m[1]!);
+/**
+ * An interface declared in the distilled module: its text up to the closing
+ * brace, and its `extends` clause. Distilled inlines a request body into the
+ * operation's input (`interface XRequest extends Omit<Body, "name"> { …path
+ * and query members }`), and declares an input identical to another one as
+ * an alias (`type XRequest = YRequest`), which this follows.
+ */
+const declarationOf = (
+  source: string,
+  name: string,
+): { readonly text: string; readonly base: string | undefined } | undefined => {
+  const alias = new RegExp(`^export type ${name} = (\\w+);?$`, "m").exec(source);
+  if (alias) return declarationOf(source, alias[1]!);
+  const head = new RegExp(`^export interface ${name}(?: extends ([^{]+))? \\{`, "m").exec(source);
+  if (!head) return undefined;
+  return {
+    text: source.slice(head.index, source.indexOf("\n}", head.index)),
+    base: head[1]?.trim(),
+  };
 };
 
-/** The text of an interface declaration, or "" when it isn't there. */
-const interfaceBody = (source: string, name: string) => {
-  const start = source.indexOf(`export interface ${name} {`);
-  return start === -1 ? "" : source.slice(start, source.indexOf("\n}", start));
+/** Required member names of an interface in the distilled module. */
+const requiredMembers = (source: string, name: string): string[] =>
+  [...(declarationOf(source, name)?.text ?? "").matchAll(/^ {2}"?([\w.$]+)"?: /gm)].map(
+    (m) => m[1]!,
+  );
+
+/**
+ * Whether a request sends a JSON body: distilled inlines the body's members
+ * into the input (an `extends` clause), or names it `body`.
+ */
+const hasRequestBody = (source: string, name: string) => {
+  const declaration = declarationOf(source, name);
+  return (
+    declaration !== undefined &&
+    (declaration.base !== undefined || declaration.text.includes("\n  body"))
+  );
 };
 
 /** Required members of a request interface with their declared types. */
-const requiredFieldTypes = (source: string, name: string): [string, string][] => {
-  const start = source.indexOf(`export interface ${name} {`);
-  if (start === -1) return [];
-  const end = source.indexOf("\n}", start);
-  return [...source.slice(start, end).matchAll(/^ {2}"?([\w.$]+)"?: ([^;]+);/gm)].map((m) => [
-    m[1]!,
-    m[2]!.trim(),
-  ]);
-};
+const requiredFieldTypes = (source: string, name: string): [string, string][] =>
+  [...(declarationOf(source, name)?.text ?? "").matchAll(/^ {2}"?([\w.$]+)"?: ([^;]+);/gm)].map(
+    (m) => [m[1]!, m[2]!.trim()],
+  );
 
 /**
  * Request fields a name-style binding fills from the bound resource besides
@@ -504,7 +526,12 @@ interface Api extends ApiConfig {
   /** Import alias, e.g. `pubsub`. */
   ns: string;
   importPath: string;
-  doc: DiscoveryResource & { name: string; rootUrl: string; documentationLink?: string };
+  doc: DiscoveryResource & {
+    name: string;
+    rootUrl: string;
+    documentationLink?: string;
+    schemas?: Record<string, { properties?: Record<string, unknown> }>;
+  };
   moduleSource: string;
   /** The module's distilled metadata, by operation export name. */
   meta: OperationMetas;
@@ -741,11 +768,17 @@ const classify = (options: {
     // Name-style targets assemble child segments from request fields; a flat
     // target's further path parameters are already request fields.
     const children: [string, string][] = [];
+    // Distilled inlines the request body into the input, so a child field
+    // must not take a body field's name (`patchFeed` sends a `feed`).
+    const bodyFields = Object.keys(
+      (method.request && api.doc.schemas?.[method.request.$ref]?.properties) ?? {},
+    );
     for (let i = 0; target.param !== undefined && i < extra.length; i += 2) {
       // A trailing singleton (`…/certificateAuthority`) is a fixed segment.
+      const field = config.childFields?.[extra[i]!] ?? singular(extra[i]!);
       children.push([
         extra[i]!,
-        extra[i + 1] === undefined ? "" : (config.childFields?.[extra[i]!] ?? singular(extra[i]!)),
+        extra[i + 1] === undefined ? "" : bodyFields.includes(field) ? `${field}Id` : field,
       ]);
     }
     // Flat target: the method parameter at each of the resource's wildcards,
@@ -945,7 +978,7 @@ const emitProjectContract = (service: string, binding: Binding) => {
     required.length === 0 && (!located || global) && childFieldsOf(first).length === 0;
   const childLines = childFieldsOf(first).map(
     ([collection, field]) =>
-      `  /** Id of the ${field} (\`${collection}/{${field}}\`). */\n  ${field}: string;`,
+      `  /** Id of the ${field.replace(/Id$/, "")} (\`${collection}/{${field}}\`). */\n  ${field}: string;`,
   );
   const fieldLines = [
     ...(located
@@ -1094,7 +1127,7 @@ const emitContract = (service: string, config: ServiceConfig, binding: Binding) 
   const fieldDocs = [
     ...childFieldsOf(first).map(([collection, field]) => [
       field,
-      `Id of the ${field} under the bound resource (\`${collection}/{${field}}\`).`,
+      `Id of the ${field.replace(/Id$/, "")} under the bound resource (\`${collection}/{${field}}\`).`,
     ]),
     ...(first.suffix
       ? [[first.suffix[1], `Appended to the bound resource's name after \`${first.suffix[0]}\`.`]]
@@ -1731,16 +1764,15 @@ const probesOf = (config: ServiceConfig, bindings: Binding[]): Probe[] => {
       const creates =
         variant.httpMethod !== "GET" ||
         /^(create|insert|bulkInsert|clone|duplicate|copy|import|restore|add)/.test(binding.verb);
-      const hasBody = interfaceBody(variant.api.moduleSource, variant.types.request).includes(
-        "\n  body",
-      );
+      const hasBody = hasRequestBody(variant.api.moduleSource, variant.types.request);
       const entries = fields
         .filter(([field]) => !(creates && hasBody && field === "body"))
         .map(
           ([field, type]) =>
             `${JSON.stringify(field)}: ${placeholder(field, type, probes.locations?.[binding.name] ?? probes.location)}`,
         );
-      if (creates && hasBody) entries.push(`"body": { alchemyProbe: "${PLACEHOLDER}" }`);
+      // Distilled sends an input key its schema doesn't know as a body field.
+      if (creates && hasBody) entries.push(`alchemyProbe: "${PLACEHOLDER}"`);
       const args = probes.args?.[binding.name] ?? `{ ${entries.join(", ")} }`;
       const name = variants.length > 1 ? `${binding.name}@${key}` : binding.name;
       return {

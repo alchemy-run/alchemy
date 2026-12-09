@@ -1,6 +1,7 @@
 {
   "discovery": "toolresults-v1beta3",
   "module": "toolresults_v1beta3",
+  "unstable": true,
   "resources": {},
   "probes": {
     "resources": {},

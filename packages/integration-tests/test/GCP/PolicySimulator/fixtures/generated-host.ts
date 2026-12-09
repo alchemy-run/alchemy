@@ -21,9 +21,7 @@ export default class PolicySimulatorGeneratedHost extends GCP.Function<PolicySim
     return {
       fetch: serveProbes({
         CreateReplay: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetReplay: probeOutcome(
           Retry.none(p1({ replay: "alchemy-missing", location: "us-central1" } as never)),

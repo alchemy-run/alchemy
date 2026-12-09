@@ -16,7 +16,7 @@ export type PatchRegionSecurityPolicyRuleShape = (
   resource: RegionSecurityPolicy,
 ) => Effect.Effect<
   (
-    request?: PatchRegionSecurityPolicyRuleRequest,
+    request: PatchRegionSecurityPolicyRuleRequest,
   ) => Effect.Effect<
     compute.Operation,
     compute.PatchRuleRegionSecurityPoliciesError,
@@ -34,7 +34,7 @@ export type PatchRegionSecurityPolicyRuleShape = (
  * **Example:** Call `regionSecurityPolicies.patchRule`
  * ```typescript
  * const patchRegionSecurityPolicyRule = yield* GCP.Compute.PatchRegionSecurityPolicyRule(regionSecurityPolicy);
- * const response = yield* patchRegionSecurityPolicyRule();
+ * const response = yield* patchRegionSecurityPolicyRule({ rulePriority: "..." });
  * ```
  *
  * @binding

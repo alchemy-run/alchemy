@@ -450,51 +450,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "backupdr.folders.locations.resourceBackupConfigs.fetch: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.patch: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.run: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.create: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.delete: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.executions.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.executions.triggerRestoreCleanup: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreTemplates.executions.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.managementServers.msComplianceMetadata: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "backupdr.projects.locations.restoreVerificationPlans.delete: no predefined role grants its permission",
+        "backupdr.organizations.locations.resourceBackupConfigs.fetch: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -510,6 +466,10 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "backupdr.projects.locations.restoreVerificationPlans.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "backupdr.projects.locations.restoreVerificationPlans.associations.get: no predefined role grants its permission",
         () => Effect.void,
       );
@@ -518,7 +478,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "backupdr.projects.locations.restoreVerificationPlans.associations.list: no predefined role grants its permission",
+        "backupdr.projects.locations.restoreVerificationPlans.associations.create: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -526,7 +486,43 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "backupdr.projects.locations.restoreVerificationPlans.associations.create: no predefined role grants its permission",
+        "backupdr.projects.locations.restoreVerificationPlans.associations.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.delete: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.run: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.executions.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.executions.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.projects.locations.restoreTemplates.executions.triggerRestoreCleanup: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -534,7 +530,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "backupdr.organizations.locations.resourceBackupConfigs.fetch: addressed under `organizations/`, not a project",
+        "backupdr.projects.locations.managementServers.msComplianceMetadata: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "backupdr.folders.locations.resourceBackupConfigs.fetch: addressed under `folders/`, not a project",
         () => Effect.void,
       );
     });

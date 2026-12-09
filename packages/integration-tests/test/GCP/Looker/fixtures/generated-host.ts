@@ -29,9 +29,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
     return {
       fetch: serveProbes({
         CreateInstance: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteInstance: probeOutcome(
           Retry.none(p1({ instance: "alchemy-missing", location: "us-central1" } as never)),
@@ -41,7 +39,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p2({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -53,7 +51,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p4({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -66,7 +64,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p7({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -75,7 +73,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p8({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -84,7 +82,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p9({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -93,7 +91,7 @@ export default class LookerGeneratedHost extends GCP.Function<LookerGeneratedHos
             p10({
               instance: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

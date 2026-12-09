@@ -31,7 +31,7 @@ export type GetResourceShape = () => Effect.Effect<
  * **Example:** Call `resources.get`
  * ```typescript
  * const getResource = yield* GCP.DeploymentManager.GetResource();
- * const response = yield* getResource({ resource: "...", deployment: "..." });
+ * const response = yield* getResource({ deployment: "...", resource: "..." });
  * ```
  *
  * @binding

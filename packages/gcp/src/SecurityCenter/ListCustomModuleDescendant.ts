@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface ListCustomModuleDescendantRequest extends Omit<
-  securitycenter.ListDescendantProjectsSecurityHealthAnalyticsSettingsCustomModulesRequest,
+  securitycenter.ListDescendantProjectsEventThreatDetectionSettingsCustomModulesRequest,
   "parent"
 > {}
 
@@ -15,14 +15,14 @@ export type ListCustomModuleDescendantShape = () => Effect.Effect<
   (
     request?: ListCustomModuleDescendantRequest,
   ) => Effect.Effect<
-    securitycenter.ListDescendantSecurityHealthAnalyticsCustomModulesResponse,
-    securitycenter.ListDescendantProjectsSecurityHealthAnalyticsSettingsCustomModulesError,
+    securitycenter.ListDescendantEventThreatDetectionCustomModulesResponse,
+    securitycenter.ListDescendantProjectsEventThreatDetectionSettingsCustomModulesError,
     RuntimeContext
   >
 >;
 
 /**
- * Runtime binding for `securitycenter.projects.securityHealthAnalyticsSettings.customModules.listDescendant`.
+ * Runtime binding for `securitycenter.projects.eventThreatDetectionSettings.customModules.listDescendant`.
  *
  * A call on the stack's project, so it takes no resource.
  * Provide {@link ListCustomModuleDescendantHttp}. The host gets `roles/securitycenter.settingsViewer` on the project.
@@ -59,10 +59,9 @@ export const ListCustomModuleDescendantHttp = Layer.effect(
     tag: "GCP.SecurityCenter.ListCustomModuleDescendant",
     variants: [
       {
-        operation:
-          securitycenter.listDescendantProjectsSecurityHealthAnalyticsSettingsCustomModules,
+        operation: securitycenter.listDescendantProjectsEventThreatDetectionSettingsCustomModules,
         param: "parent",
-        children: [["securityHealthAnalyticsSettings", ""]],
+        children: [["eventThreatDetectionSettings", ""]],
         role: "roles/securitycenter.settingsViewer",
       },
     ],

@@ -10,20 +10,20 @@ import type { FolderContact } from "./FolderContact.ts";
 import type { OrganizationContact } from "./OrganizationContact.ts";
 
 export interface GetContactRequest extends Omit<
-  essentialcontacts.GetOrganizationsContactsRequest,
+  essentialcontacts.GetProjectsContactsRequest,
   "name"
 > {}
 
 export type GetContactShape = (
-  resource: OrganizationContact | Contact | FolderContact,
+  resource: Contact | FolderContact | OrganizationContact,
 ) => Effect.Effect<
   (
     request?: GetContactRequest,
   ) => Effect.Effect<
     essentialcontacts.GoogleCloudEssentialcontactsV1Contact,
-    | essentialcontacts.GetOrganizationsContactsError
     | essentialcontacts.GetProjectsContactsError
-    | essentialcontacts.GetFoldersContactsError,
+    | essentialcontacts.GetFoldersContactsError
+    | essentialcontacts.GetOrganizationsContactsError,
     RuntimeContext
   >
 >;
@@ -31,13 +31,13 @@ export type GetContactShape = (
 /**
  * Gets a single contact.
  *
- * Bind it to a {@link OrganizationContact} or {@link Contact} or {@link FolderContact} and provide {@link GetContactHttp}. The
+ * Bind it to a {@link Contact} or {@link FolderContact} or {@link OrganizationContact} and provide {@link GetContactHttp}. The
  * host gets `roles/essentialcontacts.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `contacts.get`
  * ```typescript
- * const getContact = yield* GCP.EssentialContacts.GetContact(organizationContact);
+ * const getContact = yield* GCP.EssentialContacts.GetContact(contact);
  * const response = yield* getContact();
  * ```
  *
@@ -64,12 +64,6 @@ export const GetContactHttp = Layer.effect(
     tag: "GCP.EssentialContacts.GetContact",
     variants: [
       {
-        resource: "GCP.EssentialContacts.OrganizationContact",
-        operation: essentialcontacts.getOrganizationsContacts,
-        param: "name",
-        iam: { role: "roles/essentialcontacts.viewer" },
-      },
-      {
         resource: "GCP.EssentialContacts.Contact",
         operation: essentialcontacts.getProjectsContacts,
         param: "name",
@@ -78,6 +72,12 @@ export const GetContactHttp = Layer.effect(
       {
         resource: "GCP.EssentialContacts.FolderContact",
         operation: essentialcontacts.getFoldersContacts,
+        param: "name",
+        iam: { role: "roles/essentialcontacts.viewer" },
+      },
+      {
+        resource: "GCP.EssentialContacts.OrganizationContact",
+        operation: essentialcontacts.getOrganizationsContacts,
         param: "name",
         iam: { role: "roles/essentialcontacts.viewer" },
       },

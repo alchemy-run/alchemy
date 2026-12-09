@@ -10,22 +10,19 @@ import type { Exclusion } from "./Exclusion.ts";
 import type { FolderExclusion } from "./FolderExclusion.ts";
 import type { OrganizationExclusion } from "./OrganizationExclusion.ts";
 
-export interface GetExclusionRequest extends Omit<
-  logging.GetBillingAccountsExclusionsRequest,
-  "name"
-> {}
+export interface GetExclusionRequest extends Omit<logging.GetFoldersExclusionsRequest, "name"> {}
 
 export type GetExclusionShape = (
-  resource: BillingExclusion | OrganizationExclusion | Exclusion | FolderExclusion,
+  resource: FolderExclusion | OrganizationExclusion | Exclusion | BillingExclusion,
 ) => Effect.Effect<
   (
     request?: GetExclusionRequest,
   ) => Effect.Effect<
     logging.LogExclusion,
-    | logging.GetBillingAccountsExclusionsError
+    | logging.GetFoldersExclusionsError
     | logging.GetOrganizationsExclusionsError
-    | logging.GetProjectsExclusionsError
-    | logging.GetFoldersExclusionsError,
+    | logging.GetExclusionsError
+    | logging.GetBillingAccountsExclusionsError,
     RuntimeContext
   >
 >;
@@ -33,13 +30,13 @@ export type GetExclusionShape = (
 /**
  * Gets the description of an exclusion in the _Default sink.
  *
- * Bind it to a {@link BillingExclusion} or {@link OrganizationExclusion} or {@link Exclusion} or {@link FolderExclusion} and provide {@link GetExclusionHttp}. The
+ * Bind it to a {@link FolderExclusion} or {@link OrganizationExclusion} or {@link Exclusion} or {@link BillingExclusion} and provide {@link GetExclusionHttp}. The
  * host gets `roles/logging.privateLogViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `exclusions.get`
  * ```typescript
- * const getExclusion = yield* GCP.Logging.GetExclusion(billingExclusion);
+ * const getExclusion = yield* GCP.Logging.GetExclusion(folderExclusion);
  * const response = yield* getExclusion();
  * ```
  *
@@ -66,8 +63,8 @@ export const GetExclusionHttp = Layer.effect(
     tag: "GCP.Logging.GetExclusion",
     variants: [
       {
-        resource: "GCP.Logging.BillingExclusion",
-        operation: logging.getBillingAccountsExclusions,
+        resource: "GCP.Logging.FolderExclusion",
+        operation: logging.getFoldersExclusions,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },
@@ -79,13 +76,13 @@ export const GetExclusionHttp = Layer.effect(
       },
       {
         resource: "GCP.Logging.Exclusion",
-        operation: logging.getProjectsExclusions,
+        operation: logging.getExclusions,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },
       {
-        resource: "GCP.Logging.FolderExclusion",
-        operation: logging.getFoldersExclusions,
+        resource: "GCP.Logging.BillingExclusion",
+        operation: logging.getBillingAccountsExclusions,
         param: "name",
         iam: { role: "roles/logging.privateLogViewer" },
       },

@@ -12,8 +12,8 @@ export interface PatchServiceClassRequest extends Omit<
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
-  /** Id of the serviceClass (`serviceClasses/{serviceClass}`). */
-  serviceClass: string;
+  /** Id of the serviceClass (`serviceClasses/{serviceClassId}`). */
+  serviceClassId: string;
 }
 
 export type PatchServiceClassShape = () => Effect.Effect<
@@ -36,7 +36,7 @@ export type PatchServiceClassShape = () => Effect.Effect<
  * **Example:** Call `serviceClasses.patch`
  * ```typescript
  * const patchServiceClass = yield* GCP.NetworkConnectivity.PatchServiceClass();
- * const response = yield* patchServiceClass({ location: "us-central1", serviceClass: "..." });
+ * const response = yield* patchServiceClass({ location: "us-central1", serviceClassId: "..." });
  * ```
  *
  * @binding
@@ -67,7 +67,7 @@ export const PatchServiceClassHttp = Layer.effect(
         operation: networkconnectivity.patchProjectsLocationsServiceClasses,
         param: "name",
         location: true,
-        children: [["serviceClasses", "serviceClass"]],
+        children: [["serviceClasses", "serviceClassId"]],
         role: "roles/networkconnectivity.serviceProducerAdmin",
       },
     ],

@@ -27,7 +27,7 @@ export type GetRegionInstanceGroupShape = () => Effect.Effect<
  * **Example:** Call `regionInstanceGroups.get`
  * ```typescript
  * const getRegionInstanceGroup = yield* GCP.Compute.GetRegionInstanceGroup();
- * const response = yield* getRegionInstanceGroup({ instanceGroup: "...", region: "..." });
+ * const response = yield* getRegionInstanceGroup({ region: "...", instanceGroup: "..." });
  * ```
  *
  * @binding

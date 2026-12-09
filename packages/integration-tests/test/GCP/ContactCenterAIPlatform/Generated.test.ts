@@ -80,6 +80,10 @@ describe.skipIf(!!process.env.FAST)(
         "GetContactCenter (contactcenteraiplatform.projects.locations.contactCenters.get): ContactCenter: a contact center instance is a paid subscription that takes 30–45 minutes to provision",
         () => Effect.void,
       );
+      test.provider.skip(
+        "ListContactCenterPhoneNumbers (contactcenteraiplatform.projects.locations.contactCenters.phoneNumbers.list): ContactCenter: a contact center instance is a paid subscription that takes 30–45 minutes to provision",
+        () => Effect.void,
+      );
     });
 
     describe("project", { concurrent: true }, () => {

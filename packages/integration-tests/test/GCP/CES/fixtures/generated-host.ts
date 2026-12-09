@@ -69,32 +69,23 @@ export default class CESGeneratedHost extends GCP.Function<CESGeneratedHost>()(
     return {
       fetch: serveProbes({
         BatchConversationDelete: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelAssistantSessionAssistantTurn: probeOutcome(
           Retry.none(
-            p1({
-              assistantSession: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ assistantSession: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteAppConversation: probeOutcome(
           Retry.none(p2({ conversation: "alchemy-missing" } as never)),
         ),
-        ExecuteAppTool: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        ExportApp: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ExecuteAppTool: probeOutcome(Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never))),
+        ExportApp: probeOutcome(Retry.none(p4({ alchemyProbe: "alchemy-missing" } as never))),
         GenerateAppOnboardingSuggestions: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateSessionChatToken: probeOutcome(
-          Retry.none(
-            p6({ session: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p6({ session: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAgent: probeOutcome(Retry.none(p7({} as never))),
         GetApp: probeOutcome(Retry.none(p8({} as never))),
@@ -112,7 +103,7 @@ export default class CESGeneratedHost extends GCP.Function<CESGeneratedHost>()(
         GetVersion: probeOutcome(Retry.none(p18({} as never))),
         GetVersionExtendedAgentCard: probeOutcome(Retry.none(p19({} as never))),
         ImportApp: probeOutcome(
-          Retry.none(p20({ location: "us", body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p20({ location: "us", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListAppAgents: probeOutcome(Retry.none(p21({} as never))),
         ListAppChangelogs: probeOutcome(Retry.none(p22({} as never))),
@@ -124,44 +115,33 @@ export default class CESGeneratedHost extends GCP.Function<CESGeneratedHost>()(
         ListAppTools: probeOutcome(Retry.none(p28({} as never))),
         ListAppToolsets: probeOutcome(Retry.none(p29({} as never))),
         ListAppVersions: probeOutcome(Retry.none(p30({} as never))),
-        RestoreVersion: probeOutcome(
-          Retry.none(p31({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestoreVersion: probeOutcome(Retry.none(p31({ alchemyProbe: "alchemy-missing" } as never))),
         RunSession: probeOutcome(
-          Retry.none(
-            p32({ session: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p32({ session: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        SendAppMessage: probeOutcome(
-          Retry.none(p33({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        SendAppMessage: probeOutcome(Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never))),
         SendDeploymentMessage: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p34({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SendVersionMessage: probeOutcome(
-          Retry.none(p35({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p35({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamAppMessage: probeOutcome(
-          Retry.none(p36({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p36({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamAssistantSessionChatAiAssistant: probeOutcome(
           Retry.none(
-            p37({
-              assistantSession: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p37({ assistantSession: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         StreamDeploymentMessage: probeOutcome(
-          Retry.none(p38({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p38({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamRunSession: probeOutcome(
-          Retry.none(
-            p39({ session: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p39({ session: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamVersionMessage: probeOutcome(
-          Retry.none(p40({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p40({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

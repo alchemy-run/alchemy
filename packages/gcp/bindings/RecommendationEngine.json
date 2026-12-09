@@ -1,6 +1,7 @@
 {
   "discovery": "recommendationengine-v1beta1",
   "module": "recommendationengine_v1beta1",
+  "unstable": true,
   "resources": {
     "CatalogsCatalogItem": {
       "pattern": "projects/*/locations/*/catalogs/*/catalogItems/.*"

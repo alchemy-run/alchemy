@@ -16,7 +16,7 @@ export type PatchNetworkFirewallPolicyPacketMirroringRuleShape = (
   resource: NetworkFirewallPolicy,
 ) => Effect.Effect<
   (
-    request?: PatchNetworkFirewallPolicyPacketMirroringRuleRequest,
+    request: PatchNetworkFirewallPolicyPacketMirroringRuleRequest,
   ) => Effect.Effect<
     compute.Operation,
     compute.PatchPacketMirroringRuleNetworkFirewallPoliciesError,
@@ -34,7 +34,7 @@ export type PatchNetworkFirewallPolicyPacketMirroringRuleShape = (
  * **Example:** Call `networkFirewallPolicies.patchPacketMirroringRule`
  * ```typescript
  * const patchNetworkFirewallPolicyPacketMirroringRule = yield* GCP.Compute.PatchNetworkFirewallPolicyPacketMirroringRule(networkFirewallPolicy);
- * const response = yield* patchNetworkFirewallPolicyPacketMirroringRule();
+ * const response = yield* patchNetworkFirewallPolicyPacketMirroringRule({ rulePriority: "..." });
  * ```
  *
  * @binding

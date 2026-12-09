@@ -67,7 +67,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "gamesConfiguration.achievementConfigurations.update: addressed under `games/`, not a project",
+        "gamesConfiguration.achievementConfigurations.get: addressed under `games/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -75,7 +75,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "gamesConfiguration.achievementConfigurations.get: addressed under `games/`, not a project",
+        "gamesConfiguration.achievementConfigurations.insert: addressed under `games/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "gamesConfiguration.achievementConfigurations.update: addressed under `games/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -83,7 +87,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "gamesConfiguration.achievementConfigurations.insert: addressed under `games/`, not a project",
+        "gamesConfiguration.leaderboardConfigurations.insert: addressed under `games/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "gamesConfiguration.leaderboardConfigurations.list: addressed under `games/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "gamesConfiguration.leaderboardConfigurations.get: addressed under `games/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -92,18 +104,6 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "gamesConfiguration.leaderboardConfigurations.delete: addressed under `games/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "gamesConfiguration.leaderboardConfigurations.get: addressed under `games/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "gamesConfiguration.leaderboardConfigurations.list: addressed under `games/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "gamesConfiguration.leaderboardConfigurations.insert: addressed under `games/`, not a project",
         () => Effect.void,
       );
     });

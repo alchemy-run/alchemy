@@ -25,7 +25,7 @@ export type ListFirewallEndpointAssociationsShape = () => Effect.Effect<
 >;
 
 /**
- * Lists Associations in a given project and location.
+ * Lists associations in a given project and location.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ListFirewallEndpointAssociationsHttp}. The host gets `roles/networksecurity.viewer` on the project.

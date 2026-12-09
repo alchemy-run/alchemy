@@ -13,7 +13,7 @@ export interface LongrunningrecognizeSpeechRequest extends Omit<
 
 export type LongrunningrecognizeSpeechShape = () => Effect.Effect<
   (
-    request?: LongrunningrecognizeSpeechRequest,
+    request: LongrunningrecognizeSpeechRequest,
   ) => Effect.Effect<speech.Operation, speech.LongrunningrecognizeSpeechError, RuntimeContext>
 >;
 
@@ -27,7 +27,7 @@ export type LongrunningrecognizeSpeechShape = () => Effect.Effect<
  * **Example:** Call `speech.longrunningrecognize`
  * ```typescript
  * const longrunningrecognizeSpeech = yield* GCP.Speech.LongrunningrecognizeSpeech();
- * const response = yield* longrunningrecognizeSpeech();
+ * const response = yield* longrunningrecognizeSpeech({ name: "..." });
  * ```
  *
  * @binding

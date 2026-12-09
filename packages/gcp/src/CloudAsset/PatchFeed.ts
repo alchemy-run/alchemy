@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface PatchFeedRequest extends Omit<cloudasset.PatchFeedsRequest, "name"> {
-  /** Id of the feed (`feeds/{feed}`). */
-  feed: string;
+  /** Id of the feed (`feeds/{feedId}`). */
+  feedId: string;
 }
 
 export type PatchFeedShape = () => Effect.Effect<
@@ -27,7 +27,7 @@ export type PatchFeedShape = () => Effect.Effect<
  * **Example:** Call `feeds.patch`
  * ```typescript
  * const patchFeed = yield* GCP.CloudAsset.PatchFeed();
- * const response = yield* patchFeed({ feed: "..." });
+ * const response = yield* patchFeed({ feedId: "..." });
  * ```
  *
  * @binding
@@ -55,7 +55,7 @@ export const PatchFeedHttp = Layer.effect(
       {
         operation: cloudasset.patchFeeds,
         param: "name",
-        children: [["feeds", "feed"]],
+        children: [["feeds", "feedId"]],
         role: "roles/cloudasset.owner",
       },
     ],

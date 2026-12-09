@@ -120,38 +120,31 @@ export default class BigQueryBindingsHost extends GCP.Function<BigQueryBindingsH
           routines: listRoutines(),
           // Nothing named "none" exists: each call is authorized and not found.
           missingModel: outcome(getModel({ modelId: "none" })),
-          patchMissingModel: outcome(
-            patchModel({ modelId: "none", body: { description: "patched" } }),
-          ),
+          patchMissingModel: outcome(patchModel({ modelId: "none", description: "patched" })),
           deleteMissingModel: outcome(deleteModel({ modelId: "none" })),
           missingRoutine: outcome(getRoutine({ routineId: "none" })),
           // The dataset isn't deleted, so there is nothing to undelete.
-          undelete: outcome(undeleteDataset({ body: {} })),
+          undelete: outcome(undeleteDataset({})),
         }),
         policies: Effect.all({
           list: listPolicies(),
           get: getPolicy({ policyId: "gen_policy" }),
         }),
         batchDeletePolicies: batchDeletePolicies({
-          body: { policyIds: ["gen_policy"], force: true },
+          policyIds: ["gen_policy"],
+          force: true,
         }),
         job: Effect.all({ get: getJob(), cancel: cancelJob() }),
         project: Effect.gen(function* () {
           const datasets = yield* listDatasets();
           const jobs = yield* listJobs({ maxResults: 10 });
           const inserted = yield* insertJob({
-            body: {
-              configuration: { query: { query: "SELECT 2 AS two", useLegacySql: false } },
-            },
+            configuration: { query: { query: "SELECT 2 AS two", useLegacySql: false } },
           });
           return { datasets, jobs, inserted };
         }),
         query: query({ query: "SELECT id FROM queried" }),
-        insertAll: insertAll({
-          body: {
-            rows: [{ insertId: "insert-all", json: { id: "insert-all" } }],
-          },
-        }),
+        insertAll: insertAll({ rows: [{ insertId: "insert-all", json: { id: "insert-all" } }] }),
         listTabledata: listRows({ maxResults: 10 }),
         readTable: Effect.gen(function* () {
           const page = yield* read.list({ maxResults: 10 });

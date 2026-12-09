@@ -27,11 +27,9 @@ export default class ContainerAnalysisGeneratedHost extends GCP.Function<Contain
     const p8 = yield* GCP.ContainerAnalysis.ListOccurrences();
     return {
       fetch: serveProbes({
-        BatchNoteCreate: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        BatchNoteCreate: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         BatchOccurrenceCreate: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "GetOccurrenceNotes@Occurrence": probeOutcome(Retry.none(p2({} as never))),
         "GetOccurrenceNotes@LocationsOccurrence": probeOutcome(Retry.none(p3({} as never))),

@@ -53,16 +53,16 @@ const rolesOf = (policy: Policy) =>
 const databaseRoles = (database: string) =>
   spanner
     .getIamPolicyProjectsInstancesDatabases({
+      options: { requestedPolicyVersion: 3 },
       resource: database,
-      body: { options: { requestedPolicyVersion: 3 } },
     })
     .pipe(Effect.map(rolesOf));
 
 const instanceRoles = Effect.suspend(() =>
   spanner
     .getIamPolicyProjectsInstances({
+      options: { requestedPolicyVersion: 3 },
       resource: names.instance,
-      body: { options: { requestedPolicyVersion: 3 } },
     })
     .pipe(Effect.map(rolesOf)),
 );
@@ -268,7 +268,7 @@ describe(
 
             const backupPolicy = yield* spanner.getIamPolicyProjectsInstancesBackups({
               resource: names.backup,
-              body: { options: { requestedPolicyVersion: 3 } },
+              options: { requestedPolicyVersion: 3 },
             });
             expect(rolesOf(backupPolicy)).toEqual(["roles/spanner.viewer"]);
           }),
@@ -311,28 +311,26 @@ describe(
                 key: "instance",
                 name: names.instance,
                 method: "SetIamPolicy",
-                trigger: spanner
-                  .getIamPolicyProjectsInstances({ resource: names.instance, body: {} })
-                  .pipe(
-                    Effect.flatMap((policy) =>
-                      spanner.setIamPolicyProjectsInstances({
-                        resource: names.instance,
-                        body: { policy },
-                      }),
-                    ),
+                trigger: spanner.getIamPolicyProjectsInstances({ resource: names.instance }).pipe(
+                  Effect.flatMap((policy) =>
+                    spanner.setIamPolicyProjectsInstances({
+                      resource: names.instance,
+                      policy,
+                    }),
                   ),
+                ),
               },
               {
                 key: "database",
                 name: names.gen,
                 method: "SetIamPolicy",
                 trigger: spanner
-                  .getIamPolicyProjectsInstancesDatabases({ resource: names.gen, body: {} })
+                  .getIamPolicyProjectsInstancesDatabases({ resource: names.gen })
                   .pipe(
                     Effect.flatMap((policy) =>
                       spanner.setIamPolicyProjectsInstancesDatabases({
                         resource: names.gen,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),
@@ -342,12 +340,12 @@ describe(
                 name: names.backup,
                 method: "SetIamPolicy",
                 trigger: spanner
-                  .getIamPolicyProjectsInstancesBackups({ resource: names.backup, body: {} })
+                  .getIamPolicyProjectsInstancesBackups({ resource: names.backup })
                   .pipe(
                     Effect.flatMap((policy) =>
                       spanner.setIamPolicyProjectsInstancesBackups({
                         resource: names.backup,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),

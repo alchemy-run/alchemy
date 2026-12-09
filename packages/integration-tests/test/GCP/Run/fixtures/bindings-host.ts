@@ -1,11 +1,16 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { recordAuditLogs } from "../../auditLogs.ts";
 import { outcome, probeParam, serveProbes } from "../../bindingHost.ts";
 
 const IMAGE = "us-docker.pkg.dev/cloudrun/container/hello";
 const WORKER_IMAGE = "us-docker.pkg.dev/cloudrun/container/worker-pool";
+
+/** Where the host mounts its scratch volumes. */
+export const MEMORY_PATH = "/mnt/memory";
+export const DISK_PATH = "/mnt/disk";
 
 /** Service `GetService` reads (roles/run.viewer). */
 export const Api = GCP.Run.Service("Api", {
@@ -80,6 +85,17 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
     const getWorkerPool = yield* GCP.Run.GetWorkerPool(Workers);
     const runJob = yield* GCP.Run.RunJob(Migrate);
     const callee = yield* GCP.Run.InvokeService(Callee);
+    const memory = yield* GCP.Run.MountInMemoryVolume({ path: MEMORY_PATH, sizeLimit: "64Mi" });
+    const disk = yield* GCP.Run.MountEphemeralDisk({ path: DISK_PATH, sizeLimit: "1Gi" });
+    const fs = yield* FileSystem.FileSystem;
+
+    /** Write a file into a mounted volume and read it back. */
+    const roundTrip = (path: string) =>
+      Effect.gen(function* () {
+        const file = `${path}/probe.txt`;
+        yield* fs.writeFileString(file, `written to ${path}`);
+        return { path, text: yield* fs.readFileString(file) };
+      });
 
     const getJob = yield* GCP.Run.GetJob(GenJob);
     const listExecutions = yield* GCP.Run.ListJobExecutions(GenJob);
@@ -126,9 +142,7 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
           const task = tasks.tasks?.[0]?.name?.split("/").at(-1) ?? "";
           return { execution: got, tasks, task: yield* getTask({ execution: id, task }) };
         }),
-        cancelExecution: Effect.flatMap(execution, (id) =>
-          cancelExecution({ execution: id, body: {} }),
-        ),
+        cancelExecution: Effect.flatMap(execution, (id) => cancelExecution({ execution: id })),
         deleteExecution: Effect.flatMap(execution, (id) => deleteExecution({ execution: id })),
         revisions: Effect.gen(function* () {
           const listed = yield* listRevisions();
@@ -150,6 +164,8 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
           };
         }),
         getService: getService(),
+        mountInMemoryVolume: roundTrip(memory.path),
+        mountEphemeralDisk: roundTrip(disk.path),
         getWorkerPool: getWorkerPool(),
         runJob: runJob(),
         invokeService: Effect.gen(function* () {
@@ -184,6 +200,8 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
         GCP.Run.ListWorkerPoolRevisionsHttp,
         GCP.Run.GetWorkerPoolRevisionHttp,
         GCP.Run.DeleteWorkerPoolRevisionHttp,
+        GCP.Run.MountInMemoryVolumeLive,
+        GCP.Run.MountEphemeralDiskLive,
       ),
     ),
   ),

@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ImportDataStoreSuggestionDenyListEntryRequest extends Omit<
-  discoveryengine.ImportProjectsLocationsDataStoresSuggestionDenyListEntriesRequest,
+  discoveryengine.ImportProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesRequest,
   "parent"
 > {}
 
 export type ImportDataStoreSuggestionDenyListEntryShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: ImportDataStoreSuggestionDenyListEntryRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.ImportProjectsLocationsDataStoresSuggestionDenyListEntriesError
-    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesError,
+    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesError
+    | discoveryengine.ImportProjectsLocationsDataStoresSuggestionDenyListEntriesError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type ImportDataStoreSuggestionDenyListEntryShape = (
 /**
  * Imports all SuggestionDenyListEntry for a DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ImportDataStoreSuggestionDenyListEntryHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ImportDataStoreSuggestionDenyListEntryHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `suggestionDenyListEntries.import`
  * ```typescript
- * const importDataStoreSuggestionDenyListEntry = yield* GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry(dataStore);
+ * const importDataStoreSuggestionDenyListEntry = yield* GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry(collectionsDataStore);
  * const response = yield* importDataStoreSuggestionDenyListEntry();
  * ```
  *
@@ -65,15 +65,15 @@ export const ImportDataStoreSuggestionDenyListEntryHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ImportDataStoreSuggestionDenyListEntry",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.importProjectsLocationsDataStoresSuggestionDenyListEntries,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation:
+          discoveryengine.importProjectsLocationsCollectionsDataStoresSuggestionDenyListEntries,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation:
-          discoveryengine.importProjectsLocationsCollectionsDataStoresSuggestionDenyListEntries,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.importProjectsLocationsDataStoresSuggestionDenyListEntries,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

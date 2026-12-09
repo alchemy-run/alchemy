@@ -1421,6 +1421,14 @@ export const ProviderLive = () =>
                 locationHint: news.locationHint,
               })
               .pipe(
+                // R2 refuses a name deleted less than a minute ago (a
+                // delete-then-create replacement, or a destroy and redeploy):
+                // wait the block out rather than fail the deploy.
+                Effect.retry({
+                  while: (e) => e._tag === "BucketRecreationBlocked",
+                  schedule: Schedule.spaced("5 seconds"),
+                  times: 14,
+                }),
                 Effect.catchTag("BucketAlreadyExists", () =>
                   r2
                     .getBucket({

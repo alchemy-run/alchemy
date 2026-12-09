@@ -111,13 +111,13 @@ export default class NetworkSecurityGeneratedHost extends GCP.Function<NetworkSe
     return {
       fetch: serveProbes({
         "AddAddressGroupItems@AddressGroup": probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "CloneAddressGroupItems@AddressGroup": probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "CreateFirewallEndpointWildfireVerdictChangeRequest@FirewallEndpoint": probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "GetAddressGroup@AddressGroup": probeOutcome(Retry.none(p3({} as never))),
         GetAuthorizationPolicy: probeOutcome(Retry.none(p4({} as never))),
@@ -197,7 +197,7 @@ export default class NetworkSecurityGeneratedHost extends GCP.Function<NetworkSe
         ),
         ListUrlLists: probeOutcome(Retry.none(p53({ location: "us-central1" } as never))),
         "RemoveAddressGroupItems@AddressGroup": probeOutcome(
-          Retry.none(p54({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p54({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

@@ -73,12 +73,12 @@ export default class KMSGeneratedHost extends GCP.Function<KMSGeneratedHost>()(
             p12({
               ekmConnection: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UpdateProjectAutokeyConfig: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         VerifyEkmConnectionConnectivity: probeOutcome(
           Retry.none(p14({ ekmConnection: "alchemy-missing", location: "us-central1" } as never)),

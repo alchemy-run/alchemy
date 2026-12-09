@@ -99,7 +99,15 @@ describe.skipIf(!!process.env.FAST)(
 
     describe("AuthorizedViewSetsAuthorizedView", { concurrent: true }, () => {
       test.provider.skip(
+        'CalculateConversationStats (contactcenterinsights.projects.locations.authorizedViewSets.authorizedViews.conversations.calculateStats): AuthorizedViewSetsAuthorizedView: Needs Contact Center AI Insights features the testing project does not have enabled: creating the parent authorized view set returns 404 NOT_FOUND "Requested entity was not found." (GCP_TEST_CCAI_QUALITY)',
+        () => Effect.void,
+      );
+      test.provider.skip(
         'DeleteAuthorizedViewConversation (contactcenterinsights.projects.locations.authorizedViewSets.authorizedViews.conversations.delete): AuthorizedViewSetsAuthorizedView: Needs Contact Center AI Insights features the testing project does not have enabled: creating the parent authorized view set returns 404 NOT_FOUND "Requested entity was not found." (GCP_TEST_CCAI_QUALITY)',
+        () => Effect.void,
+      );
+      test.provider.skip(
+        'GenerateConversationSignedAudio@AuthorizedViewSetsAuthorizedView (contactcenterinsights.projects.locations.authorizedViewSets.authorizedViews.conversations.generateSignedAudio): AuthorizedViewSetsAuthorizedView: Needs Contact Center AI Insights features the testing project does not have enabled: creating the parent authorized view set returns 404 NOT_FOUND "Requested entity was not found." (GCP_TEST_CCAI_QUALITY)',
         () => Effect.void,
       );
       test.provider.skip(
@@ -190,6 +198,14 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "BulkSegmentAnalyze (contactcenterinsights.projects.locations.conversations.segments.bulkAnalyze)",
         () => probe("BulkSegmentAnalyze", false),
+        {
+          tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
+          timeout: 600_000,
+        },
+      );
+      test.provider(
+        "GenerateConversationSignedAudio@Conversation (contactcenterinsights.projects.locations.conversations.generateSignedAudio)",
+        () => probe("GenerateConversationSignedAudio@Conversation", false),
         {
           tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
           timeout: 600_000,
@@ -376,7 +392,7 @@ describe.skipIf(!!process.env.FAST)(
         },
       );
       test.provider(
-        "BulkConversationDelete (contactcenterinsights.projects.locations.datasets.conversations.bulkDelete)",
+        "BulkConversationDelete (contactcenterinsights.projects.locations.conversations.bulkDelete)",
         () => probe("BulkConversationDelete", false),
         {
           tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
@@ -402,14 +418,6 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "BulkDatasetUploadFeedbackLabels (contactcenterinsights.projects.locations.datasets.bulkUploadFeedbackLabels)",
         () => probe("BulkDatasetUploadFeedbackLabels", false),
-        {
-          tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
-          timeout: 600_000,
-        },
-      );
-      test.provider(
-        "CalculateConversationStats (contactcenterinsights.projects.locations.datasets.conversations.calculateStats)",
-        () => probe("CalculateConversationStats", false),
         {
           tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
           timeout: 600_000,
@@ -442,14 +450,6 @@ describe.skipIf(!!process.env.FAST)(
       test.provider(
         "ExportDatasetInsightsdata (contactcenterinsights.projects.locations.datasets.insightsdata.export)",
         () => probe("ExportDatasetInsightsdata", false),
-        {
-          tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
-          timeout: 600_000,
-        },
-      );
-      test.provider(
-        "GenerateConversationSignedAudio (contactcenterinsights.projects.locations.datasets.conversations.generateSignedAudio)",
-        () => probe("GenerateConversationSignedAudio", false),
         {
           tags: ["provider:gcp", "provider:gcp:contactcenterinsights", "live"],
           timeout: 600_000,
@@ -703,35 +703,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "contactcenterinsights.projects.locations.conversations.generateSignedAudio: name collision on GenerateConversationSignedAudio",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.conversations.bulkDelete: name collision on BulkConversationDelete",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "contactcenterinsights.projects.locations.conversations.calculateStats: name collision on CalculateConversationStats",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.dashboards.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.dashboards.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.authorizedViewSets.authorizedViews.conversations.generateSignedAudio: name collision on GenerateConversationSignedAudio",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.authorizedViewSets.authorizedViews.conversations.calculateStats: name collision on CalculateConversationStats",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "contactcenterinsights.projects.locations.insightsdata.export: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -744,6 +716,30 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "contactcenterinsights.projects.locations.autoLabelingRules.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.datasets.conversations.bulkDelete: name collision on BulkConversationDelete",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.datasets.conversations.calculateStats: name collision on CalculateConversationStats",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.datasets.conversations.generateSignedAudio: name collision on GenerateConversationSignedAudio",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.insightsdata.export: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.dashboards.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "contactcenterinsights.projects.locations.dashboards.list: no predefined role grants its permission",
         () => Effect.void,
       );
     });

@@ -81,7 +81,7 @@ export const EvaluateGkePolicyHttp = Layer.effect(
       ) {
         return yield* evaluate({
           name: yield* name,
-          body: request,
+          ...request,
         });
       });
     });

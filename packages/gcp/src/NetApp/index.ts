@@ -10,3 +10,4 @@ export * from "./VolumesQuotaRule.ts";
 export * from "./VolumesReplication.ts";
 export * from "./VolumesSnapshot.ts";
 export * from "./generated.ts";
+export * from "./MountVolume.ts";

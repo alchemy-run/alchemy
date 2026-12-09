@@ -383,19 +383,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "apihub.projects.locations.generatedSpecApis.generateSpec: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "apihub.projects.locations.servers.configureAndDeployServer: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "apihub.projects.locations.plugins.instances.executeAction: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "apihub.projects.locations.plugins.instances.enableAction: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -403,7 +391,19 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "apihub.projects.locations.plugins.instances.enableAction: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "apihub.projects.locations.plugins.instances.disableAction: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "apihub.projects.locations.servers.configureAndDeployServer: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "apihub.projects.locations.generatedSpecApis.generateSpec: no predefined role grants its permission",
         () => Effect.void,
       );
     });

@@ -11,21 +11,21 @@ import type { LogBucket } from "./LogBucket.ts";
 import type { OrganizationLogBucket } from "./OrganizationLogBucket.ts";
 
 export interface ListBucketViewsRequest extends Omit<
-  logging.ListBillingAccountsLocationsBucketsViewsRequest,
+  logging.ListFoldersLocationsBucketsViewsRequest,
   "parent"
 > {}
 
 export type ListBucketViewsShape = (
-  resource: BillingBucket | OrganizationLogBucket | LogBucket | FolderBucket,
+  resource: FolderBucket | OrganizationLogBucket | LogBucket | BillingBucket,
 ) => Effect.Effect<
   (
     request?: ListBucketViewsRequest,
   ) => Effect.Effect<
     logging.ListViewsResponse,
-    | logging.ListBillingAccountsLocationsBucketsViewsError
+    | logging.ListFoldersLocationsBucketsViewsError
     | logging.ListOrganizationsLocationsBucketsViewsError
-    | logging.ListProjectsLocationsBucketsViewsError
-    | logging.ListFoldersLocationsBucketsViewsError,
+    | logging.ListLocationsBucketsViewsError
+    | logging.ListBillingAccountsLocationsBucketsViewsError,
     RuntimeContext
   >
 >;
@@ -33,13 +33,13 @@ export type ListBucketViewsShape = (
 /**
  * Lists views on a log bucket.
  *
- * Bind it to a {@link BillingBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link FolderBucket} and provide {@link ListBucketViewsHttp}. The
+ * Bind it to a {@link FolderBucket} or {@link OrganizationLogBucket} or {@link LogBucket} or {@link BillingBucket} and provide {@link ListBucketViewsHttp}. The
  * host gets `roles/logging.privateLogViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `views.list`
  * ```typescript
- * const listBucketViews = yield* GCP.Logging.ListBucketViews(billingBucket);
+ * const listBucketViews = yield* GCP.Logging.ListBucketViews(folderBucket);
  * const response = yield* listBucketViews();
  * ```
  *
@@ -66,8 +66,8 @@ export const ListBucketViewsHttp = Layer.effect(
     tag: "GCP.Logging.ListBucketViews",
     variants: [
       {
-        resource: "GCP.Logging.BillingBucket",
-        operation: logging.listBillingAccountsLocationsBucketsViews,
+        resource: "GCP.Logging.FolderBucket",
+        operation: logging.listFoldersLocationsBucketsViews,
         param: "parent",
         iam: { role: "roles/logging.privateLogViewer" },
       },
@@ -79,13 +79,13 @@ export const ListBucketViewsHttp = Layer.effect(
       },
       {
         resource: "GCP.Logging.LogBucket",
-        operation: logging.listProjectsLocationsBucketsViews,
+        operation: logging.listLocationsBucketsViews,
         param: "parent",
         iam: { role: "roles/logging.privateLogViewer" },
       },
       {
-        resource: "GCP.Logging.FolderBucket",
-        operation: logging.listFoldersLocationsBucketsViews,
+        resource: "GCP.Logging.BillingBucket",
+        operation: logging.listBillingAccountsLocationsBucketsViews,
         param: "parent",
         iam: { role: "roles/logging.privateLogViewer" },
       },

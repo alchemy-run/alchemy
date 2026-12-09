@@ -102,8 +102,6 @@ export type GlobalAddress = Resource<
     id: string | undefined;
     /** Resource self-link. */
     selfLink: string | undefined;
-    /** `RESERVING`, `RESERVED`, or `IN_USE`. */
-    status: string | undefined;
     /** `EXTERNAL` or `INTERNAL`. */
     addressType: string | undefined;
     /** `IPV4` or `IPV6`. */
@@ -124,8 +122,6 @@ export type GlobalAddress = Resource<
     labels: Record<string, string>;
     /** RFC3339 creation timestamp. */
     creationTimestamp: string | undefined;
-    /** Self-links of resources using this address. */
-    users: ReadonlyArray<string>;
   },
   never,
   Providers,
@@ -236,7 +232,8 @@ const toAttrs = (address: compute.Address, project: string) => ({
   address: address.address,
   id: address.id,
   selfLink: address.selfLink,
-  status: address.status,
+  // `status` and `users` are left out on purpose: both change when something
+  // attaches to the address, which would read as drift on an untouched address.
   addressType: address.addressType,
   ipVersion: address.ipVersion,
   prefixLength: address.prefixLength,
@@ -247,7 +244,6 @@ const toAttrs = (address: compute.Address, project: string) => ({
   description: address.description,
   labels: userLabels(address.labels),
   creationTimestamp: address.creationTimestamp,
-  users: address.users ?? [],
 });
 
 const addressTypeOf = (value: string | undefined) =>
@@ -410,19 +406,17 @@ export const GlobalAddressProvider = () =>
       if (current === undefined) {
         const created = yield* compute
           .insertGlobalAddresses({
+            name: addressName,
+            description: news.description,
+            address: news.address,
+            addressType: news.addressType,
+            ipVersion: news.ipVersion,
+            prefixLength: news.prefixLength,
+            purpose: news.purpose,
+            network: news.network,
+            networkTier: news.networkTier,
+            ipv6EndpointType: news.ipv6EndpointType,
             project: env.project,
-            body: {
-              name: addressName,
-              description: news.description,
-              address: news.address,
-              addressType: news.addressType,
-              ipVersion: news.ipVersion,
-              prefixLength: news.prefixLength,
-              purpose: news.purpose,
-              network: news.network,
-              networkTier: news.networkTier,
-              ipv6EndpointType: news.ipv6EndpointType,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -448,12 +442,10 @@ export const GlobalAddressProvider = () =>
       if (upsert.length > 0 || removed.length > 0) {
         yield* compute
           .setLabelsGlobalAddresses({
+            labels: desiredLabels,
+            labelFingerprint: current.labelFingerprint,
             project: env.project,
             resource: addressName,
-            body: {
-              labels: desiredLabels,
-              labelFingerprint: current.labelFingerprint,
-            },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = (yield* getByName(env.project, addressName)) ?? current;

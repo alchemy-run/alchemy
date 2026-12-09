@@ -65,23 +65,18 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
       fetch: serveProbes({
         AbandonDataSourceBackup: probeOutcome(
           Retry.none(
-            p0({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateAutoProtectionPolicy: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateAutoProtectionPolicyBinding: probeOutcome(
           Retry.none(
             p2({
               autoProtectionPolicy: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -94,9 +89,7 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
           Retry.none(p4({ dataSource: "alchemy-missing", backup: "alchemy-missing" } as never)),
         ),
         EndTrial: probeOutcome(
-          Retry.none(
-            p5({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p5({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchBackupForResourceType: probeOutcome(
           Retry.none(p6({ dataSource: "alchemy-missing" } as never)),
@@ -107,10 +100,7 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
         FetchBackupVaultUsable: probeOutcome(Retry.none(p8({ location: "us-central1" } as never))),
         FetchDataSourceAccessToken: probeOutcome(
           Retry.none(
-            p9({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p9({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         FetchDataSourceReferenceForResourceType: probeOutcome(
@@ -121,10 +111,7 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
         ),
         FinalizeDataSourceBackup: probeOutcome(
           Retry.none(
-            p12({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p12({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         GetAutoProtectionPolicy: probeOutcome(
@@ -168,9 +155,7 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
           ),
         ),
         InitializeServiceConfig: probeOutcome(
-          Retry.none(
-            p22({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p22({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         InitiateBindingDelete: probeOutcome(
           Retry.none(
@@ -178,16 +163,13 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
               autoProtectionPolicy: "alchemy-missing",
               binding: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         InitiateDataSourceBackup: probeOutcome(
           Retry.none(
-            p24({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p24({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         ListAppliedAutoProtectionPolicies: probeOutcome(
@@ -232,16 +214,13 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
             p38({
               autoProtectionPolicy: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchBackupVaultDataSource: probeOutcome(
           Retry.none(
-            p39({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p39({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         PatchBackupVaultDataSourceBackup: probeOutcome(
@@ -249,16 +228,13 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
             p40({
               dataSource: "alchemy-missing",
               backup: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RemoveBackupVaultDataSource: probeOutcome(
           Retry.none(
-            p41({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p41({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         RestoreBackupVaultDataSourceBackup: probeOutcome(
@@ -266,22 +242,17 @@ export default class BackupDRGeneratedHost extends GCP.Function<BackupDRGenerate
             p42({
               dataSource: "alchemy-missing",
               backup: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SetDataSourceInternalStatus: probeOutcome(
           Retry.none(
-            p43({
-              dataSource: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p43({ dataSource: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         SubscribeTrial: probeOutcome(
-          Retry.none(
-            p44({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p44({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

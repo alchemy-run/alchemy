@@ -95,7 +95,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               integration: "alchemy-missing",
               execution: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -134,7 +134,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
             p10({
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -147,15 +147,15 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               product: "alchemy-missing",
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExecuteTestCaseTest: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExecuteVersionTestCase: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "GetAuthConfig@AuthConfig": probeOutcome(Retry.none(p15({} as never))),
         GetIntegrationExecution: probeOutcome(
@@ -181,9 +181,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
         GetTestCase: probeOutcome(Retry.none(p19({} as never))),
         "GetVersion@ProductsIntegrationsVersion": probeOutcome(Retry.none(p20({} as never))),
         "GetVersion@IntegrationsVersion": probeOutcome(Retry.none(p21({} as never))),
-        ImportTemplate: probeOutcome(
-          Retry.none(p22({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ImportTemplate: probeOutcome(Retry.none(p22({ alchemyProbe: "alchemy-missing" } as never))),
         LiftIntegrationExecutionSuspension: probeOutcome(
           Retry.none(
             p23({
@@ -191,7 +189,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               execution: "alchemy-missing",
               suspension: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -203,7 +201,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               execution: "alchemy-missing",
               suspension: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -273,15 +271,15 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
             p41({
               certificate: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         "PublishVersion@ProductsIntegrationsVersion": probeOutcome(
-          Retry.none(p42({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p42({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "PublishVersion@IntegrationsVersion": probeOutcome(
-          Retry.none(p43({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p43({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReplayIntegrationExecution: probeOutcome(
           Retry.none(
@@ -289,7 +287,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               integration: "alchemy-missing",
               execution: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -298,9 +296,9 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
             p45({
               integration: "alchemy-missing",
               execution: "alchemy-missing",
-              suspension: "alchemy-missing",
+              suspensionId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -310,9 +308,9 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               product: "alchemy-missing",
               integration: "alchemy-missing",
               execution: "alchemy-missing",
-              suspension: "alchemy-missing",
+              suspensionId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -321,7 +319,7 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
             p47({
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -331,27 +329,25 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               product: "alchemy-missing",
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SearchIntegration: probeOutcome(Retry.none(p49({ location: "us-central1" } as never))),
         SearchTemplate: probeOutcome(Retry.none(p50({ location: "us-central1" } as never))),
-        ShareTemplate: probeOutcome(
-          Retry.none(p51({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ShareTemplate: probeOutcome(Retry.none(p51({ alchemyProbe: "alchemy-missing" } as never))),
         TakeoverTestCaseEditLock: probeOutcome(
-          Retry.none(p52({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p52({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         TakeoverVersionEditLock: probeOutcome(
-          Retry.none(p53({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p53({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         TestIntegration: probeOutcome(
           Retry.none(
             p54({
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -361,28 +357,26 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               product: "alchemy-missing",
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        TestVersion: probeOutcome(
-          Retry.none(p56({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        TestVersion: probeOutcome(Retry.none(p56({ alchemyProbe: "alchemy-missing" } as never))),
         "UnpublishVersion@ProductsIntegrationsVersion": probeOutcome(
-          Retry.none(p57({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p57({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "UnpublishVersion@IntegrationsVersion": probeOutcome(
-          Retry.none(p58({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p58({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UnshareTemplate: probeOutcome(
-          Retry.none(p59({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p59({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UploadIntegrationVersion: probeOutcome(
           Retry.none(
             p60({
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -392,21 +386,17 @@ export default class IntegrationsGeneratedHost extends GCP.Function<Integrations
               product: "alchemy-missing",
               integration: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UploadTemplate: probeOutcome(
-          Retry.none(
-            p62({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p62({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UploadVersionTestCase: probeOutcome(
-          Retry.none(p63({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p63({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        UseTemplate: probeOutcome(
-          Retry.none(p64({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        UseTemplate: probeOutcome(Retry.none(p64({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

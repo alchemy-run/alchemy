@@ -20,7 +20,7 @@ export default class ServiceManagementGeneratedHost extends GCP.Function<Service
     return {
       fetch: serveProbes({
         GenerateServiceConfigReport: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListServices: probeOutcome(Retry.none(p1({} as never))),
       }),

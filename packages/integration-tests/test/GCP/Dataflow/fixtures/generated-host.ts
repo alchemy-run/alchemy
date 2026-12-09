@@ -39,19 +39,15 @@ export default class DataflowGeneratedHost extends GCP.Function<DataflowGenerate
       fetch: serveProbes({
         AggregatedJob: probeOutcome(Retry.none(p0({} as never))),
         CreateJob: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CreateTemplate: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateTemplate: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
         GetDebugConfig: probeOutcome(
           Retry.none(
             p3({
-              jobId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              jobId: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -60,7 +56,7 @@ export default class DataflowGeneratedHost extends GCP.Function<DataflowGenerate
             p4({
               location: "us-central1",
               jobId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -71,17 +67,17 @@ export default class DataflowGeneratedHost extends GCP.Function<DataflowGenerate
           Retry.none(p6({ jobId: "alchemy-missing", location: "us-central1" } as never)),
         ),
         GetJobMetrics: probeOutcome(
-          Retry.none(p7({ jobId: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p7({ location: "us-central1", jobId: "alchemy-missing" } as never)),
         ),
         GetSnapshot: probeOutcome(
-          Retry.none(p8({ snapshotId: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p8({ location: "us-central1", snapshotId: "alchemy-missing" } as never)),
         ),
         GetStageExecutionDetails: probeOutcome(
           Retry.none(
             p9({
-              location: "us-central1",
               jobId: "alchemy-missing",
               stageId: "alchemy-missing",
+              location: "us-central1",
             } as never),
           ),
         ),
@@ -89,36 +85,32 @@ export default class DataflowGeneratedHost extends GCP.Function<DataflowGenerate
           Retry.none(p10({ gcsPath: "gs://dataflow-templates/latest/Word_Count" } as never)),
         ),
         LaunchFlexTemplate: probeOutcome(
-          Retry.none(
-            p11({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p11({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        LaunchTemplate: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        LaunchTemplate: probeOutcome(Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never))),
         LeaseJobWorkItem: probeOutcome(
           Retry.none(
             p13({
               jobId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ListJobMessages: probeOutcome(
-          Retry.none(p14({ location: "us-central1", jobId: "alchemy-missing" } as never)),
+          Retry.none(p14({ jobId: "alchemy-missing", location: "us-central1" } as never)),
         ),
         ListJobs: probeOutcome(Retry.none(p15({ location: "us-central1" } as never))),
         ListJobSnapshots: probeOutcome(
-          Retry.none(p16({ jobId: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p16({ location: "us-central1", jobId: "alchemy-missing" } as never)),
         ),
         ListSnapshots: probeOutcome(Retry.none(p17({ location: "us-central1" } as never))),
         ReportWorkItemStatus: probeOutcome(
           Retry.none(
             p18({
-              location: "us-central1",
               jobId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              location: "us-central1",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -127,7 +119,7 @@ export default class DataflowGeneratedHost extends GCP.Function<DataflowGenerate
             p19({
               jobId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

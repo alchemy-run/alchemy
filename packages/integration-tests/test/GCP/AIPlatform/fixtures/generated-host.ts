@@ -60,457 +60,469 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
     const p1 = yield* GCP.AIPlatform.AddContextChildren(ProbeContext);
     const p2 = yield* GCP.AIPlatform.AddExecutionEvents(ProbeExecution);
     const p3 = yield* GCP.AIPlatform.AddTrialMeasurement(ProbeTrial);
-    const p4 = yield* GCP.AIPlatform.AppendSessionEvent(ProbeSession);
-    const p5 = yield* GCP.AIPlatform.AssignNotebookRuntime();
-    const p6 = yield* GCP.AIPlatform.AsyncReasoningEngineQuery(Agent);
-    const p7 = yield* GCP.AIPlatform.AuthorizeSandboxEnvironmentAccess(Code);
-    const p8 = yield* GCP.AIPlatform.AuthorizeSandboxEnvironmentAccess(Agent);
-    const p9 = yield* GCP.AIPlatform.BatchExperimentCreate(ProbeExperiment);
-    const p10 = yield* GCP.AIPlatform.BatchFeatureCreate(ProbeEntityType);
+    const p4 = yield* GCP.AIPlatform.AggregateMonitoredAgentAnalyzedSession();
+    const p5 = yield* GCP.AIPlatform.AppendSessionEvent(ProbeSession);
+    const p6 = yield* GCP.AIPlatform.AssignNotebookRuntime();
+    const p7 = yield* GCP.AIPlatform.AsyncReasoningEngineQuery(Agent);
+    const p8 = yield* GCP.AIPlatform.AuthorizeSandboxEnvironmentAccess(Code);
+    const p9 = yield* GCP.AIPlatform.AuthorizeSandboxEnvironmentAccess(Agent);
+    const p10 = yield* GCP.AIPlatform.BatchExperimentCreate(ProbeExperiment);
     const p11 = yield* GCP.AIPlatform.BatchFeatureCreate(ProbeFeatureGroup);
-    const p12 = yield* GCP.AIPlatform.BatchFeaturestoreReadFeatureValues(ProbeFeaturestore);
-    const p13 = yield* GCP.AIPlatform.BatchMigratableResourceMigrate();
-    const p14 = yield* GCP.AIPlatform.BatchModelEmbedContents();
-    const p15 = yield* GCP.AIPlatform.BatchPipelineJobCancel();
-    const p16 = yield* GCP.AIPlatform.BatchPipelineJobDelete();
-    const p17 = yield* GCP.AIPlatform.BatchRunCreate(ProbeExperiment);
-    const p18 = yield* GCP.AIPlatform.BatchSliceImport();
-    const p19 = yield* GCP.AIPlatform.BatchTensorboardRead(ProbeTensorboard);
-    const p20 = yield* GCP.AIPlatform.CancelBatchPredictionJob(ProbeBatchPredictionJob);
-    const p21 = yield* GCP.AIPlatform.CancelCustomJob(ProbeCustomJob);
-    const p22 = yield* GCP.AIPlatform.CancelEvaluationRun(ProbeEvaluationRun);
-    const p23 = yield* GCP.AIPlatform.CancelHyperparameterTuningJob(ProbeHyperparameterTuningJob);
-    const p24 = yield* GCP.AIPlatform.CancelNasJob(ProbeNasJob);
-    const p25 = yield* GCP.AIPlatform.CancelPipelineJob(ProbePipelineJob);
-    const p26 = yield* GCP.AIPlatform.CancelReasoningEngineAsyncQuery(Agent);
-    const p27 = yield* GCP.AIPlatform.CheckTrialEarlyStoppingState(ProbeTrial);
-    const p28 = yield* GCP.AIPlatform.CompactSession(ProbeSession);
-    const p29 = yield* GCP.AIPlatform.CompleteTrial(ProbeTrial);
-    const p30 = yield* GCP.AIPlatform.CompletionsEndpointChat(ProbeEndpoint);
-    const p31 = yield* GCP.AIPlatform.ComputeEndpointTokens(ProbeEndpoint);
-    const p32 = yield* GCP.AIPlatform.ComputeModelTokens();
-    const p33 = yield* GCP.AIPlatform.CopyModel();
-    const p34 = yield* GCP.AIPlatform.CountEndpointTokens(ProbeEndpoint);
-    const p35 = yield* GCP.AIPlatform.CountModelTokens();
-    const p36 = yield* GCP.AIPlatform.CreateEvaluationMetric();
-    const p37 = yield* GCP.AIPlatform.CreateInteraction();
-    const p38 = yield* GCP.AIPlatform.CreateMetadataStoreMetadataSchema(ProbeMetadataStore);
-    const p39 = yield* GCP.AIPlatform.DeleteDataset();
-    const p40 = yield* GCP.AIPlatform.DeleteDatasetSavedQuery();
-    const p41 = yield* GCP.AIPlatform.DeleteDatasetVersion();
-    const p42 = yield* GCP.AIPlatform.DeleteEndpointResponse(ProbeEndpoint);
-    const p43 = yield* GCP.AIPlatform.DeleteEntityTypeFeatureValues(ProbeEntityType);
-    const p44 = yield* GCP.AIPlatform.DeleteEvaluationMetric();
-    const p45 = yield* GCP.AIPlatform.DeleteInteraction();
-    const p46 = yield* GCP.AIPlatform.DeleteMemoryBankMemory();
-    const p47 = yield* GCP.AIPlatform.DeleteModel();
-    const p48 = yield* GCP.AIPlatform.DeleteModelVersion();
-    const p49 = yield* GCP.AIPlatform.DeleteNotebookRuntime();
-    const p50 = yield* GCP.AIPlatform.DeleteRagCorporaRagFile(ProbeRagCorpora);
-    const p51 = yield* GCP.AIPlatform.DeleteReasoningEngineSandboxEnvironment(Agent);
-    const p52 = yield* GCP.AIPlatform.DeleteReasoningEngineSandboxEnvironmentSnapshot(Agent);
-    const p53 = yield* GCP.AIPlatform.DeployEndpointModel(ProbeEndpoint);
-    const p54 = yield* GCP.AIPlatform.DeployIndexEndpointIndex(ProbeIndexEndpoint);
-    const p55 = yield* GCP.AIPlatform.DeprovisionSemanticGovernancePolicyEngine();
-    const p56 = yield* GCP.AIPlatform.DirectEndpointPredict(ProbeEndpoint);
-    const p57 = yield* GCP.AIPlatform.DirectEndpointRawPredict(ProbeEndpoint);
-    const p58 = yield* GCP.AIPlatform.DirectFeatureViewWrite(ProbeFeatureView);
-    const p59 = yield* GCP.AIPlatform.EmbedModelContent();
-    const p60 = yield* GCP.AIPlatform.ExecuteReasoningEngineCode(Agent);
-    const p61 = yield* GCP.AIPlatform.ExecuteReasoningEngineSandboxEnvironment(Agent);
-    const p62 = yield* GCP.AIPlatform.ExecuteSandboxEnvironment(Code);
-    const p63 = yield* GCP.AIPlatform.ExplainEndpoint(ProbeEndpoint);
-    const p64 = yield* GCP.AIPlatform.ExportDataset();
-    const p65 = yield* GCP.AIPlatform.ExportEntityTypeFeatureValues(ProbeEntityType);
-    const p66 = yield* GCP.AIPlatform.ExportModel();
-    const p67 = yield* GCP.AIPlatform.ExportTensorboardTimeSeries(ProbeTimeSeries);
-    const p68 = yield* GCP.AIPlatform.FetchEndpointPredictOperation(ProbeEndpoint);
-    const p69 = yield* GCP.AIPlatform.FetchFeatureViewFeatureValues(ProbeFeatureView);
-    const p70 = yield* GCP.AIPlatform.FetchModelPredictOperation();
-    const p71 = yield* GCP.AIPlatform.FindIndexEndpointNeighbors(ProbeIndexEndpoint);
-    const p72 = yield* GCP.AIPlatform.GenerateEndpointContent(ProbeEndpoint);
-    const p73 = yield* GCP.AIPlatform.GenerateFeatureViewFetchAccessToken(ProbeFeatureView);
-    const p74 = yield* GCP.AIPlatform.GenerateMemoryBankMemory();
-    const p75 = yield* GCP.AIPlatform.GenerateReasoningEngineMemory(Agent);
-    const p76 = yield* GCP.AIPlatform.GetArtifact(ProbeArtifact);
-    const p77 = yield* GCP.AIPlatform.GetBatchPredictionJob(ProbeBatchPredictionJob);
-    const p78 = yield* GCP.AIPlatform.GetCachedContent(ProbeCachedContent);
-    const p79 = yield* GCP.AIPlatform.GetContext(ProbeContext);
-    const p80 = yield* GCP.AIPlatform.GetCustomJob(ProbeCustomJob);
-    const p81 = yield* GCP.AIPlatform.GetDataset(ProbeDataset);
-    const p82 = yield* GCP.AIPlatform.GetDatasetAnnotationSpec();
-    const p83 = yield* GCP.AIPlatform.GetDeploymentResourcePool(ProbeDeploymentResourcePool);
-    const p84 = yield* GCP.AIPlatform.GetEndpoint(ProbeEndpoint);
-    const p85 = yield* GCP.AIPlatform.GetEndpointResponse(ProbeEndpoint);
-    const p86 = yield* GCP.AIPlatform.GetEntityType(ProbeEntityType);
-    const p87 = yield* GCP.AIPlatform.GetEvaluationItem(ProbeEvaluationItem);
-    const p88 = yield* GCP.AIPlatform.GetEvaluationMetric();
-    const p89 = yield* GCP.AIPlatform.GetEvaluationRun(ProbeEvaluationRun);
-    const p90 = yield* GCP.AIPlatform.GetEvaluationSet(ProbeEvaluationSet);
-    const p91 = yield* GCP.AIPlatform.GetExecution(ProbeExecution);
-    const p92 = yield* GCP.AIPlatform.GetExperiment(ProbeExperiment);
-    const p93 = yield* GCP.AIPlatform.GetFeature(ProbeEntityFeature);
-    const p94 = yield* GCP.AIPlatform.GetFeature(ProbeGroupFeature);
-    const p95 = yield* GCP.AIPlatform.GetFeatureGroup(ProbeFeatureGroup);
-    const p96 = yield* GCP.AIPlatform.GetFeatureOnlineStore(ProbeFeatureOnlineStore);
-    const p97 = yield* GCP.AIPlatform.GetFeaturestore(ProbeFeaturestore);
-    const p98 = yield* GCP.AIPlatform.GetFeatureView(ProbeFeatureView);
-    const p99 = yield* GCP.AIPlatform.GetFeatureViewSync(ProbeFeatureView);
-    const p100 = yield* GCP.AIPlatform.GetHyperparameterTuningJob(ProbeHyperparameterTuningJob);
-    const p101 = yield* GCP.AIPlatform.GetIndex(ProbeIndex);
-    const p102 = yield* GCP.AIPlatform.GetIndexEndpoint(ProbeIndexEndpoint);
-    const p103 = yield* GCP.AIPlatform.GetMemory(ProbeMemory);
-    const p104 = yield* GCP.AIPlatform.GetMemoryBankMemory();
-    const p105 = yield* GCP.AIPlatform.GetMemoryBankMemoryRevision();
-    const p106 = yield* GCP.AIPlatform.GetMemoryRevision(ProbeMemory);
-    const p107 = yield* GCP.AIPlatform.GetMetadataStore(ProbeMetadataStore);
-    const p108 = yield* GCP.AIPlatform.GetMetadataStoreMetadataSchema(ProbeMetadataStore);
-    const p109 = yield* GCP.AIPlatform.GetModel();
-    const p110 = yield* GCP.AIPlatform.GetModelEvaluation();
-    const p111 = yield* GCP.AIPlatform.GetModelEvaluationSlice();
-    const p112 = yield* GCP.AIPlatform.GetNasJob(ProbeNasJob);
-    const p113 = yield* GCP.AIPlatform.GetNasJobNasTrialDetail(ProbeNasJob);
-    const p114 = yield* GCP.AIPlatform.GetNotebookRuntime();
-    const p115 = yield* GCP.AIPlatform.GetNotebookRuntimeTemplate(ProbeNotebookTemplate);
-    const p116 = yield* GCP.AIPlatform.GetPersistentResource(ProbePersistentResource);
-    const p117 = yield* GCP.AIPlatform.GetPipelineJob(ProbePipelineJob);
-    const p118 = yield* GCP.AIPlatform.GetProjectCacheConfig();
-    const p119 = yield* GCP.AIPlatform.GetRagCorpora(ProbeRagCorpora);
-    const p120 = yield* GCP.AIPlatform.GetRagCorporaRagFile(ProbeRagCorpora);
-    const p121 = yield* GCP.AIPlatform.GetReasoningEngineSandboxEnvironment(Agent);
-    const p122 = yield* GCP.AIPlatform.GetReasoningEngineSandboxEnvironmentSnapshot(Agent);
-    const p123 = yield* GCP.AIPlatform.GetRun(ProbeRun);
-    const p124 = yield* GCP.AIPlatform.GetSchedule(ProbeSchedule);
-    const p125 = yield* GCP.AIPlatform.GetSession(ProbeSession);
-    const p126 = yield* GCP.AIPlatform.GetStudy(ProbeStudy);
-    const p127 = yield* GCP.AIPlatform.GetTensorboard(ProbeTensorboard);
-    const p128 = yield* GCP.AIPlatform.GetTimeSeries(ProbeTimeSeries);
-    const p129 = yield* GCP.AIPlatform.GetTrial(ProbeTrial);
-    const p130 = yield* GCP.AIPlatform.ImportDataset();
-    const p131 = yield* GCP.AIPlatform.ImportEntityTypeFeatureValues(ProbeEntityType);
-    const p132 = yield* GCP.AIPlatform.ImportEvaluationSet();
-    const p133 = yield* GCP.AIPlatform.ImportModelEvaluation();
-    const p134 = yield* GCP.AIPlatform.ImportRagCorporaRagFile(ProbeRagCorpora);
-    const p135 = yield* GCP.AIPlatform.IngestMemoryBankEvents();
-    const p136 = yield* GCP.AIPlatform.IngestMemoryEvents(Agent);
-    const p137 = yield* GCP.AIPlatform.InvokeEndpointDeployedModelInvoke(ProbeEndpoint);
-    const p138 = yield* GCP.AIPlatform.InvokeEndpointInvoke(ProbeEndpoint);
-    const p139 = yield* GCP.AIPlatform.InvokePublisherModelInvoke();
-    const p140 = yield* GCP.AIPlatform.ListBatchPredictionJobs();
-    const p141 = yield* GCP.AIPlatform.ListCachedContents();
-    const p142 = yield* GCP.AIPlatform.ListCustomJobs();
-    const p143 = yield* GCP.AIPlatform.ListDataLabelingJobs();
-    const p144 = yield* GCP.AIPlatform.ListDatasetDataItemAnnotations();
-    const p145 = yield* GCP.AIPlatform.ListDatasetDataItems();
-    const p146 = yield* GCP.AIPlatform.ListDatasets();
-    const p147 = yield* GCP.AIPlatform.ListDatasetSavedQueries();
-    const p148 = yield* GCP.AIPlatform.ListDatasetVersions(ProbeDataset);
-    const p149 = yield* GCP.AIPlatform.ListDeploymentResourcePools();
-    const p150 = yield* GCP.AIPlatform.ListEndpoints();
-    const p151 = yield* GCP.AIPlatform.ListEntityTypeFeatures(ProbeEntityType);
-    const p152 = yield* GCP.AIPlatform.ListEvaluationItems();
-    const p153 = yield* GCP.AIPlatform.ListEvaluationMetrics();
-    const p154 = yield* GCP.AIPlatform.ListEvaluationRuns();
-    const p155 = yield* GCP.AIPlatform.ListEvaluationSets();
-    const p156 = yield* GCP.AIPlatform.ListExperimentRuns(ProbeExperiment);
-    const p157 = yield* GCP.AIPlatform.ListFeatureGroupFeatures(ProbeFeatureGroup);
-    const p158 = yield* GCP.AIPlatform.ListFeatureGroups();
-    const p159 = yield* GCP.AIPlatform.ListFeatureOnlineStoreFeatureViews(ProbeFeatureOnlineStore);
-    const p160 = yield* GCP.AIPlatform.ListFeatureOnlineStores();
-    const p161 = yield* GCP.AIPlatform.ListFeaturestoreEntityTypes(ProbeFeaturestore);
-    const p162 = yield* GCP.AIPlatform.ListFeaturestores();
-    const p163 = yield* GCP.AIPlatform.ListFeatureViewSyncs(ProbeFeatureView);
-    const p164 = yield* GCP.AIPlatform.ListHyperparameterTuningJobs();
-    const p165 = yield* GCP.AIPlatform.ListIndexEndpoints();
-    const p166 = yield* GCP.AIPlatform.ListIndexes();
-    const p167 = yield* GCP.AIPlatform.ListMemoryBankMemories();
-    const p168 = yield* GCP.AIPlatform.ListMemoryBankMemoryRevisions();
-    const p169 = yield* GCP.AIPlatform.ListMemoryRevisions(ProbeMemory);
-    const p170 = yield* GCP.AIPlatform.ListMetadataStoreArtifacts(ProbeMetadataStore);
-    const p171 = yield* GCP.AIPlatform.ListMetadataStoreContexts(ProbeMetadataStore);
-    const p172 = yield* GCP.AIPlatform.ListMetadataStoreExecutions(ProbeMetadataStore);
-    const p173 = yield* GCP.AIPlatform.ListMetadataStoreMetadataSchemas(ProbeMetadataStore);
-    const p174 = yield* GCP.AIPlatform.ListMetadataStores();
-    const p175 = yield* GCP.AIPlatform.ListModelCheckpoints();
-    const p176 = yield* GCP.AIPlatform.ListModelDeploymentMonitoringJobs();
-    const p177 = yield* GCP.AIPlatform.ListModelEvaluations();
-    const p178 = yield* GCP.AIPlatform.ListModelEvaluationSlices();
-    const p179 = yield* GCP.AIPlatform.ListModels();
-    const p180 = yield* GCP.AIPlatform.ListModelVersions();
-    const p181 = yield* GCP.AIPlatform.ListNasJobs();
-    const p182 = yield* GCP.AIPlatform.ListNotebookExecutionJobs();
-    const p183 = yield* GCP.AIPlatform.ListNotebookRuntimes();
-    const p184 = yield* GCP.AIPlatform.ListNotebookRuntimeTemplates();
-    const p185 = yield* GCP.AIPlatform.ListOnlineEvaluators();
-    const p186 = yield* GCP.AIPlatform.ListOptimalTrials(ProbeStudy);
-    const p187 = yield* GCP.AIPlatform.ListPersistentResources();
-    const p188 = yield* GCP.AIPlatform.ListPipelineJobs();
-    const p189 = yield* GCP.AIPlatform.ListRagCorpora();
-    const p190 = yield* GCP.AIPlatform.ListRagCorporaRagFiles(ProbeRagCorpora);
-    const p191 = yield* GCP.AIPlatform.ListReasoningEngineMemories(Agent);
-    const p192 = yield* GCP.AIPlatform.ListReasoningEngines();
-    const p193 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironments(Agent);
-    const p194 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironmentSnapshots(Agent);
-    const p195 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironmentTemplates(Agent);
-    const p196 = yield* GCP.AIPlatform.ListReasoningEngineSessions(Agent);
-    const p197 = yield* GCP.AIPlatform.ListRunTimeSeries(ProbeRun);
-    const p198 = yield* GCP.AIPlatform.ListSchedules();
-    const p199 = yield* GCP.AIPlatform.ListSemanticGovernancePolicies();
-    const p200 = yield* GCP.AIPlatform.ListSessionEvents(ProbeSession);
-    const p201 = yield* GCP.AIPlatform.ListStudies();
-    const p202 = yield* GCP.AIPlatform.ListStudyTrials(ProbeStudy);
-    const p203 = yield* GCP.AIPlatform.ListTensorboardExperiments(ProbeTensorboard);
-    const p204 = yield* GCP.AIPlatform.ListTensorboards();
-    const p205 = yield* GCP.AIPlatform.ListTrainingPipelines();
-    const p206 = yield* GCP.AIPlatform.ListTuningJobs();
-    const p207 = yield* GCP.AIPlatform.LookupStudy();
-    const p208 = yield* GCP.AIPlatform.MergeModelVersionAliases();
-    const p209 = yield* GCP.AIPlatform.MutateEndpointDeployedModel(ProbeEndpoint);
-    const p210 = yield* GCP.AIPlatform.MutateIndexEndpointDeployedIndex(ProbeIndexEndpoint);
-    const p211 = yield* GCP.AIPlatform.PatchDataset();
-    const p212 = yield* GCP.AIPlatform.PatchDatasetVersion();
-    const p213 = yield* GCP.AIPlatform.PatchMemoryBankMemory();
-    const p214 = yield* GCP.AIPlatform.PatchModel();
-    const p215 = yield* GCP.AIPlatform.PauseReasoningEngineSandboxEnvironment(Agent);
-    const p216 = yield* GCP.AIPlatform.PauseSchedule(ProbeSchedule);
-    const p217 = yield* GCP.AIPlatform.PredictEndpoint(ProbeEndpoint);
-    const p218 = yield* GCP.AIPlatform.PredictEndpointLongRunning(ProbeEndpoint);
-    const p219 = yield* GCP.AIPlatform.PredictModelLongRunning();
-    const p220 = yield* GCP.AIPlatform.PredictPublisherModel();
-    const p221 = yield* GCP.AIPlatform.PurgeMemoryBankMemory();
-    const p222 = yield* GCP.AIPlatform.PurgeMetadataStoreArtifact(ProbeMetadataStore);
-    const p223 = yield* GCP.AIPlatform.PurgeMetadataStoreContext(ProbeMetadataStore);
-    const p224 = yield* GCP.AIPlatform.PurgeMetadataStoreExecution(ProbeMetadataStore);
-    const p225 = yield* GCP.AIPlatform.PurgeReasoningEngineMemory(Agent);
-    const p226 = yield* GCP.AIPlatform.QueryArtifactLineageSubgraph(ProbeArtifact);
-    const p227 = yield* GCP.AIPlatform.QueryContextLineageSubgraph(ProbeContext);
-    const p228 = yield* GCP.AIPlatform.QueryDeploymentResourcePoolDeployedModels(
+    const p12 = yield* GCP.AIPlatform.BatchFeatureCreate(ProbeEntityType);
+    const p13 = yield* GCP.AIPlatform.BatchFeaturestoreReadFeatureValues(ProbeFeaturestore);
+    const p14 = yield* GCP.AIPlatform.BatchMigratableResourceMigrate();
+    const p15 = yield* GCP.AIPlatform.BatchModelEmbedContents();
+    const p16 = yield* GCP.AIPlatform.BatchPipelineJobCancel();
+    const p17 = yield* GCP.AIPlatform.BatchPipelineJobDelete();
+    const p18 = yield* GCP.AIPlatform.BatchRunCreate(ProbeExperiment);
+    const p19 = yield* GCP.AIPlatform.BatchSliceImport();
+    const p20 = yield* GCP.AIPlatform.BatchTensorboardRead(ProbeTensorboard);
+    const p21 = yield* GCP.AIPlatform.CancelBatchPredictionJob(ProbeBatchPredictionJob);
+    const p22 = yield* GCP.AIPlatform.CancelCustomJob(ProbeCustomJob);
+    const p23 = yield* GCP.AIPlatform.CancelEvaluationRun(ProbeEvaluationRun);
+    const p24 = yield* GCP.AIPlatform.CancelHyperparameterTuningJob(ProbeHyperparameterTuningJob);
+    const p25 = yield* GCP.AIPlatform.CancelNasJob(ProbeNasJob);
+    const p26 = yield* GCP.AIPlatform.CancelPipelineJob(ProbePipelineJob);
+    const p27 = yield* GCP.AIPlatform.CancelReasoningEngineAsyncQuery(Agent);
+    const p28 = yield* GCP.AIPlatform.CheckTrialEarlyStoppingState(ProbeTrial);
+    const p29 = yield* GCP.AIPlatform.ClearMonitoredAgentTrainingData();
+    const p30 = yield* GCP.AIPlatform.CompactSession(ProbeSession);
+    const p31 = yield* GCP.AIPlatform.CompleteTrial(ProbeTrial);
+    const p32 = yield* GCP.AIPlatform.CompletionsEndpointChat(ProbeEndpoint);
+    const p33 = yield* GCP.AIPlatform.ComputeEndpointTokens(ProbeEndpoint);
+    const p34 = yield* GCP.AIPlatform.ComputeModelTokens();
+    const p35 = yield* GCP.AIPlatform.CopyModel();
+    const p36 = yield* GCP.AIPlatform.CountEndpointTokens(ProbeEndpoint);
+    const p37 = yield* GCP.AIPlatform.CountModelTokens();
+    const p38 = yield* GCP.AIPlatform.CreateAgentAnomalyDetectionScope();
+    const p39 = yield* GCP.AIPlatform.CreateEvaluationMetric();
+    const p40 = yield* GCP.AIPlatform.CreateInteraction();
+    const p41 = yield* GCP.AIPlatform.CreateMetadataStoreMetadataSchema(ProbeMetadataStore);
+    const p42 = yield* GCP.AIPlatform.DeleteAgentAnomalyDetectionScope();
+    const p43 = yield* GCP.AIPlatform.DeleteDataset();
+    const p44 = yield* GCP.AIPlatform.DeleteDatasetSavedQuery();
+    const p45 = yield* GCP.AIPlatform.DeleteDatasetVersion();
+    const p46 = yield* GCP.AIPlatform.DeleteEndpointResponse(ProbeEndpoint);
+    const p47 = yield* GCP.AIPlatform.DeleteEntityTypeFeatureValues(ProbeEntityType);
+    const p48 = yield* GCP.AIPlatform.DeleteEvaluationMetric();
+    const p49 = yield* GCP.AIPlatform.DeleteInteraction();
+    const p50 = yield* GCP.AIPlatform.DeleteMemoryBankMemory();
+    const p51 = yield* GCP.AIPlatform.DeleteModel();
+    const p52 = yield* GCP.AIPlatform.DeleteModelVersion();
+    const p53 = yield* GCP.AIPlatform.DeleteNotebookRuntime();
+    const p54 = yield* GCP.AIPlatform.DeleteRagCorporaRagFile(ProbeRagCorpora);
+    const p55 = yield* GCP.AIPlatform.DeleteReasoningEngineSandboxEnvironment(Agent);
+    const p56 = yield* GCP.AIPlatform.DeleteReasoningEngineSandboxEnvironmentSnapshot(Agent);
+    const p57 = yield* GCP.AIPlatform.DeployEndpointModel(ProbeEndpoint);
+    const p58 = yield* GCP.AIPlatform.DeployIndexEndpointIndex(ProbeIndexEndpoint);
+    const p59 = yield* GCP.AIPlatform.DeprovisionSemanticGovernancePolicyEngine();
+    const p60 = yield* GCP.AIPlatform.DirectEndpointPredict(ProbeEndpoint);
+    const p61 = yield* GCP.AIPlatform.DirectEndpointRawPredict(ProbeEndpoint);
+    const p62 = yield* GCP.AIPlatform.DirectFeatureViewWrite(ProbeFeatureView);
+    const p63 = yield* GCP.AIPlatform.DisableMonitoredAgent();
+    const p64 = yield* GCP.AIPlatform.EmbedModelContent();
+    const p65 = yield* GCP.AIPlatform.EnableMonitoredAgent();
+    const p66 = yield* GCP.AIPlatform.ExecuteReasoningEngineCode(Agent);
+    const p67 = yield* GCP.AIPlatform.ExecuteReasoningEngineSandboxEnvironment(Agent);
+    const p68 = yield* GCP.AIPlatform.ExecuteSandboxEnvironment(Code);
+    const p69 = yield* GCP.AIPlatform.ExplainEndpoint(ProbeEndpoint);
+    const p70 = yield* GCP.AIPlatform.ExportDataset();
+    const p71 = yield* GCP.AIPlatform.ExportEntityTypeFeatureValues(ProbeEntityType);
+    const p72 = yield* GCP.AIPlatform.ExportModel();
+    const p73 = yield* GCP.AIPlatform.ExportTensorboardTimeSeries(ProbeTimeSeries);
+    const p74 = yield* GCP.AIPlatform.FetchEndpointPredictOperation(ProbeEndpoint);
+    const p75 = yield* GCP.AIPlatform.FetchFeatureViewFeatureValues(ProbeFeatureView);
+    const p76 = yield* GCP.AIPlatform.FetchModelPredictOperation();
+    const p77 = yield* GCP.AIPlatform.FindIndexEndpointNeighbors(ProbeIndexEndpoint);
+    const p78 = yield* GCP.AIPlatform.GenerateEndpointContent(ProbeEndpoint);
+    const p79 = yield* GCP.AIPlatform.GenerateFeatureViewFetchAccessToken(ProbeFeatureView);
+    const p80 = yield* GCP.AIPlatform.GenerateMemoryBankMemory();
+    const p81 = yield* GCP.AIPlatform.GenerateReasoningEngineMemory(Agent);
+    const p82 = yield* GCP.AIPlatform.GetAgentAnomalyDetectionScope();
+    const p83 = yield* GCP.AIPlatform.GetArtifact(ProbeArtifact);
+    const p84 = yield* GCP.AIPlatform.GetBatchPredictionJob(ProbeBatchPredictionJob);
+    const p85 = yield* GCP.AIPlatform.GetCachedContent(ProbeCachedContent);
+    const p86 = yield* GCP.AIPlatform.GetContext(ProbeContext);
+    const p87 = yield* GCP.AIPlatform.GetCustomJob(ProbeCustomJob);
+    const p88 = yield* GCP.AIPlatform.GetDataset(ProbeDataset);
+    const p89 = yield* GCP.AIPlatform.GetDatasetAnnotationSpec();
+    const p90 = yield* GCP.AIPlatform.GetDeploymentResourcePool(ProbeDeploymentResourcePool);
+    const p91 = yield* GCP.AIPlatform.GetEndpoint(ProbeEndpoint);
+    const p92 = yield* GCP.AIPlatform.GetEndpointResponse(ProbeEndpoint);
+    const p93 = yield* GCP.AIPlatform.GetEntityType(ProbeEntityType);
+    const p94 = yield* GCP.AIPlatform.GetEvaluationItem(ProbeEvaluationItem);
+    const p95 = yield* GCP.AIPlatform.GetEvaluationMetric();
+    const p96 = yield* GCP.AIPlatform.GetEvaluationRun(ProbeEvaluationRun);
+    const p97 = yield* GCP.AIPlatform.GetEvaluationSet(ProbeEvaluationSet);
+    const p98 = yield* GCP.AIPlatform.GetExecution(ProbeExecution);
+    const p99 = yield* GCP.AIPlatform.GetExperiment(ProbeExperiment);
+    const p100 = yield* GCP.AIPlatform.GetFeature(ProbeGroupFeature);
+    const p101 = yield* GCP.AIPlatform.GetFeature(ProbeEntityFeature);
+    const p102 = yield* GCP.AIPlatform.GetFeatureGroup(ProbeFeatureGroup);
+    const p103 = yield* GCP.AIPlatform.GetFeatureOnlineStore(ProbeFeatureOnlineStore);
+    const p104 = yield* GCP.AIPlatform.GetFeaturestore(ProbeFeaturestore);
+    const p105 = yield* GCP.AIPlatform.GetFeatureView(ProbeFeatureView);
+    const p106 = yield* GCP.AIPlatform.GetFeatureViewSync(ProbeFeatureView);
+    const p107 = yield* GCP.AIPlatform.GetHyperparameterTuningJob(ProbeHyperparameterTuningJob);
+    const p108 = yield* GCP.AIPlatform.GetIndex(ProbeIndex);
+    const p109 = yield* GCP.AIPlatform.GetIndexEndpoint(ProbeIndexEndpoint);
+    const p110 = yield* GCP.AIPlatform.GetMemory(ProbeMemory);
+    const p111 = yield* GCP.AIPlatform.GetMemoryBankMemory();
+    const p112 = yield* GCP.AIPlatform.GetMemoryBankMemoryRevision();
+    const p113 = yield* GCP.AIPlatform.GetMemoryRevision(ProbeMemory);
+    const p114 = yield* GCP.AIPlatform.GetMetadataStore(ProbeMetadataStore);
+    const p115 = yield* GCP.AIPlatform.GetMetadataStoreMetadataSchema(ProbeMetadataStore);
+    const p116 = yield* GCP.AIPlatform.GetModel();
+    const p117 = yield* GCP.AIPlatform.GetModelEvaluation();
+    const p118 = yield* GCP.AIPlatform.GetModelEvaluationSlice();
+    const p119 = yield* GCP.AIPlatform.GetMonitoredAgent();
+    const p120 = yield* GCP.AIPlatform.GetMonitoredAgentAnalyzedSession();
+    const p121 = yield* GCP.AIPlatform.GetMonitoredAgentAnalyzedSessionAnalyzedInvocation();
+    const p122 = yield* GCP.AIPlatform.GetNasJob(ProbeNasJob);
+    const p123 = yield* GCP.AIPlatform.GetNasJobNasTrialDetail(ProbeNasJob);
+    const p124 = yield* GCP.AIPlatform.GetNotebookRuntime();
+    const p125 = yield* GCP.AIPlatform.GetNotebookRuntimeTemplate(ProbeNotebookTemplate);
+    const p126 = yield* GCP.AIPlatform.GetPersistentResource(ProbePersistentResource);
+    const p127 = yield* GCP.AIPlatform.GetPipelineJob(ProbePipelineJob);
+    const p128 = yield* GCP.AIPlatform.GetProjectCacheConfig();
+    const p129 = yield* GCP.AIPlatform.GetRagCorpora(ProbeRagCorpora);
+    const p130 = yield* GCP.AIPlatform.GetRagCorporaRagFile(ProbeRagCorpora);
+    const p131 = yield* GCP.AIPlatform.GetReasoningEngineSandboxEnvironment(Agent);
+    const p132 = yield* GCP.AIPlatform.GetReasoningEngineSandboxEnvironmentSnapshot(Agent);
+    const p133 = yield* GCP.AIPlatform.GetRun(ProbeRun);
+    const p134 = yield* GCP.AIPlatform.GetSchedule(ProbeSchedule);
+    const p135 = yield* GCP.AIPlatform.GetSession(ProbeSession);
+    const p136 = yield* GCP.AIPlatform.GetStudy(ProbeStudy);
+    const p137 = yield* GCP.AIPlatform.GetTensorboard(ProbeTensorboard);
+    const p138 = yield* GCP.AIPlatform.GetTimeSeries(ProbeTimeSeries);
+    const p139 = yield* GCP.AIPlatform.GetTrial(ProbeTrial);
+    const p140 = yield* GCP.AIPlatform.ImportDataset();
+    const p141 = yield* GCP.AIPlatform.ImportEntityTypeFeatureValues(ProbeEntityType);
+    const p142 = yield* GCP.AIPlatform.ImportEvaluationSet();
+    const p143 = yield* GCP.AIPlatform.ImportModelEvaluation();
+    const p144 = yield* GCP.AIPlatform.ImportRagCorporaRagFile(ProbeRagCorpora);
+    const p145 = yield* GCP.AIPlatform.IngestMemoryBankEvents();
+    const p146 = yield* GCP.AIPlatform.IngestMemoryEvents(Agent);
+    const p147 = yield* GCP.AIPlatform.InvokeEndpointDeployedModelInvoke(ProbeEndpoint);
+    const p148 = yield* GCP.AIPlatform.InvokeEndpointInvoke(ProbeEndpoint);
+    const p149 = yield* GCP.AIPlatform.InvokePublisherModelInvoke();
+    const p150 = yield* GCP.AIPlatform.ListAgentAnomalyDetectionScopes();
+    const p151 = yield* GCP.AIPlatform.ListBatchPredictionJobs();
+    const p152 = yield* GCP.AIPlatform.ListCachedContents();
+    const p153 = yield* GCP.AIPlatform.ListCustomJobs();
+    const p154 = yield* GCP.AIPlatform.ListDataLabelingJobs();
+    const p155 = yield* GCP.AIPlatform.ListDatasetDataItemAnnotations();
+    const p156 = yield* GCP.AIPlatform.ListDatasetDataItems();
+    const p157 = yield* GCP.AIPlatform.ListDatasets();
+    const p158 = yield* GCP.AIPlatform.ListDatasetSavedQueries();
+    const p159 = yield* GCP.AIPlatform.ListDatasetVersions(ProbeDataset);
+    const p160 = yield* GCP.AIPlatform.ListDeploymentResourcePools();
+    const p161 = yield* GCP.AIPlatform.ListEndpoints();
+    const p162 = yield* GCP.AIPlatform.ListEntityTypeFeatures(ProbeEntityType);
+    const p163 = yield* GCP.AIPlatform.ListEvaluationItems();
+    const p164 = yield* GCP.AIPlatform.ListEvaluationMetrics();
+    const p165 = yield* GCP.AIPlatform.ListEvaluationRuns();
+    const p166 = yield* GCP.AIPlatform.ListEvaluationSets();
+    const p167 = yield* GCP.AIPlatform.ListExperimentRuns(ProbeExperiment);
+    const p168 = yield* GCP.AIPlatform.ListFeatureGroupFeatures(ProbeFeatureGroup);
+    const p169 = yield* GCP.AIPlatform.ListFeatureGroups();
+    const p170 = yield* GCP.AIPlatform.ListFeatureOnlineStoreFeatureViews(ProbeFeatureOnlineStore);
+    const p171 = yield* GCP.AIPlatform.ListFeatureOnlineStores();
+    const p172 = yield* GCP.AIPlatform.ListFeaturestoreEntityTypes(ProbeFeaturestore);
+    const p173 = yield* GCP.AIPlatform.ListFeaturestores();
+    const p174 = yield* GCP.AIPlatform.ListFeatureViewSyncs(ProbeFeatureView);
+    const p175 = yield* GCP.AIPlatform.ListHyperparameterTuningJobs();
+    const p176 = yield* GCP.AIPlatform.ListIndexEndpoints();
+    const p177 = yield* GCP.AIPlatform.ListIndexes();
+    const p178 = yield* GCP.AIPlatform.ListMemoryBankMemories();
+    const p179 = yield* GCP.AIPlatform.ListMemoryBankMemoryRevisions();
+    const p180 = yield* GCP.AIPlatform.ListMemoryRevisions(ProbeMemory);
+    const p181 = yield* GCP.AIPlatform.ListMetadataStoreArtifacts(ProbeMetadataStore);
+    const p182 = yield* GCP.AIPlatform.ListMetadataStoreContexts(ProbeMetadataStore);
+    const p183 = yield* GCP.AIPlatform.ListMetadataStoreExecutions(ProbeMetadataStore);
+    const p184 = yield* GCP.AIPlatform.ListMetadataStoreMetadataSchemas(ProbeMetadataStore);
+    const p185 = yield* GCP.AIPlatform.ListMetadataStores();
+    const p186 = yield* GCP.AIPlatform.ListModelCheckpoints();
+    const p187 = yield* GCP.AIPlatform.ListModelDeploymentMonitoringJobs();
+    const p188 = yield* GCP.AIPlatform.ListModelEvaluations();
+    const p189 = yield* GCP.AIPlatform.ListModelEvaluationSlices();
+    const p190 = yield* GCP.AIPlatform.ListModels();
+    const p191 = yield* GCP.AIPlatform.ListModelVersions();
+    const p192 = yield* GCP.AIPlatform.ListMonitoredAgentAnalyzedSessionAnalyzedInvocations();
+    const p193 = yield* GCP.AIPlatform.ListMonitoredAgentAnalyzedSessions();
+    const p194 = yield* GCP.AIPlatform.ListMonitoredAgents();
+    const p195 = yield* GCP.AIPlatform.ListNasJobs();
+    const p196 = yield* GCP.AIPlatform.ListNotebookExecutionJobs();
+    const p197 = yield* GCP.AIPlatform.ListNotebookRuntimes();
+    const p198 = yield* GCP.AIPlatform.ListNotebookRuntimeTemplates();
+    const p199 = yield* GCP.AIPlatform.ListOnlineEvaluators();
+    const p200 = yield* GCP.AIPlatform.ListOptimalTrials(ProbeStudy);
+    const p201 = yield* GCP.AIPlatform.ListPersistentResources();
+    const p202 = yield* GCP.AIPlatform.ListPipelineJobs();
+    const p203 = yield* GCP.AIPlatform.ListRagCorpora();
+    const p204 = yield* GCP.AIPlatform.ListRagCorporaRagFiles(ProbeRagCorpora);
+    const p205 = yield* GCP.AIPlatform.ListReasoningEngineMemories(Agent);
+    const p206 = yield* GCP.AIPlatform.ListReasoningEngines();
+    const p207 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironments(Agent);
+    const p208 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironmentSnapshots(Agent);
+    const p209 = yield* GCP.AIPlatform.ListReasoningEngineSandboxEnvironmentTemplates(Agent);
+    const p210 = yield* GCP.AIPlatform.ListReasoningEngineSessions(Agent);
+    const p211 = yield* GCP.AIPlatform.ListRunTimeSeries(ProbeRun);
+    const p212 = yield* GCP.AIPlatform.ListSchedules();
+    const p213 = yield* GCP.AIPlatform.ListSemanticGovernancePolicies();
+    const p214 = yield* GCP.AIPlatform.ListSessionEvents(ProbeSession);
+    const p215 = yield* GCP.AIPlatform.ListStudies();
+    const p216 = yield* GCP.AIPlatform.ListStudyTrials(ProbeStudy);
+    const p217 = yield* GCP.AIPlatform.ListTensorboardExperiments(ProbeTensorboard);
+    const p218 = yield* GCP.AIPlatform.ListTensorboards();
+    const p219 = yield* GCP.AIPlatform.ListTrainingPipelines();
+    const p220 = yield* GCP.AIPlatform.ListTuningJobs();
+    const p221 = yield* GCP.AIPlatform.LookupStudy();
+    const p222 = yield* GCP.AIPlatform.MergeModelVersionAliases();
+    const p223 = yield* GCP.AIPlatform.MutateEndpointDeployedModel(ProbeEndpoint);
+    const p224 = yield* GCP.AIPlatform.MutateIndexEndpointDeployedIndex(ProbeIndexEndpoint);
+    const p225 = yield* GCP.AIPlatform.PatchDataset();
+    const p226 = yield* GCP.AIPlatform.PatchDatasetVersion();
+    const p227 = yield* GCP.AIPlatform.PatchMemoryBankMemory();
+    const p228 = yield* GCP.AIPlatform.PatchModel();
+    const p229 = yield* GCP.AIPlatform.PauseReasoningEngineSandboxEnvironment(Agent);
+    const p230 = yield* GCP.AIPlatform.PauseSchedule(ProbeSchedule);
+    const p231 = yield* GCP.AIPlatform.PredictEndpoint(ProbeEndpoint);
+    const p232 = yield* GCP.AIPlatform.PredictEndpointLongRunning(ProbeEndpoint);
+    const p233 = yield* GCP.AIPlatform.PredictModelLongRunning();
+    const p234 = yield* GCP.AIPlatform.PredictPublisherModel();
+    const p235 = yield* GCP.AIPlatform.PurgeMemoryBankMemory();
+    const p236 = yield* GCP.AIPlatform.PurgeMetadataStoreArtifact(ProbeMetadataStore);
+    const p237 = yield* GCP.AIPlatform.PurgeMetadataStoreContext(ProbeMetadataStore);
+    const p238 = yield* GCP.AIPlatform.PurgeMetadataStoreExecution(ProbeMetadataStore);
+    const p239 = yield* GCP.AIPlatform.PurgeReasoningEngineMemory(Agent);
+    const p240 = yield* GCP.AIPlatform.QueryArtifactLineageSubgraph(ProbeArtifact);
+    const p241 = yield* GCP.AIPlatform.QueryContextLineageSubgraph(ProbeContext);
+    const p242 = yield* GCP.AIPlatform.QueryDeploymentResourcePoolDeployedModels(
       ProbeDeploymentResourcePool,
     );
-    const p229 = yield* GCP.AIPlatform.QueryExecutionInputsAndOutputs(ProbeExecution);
-    const p230 = yield* GCP.AIPlatform.QueryReasoningEngineRuntimeRevision(Agent);
-    const p231 = yield* GCP.AIPlatform.RawEndpointPredict(ProbeEndpoint);
-    const p232 = yield* GCP.AIPlatform.RawModelPredict();
-    const p233 = yield* GCP.AIPlatform.ReadEntityTypeFeatureValues(ProbeEntityType);
-    const p234 = yield* GCP.AIPlatform.ReadIndexEndpointIndexDatapoints(ProbeIndexEndpoint);
-    const p235 = yield* GCP.AIPlatform.ReadTensorboardSize(ProbeTensorboard);
-    const p236 = yield* GCP.AIPlatform.ReadTensorboardUsage(ProbeTensorboard);
-    const p237 = yield* GCP.AIPlatform.ReadTimeSeries(ProbeTimeSeries);
-    const p238 = yield* GCP.AIPlatform.ReadTimeSeriesBlobData(ProbeTimeSeries);
-    const p239 = yield* GCP.AIPlatform.RebaseTuningJobTunedModel();
-    const p240 = yield* GCP.AIPlatform.RemoveContextChildren(ProbeContext);
-    const p241 = yield* GCP.AIPlatform.RemoveIndexDatapoints(ProbeIndex);
-    const p242 = yield* GCP.AIPlatform.ResumeReasoningEngineSandboxEnvironment(Agent);
-    const p243 = yield* GCP.AIPlatform.ResumeSchedule(ProbeSchedule);
-    const p244 = yield* GCP.AIPlatform.RetrieveMemoryBankMemory();
-    const p245 = yield* GCP.AIPlatform.RetrieveReasoningEngineMemory(Agent);
-    const p246 = yield* GCP.AIPlatform.RollbackMemory(ProbeMemory);
-    const p247 = yield* GCP.AIPlatform.RollbackMemoryBankMemory();
-    const p248 = yield* GCP.AIPlatform.SearchDatasetDataItems();
-    const p249 = yield* GCP.AIPlatform.SearchFeaturestoreFeatures();
-    const p250 = yield* GCP.AIPlatform.SearchFeatureViewNearestEntities(ProbeFeatureView);
-    const p251 = yield* GCP.AIPlatform.SearchMigratableResource();
-    const p252 = yield* GCP.AIPlatform.ServerEndpointStreamingPredict(ProbeEndpoint);
-    const p253 = yield* GCP.AIPlatform.ServerModelStreamingPredict();
-    const p254 = yield* GCP.AIPlatform.SetNotebookRuntimeTemplateDefault();
-    const p255 = yield* GCP.AIPlatform.SnapshotReasoningEngineSandboxEnvironment(Agent);
-    const p256 = yield* GCP.AIPlatform.SnapshotSandboxEnvironment(Code);
-    const p257 = yield* GCP.AIPlatform.StartNotebookRuntime();
-    const p258 = yield* GCP.AIPlatform.StopNotebookRuntime();
-    const p259 = yield* GCP.AIPlatform.StopTrial(ProbeTrial);
-    const p260 = yield* GCP.AIPlatform.StreamEndpointGenerateContent(ProbeEndpoint);
-    const p261 = yield* GCP.AIPlatform.StreamEndpointRawPredict(ProbeEndpoint);
-    const p262 = yield* GCP.AIPlatform.StreamingEntityTypeReadFeatureValues(ProbeEntityType);
-    const p263 = yield* GCP.AIPlatform.StreamModelGenerateContent();
-    const p264 = yield* GCP.AIPlatform.StreamModelRawPredict();
-    const p265 = yield* GCP.AIPlatform.StreamReasoningEngineQuery(Agent);
-    const p266 = yield* GCP.AIPlatform.StreamRuntimeRevisionQuery(Agent);
-    const p267 = yield* GCP.AIPlatform.SuggestStudyTrial(ProbeStudy);
-    const p268 = yield* GCP.AIPlatform.SyncFeatureView(ProbeFeatureView);
-    const p269 = yield* GCP.AIPlatform.UndeployEndpointModel(ProbeEndpoint);
-    const p270 = yield* GCP.AIPlatform.UndeployIndexEndpointIndex(ProbeIndexEndpoint);
-    const p271 = yield* GCP.AIPlatform.UpdateModelExplanationDataset();
-    const p272 = yield* GCP.AIPlatform.UpdateProjectCacheConfig();
-    const p273 = yield* GCP.AIPlatform.UpgradeNotebookRuntime();
-    const p274 = yield* GCP.AIPlatform.UploadModel();
-    const p275 = yield* GCP.AIPlatform.UpsertIndexDatapoints(ProbeIndex);
-    const p276 = yield* GCP.AIPlatform.WriteEntityTypeFeatureValues(ProbeEntityType);
-    const p277 = yield* GCP.AIPlatform.WriteExperiment(ProbeExperiment);
-    const p278 = yield* GCP.AIPlatform.WriteRun(ProbeRun);
+    const p243 = yield* GCP.AIPlatform.QueryExecutionInputsAndOutputs(ProbeExecution);
+    const p244 = yield* GCP.AIPlatform.QueryReasoningEngineRuntimeRevision(Agent);
+    const p245 = yield* GCP.AIPlatform.RawEndpointPredict(ProbeEndpoint);
+    const p246 = yield* GCP.AIPlatform.RawModelPredict();
+    const p247 = yield* GCP.AIPlatform.ReadEntityTypeFeatureValues(ProbeEntityType);
+    const p248 = yield* GCP.AIPlatform.ReadIndexEndpointIndexDatapoints(ProbeIndexEndpoint);
+    const p249 = yield* GCP.AIPlatform.ReadTensorboardSize(ProbeTensorboard);
+    const p250 = yield* GCP.AIPlatform.ReadTensorboardUsage(ProbeTensorboard);
+    const p251 = yield* GCP.AIPlatform.ReadTimeSeries(ProbeTimeSeries);
+    const p252 = yield* GCP.AIPlatform.ReadTimeSeriesBlobData(ProbeTimeSeries);
+    const p253 = yield* GCP.AIPlatform.RebaseTuningJobTunedModel();
+    const p254 = yield* GCP.AIPlatform.RemoveContextChildren(ProbeContext);
+    const p255 = yield* GCP.AIPlatform.RemoveIndexDatapoints(ProbeIndex);
+    const p256 = yield* GCP.AIPlatform.ResumeReasoningEngineSandboxEnvironment(Agent);
+    const p257 = yield* GCP.AIPlatform.ResumeSchedule(ProbeSchedule);
+    const p258 = yield* GCP.AIPlatform.RetrieveMemoryBankMemory();
+    const p259 = yield* GCP.AIPlatform.RetrieveReasoningEngineMemory(Agent);
+    const p260 = yield* GCP.AIPlatform.RollbackMemory(ProbeMemory);
+    const p261 = yield* GCP.AIPlatform.RollbackMemoryBankMemory();
+    const p262 = yield* GCP.AIPlatform.SearchAgent();
+    const p263 = yield* GCP.AIPlatform.SearchDatasetDataItems();
+    const p264 = yield* GCP.AIPlatform.SearchFeaturestoreFeatures();
+    const p265 = yield* GCP.AIPlatform.SearchFeatureViewNearestEntities(ProbeFeatureView);
+    const p266 = yield* GCP.AIPlatform.SearchMigratableResource();
+    const p267 = yield* GCP.AIPlatform.ServerEndpointStreamingPredict(ProbeEndpoint);
+    const p268 = yield* GCP.AIPlatform.ServerModelStreamingPredict();
+    const p269 = yield* GCP.AIPlatform.SetNotebookRuntimeTemplateDefault();
+    const p270 = yield* GCP.AIPlatform.SnapshotReasoningEngineSandboxEnvironment(Agent);
+    const p271 = yield* GCP.AIPlatform.SnapshotSandboxEnvironment(Code);
+    const p272 = yield* GCP.AIPlatform.StartNotebookRuntime();
+    const p273 = yield* GCP.AIPlatform.StopNotebookRuntime();
+    const p274 = yield* GCP.AIPlatform.StopTrial(ProbeTrial);
+    const p275 = yield* GCP.AIPlatform.StreamEndpointGenerateContent(ProbeEndpoint);
+    const p276 = yield* GCP.AIPlatform.StreamEndpointRawPredict(ProbeEndpoint);
+    const p277 = yield* GCP.AIPlatform.StreamingEntityTypeReadFeatureValues(ProbeEntityType);
+    const p278 = yield* GCP.AIPlatform.StreamModelGenerateContent();
+    const p279 = yield* GCP.AIPlatform.StreamModelRawPredict();
+    const p280 = yield* GCP.AIPlatform.StreamReasoningEngineQuery(Agent);
+    const p281 = yield* GCP.AIPlatform.StreamRuntimeRevisionQuery(Agent);
+    const p282 = yield* GCP.AIPlatform.SuggestStudyTrial(ProbeStudy);
+    const p283 = yield* GCP.AIPlatform.SyncFeatureView(ProbeFeatureView);
+    const p284 = yield* GCP.AIPlatform.UndeployEndpointModel(ProbeEndpoint);
+    const p285 = yield* GCP.AIPlatform.UndeployIndexEndpointIndex(ProbeIndexEndpoint);
+    const p286 = yield* GCP.AIPlatform.UpdateModelExplanationDataset();
+    const p287 = yield* GCP.AIPlatform.UpdateProjectCacheConfig();
+    const p288 = yield* GCP.AIPlatform.UpgradeNotebookRuntime();
+    const p289 = yield* GCP.AIPlatform.UploadModel();
+    const p290 = yield* GCP.AIPlatform.UpsertIndexDatapoints(ProbeIndex);
+    const p291 = yield* GCP.AIPlatform.WriteEntityTypeFeatureValues(ProbeEntityType);
+    const p292 = yield* GCP.AIPlatform.WriteExperiment(ProbeExperiment);
+    const p293 = yield* GCP.AIPlatform.WriteRun(ProbeRun);
     return {
       fetch: serveProbes({
         AddContextArtifactsAndExecutions: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddContextChildren: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddExecutionEvents: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AddTrialMeasurement: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        AggregateMonitoredAgentAnalyzedSession: probeOutcome(
+          Retry.none(p4({ monitoredAgent: "alchemy-missing", location: "us-central1" } as never)),
         ),
         AppendSessionEvent: probeOutcome(
-          Retry.none(p4({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         AssignNotebookRuntime: probeOutcome(
-          Retry.none(
-            p5({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p6({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         AsyncReasoningEngineQuery: probeOutcome(
-          Retry.none(p6({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p7({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "AuthorizeSandboxEnvironmentAccess@ReasoningEnginesSandboxEnvironment": probeOutcome(
-          Retry.none(p7({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p8({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "AuthorizeSandboxEnvironmentAccess@ReasoningEngine": probeOutcome(
           Retry.none(
-            p8({
-              sandboxEnvironment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p9({ sandboxEnvironment: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         BatchExperimentCreate: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        "BatchFeatureCreate@FeaturestoresEntityType": probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         "BatchFeatureCreate@FeatureGroup": probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        "BatchFeatureCreate@FeaturestoresEntityType": probeOutcome(
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchFeaturestoreReadFeatureValues: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchMigratableResourceMigrate: probeOutcome(
-          Retry.none(
-            p13({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p14({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchModelEmbedContents: probeOutcome(
           Retry.none(
-            p14({
+            p15({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         BatchPipelineJobCancel: probeOutcome(
-          Retry.none(
-            p15({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p16({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchPipelineJobDelete: probeOutcome(
-          Retry.none(
-            p16({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p17({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
-        BatchRunCreate: probeOutcome(
-          Retry.none(p17({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        BatchRunCreate: probeOutcome(Retry.none(p18({ alchemyProbe: "alchemy-missing" } as never))),
         BatchSliceImport: probeOutcome(
           Retry.none(
-            p18({
+            p19({
               model: "alchemy-missing",
               evaluation: "alchemy-missing",
               slice: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        BatchTensorboardRead: probeOutcome(Retry.none(p19({} as never))),
+        BatchTensorboardRead: probeOutcome(Retry.none(p20({} as never))),
         CancelBatchPredictionJob: probeOutcome(
-          Retry.none(p20({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p21({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelCustomJob: probeOutcome(
-          Retry.none(p21({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p22({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelEvaluationRun: probeOutcome(
-          Retry.none(p22({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p23({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelHyperparameterTuningJob: probeOutcome(
-          Retry.none(p23({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p24({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CancelNasJob: probeOutcome(
-          Retry.none(p24({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CancelNasJob: probeOutcome(Retry.none(p25({ alchemyProbe: "alchemy-missing" } as never))),
         CancelPipelineJob: probeOutcome(
-          Retry.none(p25({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p26({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CancelReasoningEngineAsyncQuery: probeOutcome(
-          Retry.none(p26({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p27({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CheckTrialEarlyStoppingState: probeOutcome(
-          Retry.none(p27({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p28({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        CompactSession: probeOutcome(
-          Retry.none(p28({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+        ClearMonitoredAgentTrainingData: probeOutcome(
+          Retry.none(
+            p29({
+              monitoredAgent: "alchemy-missing",
+              location: "us-central1",
+              alchemyProbe: "alchemy-missing",
+            } as never),
+          ),
         ),
-        CompleteTrial: probeOutcome(
-          Retry.none(p29({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CompactSession: probeOutcome(Retry.none(p30({ alchemyProbe: "alchemy-missing" } as never))),
+        CompleteTrial: probeOutcome(Retry.none(p31({ alchemyProbe: "alchemy-missing" } as never))),
         CompletionsEndpointChat: probeOutcome(
-          Retry.none(p30({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p32({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ComputeEndpointTokens: probeOutcome(
-          Retry.none(p31({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ComputeModelTokens: probeOutcome(
           Retry.none(
-            p32({
+            p34({
               publisher: "alchemy-missing",
-              model: "alchemy-missing",
+              modelId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         CopyModel: probeOutcome(
-          Retry.none(
-            p33({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p35({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CountEndpointTokens: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p36({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CountModelTokens: probeOutcome(
           Retry.none(
-            p35({
+            p37({
               publisher: "alchemy-missing",
-              model: "alchemy-missing",
+              modelId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
+        CreateAgentAnomalyDetectionScope: probeOutcome(
+          Retry.none(p38({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
+        ),
         CreateEvaluationMetric: probeOutcome(
-          Retry.none(
-            p36({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p39({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateInteraction: probeOutcome(
           Retry.none(
-            p37({
-              locationsId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p40({ locationsId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateMetadataStoreMetadataSchema: probeOutcome(
-          Retry.none(p38({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p41({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        DeleteAgentAnomalyDetectionScope: probeOutcome(
+          Retry.none(
+            p42({
+              agentAnomalyDetectionScope: "alchemy-missing",
+              location: "us-central1",
+            } as never),
+          ),
         ),
         DeleteDataset: probeOutcome(
-          Retry.none(p39({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p43({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteDatasetSavedQuery: probeOutcome(
           Retry.none(
-            p40({
+            p44({
               dataset: "alchemy-missing",
               savedQuery: "alchemy-missing",
               location: "us-central1",
@@ -519,7 +531,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
         ),
         DeleteDatasetVersion: probeOutcome(
           Retry.none(
-            p41({
+            p45({
               dataset: "alchemy-missing",
               datasetVersion: "alchemy-missing",
               location: "us-central1",
@@ -527,22 +539,22 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           ),
         ),
         DeleteEndpointResponse: probeOutcome(
-          Retry.none(p42({ response: "alchemy-missing" } as never)),
+          Retry.none(p46({ response: "alchemy-missing" } as never)),
         ),
         DeleteEntityTypeFeatureValues: probeOutcome(
-          Retry.none(p43({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p47({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteEvaluationMetric: probeOutcome(
           Retry.none(
-            p44({ evaluationMetric: "alchemy-missing", location: "us-central1" } as never),
+            p48({ evaluationMetric: "alchemy-missing", location: "us-central1" } as never),
           ),
         ),
         DeleteInteraction: probeOutcome(
-          Retry.none(p45({ interaction: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p49({ interaction: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteMemoryBankMemory: probeOutcome(
           Retry.none(
-            p46({
+            p50({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               location: "us-central1",
@@ -550,178 +562,202 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           ),
         ),
         DeleteModel: probeOutcome(
-          Retry.none(p47({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p51({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteModelVersion: probeOutcome(
-          Retry.none(p48({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p52({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteNotebookRuntime: probeOutcome(
-          Retry.none(p49({ notebookRuntime: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p53({ notebookRuntime: "alchemy-missing", location: "us-central1" } as never)),
         ),
         DeleteRagCorporaRagFile: probeOutcome(
-          Retry.none(p50({ ragFile: "alchemy-missing" } as never)),
+          Retry.none(p54({ ragFile: "alchemy-missing" } as never)),
         ),
         DeleteReasoningEngineSandboxEnvironment: probeOutcome(
-          Retry.none(p51({ sandboxEnvironment: "alchemy-missing" } as never)),
+          Retry.none(p55({ sandboxEnvironment: "alchemy-missing" } as never)),
         ),
         DeleteReasoningEngineSandboxEnvironmentSnapshot: probeOutcome(
-          Retry.none(p52({ sandboxEnvironmentSnapshot: "alchemy-missing" } as never)),
+          Retry.none(p56({ sandboxEnvironmentSnapshot: "alchemy-missing" } as never)),
         ),
         DeployEndpointModel: probeOutcome(
-          Retry.none(p53({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p57({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeployIndexEndpointIndex: probeOutcome(
-          Retry.none(p54({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p58({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeprovisionSemanticGovernancePolicyEngine: probeOutcome(
-          Retry.none(
-            p55({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p59({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DirectEndpointPredict: probeOutcome(
-          Retry.none(p56({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p60({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DirectEndpointRawPredict: probeOutcome(
-          Retry.none(p57({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p61({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DirectFeatureViewWrite: probeOutcome(
-          Retry.none(p58({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p62({ alchemyProbe: "alchemy-missing" } as never)),
+        ),
+        DisableMonitoredAgent: probeOutcome(
+          Retry.none(
+            p63({
+              monitoredAgent: "alchemy-missing",
+              location: "us-central1",
+              alchemyProbe: "alchemy-missing",
+            } as never),
+          ),
         ),
         EmbedModelContent: probeOutcome(
           Retry.none(
-            p59({
+            p64({
               publisher: "alchemy-missing",
-              model: "alchemy-missing",
+              modelId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
+            } as never),
+          ),
+        ),
+        EnableMonitoredAgent: probeOutcome(
+          Retry.none(
+            p65({
+              monitoredAgent: "alchemy-missing",
+              location: "us-central1",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExecuteReasoningEngineCode: probeOutcome(
-          Retry.none(p60({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p66({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExecuteReasoningEngineSandboxEnvironment: probeOutcome(
           Retry.none(
-            p61({
+            p67({
               sandboxEnvironment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExecuteSandboxEnvironment: probeOutcome(
-          Retry.none(p62({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p68({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExplainEndpoint: probeOutcome(
-          Retry.none(p63({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p69({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExportDataset: probeOutcome(
           Retry.none(
-            p64({
+            p70({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExportEntityTypeFeatureValues: probeOutcome(
-          Retry.none(p65({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p71({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExportModel: probeOutcome(
           Retry.none(
-            p66({
+            p72({
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ExportTensorboardTimeSeries: probeOutcome(
-          Retry.none(p67({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p73({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchEndpointPredictOperation: probeOutcome(
-          Retry.none(p68({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p74({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchFeatureViewFeatureValues: probeOutcome(
-          Retry.none(p69({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p75({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchModelPredictOperation: probeOutcome(
           Retry.none(
-            p70({
+            p76({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         FindIndexEndpointNeighbors: probeOutcome(
-          Retry.none(p71({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p77({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateEndpointContent: probeOutcome(
-          Retry.none(p72({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p78({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateFeatureViewFetchAccessToken: probeOutcome(
-          Retry.none(p73({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p79({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GenerateMemoryBankMemory: probeOutcome(
           Retry.none(
-            p74({
+            p80({
               memoryBank: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         GenerateReasoningEngineMemory: probeOutcome(
-          Retry.none(p75({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p81({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        GetArtifact: probeOutcome(Retry.none(p76({} as never))),
-        GetBatchPredictionJob: probeOutcome(Retry.none(p77({} as never))),
-        GetCachedContent: probeOutcome(Retry.none(p78({} as never))),
-        GetContext: probeOutcome(Retry.none(p79({} as never))),
-        GetCustomJob: probeOutcome(Retry.none(p80({} as never))),
-        GetDataset: probeOutcome(Retry.none(p81({} as never))),
-        GetDatasetAnnotationSpec: probeOutcome(
+        GetAgentAnomalyDetectionScope: probeOutcome(
           Retry.none(
             p82({
+              agentAnomalyDetectionScope: "alchemy-missing",
+              location: "us-central1",
+            } as never),
+          ),
+        ),
+        GetArtifact: probeOutcome(Retry.none(p83({} as never))),
+        GetBatchPredictionJob: probeOutcome(Retry.none(p84({} as never))),
+        GetCachedContent: probeOutcome(Retry.none(p85({} as never))),
+        GetContext: probeOutcome(Retry.none(p86({} as never))),
+        GetCustomJob: probeOutcome(Retry.none(p87({} as never))),
+        GetDataset: probeOutcome(Retry.none(p88({} as never))),
+        GetDatasetAnnotationSpec: probeOutcome(
+          Retry.none(
+            p89({
               dataset: "alchemy-missing",
               annotationSpec: "alchemy-missing",
               location: "us-central1",
             } as never),
           ),
         ),
-        GetDeploymentResourcePool: probeOutcome(Retry.none(p83({} as never))),
-        GetEndpoint: probeOutcome(Retry.none(p84({} as never))),
+        GetDeploymentResourcePool: probeOutcome(Retry.none(p90({} as never))),
+        GetEndpoint: probeOutcome(Retry.none(p91({} as never))),
         GetEndpointResponse: probeOutcome(
-          Retry.none(p85({ response: "alchemy-missing" } as never)),
+          Retry.none(p92({ response: "alchemy-missing" } as never)),
         ),
-        GetEntityType: probeOutcome(Retry.none(p86({} as never))),
-        GetEvaluationItem: probeOutcome(Retry.none(p87({} as never))),
+        GetEntityType: probeOutcome(Retry.none(p93({} as never))),
+        GetEvaluationItem: probeOutcome(Retry.none(p94({} as never))),
         GetEvaluationMetric: probeOutcome(
           Retry.none(
-            p88({ evaluationMetric: "alchemy-missing", location: "us-central1" } as never),
+            p95({ evaluationMetric: "alchemy-missing", location: "us-central1" } as never),
           ),
         ),
-        GetEvaluationRun: probeOutcome(Retry.none(p89({} as never))),
-        GetEvaluationSet: probeOutcome(Retry.none(p90({} as never))),
-        GetExecution: probeOutcome(Retry.none(p91({} as never))),
-        GetExperiment: probeOutcome(Retry.none(p92({} as never))),
-        "GetFeature@FeaturestoresEntityTypesFeature": probeOutcome(Retry.none(p93({} as never))),
-        "GetFeature@FeatureGroupsFeature": probeOutcome(Retry.none(p94({} as never))),
-        GetFeatureGroup: probeOutcome(Retry.none(p95({} as never))),
-        GetFeatureOnlineStore: probeOutcome(Retry.none(p96({} as never))),
-        GetFeaturestore: probeOutcome(Retry.none(p97({} as never))),
-        GetFeatureView: probeOutcome(Retry.none(p98({} as never))),
+        GetEvaluationRun: probeOutcome(Retry.none(p96({} as never))),
+        GetEvaluationSet: probeOutcome(Retry.none(p97({} as never))),
+        GetExecution: probeOutcome(Retry.none(p98({} as never))),
+        GetExperiment: probeOutcome(Retry.none(p99({} as never))),
+        "GetFeature@FeatureGroupsFeature": probeOutcome(Retry.none(p100({} as never))),
+        "GetFeature@FeaturestoresEntityTypesFeature": probeOutcome(Retry.none(p101({} as never))),
+        GetFeatureGroup: probeOutcome(Retry.none(p102({} as never))),
+        GetFeatureOnlineStore: probeOutcome(Retry.none(p103({} as never))),
+        GetFeaturestore: probeOutcome(Retry.none(p104({} as never))),
+        GetFeatureView: probeOutcome(Retry.none(p105({} as never))),
         GetFeatureViewSync: probeOutcome(
-          Retry.none(p99({ featureViewSync: "alchemy-missing" } as never)),
+          Retry.none(p106({ featureViewSync: "alchemy-missing" } as never)),
         ),
-        GetHyperparameterTuningJob: probeOutcome(Retry.none(p100({} as never))),
-        GetIndex: probeOutcome(Retry.none(p101({} as never))),
-        GetIndexEndpoint: probeOutcome(Retry.none(p102({} as never))),
-        GetMemory: probeOutcome(Retry.none(p103({} as never))),
+        GetHyperparameterTuningJob: probeOutcome(Retry.none(p107({} as never))),
+        GetIndex: probeOutcome(Retry.none(p108({} as never))),
+        GetIndexEndpoint: probeOutcome(Retry.none(p109({} as never))),
+        GetMemory: probeOutcome(Retry.none(p110({} as never))),
         GetMemoryBankMemory: probeOutcome(
           Retry.none(
-            p104({
+            p111({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               location: "us-central1",
@@ -730,7 +766,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
         ),
         GetMemoryBankMemoryRevision: probeOutcome(
           Retry.none(
-            p105({
+            p112({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               revision: "alchemy-missing",
@@ -738,17 +774,17 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
             } as never),
           ),
         ),
-        GetMemoryRevision: probeOutcome(Retry.none(p106({ revision: "alchemy-missing" } as never))),
-        GetMetadataStore: probeOutcome(Retry.none(p107({} as never))),
+        GetMemoryRevision: probeOutcome(Retry.none(p113({ revision: "alchemy-missing" } as never))),
+        GetMetadataStore: probeOutcome(Retry.none(p114({} as never))),
         GetMetadataStoreMetadataSchema: probeOutcome(
-          Retry.none(p108({ metadataSchema: "alchemy-missing" } as never)),
+          Retry.none(p115({ metadataSchema: "alchemy-missing" } as never)),
         ),
         GetModel: probeOutcome(
-          Retry.none(p109({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p116({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
         GetModelEvaluation: probeOutcome(
           Retry.none(
-            p110({
+            p117({
               model: "alchemy-missing",
               evaluation: "alchemy-missing",
               location: "us-central1",
@@ -757,7 +793,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
         ),
         GetModelEvaluationSlice: probeOutcome(
           Retry.none(
-            p111({
+            p118({
               model: "alchemy-missing",
               evaluation: "alchemy-missing",
               slice: "alchemy-missing",
@@ -765,114 +801,134 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
             } as never),
           ),
         ),
-        GetNasJob: probeOutcome(Retry.none(p112({} as never))),
+        GetMonitoredAgent: probeOutcome(
+          Retry.none(p119({ monitoredAgent: "alchemy-missing", location: "us-central1" } as never)),
+        ),
+        GetMonitoredAgentAnalyzedSession: probeOutcome(
+          Retry.none(
+            p120({
+              monitoredAgent: "alchemy-missing",
+              analyzedSession: "alchemy-missing",
+              location: "us-central1",
+            } as never),
+          ),
+        ),
+        GetMonitoredAgentAnalyzedSessionAnalyzedInvocation: probeOutcome(
+          Retry.none(
+            p121({
+              monitoredAgent: "alchemy-missing",
+              analyzedSession: "alchemy-missing",
+              analyzedInvocation: "alchemy-missing",
+              location: "us-central1",
+            } as never),
+          ),
+        ),
+        GetNasJob: probeOutcome(Retry.none(p122({} as never))),
         GetNasJobNasTrialDetail: probeOutcome(
-          Retry.none(p113({ nasTrialDetail: "alchemy-missing" } as never)),
+          Retry.none(p123({ nasTrialDetail: "alchemy-missing" } as never)),
         ),
         GetNotebookRuntime: probeOutcome(
           Retry.none(
-            p114({ notebookRuntime: "alchemy-missing", location: "us-central1" } as never),
+            p124({ notebookRuntime: "alchemy-missing", location: "us-central1" } as never),
           ),
         ),
-        GetNotebookRuntimeTemplate: probeOutcome(Retry.none(p115({} as never))),
-        GetPersistentResource: probeOutcome(Retry.none(p116({} as never))),
-        GetPipelineJob: probeOutcome(Retry.none(p117({} as never))),
-        GetProjectCacheConfig: probeOutcome(Retry.none(p118({} as never))),
-        GetRagCorpora: probeOutcome(Retry.none(p119({} as never))),
+        GetNotebookRuntimeTemplate: probeOutcome(Retry.none(p125({} as never))),
+        GetPersistentResource: probeOutcome(Retry.none(p126({} as never))),
+        GetPipelineJob: probeOutcome(Retry.none(p127({} as never))),
+        GetProjectCacheConfig: probeOutcome(Retry.none(p128({} as never))),
+        GetRagCorpora: probeOutcome(Retry.none(p129({} as never))),
         GetRagCorporaRagFile: probeOutcome(
-          Retry.none(p120({ ragFile: "alchemy-missing" } as never)),
+          Retry.none(p130({ ragFile: "alchemy-missing" } as never)),
         ),
         GetReasoningEngineSandboxEnvironment: probeOutcome(
-          Retry.none(p121({ sandboxEnvironment: "alchemy-missing" } as never)),
+          Retry.none(p131({ sandboxEnvironment: "alchemy-missing" } as never)),
         ),
         GetReasoningEngineSandboxEnvironmentSnapshot: probeOutcome(
-          Retry.none(p122({ sandboxEnvironmentSnapshot: "alchemy-missing" } as never)),
+          Retry.none(p132({ sandboxEnvironmentSnapshot: "alchemy-missing" } as never)),
         ),
-        GetRun: probeOutcome(Retry.none(p123({} as never))),
-        GetSchedule: probeOutcome(Retry.none(p124({} as never))),
-        GetSession: probeOutcome(Retry.none(p125({} as never))),
-        GetStudy: probeOutcome(Retry.none(p126({} as never))),
-        GetTensorboard: probeOutcome(Retry.none(p127({} as never))),
-        GetTimeSeries: probeOutcome(Retry.none(p128({} as never))),
-        GetTrial: probeOutcome(Retry.none(p129({} as never))),
+        GetRun: probeOutcome(Retry.none(p133({} as never))),
+        GetSchedule: probeOutcome(Retry.none(p134({} as never))),
+        GetSession: probeOutcome(Retry.none(p135({} as never))),
+        GetStudy: probeOutcome(Retry.none(p136({} as never))),
+        GetTensorboard: probeOutcome(Retry.none(p137({} as never))),
+        GetTimeSeries: probeOutcome(Retry.none(p138({} as never))),
+        GetTrial: probeOutcome(Retry.none(p139({} as never))),
         ImportDataset: probeOutcome(
           Retry.none(
-            p130({
+            p140({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ImportEntityTypeFeatureValues: probeOutcome(
-          Retry.none(p131({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p141({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImportEvaluationSet: probeOutcome(
-          Retry.none(
-            p132({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p142({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ImportModelEvaluation: probeOutcome(
           Retry.none(
-            p133({
+            p143({
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ImportRagCorporaRagFile: probeOutcome(
-          Retry.none(p134({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p144({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         IngestMemoryBankEvents: probeOutcome(
           Retry.none(
-            p135({
+            p145({
               memoryBank: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         IngestMemoryEvents: probeOutcome(
-          Retry.none(p136({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p146({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         InvokeEndpointDeployedModelInvoke: probeOutcome(
           Retry.none(
-            p137({
+            p147({
               deployedModelId: "alchemy-missing",
               invokeId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         InvokeEndpointInvoke: probeOutcome(
           Retry.none(
-            p138({
-              invokeId: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p148({ invokeId: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         InvokePublisherModelInvoke: probeOutcome(
           Retry.none(
-            p139({
+            p149({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               invokeId: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        ListBatchPredictionJobs: probeOutcome(
-          Retry.none(p140({ location: "us-central1" } as never)),
+        ListAgentAnomalyDetectionScopes: probeOutcome(
+          Retry.none(p150({ location: "us-central1" } as never)),
         ),
-        ListCachedContents: probeOutcome(Retry.none(p141({ location: "us-central1" } as never))),
-        ListCustomJobs: probeOutcome(Retry.none(p142({ location: "us-central1" } as never))),
-        ListDataLabelingJobs: probeOutcome(Retry.none(p143({ location: "us-central1" } as never))),
+        ListBatchPredictionJobs: probeOutcome(
+          Retry.none(p151({ location: "us-central1" } as never)),
+        ),
+        ListCachedContents: probeOutcome(Retry.none(p152({ location: "us-central1" } as never))),
+        ListCustomJobs: probeOutcome(Retry.none(p153({ location: "us-central1" } as never))),
+        ListDataLabelingJobs: probeOutcome(Retry.none(p154({ location: "us-central1" } as never))),
         ListDatasetDataItemAnnotations: probeOutcome(
           Retry.none(
-            p144({
+            p155({
               dataset: "alchemy-missing",
               dataItem: "alchemy-missing",
               location: "us-central1",
@@ -880,465 +936,457 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           ),
         ),
         ListDatasetDataItems: probeOutcome(
-          Retry.none(p145({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p156({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
-        ListDatasets: probeOutcome(Retry.none(p146({ location: "us-central1" } as never))),
+        ListDatasets: probeOutcome(Retry.none(p157({ location: "us-central1" } as never))),
         ListDatasetSavedQueries: probeOutcome(
-          Retry.none(p147({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p158({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
-        ListDatasetVersions: probeOutcome(Retry.none(p148({} as never))),
+        ListDatasetVersions: probeOutcome(Retry.none(p159({} as never))),
         ListDeploymentResourcePools: probeOutcome(
-          Retry.none(p149({ location: "us-central1" } as never)),
-        ),
-        ListEndpoints: probeOutcome(Retry.none(p150({ location: "us-central1" } as never))),
-        ListEntityTypeFeatures: probeOutcome(Retry.none(p151({} as never))),
-        ListEvaluationItems: probeOutcome(Retry.none(p152({ location: "us-central1" } as never))),
-        ListEvaluationMetrics: probeOutcome(Retry.none(p153({ location: "us-central1" } as never))),
-        ListEvaluationRuns: probeOutcome(Retry.none(p154({ location: "us-central1" } as never))),
-        ListEvaluationSets: probeOutcome(Retry.none(p155({ location: "us-central1" } as never))),
-        ListExperimentRuns: probeOutcome(Retry.none(p156({} as never))),
-        ListFeatureGroupFeatures: probeOutcome(Retry.none(p157({} as never))),
-        ListFeatureGroups: probeOutcome(Retry.none(p158({ location: "us-central1" } as never))),
-        ListFeatureOnlineStoreFeatureViews: probeOutcome(Retry.none(p159({} as never))),
-        ListFeatureOnlineStores: probeOutcome(
           Retry.none(p160({ location: "us-central1" } as never)),
         ),
-        ListFeaturestoreEntityTypes: probeOutcome(Retry.none(p161({} as never))),
-        ListFeaturestores: probeOutcome(Retry.none(p162({ location: "us-central1" } as never))),
-        ListFeatureViewSyncs: probeOutcome(Retry.none(p163({} as never))),
-        ListHyperparameterTuningJobs: probeOutcome(
-          Retry.none(p164({ location: "us-central1" } as never)),
+        ListEndpoints: probeOutcome(Retry.none(p161({ location: "us-central1" } as never))),
+        ListEntityTypeFeatures: probeOutcome(Retry.none(p162({} as never))),
+        ListEvaluationItems: probeOutcome(Retry.none(p163({ location: "us-central1" } as never))),
+        ListEvaluationMetrics: probeOutcome(Retry.none(p164({ location: "us-central1" } as never))),
+        ListEvaluationRuns: probeOutcome(Retry.none(p165({ location: "us-central1" } as never))),
+        ListEvaluationSets: probeOutcome(Retry.none(p166({ location: "us-central1" } as never))),
+        ListExperimentRuns: probeOutcome(Retry.none(p167({} as never))),
+        ListFeatureGroupFeatures: probeOutcome(Retry.none(p168({} as never))),
+        ListFeatureGroups: probeOutcome(Retry.none(p169({ location: "us-central1" } as never))),
+        ListFeatureOnlineStoreFeatureViews: probeOutcome(Retry.none(p170({} as never))),
+        ListFeatureOnlineStores: probeOutcome(
+          Retry.none(p171({ location: "us-central1" } as never)),
         ),
-        ListIndexEndpoints: probeOutcome(Retry.none(p165({ location: "us-central1" } as never))),
-        ListIndexes: probeOutcome(Retry.none(p166({ location: "us-central1" } as never))),
+        ListFeaturestoreEntityTypes: probeOutcome(Retry.none(p172({} as never))),
+        ListFeaturestores: probeOutcome(Retry.none(p173({ location: "us-central1" } as never))),
+        ListFeatureViewSyncs: probeOutcome(Retry.none(p174({} as never))),
+        ListHyperparameterTuningJobs: probeOutcome(
+          Retry.none(p175({ location: "us-central1" } as never)),
+        ),
+        ListIndexEndpoints: probeOutcome(Retry.none(p176({ location: "us-central1" } as never))),
+        ListIndexes: probeOutcome(Retry.none(p177({ location: "us-central1" } as never))),
         ListMemoryBankMemories: probeOutcome(
-          Retry.none(p167({ memoryBank: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p178({ memoryBank: "alchemy-missing", location: "us-central1" } as never)),
         ),
         ListMemoryBankMemoryRevisions: probeOutcome(
           Retry.none(
-            p168({
+            p179({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               location: "us-central1",
             } as never),
           ),
         ),
-        ListMemoryRevisions: probeOutcome(Retry.none(p169({} as never))),
-        ListMetadataStoreArtifacts: probeOutcome(Retry.none(p170({} as never))),
-        ListMetadataStoreContexts: probeOutcome(Retry.none(p171({} as never))),
-        ListMetadataStoreExecutions: probeOutcome(Retry.none(p172({} as never))),
-        ListMetadataStoreMetadataSchemas: probeOutcome(Retry.none(p173({} as never))),
-        ListMetadataStores: probeOutcome(Retry.none(p174({ location: "us-central1" } as never))),
+        ListMemoryRevisions: probeOutcome(Retry.none(p180({} as never))),
+        ListMetadataStoreArtifacts: probeOutcome(Retry.none(p181({} as never))),
+        ListMetadataStoreContexts: probeOutcome(Retry.none(p182({} as never))),
+        ListMetadataStoreExecutions: probeOutcome(Retry.none(p183({} as never))),
+        ListMetadataStoreMetadataSchemas: probeOutcome(Retry.none(p184({} as never))),
+        ListMetadataStores: probeOutcome(Retry.none(p185({ location: "us-central1" } as never))),
         ListModelCheckpoints: probeOutcome(
-          Retry.none(p175({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p186({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
         ListModelDeploymentMonitoringJobs: probeOutcome(
-          Retry.none(p176({ location: "us-central1" } as never)),
+          Retry.none(p187({ location: "us-central1" } as never)),
         ),
         ListModelEvaluations: probeOutcome(
-          Retry.none(p177({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p188({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
         ListModelEvaluationSlices: probeOutcome(
           Retry.none(
-            p178({
+            p189({
               model: "alchemy-missing",
               evaluation: "alchemy-missing",
               location: "us-central1",
             } as never),
           ),
         ),
-        ListModels: probeOutcome(Retry.none(p179({ location: "us-central1" } as never))),
+        ListModels: probeOutcome(Retry.none(p190({ location: "us-central1" } as never))),
         ListModelVersions: probeOutcome(
-          Retry.none(p180({ model: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p191({ model: "alchemy-missing", location: "us-central1" } as never)),
         ),
-        ListNasJobs: probeOutcome(Retry.none(p181({ location: "us-central1" } as never))),
+        ListMonitoredAgentAnalyzedSessionAnalyzedInvocations: probeOutcome(
+          Retry.none(
+            p192({
+              monitoredAgent: "alchemy-missing",
+              analyzedSession: "alchemy-missing",
+              location: "us-central1",
+            } as never),
+          ),
+        ),
+        ListMonitoredAgentAnalyzedSessions: probeOutcome(
+          Retry.none(p193({ monitoredAgent: "alchemy-missing", location: "us-central1" } as never)),
+        ),
+        ListMonitoredAgents: probeOutcome(Retry.none(p194({ location: "us-central1" } as never))),
+        ListNasJobs: probeOutcome(Retry.none(p195({ location: "us-central1" } as never))),
         ListNotebookExecutionJobs: probeOutcome(
-          Retry.none(p182({ location: "us-central1" } as never)),
+          Retry.none(p196({ location: "us-central1" } as never)),
         ),
-        ListNotebookRuntimes: probeOutcome(Retry.none(p183({ location: "us-central1" } as never))),
+        ListNotebookRuntimes: probeOutcome(Retry.none(p197({ location: "us-central1" } as never))),
         ListNotebookRuntimeTemplates: probeOutcome(
-          Retry.none(p184({ location: "us-central1" } as never)),
+          Retry.none(p198({ location: "us-central1" } as never)),
         ),
-        ListOnlineEvaluators: probeOutcome(Retry.none(p185({ location: "us-central1" } as never))),
+        ListOnlineEvaluators: probeOutcome(Retry.none(p199({ location: "us-central1" } as never))),
         ListOptimalTrials: probeOutcome(
-          Retry.none(p186({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p200({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListPersistentResources: probeOutcome(
-          Retry.none(p187({ location: "us-central1" } as never)),
+          Retry.none(p201({ location: "us-central1" } as never)),
         ),
-        ListPipelineJobs: probeOutcome(Retry.none(p188({ location: "us-central1" } as never))),
-        ListRagCorpora: probeOutcome(Retry.none(p189({ location: "us-central1" } as never))),
-        ListRagCorporaRagFiles: probeOutcome(Retry.none(p190({} as never))),
-        ListReasoningEngineMemories: probeOutcome(Retry.none(p191({} as never))),
-        ListReasoningEngines: probeOutcome(Retry.none(p192({ location: "us-central1" } as never))),
-        ListReasoningEngineSandboxEnvironments: probeOutcome(Retry.none(p193({} as never))),
-        ListReasoningEngineSandboxEnvironmentSnapshots: probeOutcome(Retry.none(p194({} as never))),
-        ListReasoningEngineSandboxEnvironmentTemplates: probeOutcome(Retry.none(p195({} as never))),
-        ListReasoningEngineSessions: probeOutcome(Retry.none(p196({} as never))),
-        ListRunTimeSeries: probeOutcome(Retry.none(p197({} as never))),
-        ListSchedules: probeOutcome(Retry.none(p198({ location: "us-central1" } as never))),
+        ListPipelineJobs: probeOutcome(Retry.none(p202({ location: "us-central1" } as never))),
+        ListRagCorpora: probeOutcome(Retry.none(p203({ location: "us-central1" } as never))),
+        ListRagCorporaRagFiles: probeOutcome(Retry.none(p204({} as never))),
+        ListReasoningEngineMemories: probeOutcome(Retry.none(p205({} as never))),
+        ListReasoningEngines: probeOutcome(Retry.none(p206({ location: "us-central1" } as never))),
+        ListReasoningEngineSandboxEnvironments: probeOutcome(Retry.none(p207({} as never))),
+        ListReasoningEngineSandboxEnvironmentSnapshots: probeOutcome(Retry.none(p208({} as never))),
+        ListReasoningEngineSandboxEnvironmentTemplates: probeOutcome(Retry.none(p209({} as never))),
+        ListReasoningEngineSessions: probeOutcome(Retry.none(p210({} as never))),
+        ListRunTimeSeries: probeOutcome(Retry.none(p211({} as never))),
+        ListSchedules: probeOutcome(Retry.none(p212({ location: "us-central1" } as never))),
         ListSemanticGovernancePolicies: probeOutcome(
-          Retry.none(p199({ location: "us-central1" } as never)),
+          Retry.none(p213({ location: "us-central1" } as never)),
         ),
-        ListSessionEvents: probeOutcome(Retry.none(p200({} as never))),
-        ListStudies: probeOutcome(Retry.none(p201({ location: "us-central1" } as never))),
-        ListStudyTrials: probeOutcome(Retry.none(p202({} as never))),
-        ListTensorboardExperiments: probeOutcome(Retry.none(p203({} as never))),
-        ListTensorboards: probeOutcome(Retry.none(p204({ location: "us-central1" } as never))),
-        ListTrainingPipelines: probeOutcome(Retry.none(p205({ location: "us-central1" } as never))),
-        ListTuningJobs: probeOutcome(Retry.none(p206({ location: "us-central1" } as never))),
+        ListSessionEvents: probeOutcome(Retry.none(p214({} as never))),
+        ListStudies: probeOutcome(Retry.none(p215({ location: "us-central1" } as never))),
+        ListStudyTrials: probeOutcome(Retry.none(p216({} as never))),
+        ListTensorboardExperiments: probeOutcome(Retry.none(p217({} as never))),
+        ListTensorboards: probeOutcome(Retry.none(p218({ location: "us-central1" } as never))),
+        ListTrainingPipelines: probeOutcome(Retry.none(p219({ location: "us-central1" } as never))),
+        ListTuningJobs: probeOutcome(Retry.none(p220({ location: "us-central1" } as never))),
         LookupStudy: probeOutcome(
-          Retry.none(
-            p207({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p221({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         MergeModelVersionAliases: probeOutcome(
           Retry.none(
-            p208({
+            p222({
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         MutateEndpointDeployedModel: probeOutcome(
-          Retry.none(p209({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p223({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         MutateIndexEndpointDeployedIndex: probeOutcome(
-          Retry.none(p210({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p224({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchDataset: probeOutcome(
           Retry.none(
-            p211({
+            p225({
               dataset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchDatasetVersion: probeOutcome(
           Retry.none(
-            p212({
+            p226({
               dataset: "alchemy-missing",
               datasetVersion: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchMemoryBankMemory: probeOutcome(
           Retry.none(
-            p213({
+            p227({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchModel: probeOutcome(
           Retry.none(
-            p214({
+            p228({
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PauseReasoningEngineSandboxEnvironment: probeOutcome(
           Retry.none(
-            p215({
+            p229({
               sandboxEnvironment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        PauseSchedule: probeOutcome(
-          Retry.none(p216({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        PauseSchedule: probeOutcome(Retry.none(p230({ alchemyProbe: "alchemy-missing" } as never))),
         PredictEndpoint: probeOutcome(
-          Retry.none(p217({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p231({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PredictEndpointLongRunning: probeOutcome(
-          Retry.none(p218({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p232({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PredictModelLongRunning: probeOutcome(
           Retry.none(
-            p219({
+            p233({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PredictPublisherModel: probeOutcome(
           Retry.none(
-            p220({
+            p234({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PurgeMemoryBankMemory: probeOutcome(
           Retry.none(
-            p221({
+            p235({
               memoryBank: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PurgeMetadataStoreArtifact: probeOutcome(
-          Retry.none(p222({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p236({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PurgeMetadataStoreContext: probeOutcome(
-          Retry.none(p223({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p237({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PurgeMetadataStoreExecution: probeOutcome(
-          Retry.none(p224({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p238({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PurgeReasoningEngineMemory: probeOutcome(
-          Retry.none(p225({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p239({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        QueryArtifactLineageSubgraph: probeOutcome(Retry.none(p226({} as never))),
-        QueryContextLineageSubgraph: probeOutcome(Retry.none(p227({} as never))),
-        QueryDeploymentResourcePoolDeployedModels: probeOutcome(Retry.none(p228({} as never))),
-        QueryExecutionInputsAndOutputs: probeOutcome(Retry.none(p229({} as never))),
+        QueryArtifactLineageSubgraph: probeOutcome(Retry.none(p240({} as never))),
+        QueryContextLineageSubgraph: probeOutcome(Retry.none(p241({} as never))),
+        QueryDeploymentResourcePoolDeployedModels: probeOutcome(Retry.none(p242({} as never))),
+        QueryExecutionInputsAndOutputs: probeOutcome(Retry.none(p243({} as never))),
         QueryReasoningEngineRuntimeRevision: probeOutcome(
           Retry.none(
-            p230({
-              runtimeRevision: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p244({ runtimeRevision: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         RawEndpointPredict: probeOutcome(
-          Retry.none(p231({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p245({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RawModelPredict: probeOutcome(
           Retry.none(
-            p232({
+            p246({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ReadEntityTypeFeatureValues: probeOutcome(
-          Retry.none(p233({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p247({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReadIndexEndpointIndexDatapoints: probeOutcome(
-          Retry.none(p234({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p248({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        ReadTensorboardSize: probeOutcome(Retry.none(p235({} as never))),
-        ReadTensorboardUsage: probeOutcome(Retry.none(p236({} as never))),
-        ReadTimeSeries: probeOutcome(Retry.none(p237({} as never))),
-        ReadTimeSeriesBlobData: probeOutcome(Retry.none(p238({} as never))),
+        ReadTensorboardSize: probeOutcome(Retry.none(p249({} as never))),
+        ReadTensorboardUsage: probeOutcome(Retry.none(p250({} as never))),
+        ReadTimeSeries: probeOutcome(Retry.none(p251({} as never))),
+        ReadTimeSeriesBlobData: probeOutcome(Retry.none(p252({} as never))),
         RebaseTuningJobTunedModel: probeOutcome(
-          Retry.none(
-            p239({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p253({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveContextChildren: probeOutcome(
-          Retry.none(p240({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p254({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RemoveIndexDatapoints: probeOutcome(
-          Retry.none(p241({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p255({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResumeReasoningEngineSandboxEnvironment: probeOutcome(
           Retry.none(
-            p242({
+            p256({
               sandboxEnvironment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         ResumeSchedule: probeOutcome(
-          Retry.none(p243({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p257({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RetrieveMemoryBankMemory: probeOutcome(
           Retry.none(
-            p244({
+            p258({
               memoryBank: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RetrieveReasoningEngineMemory: probeOutcome(
-          Retry.none(p245({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p259({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RollbackMemory: probeOutcome(
-          Retry.none(p246({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p260({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RollbackMemoryBankMemory: probeOutcome(
           Retry.none(
-            p247({
+            p261({
               memoryBank: "alchemy-missing",
               memory: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
+        SearchAgent: probeOutcome(Retry.none(p262({ location: "us-central1" } as never))),
         SearchDatasetDataItems: probeOutcome(
-          Retry.none(p248({ dataset: "alchemy-missing", location: "us-central1" } as never)),
+          Retry.none(p263({ dataset: "alchemy-missing", location: "us-central1" } as never)),
         ),
         SearchFeaturestoreFeatures: probeOutcome(
-          Retry.none(p249({ location: "us-central1" } as never)),
+          Retry.none(p264({ location: "us-central1" } as never)),
         ),
         SearchFeatureViewNearestEntities: probeOutcome(
-          Retry.none(p250({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p265({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SearchMigratableResource: probeOutcome(
-          Retry.none(
-            p251({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p266({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ServerEndpointStreamingPredict: probeOutcome(
-          Retry.none(p252({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p267({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ServerModelStreamingPredict: probeOutcome(
           Retry.none(
-            p253({
+            p268({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SetNotebookRuntimeTemplateDefault: probeOutcome(
-          Retry.none(
-            p254({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p269({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         SnapshotReasoningEngineSandboxEnvironment: probeOutcome(
           Retry.none(
-            p255({
+            p270({
               sandboxEnvironment: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         SnapshotSandboxEnvironment: probeOutcome(
-          Retry.none(p256({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p271({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StartNotebookRuntime: probeOutcome(
           Retry.none(
-            p257({
+            p272({
               notebookRuntime: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         StopNotebookRuntime: probeOutcome(
           Retry.none(
-            p258({
+            p273({
               notebookRuntime: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        StopTrial: probeOutcome(
-          Retry.none(p259({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        StopTrial: probeOutcome(Retry.none(p274({ alchemyProbe: "alchemy-missing" } as never))),
         StreamEndpointGenerateContent: probeOutcome(
-          Retry.none(p260({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p275({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamEndpointRawPredict: probeOutcome(
-          Retry.none(p261({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p276({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamingEntityTypeReadFeatureValues: probeOutcome(
-          Retry.none(p262({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p277({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamModelGenerateContent: probeOutcome(
           Retry.none(
-            p263({
+            p278({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         StreamModelRawPredict: probeOutcome(
           Retry.none(
-            p264({
+            p279({
               publisher: "alchemy-missing",
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         StreamReasoningEngineQuery: probeOutcome(
-          Retry.none(p265({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p280({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StreamRuntimeRevisionQuery: probeOutcome(
           Retry.none(
-            p266({
-              runtimeRevision: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p281({ runtimeRevision: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         SuggestStudyTrial: probeOutcome(
-          Retry.none(p267({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p282({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SyncFeatureView: probeOutcome(
-          Retry.none(p268({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p283({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UndeployEndpointModel: probeOutcome(
-          Retry.none(p269({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p284({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UndeployIndexEndpointIndex: probeOutcome(
-          Retry.none(p270({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p285({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateModelExplanationDataset: probeOutcome(
           Retry.none(
-            p271({
+            p286({
               model: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UpdateProjectCacheConfig: probeOutcome(
-          Retry.none(p272({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p287({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpgradeNotebookRuntime: probeOutcome(
           Retry.none(
-            p273({
+            p288({
               notebookRuntime: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UploadModel: probeOutcome(
-          Retry.none(
-            p274({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p289({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpsertIndexDatapoints: probeOutcome(
-          Retry.none(p275({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p290({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         WriteEntityTypeFeatureValues: probeOutcome(
-          Retry.none(p276({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p291({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         WriteExperiment: probeOutcome(
-          Retry.none(p277({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p292({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        WriteRun: probeOutcome(
-          Retry.none(p278({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        WriteRun: probeOutcome(Retry.none(p293({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(
@@ -1349,6 +1397,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.AddContextChildrenHttp,
           GCP.AIPlatform.AddExecutionEventsHttp,
           GCP.AIPlatform.AddTrialMeasurementHttp,
+          GCP.AIPlatform.AggregateMonitoredAgentAnalyzedSessionHttp,
           GCP.AIPlatform.AppendSessionEventHttp,
           GCP.AIPlatform.AssignNotebookRuntimeHttp,
           GCP.AIPlatform.AsyncReasoningEngineQueryHttp,
@@ -1371,6 +1420,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.CancelPipelineJobHttp,
           GCP.AIPlatform.CancelReasoningEngineAsyncQueryHttp,
           GCP.AIPlatform.CheckTrialEarlyStoppingStateHttp,
+          GCP.AIPlatform.ClearMonitoredAgentTrainingDataHttp,
           GCP.AIPlatform.CompactSessionHttp,
           GCP.AIPlatform.CompleteTrialHttp,
           GCP.AIPlatform.CompletionsEndpointChatHttp,
@@ -1379,14 +1429,16 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.CopyModelHttp,
           GCP.AIPlatform.CountEndpointTokensHttp,
           GCP.AIPlatform.CountModelTokensHttp,
+          GCP.AIPlatform.CreateAgentAnomalyDetectionScopeHttp,
           GCP.AIPlatform.CreateEvaluationMetricHttp,
           GCP.AIPlatform.CreateInteractionHttp,
           GCP.AIPlatform.CreateMetadataStoreMetadataSchemaHttp,
+        ),
+        Layer.mergeAll(
+          GCP.AIPlatform.DeleteAgentAnomalyDetectionScopeHttp,
           GCP.AIPlatform.DeleteDatasetHttp,
           GCP.AIPlatform.DeleteDatasetSavedQueryHttp,
           GCP.AIPlatform.DeleteDatasetVersionHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.DeleteEndpointResponseHttp,
           GCP.AIPlatform.DeleteEntityTypeFeatureValuesHttp,
           GCP.AIPlatform.DeleteEvaluationMetricHttp,
@@ -1404,7 +1456,9 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.DirectEndpointPredictHttp,
           GCP.AIPlatform.DirectEndpointRawPredictHttp,
           GCP.AIPlatform.DirectFeatureViewWriteHttp,
+          GCP.AIPlatform.DisableMonitoredAgentHttp,
           GCP.AIPlatform.EmbedModelContentHttp,
+          GCP.AIPlatform.EnableMonitoredAgentHttp,
           GCP.AIPlatform.ExecuteReasoningEngineCodeHttp,
           GCP.AIPlatform.ExecuteReasoningEngineSandboxEnvironmentHttp,
           GCP.AIPlatform.ExecuteSandboxEnvironmentHttp,
@@ -1421,14 +1475,15 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.GenerateFeatureViewFetchAccessTokenHttp,
           GCP.AIPlatform.GenerateMemoryBankMemoryHttp,
           GCP.AIPlatform.GenerateReasoningEngineMemoryHttp,
+        ),
+        Layer.mergeAll(
+          GCP.AIPlatform.GetAgentAnomalyDetectionScopeHttp,
           GCP.AIPlatform.GetArtifactHttp,
           GCP.AIPlatform.GetBatchPredictionJobHttp,
           GCP.AIPlatform.GetCachedContentHttp,
           GCP.AIPlatform.GetContextHttp,
           GCP.AIPlatform.GetCustomJobHttp,
           GCP.AIPlatform.GetDatasetHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.GetDatasetAnnotationSpecHttp,
           GCP.AIPlatform.GetDeploymentResourcePoolHttp,
           GCP.AIPlatform.GetEndpointHttp,
@@ -1458,7 +1513,12 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.GetModelHttp,
           GCP.AIPlatform.GetModelEvaluationHttp,
           GCP.AIPlatform.GetModelEvaluationSliceHttp,
+          GCP.AIPlatform.GetMonitoredAgentHttp,
+          GCP.AIPlatform.GetMonitoredAgentAnalyzedSessionHttp,
+          GCP.AIPlatform.GetMonitoredAgentAnalyzedSessionAnalyzedInvocationHttp,
           GCP.AIPlatform.GetNasJobHttp,
+        ),
+        Layer.mergeAll(
           GCP.AIPlatform.GetNasJobNasTrialDetailHttp,
           GCP.AIPlatform.GetNotebookRuntimeHttp,
           GCP.AIPlatform.GetNotebookRuntimeTemplateHttp,
@@ -1469,8 +1529,6 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.GetRagCorporaRagFileHttp,
           GCP.AIPlatform.GetReasoningEngineSandboxEnvironmentHttp,
           GCP.AIPlatform.GetReasoningEngineSandboxEnvironmentSnapshotHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.GetRunHttp,
           GCP.AIPlatform.GetScheduleHttp,
           GCP.AIPlatform.GetSessionHttp,
@@ -1488,6 +1546,7 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.InvokeEndpointDeployedModelInvokeHttp,
           GCP.AIPlatform.InvokeEndpointInvokeHttp,
           GCP.AIPlatform.InvokePublisherModelInvokeHttp,
+          GCP.AIPlatform.ListAgentAnomalyDetectionScopesHttp,
           GCP.AIPlatform.ListBatchPredictionJobsHttp,
           GCP.AIPlatform.ListCachedContentsHttp,
           GCP.AIPlatform.ListCustomJobsHttp,
@@ -1500,6 +1559,8 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.ListDeploymentResourcePoolsHttp,
           GCP.AIPlatform.ListEndpointsHttp,
           GCP.AIPlatform.ListEntityTypeFeaturesHttp,
+        ),
+        Layer.mergeAll(
           GCP.AIPlatform.ListEvaluationItemsHttp,
           GCP.AIPlatform.ListEvaluationMetricsHttp,
           GCP.AIPlatform.ListEvaluationRunsHttp,
@@ -1511,8 +1572,6 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.ListFeatureOnlineStoresHttp,
           GCP.AIPlatform.ListFeaturestoreEntityTypesHttp,
           GCP.AIPlatform.ListFeaturestoresHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.ListFeatureViewSyncsHttp,
           GCP.AIPlatform.ListHyperparameterTuningJobsHttp,
           GCP.AIPlatform.ListIndexEndpointsHttp,
@@ -1531,6 +1590,9 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.ListModelEvaluationSlicesHttp,
           GCP.AIPlatform.ListModelsHttp,
           GCP.AIPlatform.ListModelVersionsHttp,
+          GCP.AIPlatform.ListMonitoredAgentAnalyzedSessionAnalyzedInvocationsHttp,
+          GCP.AIPlatform.ListMonitoredAgentAnalyzedSessionsHttp,
+          GCP.AIPlatform.ListMonitoredAgentsHttp,
           GCP.AIPlatform.ListNasJobsHttp,
           GCP.AIPlatform.ListNotebookExecutionJobsHttp,
           GCP.AIPlatform.ListNotebookRuntimesHttp,
@@ -1539,6 +1601,8 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.ListOptimalTrialsHttp,
           GCP.AIPlatform.ListPersistentResourcesHttp,
           GCP.AIPlatform.ListPipelineJobsHttp,
+        ),
+        Layer.mergeAll(
           GCP.AIPlatform.ListRagCorporaHttp,
           GCP.AIPlatform.ListRagCorporaRagFilesHttp,
           GCP.AIPlatform.ListReasoningEngineMemoriesHttp,
@@ -1553,8 +1617,6 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.ListSessionEventsHttp,
           GCP.AIPlatform.ListStudiesHttp,
           GCP.AIPlatform.ListStudyTrialsHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.ListTensorboardExperimentsHttp,
           GCP.AIPlatform.ListTensorboardsHttp,
           GCP.AIPlatform.ListTrainingPipelinesHttp,
@@ -1581,6 +1643,8 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.QueryArtifactLineageSubgraphHttp,
           GCP.AIPlatform.QueryContextLineageSubgraphHttp,
           GCP.AIPlatform.QueryDeploymentResourcePoolDeployedModelsHttp,
+        ),
+        Layer.mergeAll(
           GCP.AIPlatform.QueryExecutionInputsAndOutputsHttp,
           GCP.AIPlatform.QueryReasoningEngineRuntimeRevisionHttp,
           GCP.AIPlatform.RawEndpointPredictHttp,
@@ -1595,13 +1659,12 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.RemoveContextChildrenHttp,
           GCP.AIPlatform.RemoveIndexDatapointsHttp,
           GCP.AIPlatform.ResumeReasoningEngineSandboxEnvironmentHttp,
-        ),
-        Layer.mergeAll(
           GCP.AIPlatform.ResumeScheduleHttp,
           GCP.AIPlatform.RetrieveMemoryBankMemoryHttp,
           GCP.AIPlatform.RetrieveReasoningEngineMemoryHttp,
           GCP.AIPlatform.RollbackMemoryHttp,
           GCP.AIPlatform.RollbackMemoryBankMemoryHttp,
+          GCP.AIPlatform.SearchAgentHttp,
           GCP.AIPlatform.SearchDatasetDataItemsHttp,
           GCP.AIPlatform.SearchFeaturestoreFeaturesHttp,
           GCP.AIPlatform.SearchFeatureViewNearestEntitiesHttp,
@@ -1622,6 +1685,8 @@ export default class AIPlatformGeneratedHost extends GCP.Function<AIPlatformGene
           GCP.AIPlatform.StreamReasoningEngineQueryHttp,
           GCP.AIPlatform.StreamRuntimeRevisionQueryHttp,
           GCP.AIPlatform.SuggestStudyTrialHttp,
+        ),
+        Layer.mergeAll(
           GCP.AIPlatform.SyncFeatureViewHttp,
           GCP.AIPlatform.UndeployEndpointModelHttp,
           GCP.AIPlatform.UndeployIndexEndpointIndexHttp,

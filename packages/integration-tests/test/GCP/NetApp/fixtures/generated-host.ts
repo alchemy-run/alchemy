@@ -65,19 +65,15 @@ export default class NetAppGeneratedHost extends GCP.Function<NetAppGeneratedHos
     return {
       fetch: serveProbes({
         EncryptKmsConfig: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExecuteOntapDelete: probeOutcome(Retry.none(p1({ ontap: "alchemy-missing" } as never))),
         ExecuteOntapGet: probeOutcome(Retry.none(p2({ ontap: "alchemy-missing" } as never))),
         ExecuteOntapPatch: probeOutcome(
-          Retry.none(
-            p3({ ontap: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ ontap: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         ExecuteOntapPost: probeOutcome(
-          Retry.none(
-            p4({ ontap: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p4({ ontap: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetActiveDirectory: probeOutcome(Retry.none(p5({} as never))),
         GetBackup: probeOutcome(Retry.none(p6({} as never))),
@@ -102,28 +98,24 @@ export default class NetAppGeneratedHost extends GCP.Function<NetAppGeneratedHos
         ListVolumes: probeOutcome(Retry.none(p25({ location: "us-central1" } as never))),
         ListVolumeSnapshots: probeOutcome(Retry.none(p26({} as never))),
         RestoreStoragePoolVolume: probeOutcome(
-          Retry.none(p27({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p27({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RestoreVolume: probeOutcome(
-          Retry.none(p28({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        RevertVolume: probeOutcome(
-          Retry.none(p29({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RestoreVolume: probeOutcome(Retry.none(p28({ alchemyProbe: "alchemy-missing" } as never))),
+        RevertVolume: probeOutcome(Retry.none(p29({ alchemyProbe: "alchemy-missing" } as never))),
         StartVolumeSplit: probeOutcome(
-          Retry.none(p30({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p30({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SwitchStoragePool: probeOutcome(
-          Retry.none(p31({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p31({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         UpdateStoragePoolBackupConfig: probeOutcome(
-          Retry.none(p32({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p32({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ValidateStoragePoolDirectoryService: probeOutcome(
-          Retry.none(p33({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         VerifyKmsConfig: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p34({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

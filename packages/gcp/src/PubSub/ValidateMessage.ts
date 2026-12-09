@@ -77,10 +77,8 @@ export const ValidateMessageHttp = Layer.effect(
       ) {
         return yield* validate({
           parent: `projects/${yield* project}`,
-          body: {
-            ...request,
-            name: yield* name,
-          },
+          ...request,
+          name: yield* name,
         });
       });
     });

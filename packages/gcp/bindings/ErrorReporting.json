@@ -1,6 +1,7 @@
 {
   "discovery": "clouderrorreporting-v1beta1",
   "module": "clouderrorreporting_v1beta1",
+  "unstable": true,
   "resources": {},
   "probes": {
     "resources": {},

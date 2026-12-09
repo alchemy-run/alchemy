@@ -154,15 +154,15 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
+        "cloudsupport.organizations.supportEventSubscriptions.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "cloudsupport.organizations.supportEventSubscriptions.undelete: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
         "cloudsupport.organizations.supportEventSubscriptions.expunge: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "cloudsupport.organizations.supportEventSubscriptions.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(

@@ -82,19 +82,31 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "androidmanagement.enterprises.generateEnterpriseUpgradeUrl: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.devices.get: no predefined role grants its permission",
+        "androidmanagement.enterprises.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.devices.delete: no predefined role grants its permission",
+        "androidmanagement.enterprises.webTokens.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.webApps.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.webApps.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.enrollmentTokens.list: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.enrollmentTokens.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -102,7 +114,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "androidmanagement.enterprises.devices.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "androidmanagement.enterprises.devices.patch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.devices.delete: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -110,11 +130,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.policies.list: no predefined role grants its permission",
+        "androidmanagement.enterprises.applications.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.policies.modifyPolicyApplications: no predefined role grants its permission",
+        "androidmanagement.enterprises.policies.removePolicyApplications: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "androidmanagement.enterprises.policies.list: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -126,11 +150,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "androidmanagement.enterprises.policies.modifyPolicyApplications: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "androidmanagement.enterprises.policies.get: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.policies.removePolicyApplications: no predefined role grants its permission",
+        "androidmanagement.enterprises.migrationTokens.list: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
@@ -142,39 +170,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "androidmanagement.enterprises.migrationTokens.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.enrollmentTokens.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.enrollmentTokens.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.webTokens.create: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.webApps.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.webApps.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.enterprises.applications.get: no predefined role grants its permission",
+        "androidmanagement.signupUrls.create: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
         "androidmanagement.enterprises.list: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "androidmanagement.signupUrls.create: no predefined role grants its permission",
         () => Effect.void,
       );
     });

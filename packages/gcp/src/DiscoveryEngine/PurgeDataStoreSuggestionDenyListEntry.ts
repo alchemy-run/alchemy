@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface PurgeDataStoreSuggestionDenyListEntryRequest extends Omit<
-  discoveryengine.PurgeProjectsLocationsDataStoresSuggestionDenyListEntriesRequest,
+  discoveryengine.PurgeProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesRequest,
   "parent"
 > {}
 
 export type PurgeDataStoreSuggestionDenyListEntryShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: PurgeDataStoreSuggestionDenyListEntryRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.PurgeProjectsLocationsDataStoresSuggestionDenyListEntriesError
-    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesError,
+    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresSuggestionDenyListEntriesError
+    | discoveryengine.PurgeProjectsLocationsDataStoresSuggestionDenyListEntriesError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type PurgeDataStoreSuggestionDenyListEntryShape = (
 /**
  * Permanently deletes all SuggestionDenyListEntry for a DataStore.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link PurgeDataStoreSuggestionDenyListEntryHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link PurgeDataStoreSuggestionDenyListEntryHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `suggestionDenyListEntries.purge`
  * ```typescript
- * const purgeDataStoreSuggestionDenyListEntry = yield* GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry(dataStore);
+ * const purgeDataStoreSuggestionDenyListEntry = yield* GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry(collectionsDataStore);
  * const response = yield* purgeDataStoreSuggestionDenyListEntry();
  * ```
  *
@@ -65,15 +65,15 @@ export const PurgeDataStoreSuggestionDenyListEntryHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.PurgeDataStoreSuggestionDenyListEntry",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.purgeProjectsLocationsDataStoresSuggestionDenyListEntries,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation:
+          discoveryengine.purgeProjectsLocationsCollectionsDataStoresSuggestionDenyListEntries,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation:
-          discoveryengine.purgeProjectsLocationsCollectionsDataStoresSuggestionDenyListEntries,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.purgeProjectsLocationsDataStoresSuggestionDenyListEntries,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

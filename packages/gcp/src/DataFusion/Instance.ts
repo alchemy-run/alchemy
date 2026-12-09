@@ -268,19 +268,17 @@ export const InstanceProvider = () =>
           .createProjectsLocationsInstances({
             parent: `projects/${env.project}/locations/${location}`,
             instanceId,
-            body: {
-              type: news.type ?? "DEVELOPER",
-              displayName: news.displayName,
-              description: news.description,
-              version: news.version,
-              privateInstance: news.privateInstance,
-              networkConfig: news.networkConfig,
-              enableStackdriverLogging: news.enableStackdriverLogging,
-              enableStackdriverMonitoring: news.enableStackdriverMonitoring,
-              enableRbac: news.enableRbac,
-              dataprocServiceAccount: news.dataprocServiceAccount,
-              labels: desiredLabels,
-            },
+            type: news.type ?? "DEVELOPER",
+            displayName: news.displayName,
+            description: news.description,
+            version: news.version,
+            privateInstance: news.privateInstance,
+            networkConfig: news.networkConfig,
+            enableStackdriverLogging: news.enableStackdriverLogging,
+            enableStackdriverMonitoring: news.enableStackdriverMonitoring,
+            enableRbac: news.enableRbac,
+            dataprocServiceAccount: news.dataprocServiceAccount,
+            labels: desiredLabels,
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -318,11 +316,9 @@ export const InstanceProvider = () =>
         const operation = yield* datafusion.patchProjectsLocationsInstances({
           name: current.name ?? name,
           updateMask: mask.join(","),
-          body: {
-            enableStackdriverLogging: news.enableStackdriverLogging ?? false,
-            enableStackdriverMonitoring: news.enableStackdriverMonitoring ?? false,
-            enableRbac: news.enableRbac ?? false,
-          },
+          enableStackdriverLogging: news.enableStackdriverLogging ?? false,
+          enableStackdriverMonitoring: news.enableStackdriverMonitoring ?? false,
+          enableRbac: news.enableRbac ?? false,
         });
         yield* waitFor(operation);
         current = (yield* getByName(current.name ?? name)) ?? current;

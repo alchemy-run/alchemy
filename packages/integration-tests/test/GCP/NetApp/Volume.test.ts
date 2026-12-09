@@ -6,9 +6,11 @@ import * as netapp from "@distilled.cloud/gcp/netapp_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectProbe } from "../bindingHost.ts";
 import { expectFound } from "../lookup.ts";
 import { withNetworkSlot } from "../networkQuota.ts";
 import { missingTag } from "./entitlement.ts";
+import NetAppMountHost from "./fixtures/mount-host.ts";
 import { NetAppNetwork } from "./fixtures/network.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -136,6 +138,30 @@ test.provider.skipIf(!runLifecycle)(
   {
     tags: ["provider:gcp", "provider:gcp:netapp", "live"],
     timeout: 3_600_000,
+    exclusive: "gcp:netapp-pools",
+  },
+);
+
+test.provider.skipIf(!runLifecycle)(
+  "a Cloud Run service mounts the volume over NFS",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const host = yield* NetAppMountHost;
+          return { uri: host.uri };
+        }),
+      );
+      const result = yield* expectProbe<{ text: string }>(out.uri!, "mountVolume");
+      expect(result.text).toEqual("written over NFS");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:gcp", "provider:gcp:netapp", "provider:gcp:run", "live"],
+    timeout: 1_800_000,
     exclusive: "gcp:netapp-pools",
   },
 );

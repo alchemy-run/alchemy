@@ -46,19 +46,13 @@ const hostRoles = (policy: bigtable.Policy) =>
  * bigtable.editor.
  */
 const expectInstanceGrants = Effect.gen(function* () {
-  const policy = yield* bigtable.getIamPolicyProjectsInstances({
-    resource: instanceName,
-    body: {},
-  });
+  const policy = yield* bigtable.getIamPolicyProjectsInstances({ resource: instanceName });
   expect(hostRoles(policy)).toEqual(["roles/bigtable.editor", "roles/bigtable.viewer"]);
 });
 
 /** GetTable grants bigtable.viewer on the table only. */
 const expectTableGrants = Effect.gen(function* () {
-  const policy = yield* bigtable.getIamPolicyProjectsInstancesTables({
-    resource: tableName,
-    body: {},
-  });
+  const policy = yield* bigtable.getIamPolicyProjectsInstancesTables({ resource: tableName });
   expect(hostRoles(policy)).toEqual(["roles/bigtable.viewer"]);
 });
 
@@ -183,7 +177,6 @@ describe.skipIf(!!process.env.FAST)(
 
             const policy = yield* bigtable.getIamPolicyProjectsInstancesTables({
               resource: genTableName,
-              body: {},
             });
             expect(hostRoles(policy)).toEqual([
               "roles/bigtable.editor",
@@ -276,28 +269,26 @@ describe.skipIf(!!process.env.FAST)(
                 key: "instance",
                 name: instanceName,
                 method: "SetIamPolicy",
-                trigger: bigtable
-                  .getIamPolicyProjectsInstances({ resource: instanceName, body: {} })
-                  .pipe(
-                    Effect.flatMap((policy) =>
-                      bigtable.setIamPolicyProjectsInstances({
-                        resource: instanceName,
-                        body: { policy },
-                      }),
-                    ),
+                trigger: bigtable.getIamPolicyProjectsInstances({ resource: instanceName }).pipe(
+                  Effect.flatMap((policy) =>
+                    bigtable.setIamPolicyProjectsInstances({
+                      resource: instanceName,
+                      policy,
+                    }),
                   ),
+                ),
               },
               {
                 key: "table",
                 name: genTableName,
                 method: "SetIamPolicy",
                 trigger: bigtable
-                  .getIamPolicyProjectsInstancesTables({ resource: genTableName, body: {} })
+                  .getIamPolicyProjectsInstancesTables({ resource: genTableName })
                   .pipe(
                     Effect.flatMap((policy) =>
                       bigtable.setIamPolicyProjectsInstancesTables({
                         resource: genTableName,
-                        body: { policy },
+                        policy,
                       }),
                     ),
                   ),
@@ -323,7 +314,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.gen(function* () {
             // The grant lives in the table's IAM policy, which deleting the table drops.
             const policy = yield* bigtable
-              .getIamPolicyProjectsInstancesTables({ resource: trashName, body: {} })
+              .getIamPolicyProjectsInstancesTables({ resource: trashName })
               .pipe(
                 Effect.retry({
                   while: (error) => error._tag === "TableNotReady",
@@ -382,7 +373,7 @@ describe.skipIf(!!process.env.FAST)(
             yield* bigtable.patchProjectsInstancesTables({
               name: trashName,
               updateMask: "deletionProtection",
-              body: { deletionProtection: false },
+              deletionProtection: false,
             });
           }),
         live,

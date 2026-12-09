@@ -10,23 +10,23 @@ import type { CollectionsEnginesServingConfig } from "./CollectionsEnginesServin
 import type { DataStoresServingConfig } from "./DataStoresServingConfig.ts";
 
 export interface RecommendServingConfigRequest extends Omit<
-  discoveryengine.RecommendProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.RecommendProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "servingConfig"
 > {}
 
 export type RecommendServingConfigShape = (
   resource:
-    | DataStoresServingConfig
+    | CollectionsDataStoresServingConfig
     | CollectionsEnginesServingConfig
-    | CollectionsDataStoresServingConfig,
+    | DataStoresServingConfig,
 ) => Effect.Effect<
   (
     request?: RecommendServingConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1RecommendResponse,
-    | discoveryengine.RecommendProjectsLocationsDataStoresServingConfigsError
+    | discoveryengine.RecommendProjectsLocationsCollectionsDataStoresServingConfigsError
     | discoveryengine.RecommendProjectsLocationsCollectionsEnginesServingConfigsError
-    | discoveryengine.RecommendProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.RecommendProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type RecommendServingConfigShape = (
 /**
  * Makes a recommendation, which requires a contextual user event.
  *
- * Bind it to a {@link DataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link CollectionsDataStoresServingConfig} and provide {@link RecommendServingConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link DataStoresServingConfig} and provide {@link RecommendServingConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.recommend`
  * ```typescript
- * const recommendServingConfig = yield* GCP.DiscoveryEngine.RecommendServingConfig(dataStoresServingConfig);
+ * const recommendServingConfig = yield* GCP.DiscoveryEngine.RecommendServingConfig(collectionsDataStoresServingConfig);
  * const response = yield* recommendServingConfig();
  * ```
  *
@@ -69,8 +69,8 @@ export const RecommendServingConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.RecommendServingConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
-        operation: discoveryengine.recommendProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
+        operation: discoveryengine.recommendProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -81,8 +81,8 @@ export const RecommendServingConfigHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
-        operation: discoveryengine.recommendProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
+        operation: discoveryengine.recommendProjectsLocationsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

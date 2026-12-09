@@ -9,19 +9,19 @@ import type { OrganizationsVpcFlowLogsConfig } from "./OrganizationsVpcFlowLogsC
 import type { VpcFlowLogsConfig } from "./VpcFlowLogsConfig.ts";
 
 export interface GetVpcFlowLogsConfigRequest extends Omit<
-  networkmanagement.GetOrganizationsLocationsVpcFlowLogsConfigsRequest,
+  networkmanagement.GetProjectsLocationsVpcFlowLogsConfigsRequest,
   "name"
 > {}
 
 export type GetVpcFlowLogsConfigShape = (
-  resource: OrganizationsVpcFlowLogsConfig | VpcFlowLogsConfig,
+  resource: VpcFlowLogsConfig | OrganizationsVpcFlowLogsConfig,
 ) => Effect.Effect<
   (
     request?: GetVpcFlowLogsConfigRequest,
   ) => Effect.Effect<
     networkmanagement.VpcFlowLogsConfig,
-    | networkmanagement.GetOrganizationsLocationsVpcFlowLogsConfigsError
-    | networkmanagement.GetProjectsLocationsVpcFlowLogsConfigsError,
+    | networkmanagement.GetProjectsLocationsVpcFlowLogsConfigsError
+    | networkmanagement.GetOrganizationsLocationsVpcFlowLogsConfigsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type GetVpcFlowLogsConfigShape = (
 /**
  * Gets the details of a specific `VpcFlowLogsConfig`.
  *
- * Bind it to a {@link OrganizationsVpcFlowLogsConfig} or {@link VpcFlowLogsConfig} and provide {@link GetVpcFlowLogsConfigHttp}. The
+ * Bind it to a {@link VpcFlowLogsConfig} or {@link OrganizationsVpcFlowLogsConfig} and provide {@link GetVpcFlowLogsConfigHttp}. The
  * host gets `roles/networkmanagement.viewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `vpcFlowLogsConfigs.get`
  * ```typescript
- * const getVpcFlowLogsConfig = yield* GCP.NetworkManagement.GetVpcFlowLogsConfig(organizationsVpcFlowLogsConfig);
+ * const getVpcFlowLogsConfig = yield* GCP.NetworkManagement.GetVpcFlowLogsConfig(vpcFlowLogsConfig);
  * const response = yield* getVpcFlowLogsConfig();
  * ```
  *
@@ -64,14 +64,14 @@ export const GetVpcFlowLogsConfigHttp = Layer.effect(
     tag: "GCP.NetworkManagement.GetVpcFlowLogsConfig",
     variants: [
       {
-        resource: "GCP.NetworkManagement.OrganizationsVpcFlowLogsConfig",
-        operation: networkmanagement.getOrganizationsLocationsVpcFlowLogsConfigs,
+        resource: "GCP.NetworkManagement.VpcFlowLogsConfig",
+        operation: networkmanagement.getProjectsLocationsVpcFlowLogsConfigs,
         param: "name",
         iam: { role: "roles/networkmanagement.viewer" },
       },
       {
-        resource: "GCP.NetworkManagement.VpcFlowLogsConfig",
-        operation: networkmanagement.getProjectsLocationsVpcFlowLogsConfigs,
+        resource: "GCP.NetworkManagement.OrganizationsVpcFlowLogsConfig",
+        operation: networkmanagement.getOrganizationsLocationsVpcFlowLogsConfigs,
         param: "name",
         iam: { role: "roles/networkmanagement.viewer" },
       },

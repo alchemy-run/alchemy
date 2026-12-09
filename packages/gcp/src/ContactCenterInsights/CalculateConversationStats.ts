@@ -4,24 +4,22 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { makeGcpProjectBinding } from "../HttpBinding.ts";
+import { makeGcpBinding } from "../HttpBinding.ts";
+import type { AuthorizedViewSetsAuthorizedView } from "./AuthorizedViewSetsAuthorizedView.ts";
 
 export interface CalculateConversationStatsRequest extends Omit<
-  contactcenterinsights.CalculateStatsProjectsLocationsDatasetsConversationsRequest,
+  contactcenterinsights.CalculateStatsProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsRequest,
   "location"
-> {
-  /** Location to call in (`projects/{project}/locations/{location}`). */
-  location: string;
-  /** Id of the dataset (`datasets/{dataset}`). */
-  dataset: string;
-}
+> {}
 
-export type CalculateConversationStatsShape = () => Effect.Effect<
+export type CalculateConversationStatsShape = (
+  resource: AuthorizedViewSetsAuthorizedView,
+) => Effect.Effect<
   (
-    request: CalculateConversationStatsRequest,
+    request?: CalculateConversationStatsRequest,
   ) => Effect.Effect<
     contactcenterinsights.GoogleCloudContactcenterinsightsV1CalculateStatsResponse,
-    contactcenterinsights.CalculateStatsProjectsLocationsDatasetsConversationsError,
+    contactcenterinsights.CalculateStatsProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversationsError,
     RuntimeContext
   >
 >;
@@ -29,14 +27,14 @@ export type CalculateConversationStatsShape = () => Effect.Effect<
 /**
  * Gets conversation statistics.
  *
- * A call on the stack's project or one of its locations, so it takes no resource.
- * Provide {@link CalculateConversationStatsHttp}. The host gets `roles/contactcenterinsights.editor` on the project.
+ * Bind it to a {@link AuthorizedViewSetsAuthorizedView} and provide {@link CalculateConversationStatsHttp}. The
+ * host gets `roles/contactcenterinsights.editor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `conversations.calculateStats`
  * ```typescript
- * const calculateConversationStats = yield* GCP.ContactCenterInsights.CalculateConversationStats();
- * const response = yield* calculateConversationStats({ location: "us-central1", dataset: "..." });
+ * const calculateConversationStats = yield* GCP.ContactCenterInsights.CalculateConversationStats(authorizedViewSetsAuthorizedView);
+ * const response = yield* calculateConversationStats();
  * ```
  *
  * @binding
@@ -60,15 +58,15 @@ export const CalculateConversationStats = Binding.Service<CalculateConversationS
  */
 export const CalculateConversationStatsHttp = Layer.effect(
   CalculateConversationStats,
-  makeGcpProjectBinding<CalculateConversationStatsShape>({
+  makeGcpBinding<CalculateConversationStatsShape>({
     tag: "GCP.ContactCenterInsights.CalculateConversationStats",
     variants: [
       {
-        operation: contactcenterinsights.calculateStatsProjectsLocationsDatasetsConversations,
+        resource: "GCP.ContactCenterInsights.AuthorizedViewSetsAuthorizedView",
+        operation:
+          contactcenterinsights.calculateStatsProjectsLocationsAuthorizedViewSetsAuthorizedViewsConversations,
         param: "location",
-        location: true,
-        children: [["datasets", "dataset"]],
-        role: "roles/contactcenterinsights.editor",
+        iam: { role: "roles/contactcenterinsights.editor" },
       },
     ],
   }),

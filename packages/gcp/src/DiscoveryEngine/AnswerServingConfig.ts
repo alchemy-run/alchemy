@@ -10,23 +10,23 @@ import type { CollectionsEnginesServingConfig } from "./CollectionsEnginesServin
 import type { DataStoresServingConfig } from "./DataStoresServingConfig.ts";
 
 export interface AnswerServingConfigRequest extends Omit<
-  discoveryengine.AnswerProjectsLocationsDataStoresServingConfigsRequest,
+  discoveryengine.AnswerProjectsLocationsCollectionsDataStoresServingConfigsRequest,
   "servingConfig"
 > {}
 
 export type AnswerServingConfigShape = (
   resource:
-    | DataStoresServingConfig
+    | CollectionsDataStoresServingConfig
     | CollectionsEnginesServingConfig
-    | CollectionsDataStoresServingConfig,
+    | DataStoresServingConfig,
 ) => Effect.Effect<
   (
     request?: AnswerServingConfigRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1AnswerQueryResponse,
-    | discoveryengine.AnswerProjectsLocationsDataStoresServingConfigsError
+    | discoveryengine.AnswerProjectsLocationsCollectionsDataStoresServingConfigsError
     | discoveryengine.AnswerProjectsLocationsCollectionsEnginesServingConfigsError
-    | discoveryengine.AnswerProjectsLocationsCollectionsDataStoresServingConfigsError,
+    | discoveryengine.AnswerProjectsLocationsDataStoresServingConfigsError,
     RuntimeContext
   >
 >;
@@ -34,13 +34,13 @@ export type AnswerServingConfigShape = (
 /**
  * Answer query method.
  *
- * Bind it to a {@link DataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link CollectionsDataStoresServingConfig} and provide {@link AnswerServingConfigHttp}. The
+ * Bind it to a {@link CollectionsDataStoresServingConfig} or {@link CollectionsEnginesServingConfig} or {@link DataStoresServingConfig} and provide {@link AnswerServingConfigHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `servingConfigs.answer`
  * ```typescript
- * const answerServingConfig = yield* GCP.DiscoveryEngine.AnswerServingConfig(dataStoresServingConfig);
+ * const answerServingConfig = yield* GCP.DiscoveryEngine.AnswerServingConfig(collectionsDataStoresServingConfig);
  * const response = yield* answerServingConfig();
  * ```
  *
@@ -69,8 +69,8 @@ export const AnswerServingConfigHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.AnswerServingConfig",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
-        operation: discoveryengine.answerProjectsLocationsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
+        operation: discoveryengine.answerProjectsLocationsCollectionsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
@@ -81,8 +81,8 @@ export const AnswerServingConfigHttp = Layer.effect(
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStoresServingConfig",
-        operation: discoveryengine.answerProjectsLocationsCollectionsDataStoresServingConfigs,
+        resource: "GCP.DiscoveryEngine.DataStoresServingConfig",
+        operation: discoveryengine.answerProjectsLocationsDataStoresServingConfigs,
         param: "servingConfig",
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },

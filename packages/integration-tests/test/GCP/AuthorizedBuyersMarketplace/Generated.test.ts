@@ -67,43 +67,15 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.bidders.auctionPackages.list: addressed under `bidders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.resume: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.bidders.finalizedDeals.list: addressed under `bidders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.addCreative: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.setReadyToServe: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.get: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.finalizedDeals.pause: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.publisherProfiles.get: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.publisherProfiles.list: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.get: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.bidders.finalizedDeals.setReadyToServe: addressed under `bidders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -111,11 +83,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.deactivate: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.clients.list: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.patch: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.clients.get: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -123,7 +95,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.users.activate: no predefined role grants its permission",
+        "authorizedbuyersmarketplace.buyers.clients.patch: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.clients.deactivate: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -135,11 +111,11 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.clients.users.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.clients.users.activate: no predefined role grants its permission",
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.auctionPackages.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.clients.users.list: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -147,11 +123,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.auctionPackages.get: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.auctionPackages.subscribeClients: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.auctionPackages.subscribe: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -159,7 +131,47 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.auctionPackages.subscribe: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.auctionPackages.subscribeClients: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.auctionPackages.list: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.auctionPackages.get: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.publisherProfiles.list: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.publisherProfiles.get: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.pause: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.setReadyToServe: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.addCreative: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.get: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.list: addressed under `buyers/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "authorizedbuyersmarketplace.buyers.finalizedDeals.resume: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -171,7 +183,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.proposals.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.proposals.cancelNegotiation: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -179,11 +191,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.proposals.cancelNegotiation: addressed under `buyers/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.proposals.patch: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.proposals.list: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -191,7 +199,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.proposals.deals.batchUpdate: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.proposals.patch: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -199,7 +207,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.buyers.proposals.deals.list: addressed under `buyers/`, not a project",
+        "authorizedbuyersmarketplace.buyers.proposals.deals.batchUpdate: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -207,15 +215,7 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "authorizedbuyersmarketplace.bidders.auctionPackages.list: addressed under `bidders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.bidders.finalizedDeals.list: addressed under `bidders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "authorizedbuyersmarketplace.bidders.finalizedDeals.setReadyToServe: addressed under `bidders/`, not a project",
+        "authorizedbuyersmarketplace.buyers.proposals.deals.list: addressed under `buyers/`, not a project",
         () => Effect.void,
       );
     });

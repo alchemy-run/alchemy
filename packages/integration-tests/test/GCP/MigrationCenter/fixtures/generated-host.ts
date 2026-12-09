@@ -64,23 +64,15 @@ export default class MigrationCenterGeneratedHost extends GCP.Function<Migration
     const p35 = yield* GCP.MigrationCenter.ValidateImportJob(ProbeImportJob);
     return {
       fetch: serveProbes({
-        AddGroupAssets: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        AddGroupAssets: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         AggregateAssetValues: probeOutcome(
-          Retry.none(
-            p1({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p1({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchAssetDelete: probeOutcome(
-          Retry.none(
-            p2({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p2({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         BatchAssetUpdate: probeOutcome(
-          Retry.none(
-            p3({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p3({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteAsset: probeOutcome(
           Retry.none(p4({ asset: "alchemy-missing", location: "us-central1" } as never)),
@@ -120,29 +112,25 @@ export default class MigrationCenterGeneratedHost extends GCP.Function<Migration
             p29({
               asset: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         RemoveGroupAssets: probeOutcome(
-          Retry.none(p30({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p30({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ReportAssetFrames: probeOutcome(
-          Retry.none(
-            p31({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p31({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         RunAssetsExportJob: probeOutcome(
-          Retry.none(p32({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p32({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        RunImportJob: probeOutcome(
-          Retry.none(p33({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        RunImportJob: probeOutcome(Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never))),
         SendDiscoveryClientHeartbeat: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p34({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ValidateImportJob: probeOutcome(
-          Retry.none(p35({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p35({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

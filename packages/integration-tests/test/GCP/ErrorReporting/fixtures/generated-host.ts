@@ -25,13 +25,9 @@ export default class ErrorReportingGeneratedHost extends GCP.Function<ErrorRepor
         GetGroup: probeOutcome(Retry.none(p0({ group: "alchemy-missing" } as never))),
         ListEvents: probeOutcome(Retry.none(p1({ groupId: "alchemy-missing-group" } as never))),
         ListGroupStats: probeOutcome(Retry.none(p2({} as never))),
-        ReportEvent: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        ReportEvent: probeOutcome(Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never))),
         UpdateGroup: probeOutcome(
-          Retry.none(
-            p4({ group: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p4({ group: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

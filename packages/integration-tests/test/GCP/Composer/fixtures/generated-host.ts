@@ -34,14 +34,14 @@ export default class ComposerGeneratedHost extends GCP.Function<ComposerGenerate
     return {
       fetch: serveProbes({
         CheckEnvironmentUpgrade: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DatabaseEnvironmentFailover: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         FetchEnvironmentDatabaseProperties: probeOutcome(Retry.none(p2({} as never))),
         HibernateEnvironment: probeOutcome(
-          Retry.none(p3({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p3({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ListEnvironments: probeOutcome(Retry.none(p4({ location: "us-central1" } as never))),
         ListEnvironmentUserWorkloadsConfigMaps: probeOutcome(Retry.none(p5({} as never))),
@@ -49,22 +49,22 @@ export default class ComposerGeneratedHost extends GCP.Function<ComposerGenerate
         ListEnvironmentWorkloads: probeOutcome(Retry.none(p7({} as never))),
         ListImageVersions: probeOutcome(Retry.none(p8({ location: "us-central1" } as never))),
         LoadEnvironmentSnapshot: probeOutcome(
-          Retry.none(p9({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p9({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         PollEnvironmentAirflowCommand: probeOutcome(
-          Retry.none(p10({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p10({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         RestartEnvironmentWebServer: probeOutcome(
-          Retry.none(p11({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p11({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         ResumeEnvironment: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SaveEnvironmentSnapshot: probeOutcome(
-          Retry.none(p13({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p13({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         StopEnvironmentAirflowCommand: probeOutcome(
-          Retry.none(p14({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p14({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

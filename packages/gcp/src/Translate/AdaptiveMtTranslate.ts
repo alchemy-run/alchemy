@@ -64,12 +64,10 @@ export const AdaptiveMtTranslateHttp = Layer.effect(
     tag: "GCP.Translate.AdaptiveMtTranslate",
     operation: translate.adaptiveMtTranslateProjectsLocations,
     iam: { role: "roles/cloudtranslate.user" },
-    withBody: (name, request) => ({
+    withBody: (name, request: AdaptiveMtTranslateRequest | undefined) => ({
+      ...request?.body,
+      dataset: name,
       parent: locationParentOf(name),
-      body: {
-        ...request?.body,
-        dataset: name,
-      },
     }),
   }),
 );

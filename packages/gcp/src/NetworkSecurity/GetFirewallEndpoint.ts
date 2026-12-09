@@ -27,7 +27,7 @@ export type GetFirewallEndpointShape = (
 >;
 
 /**
- * Gets details of a single project Endpoint.
+ * Gets details of a single project endpoint.
  *
  * Bind it to a {@link FirewallEndpoint} or {@link OrganizationsFirewallEndpoint} and provide {@link GetFirewallEndpointHttp}. The
  * host gets `roles/networksecurity.viewer` on the project (the service has no per-resource IAM policy).

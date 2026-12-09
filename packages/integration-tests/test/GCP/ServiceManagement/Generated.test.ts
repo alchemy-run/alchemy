@@ -86,10 +86,6 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "servicemanagement.services.undelete: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
         "servicemanagement.services.getConfig: addressed under `services/`, not a project",
         () => Effect.void,
       );
@@ -102,6 +98,26 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "servicemanagement.services.undelete: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicemanagement.services.configs.get: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicemanagement.services.configs.list: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicemanagement.services.configs.submit: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "servicemanagement.services.configs.create: addressed under `services/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "servicemanagement.services.rollouts.create: addressed under `services/`, not a project",
         () => Effect.void,
       );
@@ -111,22 +127,6 @@ describe.skipIf(!!process.env.FAST)(
       );
       test.provider.skip(
         "servicemanagement.services.rollouts.list: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicemanagement.services.configs.submit: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicemanagement.services.configs.list: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicemanagement.services.configs.get: addressed under `services/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "servicemanagement.services.configs.create: addressed under `services/`, not a project",
         () => Effect.void,
       );
     });

@@ -26,7 +26,7 @@ import {
   type RpcErrorEnvelope,
   type RpcStreamEnvelope,
 } from "../Rpc.ts";
-import { makeEntrypointLayer, reifyBoundConfigProvider } from "../Runtime.ts";
+import { makeEntrypointLayer, runtimeConfigProvider } from "../Runtime.ts";
 import type { BaseRuntimeContext } from "../RuntimeContext.ts";
 import { Self } from "../Self.ts";
 import { StackContext } from "../StackContext.ts";
@@ -142,13 +142,8 @@ export const getSharedBuild = (
           Layer.provideMerge(
             Layer.succeed(
               ConfigProvider.ConfigProvider,
-              ConfigProvider.orElse(
-                ConfigProvider.fromUnknown({ ALCHEMY_PHASE: "runtime" }),
-                // Auto-bound `Config` values arrive in `env` as
-                // `{"_tag":"Redacted","value":...}` markers; reify them so a
-                // `Config` re-read inside a request handler decodes the raw
-                // source value instead of the marker JSON.
-                reifyBoundConfigProvider(ConfigProvider.fromUnknown(env), env),
+              runtimeConfigProvider(
+                ConfigProvider.fromUnknown(env, { preserveEmptyStrings: true }),
               ),
             ),
           ),
@@ -229,6 +224,15 @@ export const getWorkerExport = <Export = any, Runtime = WorkerRuntimeContextLike
       .then((context) =>
         Effect.runPromise(
           Effect.all([exported, runtimeContext]).pipe(
+            Effect.tap(([exp]) =>
+              exp === undefined
+                ? Effect.die(
+                    new Error(
+                      `'${exportName}' was not declared when its Worker started. A Layer that declares a class (a Durable Object, a Workflow) must be provided to the Worker: provided only inside another class, it declares its own too late.`,
+                    ),
+                  )
+                : Effect.void,
+            ),
             Effect.map(([exp, rc]): WorkerBuild<Export, Runtime> => ({
               context,
               runtimeContext: rc as Runtime,
@@ -249,6 +253,28 @@ export const getWorkerExport = <Export = any, Runtime = WorkerRuntimeContextLike
   };
 
   return { build };
+};
+
+/**
+ * Start an export's build while the generated entry module evaluates, so
+ * the build runs in the isolate's startup budget instead of the first
+ * event's CPU time (workerd doesn't bill startup to a request).
+ *
+ * Global scope forbids I/O, timers and random values. A Construction that
+ * needs them fails here; the failure is not memoized, so the first event
+ * runs it again, as without this call. No event can be pinned at startup,
+ * and none needs to be: the build has no request context to be dropped from.
+ *
+ * A no-op outside a runtime bundle.
+ */
+export const prewarmExport = (exportName: string, build: (pin: Pin) => Promise<unknown>): void => {
+  if (!globalThis.__ALCHEMY_RUNTIME__) return;
+  build(() => {}).catch((error: unknown) =>
+    console.warn(
+      `'${exportName}' could not be constructed at startup and is constructed on its first event instead:`,
+      error,
+    ),
+  );
 };
 
 /**

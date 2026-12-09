@@ -1,5 +1,6 @@
 import type { DurableObjectExport } from "alchemy/Workers/DurableObject";
 import { makeDurableObjectBridge as makeWorkerdBridge } from "alchemy/Workers/Workerd/DurableObjectBridge";
+import { takeRpcTraceContext } from "alchemy/Workers/Workerd/RpcTraceContext";
 import type { DurableObject as DurableObjectClass } from "cloudflare:workers";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
@@ -8,7 +9,6 @@ import {
   fromDurableObjectState,
   type NativeDurableObjectState,
 } from "./DurableObjectState.ts";
-import { takeRpcTraceContext } from "./internal/RpcTraceContext.ts";
 import { getWorkerExport } from "./WorkerBridge.ts";
 
 /**

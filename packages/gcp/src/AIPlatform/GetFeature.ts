@@ -9,19 +9,19 @@ import type { FeatureGroupsFeature } from "./FeatureGroupsFeature.ts";
 import type { FeaturestoresEntityTypesFeature } from "./FeaturestoresEntityTypesFeature.ts";
 
 export interface GetFeatureRequest extends Omit<
-  aiplatform.GetProjectsLocationsFeaturestoresEntityTypesFeaturesRequest,
+  aiplatform.GetProjectsLocationsFeatureGroupsFeaturesRequest,
   "name"
 > {}
 
 export type GetFeatureShape = (
-  resource: FeaturestoresEntityTypesFeature | FeatureGroupsFeature,
+  resource: FeatureGroupsFeature | FeaturestoresEntityTypesFeature,
 ) => Effect.Effect<
   (
     request?: GetFeatureRequest,
   ) => Effect.Effect<
     aiplatform.GoogleCloudAiplatformV1Feature,
-    | aiplatform.GetProjectsLocationsFeaturestoresEntityTypesFeaturesError
-    | aiplatform.GetProjectsLocationsFeatureGroupsFeaturesError,
+    | aiplatform.GetProjectsLocationsFeatureGroupsFeaturesError
+    | aiplatform.GetProjectsLocationsFeaturestoresEntityTypesFeaturesError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type GetFeatureShape = (
 /**
  * Gets details of a single Feature.
  *
- * Bind it to a {@link FeaturestoresEntityTypesFeature} or {@link FeatureGroupsFeature} and provide {@link GetFeatureHttp}. The
+ * Bind it to a {@link FeatureGroupsFeature} or {@link FeaturestoresEntityTypesFeature} and provide {@link GetFeatureHttp}. The
  * host gets `roles/aiplatform.featurestoreResourceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `features.get`
  * ```typescript
- * const getFeature = yield* GCP.AIPlatform.GetFeature(featurestoresEntityTypesFeature);
+ * const getFeature = yield* GCP.AIPlatform.GetFeature(featureGroupsFeature);
  * const response = yield* getFeature();
  * ```
  *
@@ -62,14 +62,14 @@ export const GetFeatureHttp = Layer.effect(
     tag: "GCP.AIPlatform.GetFeature",
     variants: [
       {
-        resource: "GCP.AIPlatform.FeaturestoresEntityTypesFeature",
-        operation: aiplatform.getProjectsLocationsFeaturestoresEntityTypesFeatures,
+        resource: "GCP.AIPlatform.FeatureGroupsFeature",
+        operation: aiplatform.getProjectsLocationsFeatureGroupsFeatures,
         param: "name",
         iam: { role: "roles/aiplatform.featurestoreResourceViewer" },
       },
       {
-        resource: "GCP.AIPlatform.FeatureGroupsFeature",
-        operation: aiplatform.getProjectsLocationsFeatureGroupsFeatures,
+        resource: "GCP.AIPlatform.FeaturestoresEntityTypesFeature",
+        operation: aiplatform.getProjectsLocationsFeaturestoresEntityTypesFeatures,
         param: "name",
         iam: { role: "roles/aiplatform.featurestoreResourceViewer" },
       },

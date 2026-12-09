@@ -7,8 +7,21 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { decodeFqn, encodeFqn } from "../FQN.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
-import { StateStoreError, type PersistedState, type StateService } from "./State.ts";
-import { encodeState, reviveState } from "./StateEncoding.ts";
+import {
+  StateAccess,
+  readOnlyStateError,
+  StateStoreError,
+  type PersistedState,
+  type StateService,
+} from "./State.ts";
+import { type SealingScope, type StateCodec, stateCodec } from "./StateEncryption.ts";
+import {
+  checkStoreFormat,
+  currentStoreFormat,
+  parseStoreFormat,
+  STATE_STORE_FORMAT,
+  STORE_FORMAT_FILE,
+} from "./StoreFormat.ts";
 
 /**
  * A state store over an object storage bucket (S3, Cloud Storage, …).
@@ -26,7 +39,9 @@ import { encodeState, reviveState } from "./StateEncoding.ts";
  * object, written with conditional puts. The second deploy fails
  * immediately instead of mixing rows. The holder refreshes the lease until
  * the store closes; a killed process stops refreshing, the lease expires,
- * and the next deploy can take it.
+ * and the next deploy can take it. A read-only run (`alchemy plan`, a
+ * drift check) reads without the lease and refuses writes, so it needs
+ * only read access and never blocks a deploy.
  *
  * Each backend supplies a {@link BucketObjects}: plain object operations
  * plus a version token (an S3 ETag, a Cloud Storage generation) for the
@@ -108,6 +123,14 @@ export interface BucketStateOptions {
    * cached: ensure the bucket exists here, never at construction.
    */
   readonly objects: Effect.Effect<BucketObjects, StateStoreError>;
+  /**
+   * How records are written and read back. A sealing codec encrypts the
+   * secrets in them, and seals a record still holding one in plaintext the
+   * first time this store reads it.
+   *
+   * @default the codec of the StateEncryption provided to the store, or plaintext secrets without one
+   */
+  readonly codec?: StateCodec;
 }
 
 /**
@@ -170,8 +193,44 @@ export const makeBucketState = (options: BucketStateOptions) =>
   Effect.gen(function* () {
     const leaseScope = yield* Effect.scope;
     const random = yield* SecureRandom.SecureRandom;
+    const readOnly = (yield* StateAccess) === "read-only";
     const prefix = options.prefix ? `${options.prefix.replace(/\/+$/, "")}/` : "";
-    const objects = yield* Effect.cached(options.objects);
+    // The store's format record: checked before the first operation, and
+    // written before the first write, so a store that is only read stays as
+    // it was.
+    const formatKey = `${prefix}${STORE_FORMAT_FILE}`;
+    const readFormat = (o: BucketObjects) =>
+      o
+        .read(formatKey)
+        .pipe(
+          Effect.tap((existing) =>
+            checkStoreFormat(
+              `${options.label} state store`,
+              existing === undefined ? undefined : parseStoreFormat(existing.text)?.format,
+            ),
+          ),
+        );
+    const objects = yield* Effect.cached(options.objects.pipe(Effect.tap(readFormat)));
+    const stampFormat = yield* Effect.cached(
+      objects.pipe(
+        Effect.flatMap(
+          Effect.fn(function* (o) {
+            const existing = yield* readFormat(o);
+            if (
+              existing !== undefined &&
+              parseStoreFormat(existing.text)?.format === STATE_STORE_FORMAT
+            ) {
+              return;
+            }
+            yield* o.write(
+              formatKey,
+              JSON.stringify(currentStoreFormat()),
+              existing === undefined ? { ifAbsent: true } : { ifVersion: existing.version },
+            );
+          }),
+        ),
+      ),
+    );
     const use = <A>(
       f: (objects: BucketObjects) => Effect.Effect<A, StateStoreError>,
     ): Effect.Effect<A, StateStoreError> => objects.pipe(Effect.flatMap(f));
@@ -185,24 +244,34 @@ export const makeBucketState = (options: BucketStateOptions) =>
     const leaseKey = (request: { stack: string; stage: string }) =>
       `${stagePrefix(request)}${LEASE_FILE}`;
 
-    const readJson = <T>(key: string) =>
-      use((o) => o.read(key)).pipe(
-        Effect.flatMap((object) =>
-          object === undefined
-            ? Effect.undefined
-            : Effect.try({
-                try: () => JSON.parse(object.text, reviveState) as T,
-                catch: (cause) =>
-                  new StateStoreError({
-                    message: `Failed to parse state object '${key}'`,
-                    cause: cause instanceof Error ? cause : undefined,
-                  }),
-              }),
-        ),
+    const codec = options.codec ?? (yield* stateCodec);
+
+    /**
+     * Read an object. A record the codec calls stale (a secret in plaintext
+     * while encrypting, or sealed while turning encryption off) is written
+     * again, on condition nobody wrote it since, unless the run is read-only.
+     */
+    const readJson = <T>(scope: SealingScope, key: string) =>
+      use((o) =>
+        Effect.gen(function* () {
+          const object = yield* o.read(key);
+          if (object === undefined) return undefined;
+          const value = yield* codec.decode<T>(scope, object.text, `state object '${key}'`);
+          // A read-only run writes nothing, a re-sealed record included.
+          if (!readOnly && codec.stale(object.text)) {
+            yield* stampFormat;
+            const rewritten = yield* codec.encode(scope, value, 2);
+            yield* o.write(key, rewritten, { ifVersion: object.version });
+          }
+          return value;
+        }),
       );
 
-    const writeJson = (key: string, value: unknown) =>
-      use((o) => o.write(key, JSON.stringify(encodeState(value), null, 2)));
+    const writeJson = (scope: SealingScope, key: string, value: unknown) =>
+      stampFormat.pipe(
+        Effect.andThen(codec.encode(scope, value, 2)),
+        Effect.flatMap((text) => use((o) => o.write(key, text))),
+      );
 
     /** Delete every object under `keyPrefix`, except leases. Idempotent. */
     const deleteAll = (keyPrefix: string) =>
@@ -397,7 +466,7 @@ export const makeBucketState = (options: BucketStateOptions) =>
         }),
       ).pipe(Effect.flatMap((lease) => lease));
 
-    const guarded = <A>(
+    const leased = <A>(
       request: { stack: string; stage: string },
       op: Effect.Effect<A, StateStoreError>,
     ): Effect.Effect<A, StateStoreError> =>
@@ -405,6 +474,21 @@ export const makeBucketState = (options: BucketStateOptions) =>
         Effect.flatMap((lease) => lease.checkLive),
         Effect.andThen(op),
       );
+
+    /** A read: under the stage's lease, or without one in a read-only run. */
+    const guardedRead = <A>(
+      request: { stack: string; stage: string },
+      op: Effect.Effect<A, StateStoreError>,
+    ): Effect.Effect<A, StateStoreError> => (readOnly ? op : leased(request, op));
+
+    /** A write: under the stage's lease, and refused in a read-only run. */
+    const guardedWrite = <A>(
+      request: { stack: string; stage: string },
+      op: Effect.Effect<A, StateStoreError>,
+    ): Effect.Effect<A, StateStoreError> =>
+      readOnly
+        ? Effect.fail(readOnlyStateError(options.label, request.stack, request.stage))
+        : leased(request, op);
 
     const verifyHeldLeases: Effect.Effect<void, StateStoreError> = Effect.suspend(() =>
       Effect.forEach(
@@ -423,7 +507,8 @@ export const makeBucketState = (options: BucketStateOptions) =>
       listStacks: () => verifyHeldLeases.pipe(Effect.andThen(listChildren(prefix))),
       listStages: (stack: string) =>
         verifyHeldLeases.pipe(Effect.andThen(listChildren(`${prefix}${stack}/`))),
-      get: (request) => guarded(request, readJson<PersistedState>(resourceKey(request))),
+      get: (request) =>
+        guardedRead(request, readJson<PersistedState>(request, resourceKey(request))),
       getReplacedResources: Effect.fn(function* (request) {
         return (yield* Effect.forEach(yield* state.list(request), (fqn) =>
           state.get({
@@ -434,37 +519,39 @@ export const makeBucketState = (options: BucketStateOptions) =>
         )).filter((r) => r?.status === "replaced");
       }),
       set: (request) =>
-        guarded(
+        guardedWrite(
           request,
-          writeJson(resourceKey(request), request.value).pipe(Effect.as(request.value)),
+          writeJson(request, resourceKey(request), request.value).pipe(Effect.as(request.value)),
         ),
       delete: (request) =>
-        guarded(
+        guardedWrite(
           request,
           use((o) => o.delete(resourceKey(request))),
         ),
       // A stack-wide delete locks every stage it is about to remove, so a
       // concurrent deploy fails the lease instead of racing the delete.
       deleteStack: ({ stack, stage }) =>
-        stage === undefined
-          ? verifyHeldLeases.pipe(
-              Effect.andThen(state.listStages(stack)),
-              Effect.flatMap((stages) =>
-                Effect.forEach(
-                  stages,
-                  (found) =>
-                    guarded(
-                      { stack, stage: found },
-                      deleteAll(stagePrefix({ stack, stage: found })),
-                    ),
-                  { discard: true },
+        readOnly
+          ? Effect.fail(readOnlyStateError(options.label, stack, stage ?? "*"))
+          : stage === undefined
+            ? verifyHeldLeases.pipe(
+                Effect.andThen(state.listStages(stack)),
+                Effect.flatMap((stages) =>
+                  Effect.forEach(
+                    stages,
+                    (found) =>
+                      guardedWrite(
+                        { stack, stage: found },
+                        deleteAll(stagePrefix({ stack, stage: found })),
+                      ),
+                    { discard: true },
+                  ),
                 ),
-              ),
-              Effect.andThen(deleteAll(`${prefix}${stack}/`)),
-            )
-          : guarded({ stack, stage }, deleteAll(stagePrefix({ stack, stage }))),
+                Effect.andThen(deleteAll(`${prefix}${stack}/`)),
+              )
+            : guardedWrite({ stack, stage }, deleteAll(stagePrefix({ stack, stage }))),
       list: (request) =>
-        guarded(
+        guardedRead(
           request,
           use((o) => o.listKeys(stagePrefix(request))).pipe(
             Effect.map((keys) =>
@@ -480,11 +567,11 @@ export const makeBucketState = (options: BucketStateOptions) =>
             ),
           ),
         ),
-      getOutput: (request) => guarded(request, readJson(outputKey(request))),
+      getOutput: (request) => guardedRead(request, readJson(request, outputKey(request))),
       setOutput: (request) =>
-        guarded(
+        guardedWrite(
           request,
-          writeJson(outputKey(request), request.value).pipe(Effect.as(request.value)),
+          writeJson(request, outputKey(request), request.value).pipe(Effect.as(request.value)),
         ),
     };
     return state;

@@ -25,7 +25,7 @@ export type ListFirewallEndpointsShape = () => Effect.Effect<
 >;
 
 /**
- * Lists FirewallEndpoints in a given project and location.
+ * Lists firewall endpoints in a given project and location.
  *
  * A call on the stack's project or one of its locations, so it takes no resource.
  * Provide {@link ListFirewallEndpointsHttp}. The host gets `roles/networksecurity.viewer` on the project.

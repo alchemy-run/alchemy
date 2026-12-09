@@ -21,14 +21,10 @@ export default class AirQualityGeneratedHost extends GCP.Function<AirQualityGene
     return {
       fetch: serveProbes({
         LookupCurrentCondition: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never)),
         ),
-        LookupForecast: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
-        LookupHistory: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        LookupForecast: probeOutcome(Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never))),
+        LookupHistory: probeOutcome(Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

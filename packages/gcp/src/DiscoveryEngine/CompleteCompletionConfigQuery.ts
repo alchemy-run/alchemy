@@ -7,11 +7,13 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface CompleteCompletionConfigQueryRequest extends Omit<
-  discoveryengine.CompleteQueryProjectsLocationsDataStoresCompletionConfigRequest,
+  discoveryengine.CompleteQueryProjectsLocationsCollectionsDataStoresCompletionConfigRequest,
   "completionConfig"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
   /** Id of the dataStore (`dataStores/{dataStore}`). */
   dataStore: string;
 }
@@ -21,7 +23,7 @@ export type CompleteCompletionConfigQueryShape = () => Effect.Effect<
     request: CompleteCompletionConfigQueryRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1AdvancedCompleteQueryResponse,
-    discoveryengine.CompleteQueryProjectsLocationsDataStoresCompletionConfigError,
+    discoveryengine.CompleteQueryProjectsLocationsCollectionsDataStoresCompletionConfigError,
     RuntimeContext
   >
 >;
@@ -36,7 +38,7 @@ export type CompleteCompletionConfigQueryShape = () => Effect.Effect<
  * **Example:** Call `completionConfig.completeQuery`
  * ```typescript
  * const completeCompletionConfigQuery = yield* GCP.DiscoveryEngine.CompleteCompletionConfigQuery();
- * const response = yield* completeCompletionConfigQuery({ location: "us-central1", dataStore: "..." });
+ * const response = yield* completeCompletionConfigQuery({ location: "us-central1", collection: "...", dataStore: "..." });
  * ```
  *
  * @binding
@@ -64,10 +66,12 @@ export const CompleteCompletionConfigQueryHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.CompleteCompletionConfigQuery",
     variants: [
       {
-        operation: discoveryengine.completeQueryProjectsLocationsDataStoresCompletionConfig,
+        operation:
+          discoveryengine.completeQueryProjectsLocationsCollectionsDataStoresCompletionConfig,
         param: "completionConfig",
         location: true,
         children: [
+          ["collections", "collection"],
           ["dataStores", "dataStore"],
           ["completionConfig", ""],
         ],

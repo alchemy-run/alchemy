@@ -3,8 +3,8 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Schedule from "effect/Schedule";
@@ -28,6 +28,10 @@ import StorageBindingsHost, {
   SEED_TEXT,
   SignAssets,
   WriteAssets,
+  MOUNT_WRITE_KEY,
+  MOUNT_WRITE_TEXT,
+  MountReadAssets,
+  MountWriteAssets,
 } from "./fixtures/bindings-host.ts";
 
 const testOptions = { providers: GCP.providers() };
@@ -45,6 +49,8 @@ let buckets: {
   put: string;
   delete: string;
   sign: string;
+  mountRead: string;
+  mountWrite: string;
 };
 let gen: {
   assets: string;
@@ -59,7 +65,7 @@ const projectRoles = () =>
   resourcemanager
     .getIamPolicyProjects({
       resource: `projects/${project}`,
-      body: { options: { requestedPolicyVersion: 3 } },
+      options: { requestedPolicyVersion: 3 },
     })
     .pipe(
       Effect.map((policy) =>
@@ -116,6 +122,8 @@ describe(
                 hmacAccessId: (yield* GenHmacKey).accessId,
                 markers: (yield* AuditMarkers).bucketName,
               },
+              mountRead: (yield* MountReadAssets).bucketName,
+              mountWrite: (yield* MountWriteAssets).bucketName,
             };
           }),
         );
@@ -130,6 +138,8 @@ describe(
           put: out.put,
           delete: out.delete,
           sign: out.sign,
+          mountRead: out.mountRead,
+          mountWrite: out.mountWrite,
         };
         gen = out.gen;
       }),
@@ -137,6 +147,43 @@ describe(
     );
 
     afterAll(sharedStack.destroy(), { timeout: 600_000 });
+
+    describe("MountBucket", () => {
+      test.provider(
+        "read-only mount reads objects as files, with objectViewer on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string; writeRefused: boolean }>(
+              baseUrl,
+              "mountBucketRead",
+            );
+            expect(out).toEqual({ text: SEED_TEXT, writeRefused: true });
+            expect(yield* bucketRoles(buckets.mountRead)).toEqual(["roles/storage.objectViewer"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+
+      test.provider(
+        "writable mount writes files as objects, with objectUser on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string }>(baseUrl, "mountBucketWrite");
+            expect(out.text).toEqual(MOUNT_WRITE_TEXT);
+
+            // Out of band: the file landed in the bucket as an object.
+            const object = yield* objectOf(buckets.mountWrite, MOUNT_WRITE_KEY);
+            expect(object?.size).toEqual(String(MOUNT_WRITE_TEXT.length));
+            expect(yield* bucketRoles(buckets.mountWrite)).toEqual(["roles/storage.objectUser"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
 
     describe("ReadBucket", () => {
       test.provider(
@@ -523,7 +570,7 @@ describe(
               method: "",
               trigger: storage.patchBuckets({
                 bucket: gen.assets,
-                body: { labels: { audited: "yes" } },
+                labels: { audited: "yes" },
               }),
             });
             expect(entry.serviceName).toEqual("storage.googleapis.com");

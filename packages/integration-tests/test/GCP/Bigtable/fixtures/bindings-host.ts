@@ -143,23 +143,19 @@ export default class BigtableBindingsHost extends GCP.Function<BigtableBindingsH
         getTable: getTable(),
         consistency: Effect.gen(function* () {
           const { consistencyToken } = yield* generateToken({ body: {} });
-          return yield* checkConsistency({ body: { consistencyToken } });
+          return yield* checkConsistency({ consistencyToken });
         }),
-        dropRowRange: dropRowRange({ body: { deleteAllDataFromTable: true } }),
+        dropRowRange: dropRowRange({ deleteAllDataFromTable: true }),
         // Drop and recreate in one call, so a rerun against a table that kept `extra` still works.
         addFamily: modifyColumnFamilies({
-          body: {
-            modifications: [
-              { id: "extra", drop: true },
-              { id: "extra", create: { gcRule: { maxNumVersions: 1 } } },
-            ],
-          },
+          modifications: [
+            { id: "extra", drop: true },
+            { id: "extra", create: { gcRule: { maxNumVersions: 1 } } },
+          ],
         }).pipe(
           Effect.catchTag("NotFound", () =>
             modifyColumnFamilies({
-              body: {
-                modifications: [{ id: "extra", create: { gcRule: { maxNumVersions: 1 } } }],
-              },
+              modifications: [{ id: "extra", create: { gcRule: { maxNumVersions: 1 } } }],
             }),
           ),
         ),
@@ -197,13 +193,15 @@ export default class BigtableBindingsHost extends GCP.Function<BigtableBindingsH
           );
           return yield* copyBackup({
             cluster: "cluster",
-            body: { backupId, sourceBackup, expireTime },
+            backupId,
+            sourceBackup,
+            expireTime,
           });
         }),
         restoreTable: Effect.gen(function* () {
           const backup = yield* probeParam("backup");
           const tableId = yield* probeParam("id");
-          return yield* restore({ body: { tableId, backup } });
+          return yield* restore({ tableId, backup });
         }),
       }),
     };

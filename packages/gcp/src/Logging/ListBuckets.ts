@@ -6,10 +6,7 @@ import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
-export interface ListBucketsRequest extends Omit<
-  logging.ListProjectsLocationsBucketsRequest,
-  "parent"
-> {
+export interface ListBucketsRequest extends Omit<logging.ListLocationsBucketsRequest, "parent"> {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
 }
@@ -17,11 +14,7 @@ export interface ListBucketsRequest extends Omit<
 export type ListBucketsShape = () => Effect.Effect<
   (
     request: ListBucketsRequest,
-  ) => Effect.Effect<
-    logging.ListBucketsResponse,
-    logging.ListProjectsLocationsBucketsError,
-    RuntimeContext
-  >
+  ) => Effect.Effect<logging.ListBucketsResponse, logging.ListLocationsBucketsError, RuntimeContext>
 >;
 
 /**
@@ -60,7 +53,7 @@ export const ListBucketsHttp = Layer.effect(
     tag: "GCP.Logging.ListBuckets",
     variants: [
       {
-        operation: logging.listProjectsLocationsBuckets,
+        operation: logging.listLocationsBuckets,
         param: "parent",
         location: true,
         role: "roles/logging.privateLogViewer",

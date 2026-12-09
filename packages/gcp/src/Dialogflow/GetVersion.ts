@@ -10,36 +10,36 @@ import type { AgentsPlaybooksVersion } from "./AgentsPlaybooksVersion.ts";
 import type { AgentsToolsVersion } from "./AgentsToolsVersion.ts";
 
 export interface GetVersionRequest extends Omit<
-  dialogflow.GetProjectsLocationsAgentsPlaybooksVersionsRequest,
+  dialogflow.GetProjectsLocationsAgentsToolsVersionsRequest,
   "name"
 > {}
 
 export type GetVersionShape = (
-  resource: AgentsPlaybooksVersion | AgentsFlowsVersion | AgentsToolsVersion,
+  resource: AgentsToolsVersion | AgentsFlowsVersion | AgentsPlaybooksVersion,
 ) => Effect.Effect<
   (
     request?: GetVersionRequest,
   ) => Effect.Effect<
-    | dialogflow.GoogleCloudDialogflowCxV3PlaybookVersion
+    | dialogflow.GoogleCloudDialogflowCxV3ToolVersion
     | dialogflow.GoogleCloudDialogflowCxV3Version
-    | dialogflow.GoogleCloudDialogflowCxV3ToolVersion,
-    | dialogflow.GetProjectsLocationsAgentsPlaybooksVersionsError
+    | dialogflow.GoogleCloudDialogflowCxV3PlaybookVersion,
+    | dialogflow.GetProjectsLocationsAgentsToolsVersionsError
     | dialogflow.GetProjectsLocationsAgentsFlowsVersionsError
-    | dialogflow.GetProjectsLocationsAgentsToolsVersionsError,
+    | dialogflow.GetProjectsLocationsAgentsPlaybooksVersionsError,
     RuntimeContext
   >
 >;
 
 /**
- * Runtime binding for `dialogflow.projects.locations.agents.playbooks.versions.get`.
+ * Runtime binding for `dialogflow.projects.locations.agents.tools.versions.get`.
  *
- * Bind it to a {@link AgentsPlaybooksVersion} or {@link AgentsFlowsVersion} or {@link AgentsToolsVersion} and provide {@link GetVersionHttp}. The
+ * Bind it to a {@link AgentsToolsVersion} or {@link AgentsFlowsVersion} or {@link AgentsPlaybooksVersion} and provide {@link GetVersionHttp}. The
  * host gets `roles/dialogflow.reader` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `versions.get`
  * ```typescript
- * const getVersion = yield* GCP.Dialogflow.GetVersion(agentsPlaybooksVersion);
+ * const getVersion = yield* GCP.Dialogflow.GetVersion(agentsToolsVersion);
  * const response = yield* getVersion();
  * ```
  *
@@ -66,8 +66,8 @@ export const GetVersionHttp = Layer.effect(
     tag: "GCP.Dialogflow.GetVersion",
     variants: [
       {
-        resource: "GCP.Dialogflow.AgentsPlaybooksVersion",
-        operation: dialogflow.getProjectsLocationsAgentsPlaybooksVersions,
+        resource: "GCP.Dialogflow.AgentsToolsVersion",
+        operation: dialogflow.getProjectsLocationsAgentsToolsVersions,
         param: "name",
         iam: { role: "roles/dialogflow.reader" },
       },
@@ -78,8 +78,8 @@ export const GetVersionHttp = Layer.effect(
         iam: { role: "roles/dialogflow.reader" },
       },
       {
-        resource: "GCP.Dialogflow.AgentsToolsVersion",
-        operation: dialogflow.getProjectsLocationsAgentsToolsVersions,
+        resource: "GCP.Dialogflow.AgentsPlaybooksVersion",
+        operation: dialogflow.getProjectsLocationsAgentsPlaybooksVersions,
         param: "name",
         iam: { role: "roles/dialogflow.reader" },
       },

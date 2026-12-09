@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ImportDataStoreBranchDocumentRequest extends Omit<
-  discoveryengine.ImportProjectsLocationsDataStoresBranchesDocumentsRequest,
+  discoveryengine.ImportProjectsLocationsCollectionsDataStoresBranchesDocumentsRequest,
   "parent"
 > {
   /** Id of the branch under the bound resource (`branches/{branch}`). */
@@ -17,14 +17,14 @@ export interface ImportDataStoreBranchDocumentRequest extends Omit<
 }
 
 export type ImportDataStoreBranchDocumentShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: ImportDataStoreBranchDocumentRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.ImportProjectsLocationsDataStoresBranchesDocumentsError
-    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresBranchesDocumentsError,
+    | discoveryengine.ImportProjectsLocationsCollectionsDataStoresBranchesDocumentsError
+    | discoveryengine.ImportProjectsLocationsDataStoresBranchesDocumentsError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type ImportDataStoreBranchDocumentShape = (
 /**
  * Bulk import of multiple Documents.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ImportDataStoreBranchDocumentHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ImportDataStoreBranchDocumentHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `documents.import`
  * ```typescript
- * const importDataStoreBranchDocument = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(dataStore);
+ * const importDataStoreBranchDocument = yield* GCP.DiscoveryEngine.ImportDataStoreBranchDocument(collectionsDataStore);
  * const response = yield* importDataStoreBranchDocument({ branch: "..." });
  * ```
  *
@@ -67,15 +67,15 @@ export const ImportDataStoreBranchDocumentHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ImportDataStoreBranchDocument",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.importProjectsLocationsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.importProjectsLocationsCollectionsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.importProjectsLocationsCollectionsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.importProjectsLocationsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceEditor" },

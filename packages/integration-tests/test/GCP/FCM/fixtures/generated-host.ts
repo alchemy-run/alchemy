@@ -25,10 +25,7 @@ export default class FCMGeneratedHost extends GCP.Function<FCMGeneratedHost>()(
       fetch: serveProbes({
         CreateRegistrationTopicSubscription: probeOutcome(
           Retry.none(
-            p0({
-              registration: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ registration: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteRegistrationTopicSubscription: probeOutcome(
@@ -49,13 +46,11 @@ export default class FCMGeneratedHost extends GCP.Function<FCMGeneratedHost>()(
             p4({
               registration: "alchemy-missing",
               topicSubscription: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
-        SendMessage: probeOutcome(
-          Retry.none(p5({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        SendMessage: probeOutcome(Retry.none(p5({ alchemyProbe: "alchemy-missing" } as never))),
       }),
     };
   }).pipe(

@@ -27,7 +27,7 @@ export type CancelJobShape = () => Effect.Effect<
  * **Example:** Call `jobs.cancel`
  * ```typescript
  * const cancelJob = yield* GCP.Dataproc.CancelJob();
- * const response = yield* cancelJob({ jobId: "...", region: "..." });
+ * const response = yield* cancelJob({ region: "...", jobId: "..." });
  * ```
  *
  * @binding

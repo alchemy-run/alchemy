@@ -44,42 +44,33 @@ export default class DNSGeneratedHost extends GCP.Function<DNSGeneratedHost>()(
       fetch: serveProbes({
         CreateChange: probeOutcome(
           Retry.none(
-            p0({
-              managedZone: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p0({ managedZone: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateResourceRecordSet: probeOutcome(
           Retry.none(
-            p1({
-              managedZone: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p1({ managedZone: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         CreateResponsePolicyRule: probeOutcome(
           Retry.none(
-            p2({
-              responsePolicy: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
-            } as never),
+            p2({ responsePolicy: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never),
           ),
         ),
         DeleteResourceRecordSet: probeOutcome(
           Retry.none(
             p3({
-              type: "alchemy-missing",
-              name: "alchemy-missing",
               managedZone: "alchemy-missing",
+              name: "alchemy-missing",
+              type: "alchemy-missing",
             } as never),
           ),
         ),
         DeleteResponsePolicyRule: probeOutcome(
           Retry.none(
             p4({
-              responsePolicyRule: "alchemy-missing",
               responsePolicy: "alchemy-missing",
+              responsePolicyRule: "alchemy-missing",
             } as never),
           ),
         ),
@@ -91,16 +82,16 @@ export default class DNSGeneratedHost extends GCP.Function<DNSGeneratedHost>()(
         ),
         GetManagedZone: probeOutcome(Retry.none(p7({ managedZone: "alchemy-missing" } as never))),
         GetManagedZoneOperation: probeOutcome(
-          Retry.none(p8({ managedZone: "alchemy-missing", operation: "alchemy-missing" } as never)),
+          Retry.none(p8({ operation: "alchemy-missing", managedZone: "alchemy-missing" } as never)),
         ),
         GetPolicy: probeOutcome(Retry.none(p9({ policy: "alchemy-missing" } as never))),
         GetProject: probeOutcome(Retry.none(p10({} as never))),
         GetResourceRecordSet: probeOutcome(
           Retry.none(
             p11({
-              type: "alchemy-missing",
-              name: "alchemy-missing",
               managedZone: "alchemy-missing",
+              name: "alchemy-missing",
+              type: "alchemy-missing",
             } as never),
           ),
         ),
@@ -132,28 +123,28 @@ export default class DNSGeneratedHost extends GCP.Function<DNSGeneratedHost>()(
         PatchResourceRecordSet: probeOutcome(
           Retry.none(
             p22({
-              name: "alchemy-missing",
               managedZone: "alchemy-missing",
+              name: "alchemy-missing",
               type: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchResponsePolicyRule: probeOutcome(
           Retry.none(
             p23({
-              responsePolicyRule: "alchemy-missing",
               responsePolicy: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              responsePolicyRule: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         UpdateResponsePolicyRule: probeOutcome(
           Retry.none(
             p24({
-              responsePolicy: "alchemy-missing",
               responsePolicyRule: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              responsePolicy: "alchemy-missing",
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

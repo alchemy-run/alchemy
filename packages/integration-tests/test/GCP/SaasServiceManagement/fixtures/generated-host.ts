@@ -32,9 +32,7 @@ export default class SaasServiceManagementGeneratedHost extends GCP.Function<Saa
     return {
       fetch: serveProbes({
         CreateUnitOperation: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteUnitOperation: probeOutcome(
           Retry.none(p1({ unitOperation: "alchemy-missing", location: "us-central1" } as never)),
@@ -56,7 +54,7 @@ export default class SaasServiceManagementGeneratedHost extends GCP.Function<Saa
             p12({
               unitOperation: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

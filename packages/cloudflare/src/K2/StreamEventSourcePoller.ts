@@ -1,6 +1,6 @@
 import * as Binding from "alchemy/Binding";
 import * as Namespace from "alchemy/Namespace";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";

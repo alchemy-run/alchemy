@@ -62,14 +62,12 @@ export default class MonitoringGeneratedHost extends GCP.Function<MonitoringGene
     const p35 = yield* GCP.Monitoring.VerifyNotificationChannel(ProbeNotificationChannel);
     return {
       fetch: serveProbes({
-        CreateSnooze: probeOutcome(
-          Retry.none(p0({ body: { alchemyProbe: "alchemy-missing" } } as never)),
-        ),
+        CreateSnooze: probeOutcome(Retry.none(p0({ alchemyProbe: "alchemy-missing" } as never))),
         CreateTimeSeries: probeOutcome(
-          Retry.none(p1({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p1({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         CreateTimeSeriesService: probeOutcome(
-          Retry.none(p2({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p2({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         DeleteService: probeOutcome(Retry.none(p3({ service: "alchemy-missing" } as never))),
         DeleteServiceLevelObjective: probeOutcome(
@@ -89,7 +87,7 @@ export default class MonitoringGeneratedHost extends GCP.Function<MonitoringGene
           Retry.none(p11({ notificationChannelDescriptor: "alchemy-missing" } as never)),
         ),
         GetNotificationChannelVerificationCode: probeOutcome(
-          Retry.none(p12({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p12({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetService: probeOutcome(Retry.none(p13({ service: "alchemy-missing" } as never))),
         GetServiceLevelObjective: probeOutcome(
@@ -123,32 +121,28 @@ export default class MonitoringGeneratedHost extends GCP.Function<MonitoringGene
         ),
         ListUptimeCheckConfigs: probeOutcome(Retry.none(p29({} as never))),
         PatchService: probeOutcome(
-          Retry.none(
-            p30({ service: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p30({ service: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         PatchServiceLevelObjective: probeOutcome(
           Retry.none(
             p31({
               service: "alchemy-missing",
               serviceLevelObjective: "alchemy-missing",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
         PatchSnooze: probeOutcome(
-          Retry.none(
-            p32({ snooze: "alchemy-missing", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p32({ snooze: "alchemy-missing", alchemyProbe: "alchemy-missing" } as never)),
         ),
         QueryTimeSeries: probeOutcome(
-          Retry.none(p33({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p33({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         SendNotificationChannelVerificationCode: probeOutcome(
-          Retry.none(p34({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p34({ alchemyProbe: "alchemy-missing" } as never)),
         ),
         VerifyNotificationChannel: probeOutcome(
-          Retry.none(p35({ body: { alchemyProbe: "alchemy-missing" } } as never)),
+          Retry.none(p35({ alchemyProbe: "alchemy-missing" } as never)),
         ),
       }),
     };

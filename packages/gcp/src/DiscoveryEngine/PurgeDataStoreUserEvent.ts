@@ -9,19 +9,19 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface PurgeDataStoreUserEventRequest extends Omit<
-  discoveryengine.PurgeProjectsLocationsDataStoresUserEventsRequest,
+  discoveryengine.PurgeProjectsLocationsCollectionsDataStoresUserEventsRequest,
   "parent"
 > {}
 
 export type PurgeDataStoreUserEventShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request?: PurgeDataStoreUserEventRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    | discoveryengine.PurgeProjectsLocationsDataStoresUserEventsError
-    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresUserEventsError,
+    | discoveryengine.PurgeProjectsLocationsCollectionsDataStoresUserEventsError
+    | discoveryengine.PurgeProjectsLocationsDataStoresUserEventsError,
     RuntimeContext
   >
 >;
@@ -29,13 +29,13 @@ export type PurgeDataStoreUserEventShape = (
 /**
  * Deletes permanently all user events specified by the filter provided.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link PurgeDataStoreUserEventHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link PurgeDataStoreUserEventHttp}. The
  * host gets `roles/discoveryengine.agentspaceEditor` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `userEvents.purge`
  * ```typescript
- * const purgeDataStoreUserEvent = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(dataStore);
+ * const purgeDataStoreUserEvent = yield* GCP.DiscoveryEngine.PurgeDataStoreUserEvent(collectionsDataStore);
  * const response = yield* purgeDataStoreUserEvent();
  * ```
  *
@@ -64,14 +64,14 @@ export const PurgeDataStoreUserEventHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.PurgeDataStoreUserEvent",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.purgeProjectsLocationsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.purgeProjectsLocationsCollectionsDataStoresUserEvents,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.purgeProjectsLocationsDataStoresUserEvents,
         param: "parent",
         iam: { role: "roles/discoveryengine.agentspaceEditor" },
       },

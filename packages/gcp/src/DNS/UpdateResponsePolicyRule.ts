@@ -31,7 +31,7 @@ export type UpdateResponsePolicyRuleShape = () => Effect.Effect<
  * **Example:** Call `responsePolicyRules.update`
  * ```typescript
  * const updateResponsePolicyRule = yield* GCP.DNS.UpdateResponsePolicyRule();
- * const response = yield* updateResponsePolicyRule({ responsePolicy: "...", responsePolicyRule: "..." });
+ * const response = yield* updateResponsePolicyRule({ responsePolicyRule: "...", responsePolicy: "..." });
  * ```
  *
  * @binding

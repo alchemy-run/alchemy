@@ -241,15 +241,7 @@ describe.skipIf(!!process.env.FAST)(
     // Discovery methods with no binding, and why.
     describe("not generated", () => {
       test.provider.skip(
-        "dataflow.folders.locations.configStoreSettings.create: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.folders.locations.configStoreSettings.get: addressed under `folders/`, not a project",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.folders.locations.configStoreSettings.delete: addressed under `folders/`, not a project",
+        "dataflow.folders.locations.configStoreSettings.list: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -257,92 +249,15 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "dataflow.folders.locations.configStoreSettings.list: addressed under `folders/`, not a project",
+        "dataflow.folders.locations.configStoreSettings.delete: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "dataflow.projects.workerMessages: called by Dataflow workers, not user code",
+        "dataflow.folders.locations.configStoreSettings.create: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
-        "dataflow.projects.locations.configStoreSettings.create: Dataflow config store settings are not documented in IAM",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.configStoreSettings.resolve: Dataflow config store settings are not documented in IAM",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.configStoreSettings.list: Dataflow config store settings are not documented in IAM",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.configStoreSettings.delete: Dataflow config store settings are not documented in IAM",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.configStoreSettings.get: Dataflow config store settings are not documented in IAM",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.jobs.debug.sendCapture: called by Dataflow workers, not user code",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.templates.get: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.templates.create: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.locations.templates.launch: no predefined role grants its permission",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.getMetrics: name collision on GetJobMetrics",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.create: name collision on CreateJob",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.snapshot: name collision on SnapshotJob",
-        () => Effect.void,
-      );
-      test.provider.skip("dataflow.projects.jobs.get: name collision on GetJob", () => Effect.void);
-      test.provider.skip(
-        "dataflow.projects.jobs.list: name collision on ListJobs",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.messages.list: name collision on ListJobMessages",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.workItems.lease: name collision on LeaseJobWorkItem",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.workItems.reportStatus: name collision on ReportWorkItemStatus",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.debug.getConfig: name collision on GetDebugConfig",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.jobs.debug.sendCapture: called by Dataflow workers, not user code",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.snapshots.get: name collision on GetSnapshot",
-        () => Effect.void,
-      );
-      test.provider.skip(
-        "dataflow.projects.snapshots.list: name collision on ListSnapshots",
+        "dataflow.folders.locations.configStoreSettings.get: addressed under `folders/`, not a project",
         () => Effect.void,
       );
       test.provider.skip(
@@ -354,6 +269,10 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
+        "dataflow.organizations.locations.configStoreSettings.list: addressed under `organizations/`, not a project",
+        () => Effect.void,
+      );
+      test.provider.skip(
         "dataflow.organizations.locations.configStoreSettings.create: addressed under `organizations/`, not a project",
         () => Effect.void,
       );
@@ -362,7 +281,88 @@ describe.skipIf(!!process.env.FAST)(
         () => Effect.void,
       );
       test.provider.skip(
-        "dataflow.organizations.locations.configStoreSettings.list: addressed under `organizations/`, not a project",
+        "dataflow.projects.workerMessages: called by Dataflow workers, not user code",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.jobs.debug.sendCapture: called by Dataflow workers, not user code",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.configStoreSettings.delete: Dataflow config store settings are not documented in IAM",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.configStoreSettings.resolve: Dataflow config store settings are not documented in IAM",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.configStoreSettings.list: Dataflow config store settings are not documented in IAM",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.configStoreSettings.create: Dataflow config store settings are not documented in IAM",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.configStoreSettings.get: Dataflow config store settings are not documented in IAM",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.templates.create: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.templates.get: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.locations.templates.launch: no predefined role grants its permission",
+        () => Effect.void,
+      );
+      test.provider.skip("dataflow.projects.jobs.get: name collision on GetJob", () => Effect.void);
+      test.provider.skip(
+        "dataflow.projects.jobs.getMetrics: name collision on GetJobMetrics",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.list: name collision on ListJobs",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.create: name collision on CreateJob",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.snapshot: name collision on SnapshotJob",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.workItems.reportStatus: name collision on ReportWorkItemStatus",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.workItems.lease: name collision on LeaseJobWorkItem",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.debug.sendCapture: called by Dataflow workers, not user code",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.debug.getConfig: name collision on GetDebugConfig",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.jobs.messages.list: name collision on ListJobMessages",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.snapshots.list: name collision on ListSnapshots",
+        () => Effect.void,
+      );
+      test.provider.skip(
+        "dataflow.projects.snapshots.get: name collision on GetSnapshot",
         () => Effect.void,
       );
     });

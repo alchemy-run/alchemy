@@ -5,6 +5,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -18,7 +19,7 @@ import type { Input, InputProps } from "@/Input";
 import * as Namespace from "@/Namespace.ts";
 import * as Output from "@/Output";
 import * as Plan from "@/Plan";
-import { type RefCycleError, UnsatisfiedResourceCycle } from "@/Plan";
+import { type DeclarationCycleError, type RefCycleError, UnsatisfiedResourceCycle } from "@/Plan";
 import * as Provider from "@/Provider";
 import { remote } from "@/ProviderMode.ts";
 import * as RemovalPolicy from "@/RemovalPolicy.ts";
@@ -47,6 +48,7 @@ import {
   BindingTarget,
   Bucket,
   capturedConfigHost,
+  HookHost,
   Function,
   inDev,
   KindStablesResource,
@@ -55,6 +57,7 @@ import {
   OptionalProps,
   optionalPropsReceived,
   lookupTargets,
+  DeletesResource,
   ModalResource,
   NoPrecreateBindingTarget,
   OverrideStablesResource,
@@ -2579,6 +2582,53 @@ describe("diff.stables overrides provider.stables", { tags: ["unit", "local"] },
   );
 });
 
+describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
+  const seedStores = (stores: string[]) =>
+    seed({
+      A: {
+        instanceId,
+        providerVersion: 0,
+        logicalId: "A",
+        fqn: "A",
+        namespace: undefined,
+        resourceType: "Test.DeletesResource",
+        status: "created",
+        props: { stores },
+        attr: { stores },
+        downstream: [],
+        bindings: [],
+      },
+    });
+
+  test(
+    "an update carries what its diff says it deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a", "b"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toEqual([
+        { name: "store b", type: "Test.Store" },
+      ]);
+    }),
+  );
+
+  test(
+    "an update that deletes nothing carries no deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a", "b"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toBeUndefined();
+    }),
+  );
+});
+
 describe("unsatisfied cycle detection", { tags: ["unit", "local"] }, () => {
   const extractCycleDefect = <A, E>(
     exit: Exit.Exit<A, E>,
@@ -4216,6 +4266,102 @@ describe("same-stack refs to declared resources", { tags: ["unit", "local"] }, (
     }),
   );
 
+  // Two resources whose props Effects yield each other: declaring one
+  // re-enters the other's declaration while it is still running.
+  describe("props Effects that yield each other", () => {
+    const A: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+      "A",
+      Effect.gen(function* () {
+        const b = yield* B;
+        return { string: "a", stringArray: [b.string] };
+      }),
+    );
+    const B: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+      "B",
+      Effect.gen(function* () {
+        const a = yield* A;
+        return { string: "b", stringArray: [a.string] };
+      }),
+    );
+
+    test(
+      "fail the plan naming the cycle and the form that breaks it, never hang",
+      Effect.gen(function* () {
+        const exit = yield* Effect.gen(function* () {
+          yield* A;
+          yield* B;
+        }).pipe(makePlan, Effect.timeout("5 seconds"), Effect.exit);
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause) as DeclarationCycleError;
+          expect(error._tag).toBe("DeclarationCycleError");
+          expect(error.cycle).toEqual(["A", "B", "A"]);
+          expect(error.message).toContain("A -> B -> A");
+          expect(error.message).toContain("/infrastructure-as-effects/circular-bindings");
+          // The other way out, for resources that aren't Effect-native runtimes.
+          expect(error.message).toContain(".ref(id)");
+          expect(error.message).toContain("/infrastructure-as-code/references");
+        }
+      }),
+    );
+  });
+
+  test(
+    "a three-resource cycle prints its path",
+    Effect.gen(function* () {
+      const A: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+        "A",
+        Effect.gen(function* () {
+          const c = yield* C;
+          return { string: "a", stringArray: [c.string] };
+        }),
+      );
+      const B: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+        "B",
+        Effect.gen(function* () {
+          const a = yield* A;
+          return { string: "b", stringArray: [a.string] };
+        }),
+      );
+      const C: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+        "C",
+        Effect.gen(function* () {
+          const b = yield* B;
+          return { string: "c", stringArray: [b.string] };
+        }),
+      );
+      const exit = yield* Effect.gen(function* () {
+        yield* A;
+        yield* B;
+        yield* C;
+      }).pipe(makePlan, Effect.timeout("5 seconds"), Effect.exit);
+      const error = Exit.isFailure(exit)
+        ? (Cause.squash(exit.cause) as DeclarationCycleError)
+        : undefined;
+      expect(error?._tag).toBe("DeclarationCycleError");
+      expect(error?.cycle).toEqual(["A", "C", "B", "A"]);
+    }),
+  );
+
+  test(
+    "a resource whose props yield itself fails the plan, never hangs",
+    Effect.gen(function* () {
+      const A: Effect.Effect<TestResource, never, Provider.Provider<TestResource>> = TestResource(
+        "A",
+        Effect.gen(function* () {
+          const a = yield* A;
+          return { string: "a", stringArray: [a.string] };
+        }),
+      );
+      const exit = yield* A.pipe(makePlan, Effect.timeout("5 seconds"), Effect.exit);
+      const error = Exit.isFailure(exit)
+        ? (Cause.squash(exit.cause) as DeclarationCycleError)
+        : undefined;
+      expect(error?._tag).toBe("DeclarationCycleError");
+      expect(error?.cycle).toEqual(["A", "A"]);
+    }),
+  );
+
   // #3112: two resources that reference each other, one through a ref,
   // deadlocked the plan.
   describe("a ref that closes a cycle (#3112)", () => {
@@ -4247,6 +4393,7 @@ describe("same-stack refs to declared resources", { tags: ["unit", "local"] }, (
             expect(error.owner).toBe("Auth");
             expect(error.target).toBe("Api");
             expect(error.message).toContain("Auth -> Api -> Auth");
+            expect(error.cycle).toEqual(["Auth", "Api", "Auth"]);
           }
         }),
       );
@@ -5635,6 +5782,79 @@ describe("renamed resources (renamedFrom)", { tags: ["unit", "local"] }, () => {
       }
     }),
   );
+
+  test(
+    "resources declared by a renamed resource's props do not inherit its former ids (#2219)",
+    Effect.gen(function* () {
+      yield* seed({ "Site/Worker": bucketRow("Site/Worker") });
+
+      // A Website's Worker is `renamedFrom(`${id}/Worker`)`, and its props
+      // can declare resources of their own (the API token behind
+      // `R2.S3Credentials`). Only the Worker claims the former FQN.
+      const plan = yield* Effect.gen(function* () {
+        yield* Bucket(
+          "Site",
+          Effect.gen(function* () {
+            yield* Bucket("SiteToken", { name: "t" });
+            return { name: "b" };
+          }),
+        ).pipe(renamedFrom("Site/Worker"));
+        return {};
+      }).pipe(makePlan);
+
+      expect(plan.resources.Site?.renamedFrom).toEqual(["Site/Worker"]);
+      expect(plan.resources.SiteToken?.action).toEqual("create");
+      expect(plan.resources.SiteToken?.renamedFrom).toBeUndefined();
+    }),
+  );
+
+  const hostRow = (fqn: string): ResourceState => ({
+    ...bucketRow(fqn),
+    resourceType: "Test.HookHost",
+    props: { main: "index.ts" },
+    attr: { ok: true },
+  });
+
+  test(
+    "resources a renamed Platform's onCreate hook declares do not inherit its former ids (#2219)",
+    Effect.gen(function* () {
+      yield* seed({ "Site/Worker": hostRow("Site/Worker") });
+
+      const plan = yield* Effect.gen(function* () {
+        yield* HookHost("Site", { main: "index.ts" }).pipe(renamedFrom("Site/Worker"));
+        return {};
+      }).pipe(makePlan);
+
+      expect(plan.resources.Site?.renamedFrom).toEqual(["Site/Worker"]);
+      expect(plan.resources.SiteToken?.action).toEqual("create");
+      expect(plan.resources.SiteToken?.renamedFrom).toBeUndefined();
+    }),
+  );
+
+  test(
+    "resources a renamed Platform's hook and init declare do not inherit its former ids (#2219)",
+    Effect.gen(function* () {
+      yield* seed({ "Site/Worker": hostRow("Site/Worker") });
+
+      const plan = yield* Effect.gen(function* () {
+        yield* HookHost(
+          "Site",
+          { main: "index.ts" },
+          Effect.gen(function* () {
+            yield* Bucket("SiteInit", { name: "init" });
+            return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+          }),
+        ).pipe(renamedFrom("Site/Worker"));
+        return {};
+      }).pipe(makePlan);
+
+      expect(plan.resources.Site?.renamedFrom).toEqual(["Site/Worker"]);
+      expect(plan.resources.SiteToken?.action).toEqual("create");
+      expect(plan.resources.SiteToken?.renamedFrom).toBeUndefined();
+      expect(plan.resources.SiteInit?.action).toEqual("create");
+      expect(plan.resources.SiteInit?.renamedFrom).toBeUndefined();
+    }),
+  );
 });
 
 describe("filtered planning", { tags: ["unit", "local"] }, () => {
@@ -6528,6 +6748,113 @@ describe("binding changes across a cycle", { tags: ["unit", "local"] }, () => {
       expect(plan.resources.Inner.action).toBe("update");
       expect(plan.resources.Outer.action).toBe("update");
       expect(plan.resources.Host.action).toBe("update");
+    }),
+  );
+});
+
+// #4080: `drift` has no program, so a deploy records where each prop and
+// binding value came from. The plan reads that off the declarations.
+describe("references", { tags: ["unit", "local"] }, () => {
+  test(
+    "a node carries where its props and bindings come from, even from an unchanged upstream",
+    Effect.gen(function* () {
+      yield* seed({
+        A: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "A",
+          fqn: "A",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "a" },
+          attr: { string: "a" },
+          downstream: [],
+          bindings: [],
+        },
+      });
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a" });
+        yield* TestResource("B", {
+          string: A.string,
+          stringArray: ["plain", A.string.pipe(Output.map((value) => `${value}!`))],
+        });
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* target.bind("Env", { env: { A: A.string, FLAG: "on" } });
+      }).pipe(makePlan);
+
+      // A is a noop: its Outputs are already values in B's planned props.
+      expect(plan.resources.A).toMatchObject({ action: "noop" });
+      expect(plan.resources.B).toMatchObject({
+        props: { string: "a", stringArray: ["plain", "a!"] },
+        refs: {
+          props: [
+            { path: ["string"], fqn: "A", attr: ["string"] },
+            { path: ["stringArray", 1], fqn: "A", attr: ["string"], computed: true },
+          ],
+          bindings: {},
+        },
+      });
+      expect(plan.resources.Target!.refs).toEqual({
+        props: [],
+        bindings: { Env: [{ path: ["env", "A"], fqn: "A", attr: ["string"] }] },
+      });
+      expect(plan.resources.A!.refs).toEqual({ props: [], bindings: {} });
+    }),
+  );
+
+  // A `flatMap` reads what its function returns, once its source resolves:
+  // drift recreates that resource first, and destroy deletes this one first.
+  test(
+    "a flatMap's references and edges include what its function returned",
+    Effect.gen(function* () {
+      yield* seed({
+        A: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "A",
+          fqn: "A",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "a" },
+          attr: { string: "a" },
+          downstream: [],
+          bindings: [],
+        },
+        Q: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "Q",
+          fqn: "Q",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "q" },
+          attr: { string: "q" },
+          downstream: [],
+          bindings: [],
+        },
+      });
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a" });
+        const Q = yield* TestResource("Q", { string: "q" });
+        yield* TestResource("B", {
+          string: A.string.pipe(Output.flatMap(() => Q.string)),
+        });
+      }).pipe(makePlan);
+
+      expect(plan.resources.B).toMatchObject({
+        props: { string: "q" },
+        refs: {
+          props: [
+            { path: ["string"], fqn: "A", attr: ["string"], computed: true },
+            { path: ["string"], fqn: "Q", attr: ["string"] },
+          ],
+        },
+      });
+      expect(plan.resources.A!.downstream).toEqual(["B"]);
+      expect(plan.resources.Q!.downstream).toEqual(["B"]);
     }),
   );
 });

@@ -160,50 +160,48 @@ export default class SpannerBindingsHost extends GCP.Function<SpannerBindingsHos
         }),
         database: Effect.all({ database: getDatabase(), roles: listRoles() }),
         updateDdl: updateDdl({
-          body: { statements: ["CREATE INDEX ItemsById ON Items(Id)"] },
+          statements: ["CREATE INDEX ItemsById ON Items(Id)"],
         }),
         addSplitPoints: addSplitPoints({
-          body: {
-            splitPoints: [
-              {
-                table: "Items",
-                keys: [{ keyParts: ["m"] }],
-                expireTime: inDays(5),
-              },
-            ],
-          },
+          splitPoints: [
+            {
+              table: "Items",
+              keys: [{ keyParts: ["m"] }],
+              expireTime: inDays(5),
+            },
+          ],
         }),
         // Quorum changes apply only to dual-region instances.
-        changeQuorum: outcome(changeQuorum({ body: { quorumType: { singleRegion: {} } } })),
-        createSession: batchCreateSessions({ body: { sessionCount: 1 } }),
+        changeQuorum: outcome(changeQuorum({ quorumType: { singleRegion: {} } })),
+        createSession: batchCreateSessions({ sessionCount: 1 }),
         listSessions: listSessions(),
         getSession: Effect.flatMap(session, (id) => getSession({ session: id })),
         write: Effect.gen(function* () {
           const id = yield* session;
           const { id: transaction } = yield* beginTransaction({
             session: id,
-            body: { options: { readWrite: {} } },
+            options: { readWrite: {} },
           });
           const dml = yield* executeBatchDml({
             session: id,
-            body: {
-              transaction: { id: transaction },
-              seqno: "1",
-              statements: [{ sql: `INSERT INTO Items (Id) VALUES ('${ITEM}')` }],
-            },
+            transaction: { id: transaction },
+            seqno: "1",
+            statements: [{ sql: `INSERT INTO Items (Id) VALUES ('${ITEM}')` }],
           });
-          const committed = yield* commit({ session: id, body: { transactionId: transaction } });
+          const committed = yield* commit({ session: id, transactionId: transaction });
           const rolledBack = yield* beginTransaction({
             session: id,
-            body: { options: { readWrite: {} } },
+            options: { readWrite: {} },
           });
-          yield* rollback({ session: id, body: { transactionId: rolledBack.id } });
+          yield* rollback({ session: id, transactionId: rolledBack.id });
           return { dml, commitTimestamp: committed.commitTimestamp };
         }),
         read: Effect.flatMap(session, (id) =>
           read({
             session: id,
-            body: { table: "Items", columns: ["Id"], keySet: { all: true } },
+            table: "Items",
+            columns: ["Id"],
+            keySet: { all: true },
           }),
         ),
         partitions: Effect.gen(function* () {
@@ -212,16 +210,15 @@ export default class SpannerBindingsHost extends GCP.Function<SpannerBindingsHos
           return {
             query: yield* partitionQuery({
               session: id,
-              body: { sql: "SELECT Id FROM Items", transaction: readOnly },
+              sql: "SELECT Id FROM Items",
+              transaction: readOnly,
             }),
             read: yield* partitionRead({
               session: id,
-              body: {
-                table: "Items",
-                columns: ["Id"],
-                keySet: { all: true },
-                transaction: readOnly,
-              },
+              table: "Items",
+              columns: ["Id"],
+              keySet: { all: true },
+              transaction: readOnly,
             }),
           };
         }),
@@ -250,22 +247,18 @@ export default class SpannerBindingsHost extends GCP.Function<SpannerBindingsHos
           return {
             copy: yield* outcome(
               copyBackup({
-                body: {
-                  backupId: "copy",
-                  sourceBackup: `${instance}/backups/none`,
-                  expireTime: inDays(30),
-                },
+                backupId: "copy",
+                sourceBackup: `${instance}/backups/none`,
+                expireTime: inDays(30),
               }),
             ),
             restore: yield* outcome(
               restore({
-                body: {
-                  databaseId: database.name!.split("/").at(-1)!,
-                  backup: `${instance}/backups/none`,
-                },
+                databaseId: database.name!.split("/").at(-1)!,
+                backup: `${instance}/backups/none`,
               }),
             ),
-            move: yield* outcome(move({ body: { targetConfig: "" } })),
+            move: yield* outcome(move({ targetConfig: "" })),
           };
         }),
         getInstance: getInstance(),

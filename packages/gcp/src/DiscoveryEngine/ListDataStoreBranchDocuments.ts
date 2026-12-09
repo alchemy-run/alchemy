@@ -9,7 +9,7 @@ import type { CollectionsDataStore } from "./CollectionsDataStore.ts";
 import type { DataStore } from "./DataStore.ts";
 
 export interface ListDataStoreBranchDocumentsRequest extends Omit<
-  discoveryengine.ListProjectsLocationsDataStoresBranchesDocumentsRequest,
+  discoveryengine.ListProjectsLocationsCollectionsDataStoresBranchesDocumentsRequest,
   "parent"
 > {
   /** Id of the branch under the bound resource (`branches/{branch}`). */
@@ -17,14 +17,14 @@ export interface ListDataStoreBranchDocumentsRequest extends Omit<
 }
 
 export type ListDataStoreBranchDocumentsShape = (
-  resource: DataStore | CollectionsDataStore,
+  resource: CollectionsDataStore | DataStore,
 ) => Effect.Effect<
   (
     request: ListDataStoreBranchDocumentsRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleCloudDiscoveryengineV1ListDocumentsResponse,
-    | discoveryengine.ListProjectsLocationsDataStoresBranchesDocumentsError
-    | discoveryengine.ListProjectsLocationsCollectionsDataStoresBranchesDocumentsError,
+    | discoveryengine.ListProjectsLocationsCollectionsDataStoresBranchesDocumentsError
+    | discoveryengine.ListProjectsLocationsDataStoresBranchesDocumentsError,
     RuntimeContext
   >
 >;
@@ -32,13 +32,13 @@ export type ListDataStoreBranchDocumentsShape = (
 /**
  * Gets a list of Documents.
  *
- * Bind it to a {@link DataStore} or {@link CollectionsDataStore} and provide {@link ListDataStoreBranchDocumentsHttp}. The
+ * Bind it to a {@link CollectionsDataStore} or {@link DataStore} and provide {@link ListDataStoreBranchDocumentsHttp}. The
  * host gets `roles/discoveryengine.agentspaceViewer` on the project (the service has no per-resource IAM policy).
  *
  * ### Usage
  * **Example:** Call `documents.list`
  * ```typescript
- * const listDataStoreBranchDocuments = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(dataStore);
+ * const listDataStoreBranchDocuments = yield* GCP.DiscoveryEngine.ListDataStoreBranchDocuments(collectionsDataStore);
  * const response = yield* listDataStoreBranchDocuments({ branch: "..." });
  * ```
  *
@@ -67,15 +67,15 @@ export const ListDataStoreBranchDocumentsHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.ListDataStoreBranchDocuments",
     variants: [
       {
-        resource: "GCP.DiscoveryEngine.DataStore",
-        operation: discoveryengine.listProjectsLocationsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
+        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },
       },
       {
-        resource: "GCP.DiscoveryEngine.CollectionsDataStore",
-        operation: discoveryengine.listProjectsLocationsCollectionsDataStoresBranchesDocuments,
+        resource: "GCP.DiscoveryEngine.DataStore",
+        operation: discoveryengine.listProjectsLocationsDataStoresBranchesDocuments,
         param: "parent",
         children: [["branches", "branch"]],
         iam: { role: "roles/discoveryengine.agentspaceViewer" },

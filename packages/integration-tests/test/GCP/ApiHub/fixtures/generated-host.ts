@@ -42,9 +42,7 @@ export default class ApiHubGeneratedHost extends GCP.Function<ApiHubGeneratedHos
     return {
       fetch: serveProbes({
         CreateHostProjectRegistration: probeOutcome(
-          Retry.none(
-            p0({ location: "us-central1", body: { alchemyProbe: "alchemy-missing" } } as never),
-          ),
+          Retry.none(p0({ location: "us-central1", alchemyProbe: "alchemy-missing" } as never)),
         ),
         GetAddon: probeOutcome(
           Retry.none(p1({ addon: "alchemy-missing", location: "us-central1" } as never)),
@@ -106,7 +104,7 @@ export default class ApiHubGeneratedHost extends GCP.Function<ApiHubGeneratedHos
             p22({
               addon: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),
@@ -115,7 +113,7 @@ export default class ApiHubGeneratedHost extends GCP.Function<ApiHubGeneratedHos
             p23({
               plugin: "alchemy-missing",
               location: "us-central1",
-              body: { alchemyProbe: "alchemy-missing" },
+              alchemyProbe: "alchemy-missing",
             } as never),
           ),
         ),

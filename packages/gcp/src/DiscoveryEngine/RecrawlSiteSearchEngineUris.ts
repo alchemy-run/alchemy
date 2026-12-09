@@ -7,11 +7,13 @@ import * as Layer from "effect/Layer";
 import { makeGcpProjectBinding } from "../HttpBinding.ts";
 
 export interface RecrawlSiteSearchEngineUrisRequest extends Omit<
-  discoveryengine.RecrawlUrisProjectsLocationsDataStoresSiteSearchEngineRequest,
+  discoveryengine.RecrawlUrisProjectsLocationsCollectionsDataStoresSiteSearchEngineRequest,
   "siteSearchEngine"
 > {
   /** Location to call in (`projects/{project}/locations/{location}`). */
   location: string;
+  /** Id of the collection (`collections/{collection}`). */
+  collection: string;
   /** Id of the dataStore (`dataStores/{dataStore}`). */
   dataStore: string;
 }
@@ -21,7 +23,7 @@ export type RecrawlSiteSearchEngineUrisShape = () => Effect.Effect<
     request: RecrawlSiteSearchEngineUrisRequest,
   ) => Effect.Effect<
     discoveryengine.GoogleLongrunningOperation,
-    discoveryengine.RecrawlUrisProjectsLocationsDataStoresSiteSearchEngineError,
+    discoveryengine.RecrawlUrisProjectsLocationsCollectionsDataStoresSiteSearchEngineError,
     RuntimeContext
   >
 >;
@@ -36,7 +38,7 @@ export type RecrawlSiteSearchEngineUrisShape = () => Effect.Effect<
  * **Example:** Call `siteSearchEngine.recrawlUris`
  * ```typescript
  * const recrawlSiteSearchEngineUris = yield* GCP.DiscoveryEngine.RecrawlSiteSearchEngineUris();
- * const response = yield* recrawlSiteSearchEngineUris({ location: "us-central1", dataStore: "..." });
+ * const response = yield* recrawlSiteSearchEngineUris({ location: "us-central1", collection: "...", dataStore: "..." });
  * ```
  *
  * @binding
@@ -64,10 +66,12 @@ export const RecrawlSiteSearchEngineUrisHttp = Layer.effect(
     tag: "GCP.DiscoveryEngine.RecrawlSiteSearchEngineUris",
     variants: [
       {
-        operation: discoveryengine.recrawlUrisProjectsLocationsDataStoresSiteSearchEngine,
+        operation:
+          discoveryengine.recrawlUrisProjectsLocationsCollectionsDataStoresSiteSearchEngine,
         param: "siteSearchEngine",
         location: true,
         children: [
+          ["collections", "collection"],
           ["dataStores", "dataStore"],
           ["siteSearchEngine", ""],
         ],
