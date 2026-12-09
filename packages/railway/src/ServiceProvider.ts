@@ -45,18 +45,32 @@ import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { Service } from "./Service.ts";
+import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
   findServiceDomainById,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
+import {
+  readServiceImageUpdates,
+  syncServiceImageUpdates,
+  validateImageUpdates,
+  type ObservedImageUpdates,
+} from "./ServiceImageUpdates.ts";
+import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egress.ts";
 import { readServiceLimits, syncServiceLimits, type ServiceLimits } from "./ServiceLimits.ts";
 import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 import { uploadDeployTarball } from "./Up.ts";
 import { attachVolumeToService, listServiceVolumes } from "./Volume.ts";
 
+export { ServiceIpv6EgressNotApplied } from "./ServiceIpv6Egress.ts";
+export {
+  ServiceImageUpdatesInvalid,
+  ServiceImageUpdatesNotApplied,
+} from "./ServiceImageUpdates.ts";
+export { ServiceWaitForChecksNotApplied } from "./ServiceChecks.ts";
 export { ServiceRegionNotApplied } from "./ServiceRegion.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -844,6 +858,9 @@ const toAttrs = (input: {
   region: string | undefined;
   replicas?: number | undefined;
   limits?: ServiceLimits | undefined;
+  ipv6Egress: boolean | undefined;
+  imageUpdates?: ObservedImageUpdates | undefined;
+  waitForChecks?: boolean | undefined;
 }): Service["Attributes"] => ({
   serviceId: input.service.id,
   name: input.service.name,
@@ -860,6 +877,9 @@ const toAttrs = (input: {
   cronSchedule: input.instance?.cronSchedule ?? undefined,
   rootDirectory: input.instance?.rootDirectory ?? undefined,
   region: input.region,
+  ipv6Egress: input.ipv6Egress,
+  imageUpdates: input.imageUpdates,
+  waitForChecks: input.waitForChecks,
   port: input.port,
   url: input.domain?.url,
   domain: input.domain?.domain,
@@ -978,6 +998,24 @@ export const ServiceProvider = () =>
                   serviceId: found.id,
                 })
               : undefined;
+          const ipv6Egress =
+            resolvedEnvId.length > 0
+              ? yield* readServiceIpv6Egress({
+                  environmentId: resolvedEnvId,
+                  projectId: resolvedProjectId,
+                  serviceId: found.id,
+                })
+              : undefined;
+          const imageUpdates = yield* readServiceImageUpdates({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
+          const waitForChecks = yield* readServiceCheckSuites({
+            environmentId: resolvedEnvId,
+            projectId: resolvedProjectId,
+            serviceId: found.id,
+          });
           const attrs = toAttrs({
             service: found,
             instance,
@@ -990,6 +1028,9 @@ export const ServiceProvider = () =>
             region: placement?.region,
             replicas: placement?.replicas,
             limits,
+            ipv6Egress,
+            imageUpdates,
+            waitForChecks,
           });
           if (output !== undefined) {
             // Keep the recorded ownership id even if the live list lags.
@@ -1025,6 +1066,7 @@ export const ServiceProvider = () =>
                       codeHash: "",
                       rpcToken: "",
                       region: undefined,
+                      ipv6Egress: undefined,
                     }),
                   ),
               ),
@@ -1058,6 +1100,9 @@ export const ServiceProvider = () =>
             cronSchedule: undefined,
             rootDirectory: undefined,
             region: undefined,
+            ipv6Egress: undefined,
+            imageUpdates: undefined,
+            waitForChecks: undefined,
             port,
             url: undefined,
             domain: undefined,
@@ -1090,6 +1135,27 @@ export const ServiceProvider = () =>
           }
           const name = yield* resolveName(id, props.name, output?.name);
           const source = yield* resolveRailwayServiceSource(props);
+          // Image update policy belongs to `source.image`. `main`, `context`
+          // and `repo` services have no image source to update, so fail
+          // before any cloud call instead of writing a policy Railway ignores.
+          if (props.imageUpdates !== undefined) {
+            if (source.mode !== "image") {
+              return yield* new ServiceSourceInvalid({
+                message:
+                  "Railway.Service `imageUpdates` applies only to a service that runs a public image (`image` without `main`, `context` or `repo`).",
+              });
+            }
+            yield* validateImageUpdates(props.imageUpdates);
+          }
+          // "Wait for CI" gates GitHub deploys. `image`, `main` and `context`
+          // services have none, so fail before any cloud call instead of
+          // ignoring the prop.
+          if (props.waitForChecks !== undefined && source.mode !== "repo") {
+            return yield* new ServiceSourceInvalid({
+              message:
+                "Railway.Service `waitForChecks` applies only to a `repo` service (Wait for CI gates GitHub deploys).",
+            });
+          }
           const hostedMain = source.mode === "main" ? source.main : undefined;
           const localContext: RailwayLocalContextSource | undefined =
             source.mode === "context" ? source : undefined;
@@ -1300,6 +1366,15 @@ export const ServiceProvider = () =>
             serviceId,
             limits: props.limits,
           });
+          const placeIpv6Egress = () =>
+            syncServiceIpv6Egress({
+              environmentId,
+              projectId,
+              serviceId,
+              enabled: props.ipv6Egress,
+            });
+          let ipv6Egress = yield* placeIpv6Egress();
+          let waitForChecks: boolean | undefined;
 
           if (sourceRepo !== undefined) {
             const branchChanged = yield* syncBranch({
@@ -1310,6 +1385,12 @@ export const ServiceProvider = () =>
               branch: props.branch,
             });
             if (branchChanged) needsDeploy = true;
+            waitForChecks = yield* syncCheckSuites({
+              environmentId,
+              projectId,
+              serviceId: current.id,
+              waitForChecks: props.waitForChecks,
+            });
           }
 
           if (localContext !== undefined) {
@@ -1330,6 +1411,15 @@ export const ServiceProvider = () =>
             serviceId: current.id,
             enabled: props.autoUpdates,
           });
+
+          if (props.imageUpdates !== undefined) {
+            yield* syncServiceImageUpdates({
+              projectId,
+              environmentId,
+              serviceId: current.id,
+              desired: props.imageUpdates,
+            });
+          }
 
           const envChanged = yield* syncEnv({
             projectId,
@@ -1419,6 +1509,13 @@ export const ServiceProvider = () =>
           }
 
           placement = yield* placeRegion();
+          ipv6Egress = yield* placeIpv6Egress();
+          const imageUpdates = yield* readServiceImageUpdates({
+            environmentId,
+            projectId,
+            serviceId,
+          });
+          waitForChecks ??= yield* readServiceCheckSuites({ environmentId, projectId, serviceId });
 
           return toAttrs({
             service: current,
@@ -1432,6 +1529,9 @@ export const ServiceProvider = () =>
             region: placement.region,
             replicas: placement.replicas,
             limits,
+            ipv6Egress,
+            imageUpdates,
+            waitForChecks,
           });
         }),
 
