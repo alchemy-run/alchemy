@@ -7,19 +7,23 @@
  */
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type * as rolldown from "rolldown";
 import type { Environment } from "../bundle/entryPoints.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { Module } from "../bundle/modules.ts";
-import type { PushRequest } from "../bundle/pushRequest.ts";
+import type { ComponentDefinition, PushRequest } from "../bundle/pushRequest.ts";
 import { resolveConvexPackage } from "../bundle/toolchain.ts";
 import { checkNodeOptions, refuseHandWritten, WITHOUT_IMPORT_META_URL } from "./folder.ts";
-import { type AppSpec, folderOnly, glueOf, sourceOf } from "./modules.ts";
+import type { GlueModule } from "./glue.ts";
+import { type AppSpec, folderOnly, glueOf, localDefinitionPath, sourceOf } from "./modules.ts";
 
 const GLUE = "\0convex-glue:";
 const ASYNC_HOOKS = "\0convex-async-hooks";
+/** Where a definition imports the definition of a component that it uses, as in the bundle of the Convex CLI. */
+const COMPONENT_DEPS = "./_componentDeps/";
 
 /** The definition of an app without components, as the Convex CLI makes it. */
 const APP_DEFINITION = `import { defineApp } from "convex/server";\nconst app = defineApp();\nexport default app;\n`;
@@ -42,6 +46,8 @@ const gluePlugin = (
   name: "convex:glue",
   async resolveId(source, importer) {
     if (source.startsWith(GLUE)) return source;
+    // The server puts the definition of each component at this address.
+    if (source.startsWith(COMPONENT_DEPS)) return { id: source, external: true };
     if (isolate && (source === "async_hooks" || source === "node:async_hooks")) return ASYNC_HOOKS;
     if (importer?.startsWith(GLUE) === true) {
       return await this.resolve(source, anchor, { skipSelf: true });
@@ -150,62 +156,95 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
     });
   }
   yield* checkNodeOptions(spec.node, version);
-  const modules = yield* glueOf(spec, (_module, target) => target);
+  const glue = yield* glueOf(spec, {
+    file: (_module, target) => target,
+    definition: (component) =>
+      `${COMPONENT_DEPS}${Base64Url.encode(localDefinitionPath(component.name))}`,
+  });
   const source = sourceOf(spec);
   // A copy of what is pushed, to look at. The request is made from memory.
   const outDir = path.join(rootDir, ".alchemy", "convex", input.name, "rolldown");
   yield* fs.remove(outDir, { recursive: true, force: true });
 
-  const part = (name: string, environment: Environment, texts: ReadonlyMap<string, string>) =>
-    texts.size === 0
-      ? Effect.succeed<ReadonlyArray<Module>>([])
-      : bundle({
-          rootDir,
-          outDir: path.join(outDir, name),
-          texts,
-          environment,
-          pure: input.pure ?? [],
-          sourcesContent: spec.bundler?.includeSourcesContent ?? false,
-        });
-  const textsOf = (keep: (module: (typeof modules)[number]) => boolean) =>
-    new Map(modules.filter(keep).map((module) => [module.module, module.text]));
   /** The modules that the server evaluates each as one file. */
-  const ALONE = ["schema", "auth.config"];
+  const ALONE = ["convex.config", "schema", "auth.config"];
 
-  // The server evaluates the definition, the schema and the auth config each as one file.
-  const single = Effect.fn(function* (name: string, texts: ReadonlyMap<string, string>) {
-    const built = yield* part(name, "isolate", texts);
-    if (built.length > 1) {
+  /**
+   * The bundles of the generated modules of one folder: the one of the app,
+   * or the one of a component. `folder` names their copy below `outDir`.
+   */
+  const built = Effect.fn(function* (folder: string, modules: ReadonlyArray<GlueModule>) {
+    const part = (name: string, environment: Environment, texts: ReadonlyMap<string, string>) =>
+      texts.size === 0
+        ? Effect.succeed<ReadonlyArray<Module>>([])
+        : bundle({
+            rootDir,
+            outDir: path.join(outDir, folder, name),
+            texts,
+            environment,
+            pure: input.pure ?? [],
+            sourcesContent: spec.bundler?.includeSourcesContent ?? false,
+          });
+    const textsOf = (keep: (module: GlueModule) => boolean) =>
+      new Map(modules.filter(keep).map((module) => [module.module, module.text]));
+    // The server evaluates the definition, the schema and the auth config each as one file.
+    const single = Effect.fn(function* (name: string, texts: ReadonlyMap<string, string>) {
+      const files = yield* part(name, "isolate", texts);
+      if (files.length > 1) {
+        return yield* new InvalidConvexProject({
+          path: source,
+          message: `The bundle of ${name} has ${files.length} files, and the server takes one. A dynamic import in the code of ${name} is not supported.`,
+        });
+      }
+      return files[0];
+    });
+    // Without components the app has no `convex.config`, and gets the one that the Convex CLI makes.
+    const config = textsOf((module) => module.module === "convex.config");
+    const definition = yield* single(
+      "definition",
+      config.size === 0 ? new Map([["convex.config", APP_DEFINITION]]) : config,
+    );
+    if (definition === undefined) {
       return yield* new InvalidConvexProject({
         path: source,
-        message: `The bundle of ${name} has ${built.length} files, and the server takes one. A dynamic import in the code of ${name} is not supported.`,
+        message: `rolldown made no bundle for the definition in ${folder}.`,
       });
     }
-    return built[0];
+    return {
+      definition,
+      schema: yield* single(
+        "schema",
+        textsOf((module) => module.module === "schema"),
+      ),
+      auth: yield* single(
+        "auth",
+        textsOf((module) => module.module === "auth.config"),
+      ),
+      isolate: yield* part(
+        "isolate",
+        "isolate",
+        textsOf((module) => !ALONE.includes(module.module) && !module.node),
+      ),
+      node: yield* part(
+        "node",
+        "node",
+        textsOf((module) => module.node),
+      ),
+    };
   });
-  const definition = yield* single("definition", new Map([["convex.config", APP_DEFINITION]]));
-  const schema = yield* single(
-    "schema",
-    textsOf((module) => module.module === "schema"),
-  );
-  const auth = yield* single(
-    "auth",
-    textsOf((module) => module.module === "auth.config"),
-  );
-  const isolate = yield* part(
-    "isolate",
-    "isolate",
-    textsOf((module) => !ALONE.includes(module.module) && !module.node),
-  );
-  const node = yield* part(
-    "node",
-    "node",
-    textsOf((module) => module.node),
-  );
-  if (definition === undefined) {
-    return yield* new InvalidConvexProject({
-      path: source,
-      message: "rolldown made no bundle for the app definition.",
+
+  const app = yield* built("app", glue.app);
+  const componentDefinitions: Array<ComponentDefinition> = [];
+  for (const component of glue.components) {
+    const part = yield* built(path.join("components", component.name), component.modules);
+    // The key order of Convex's own bundler.
+    componentDefinitions.push({
+      definitionPath: localDefinitionPath(component.name),
+      definition: part.definition,
+      dependencies: [],
+      schema: part.schema ?? null,
+      functions: part.isolate,
+      udfServerVersion: version,
     });
   }
 
@@ -213,15 +252,15 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
     dryRun: false,
     functions: "convex/",
     appDefinition: {
-      definition,
-      dependencies: [],
-      schema: schema ?? null,
+      definition: app.definition,
+      dependencies: componentDefinitions.map((component) => component.definitionPath),
+      schema: app.schema ?? null,
       // The order of Convex's own bundler: the auth config comes last.
-      changedModules: [...isolate, ...node, ...(auth === undefined ? [] : [auth])],
+      changedModules: [...app.isolate, ...app.node, ...(app.auth === undefined ? [] : [app.auth])],
       unchangedModuleHashes: [],
       udfServerVersion: version,
     },
-    componentDefinitions: [],
+    componentDefinitions,
     nodeDependencies: [],
     ...(spec.node?.nodeVersion === undefined ? {} : { nodeVersion: spec.node.nodeVersion }),
     ...(spec.node?.defaultMemoryMb === undefined

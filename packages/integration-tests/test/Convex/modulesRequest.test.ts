@@ -11,7 +11,9 @@ import { folderPushRequest, writeGeneratedApp } from "@alchemy.run/convex/intern
 import {
   type AppInput,
   type AppSpec,
+  type ComponentInput,
   describeModules,
+  folderOnly,
   isAnyModule,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
@@ -26,6 +28,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
+import { LogModule } from "./fixtures/effect-modules/src/audit/log.live.ts";
+import { Append, Mark } from "./fixtures/effect-modules/src/audit/log.ts";
+import { AuditedModule, Recent } from "./fixtures/effect-modules/src/audited.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
 import { Counter, HitsModule, UntypedCounter } from "./fixtures/effect-modules/src/hits.ts";
@@ -138,11 +144,22 @@ const chunksOf = (request: PushRequest) =>
     .filter((path) => path.startsWith("_deps/"));
 
 /** The app as the props of `Convex.Functions` name it, without a check of the names by the types. */
-type App = Omit<AppInput, "modules"> & {
+type App = Omit<AppInput, "modules" | "components"> & {
   readonly modules?: Readonly<Record<string, Convex.AnyFunctionModule>>;
+  readonly components?: Readonly<Record<string, Convex.AnyComponent>>;
 };
 
 const listed = (module: Convex.AnyFunctionModule) => module.functions.map((fn) => fn.path);
+
+const inputsOf = (
+  modules: Readonly<Record<string, Convex.AnyFunctionModule>>,
+  implemented: (module: Convex.AnyFunctionModule) => ReadonlyArray<string>,
+) =>
+  Object.entries(modules).map(([name, module]) => ({
+    name,
+    module,
+    implemented: implemented(module),
+  }));
 
 /** The whole fixture app: three modules of functions, the table, the jobs and the routes. */
 const APP: App = {
@@ -159,11 +176,23 @@ const specOf = (
 ) =>
   describeModules({
     ...app,
-    modules: Object.entries(app.modules ?? {}).map(([name, module]) => ({
-      name,
-      module,
-      implemented: implemented(module),
-    })),
+    modules: inputsOf(app.modules ?? {}, implemented),
+    components:
+      app.components === undefined
+        ? undefined
+        : Object.entries(app.components).map(([key, component]): ComponentInput =>
+            Convex.isLocalComponent(component)
+              ? {
+                  key,
+                  component,
+                  part: {
+                    modules: inputsOf(component.modules, implemented),
+                    schema: component.schema,
+                    crons: component.crons,
+                  },
+                }
+              : { key, component },
+          ),
   });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
@@ -285,6 +314,49 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   Counter.api.public.nothing,
   // Without the type of the package every path is taken, and no argument is checked.
   Convex.callMutation(UntypedCounter.api.public.add, { anything: true }),
+  // A component that the app defines, next to one from a package.
+  Convex.Functions("ValidLocalComponent", {
+    backend,
+    modules: { audited: AuditedModule },
+    components: { audit: Audit, shardedCounter: Counter },
+  }),
+  Convex.Functions("LocalComponentUnderAnotherName", {
+    backend,
+    modules: { audited: AuditedModule },
+    components: {
+      // @ts-expect-error the handlers call this component as "audit"
+      journal: Audit,
+    },
+  }),
+  // The app calls a function of such a component by its declaration.
+  Audit.run(Append, { action: "messages:add", detail: "hello" }),
+  // @ts-expect-error `detail` is a text
+  Audit.run(Append, { action: "messages:add", detail: 1 }),
+  // @ts-expect-error the app cannot call an internal function of a component
+  Audit.run(Mark, { detail: "hello" }),
+  // @ts-expect-error no module of the component lists "messages:add"
+  Audit.run(AddMessage, { channel: "general", body: "hello" }),
+  Layer.succeed(
+    Recent,
+    // @ts-expect-error a query cannot run a mutation of the component
+    Effect.fn(function* () {
+      yield* Audit.run(Append, { action: "messages:add", detail: "hello" });
+      return [];
+    }),
+  ),
+  Convex.Component()("wrongName", {
+    modules: {
+      // @ts-expect-error the paths of the class start with "log:"
+      journal: LogModule,
+    },
+  }),
+  Convex.Component()("wrongJob", {
+    modules: { log: LogModule },
+    crons: {
+      // @ts-expect-error no module of the component lists "messages:add"
+      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+    },
+  }),
   Convex.Functions("AuthWithoutIssuer", {
     backend,
     modules: { identity: IdentityModule },
@@ -982,7 +1054,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
 
         const refused = (app: App) => refusal(specOf(app));
         expect(yield* refusal(rolldownPushRequest(input))).toContain(
-          "Alchemy's bundler cannot push `components`: only Convex's bundler does that.",
+          "Alchemy's bundler cannot push `components` from a package: only Convex's bundler does that.",
         );
         // A component under another key. The types of `components` refuse it first.
         expect(
@@ -990,13 +1062,203 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         ).toContain(
           'InvalidConvexProject: `components` holds under "counter" the component "shardedCounter".',
         );
-        // A component in a folder of the app.
+        // A hand-written component in a folder of the app.
         expect(
           yield* refused({
             modules: { hits: HitsModule },
             components: { local: Convex.Component()("local", { from: "./local/convex.config" }) },
           }),
-        ).toContain("a component in a folder of the app is not built yet");
+        ).toContain(
+          "For a component of the app, pass `modules` and `schema` to `Convex.Component`.",
+        );
+      }),
+    local,
+  );
+
+  it.effect(
+    "a component that the app defines: its modules are written from data into a folder of its own, both builders put them into the component slots of the request, and `convex deploy` builds the same request from the folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const spec = yield* specOf({
+          modules: { audited: AuditedModule },
+          components: { audit: Audit },
+        });
+        expect(spec.components).toEqual([
+          {
+            name: "audit",
+            modules: [
+              {
+                module: "log",
+                main: `${MODULES_DIR}/src/audit/log.live.ts`,
+                name: "LogModule",
+                node: false,
+                functions: [
+                  { path: "log:append", kind: "mutation" },
+                  { path: "log:caller", kind: "query" },
+                  { path: "log:latest", kind: "query" },
+                  { path: "log:mark", kind: "mutation" },
+                  { path: "log:variable", kind: "query" },
+                ],
+              },
+            ],
+            schema: { tables: ["entries"], exported: expect.stringContaining('"entries"') },
+          },
+        ]);
+        // Nothing of it needs Convex's bundler.
+        expect(folderOnly(spec)).toEqual([]);
+
+        const input = { spec, rootDir: MODULES_DIR, name: "request-local-component" };
+        const appDir = yield* writeGeneratedApp(input);
+        const written = (file: string) => fs.readFileString(`${appDir}/${file}`);
+        expect(yield* written("convex/convex.config.ts")).toBe(
+          [
+            `import { defineApp } from "convex/server";`,
+            `import component0 from "../components/audit/convex.config";`,
+            ``,
+            `const app = defineApp();`,
+            `app.use(component0, { name: "audit" });`,
+            ``,
+            `export default app;`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("components/audit/convex.config.ts")).toBe(
+          [
+            `import { defineComponent } from "convex/server";`,
+            ``,
+            `export default defineComponent("audit");`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("components/audit/log.ts")).toBe(
+          [
+            `import { LogModule } from "../../../../../../src/audit/log.live.ts";`,
+            ``,
+            `export const append = LogModule.serve("append");`,
+            `export const caller = LogModule.serve("caller");`,
+            `export const latest = LogModule.serve("latest");`,
+            `export const mark = LogModule.serve("mark");`,
+            `export const variable = LogModule.serve("variable");`,
+            ``,
+          ].join("\n"),
+        );
+        expect((yield* fs.readDirectory(`${appDir}/components/audit`)).toSorted()).toEqual([
+          "convex.config.ts",
+          "log.ts",
+          "schema.ts",
+        ]);
+
+        /** The component slots of a request, without the shared chunks. */
+        const slotsOf = (request: PushRequest) => ({
+          dependencies: request.appDefinition.dependencies,
+          components: request.componentDefinitions.map((definition) => ({
+            path: definition.definitionPath,
+            definition: definition.definition.path,
+            dependencies: definition.dependencies,
+            schema: definition.schema?.path ?? null,
+            functions: definition.functions
+              .map((module) => `${module.environment} ${module.path}`)
+              .filter((module) => !module.includes(" _deps/")),
+          })),
+        });
+        const requests = {
+          folder: yield* folderPushRequest(input),
+          rolldown: yield* rolldownPushRequest(input),
+        };
+        for (const request of Object.values(requests)) {
+          expect(slotsOf(request)).toEqual({
+            dependencies: ["../components/audit"],
+            components: [
+              {
+                path: "../components/audit",
+                definition: "convex.config.js",
+                dependencies: [],
+                schema: "schema.js",
+                functions: ["isolate log.js"],
+              },
+            ],
+          });
+          expect(modulesOf(request)).toEqual(["isolate audited.js"]);
+          // The app imports the definition from the address that the server gives the component.
+          expect(request.appDefinition.definition.source).toContain(
+            `./_componentDeps/${Buffer.from("../components/audit").toString("base64url")}`,
+          );
+          // The component names itself, and its schema is the exported text.
+          const [component] = request.componentDefinitions;
+          expect(component?.definition.source).toContain("audit");
+          expect(component?.schema?.source).toContain("entries");
+          // The code of the component's functions is in the component, by its own file.
+          expect(component?.functions.map((module) => module.source).join("\n")).toContain(
+            "LogModule",
+          );
+        }
+        // `convex deploy` finds the component in the generated folder, and builds the same request.
+        const asTheCli = yield* buildPushRequest({ appDir });
+        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
+
+        // A job of a component is a module of the component.
+        const withJob = yield* specOf({
+          modules: { audited: AuditedModule },
+          components: { auditWithJob: AuditWithJob },
+        });
+        for (const build of BUILDERS) {
+          const request = yield* build({
+            spec: withJob,
+            rootDir: MODULES_DIR,
+            name: "request-local-component-job",
+          });
+          expect(slotsOf(request).components[0]?.functions).toEqual([
+            "isolate crons.js",
+            "isolate log.js",
+          ]);
+        }
+
+        yield* Effect.sync(() =>
+          console.log(
+            `LOCAL_COMPONENT ${JSON.stringify({
+              folder: sizeOf(requests.folder),
+              rolldown: sizeOf(requests.rolldown),
+              appModuleHoldsTheComponentCode: Object.fromEntries(
+                Object.entries(requests).map(([name, request]) => [
+                  name,
+                  request.appDefinition.changedModules.some((module) =>
+                    module.source.includes("LogModule"),
+                  ),
+                ]),
+              ),
+            })}`,
+          ),
+        );
+
+        const refused = (app: App) => refusal(specOf(app));
+        expect(
+          yield* refused({
+            components: {
+              names: Convex.Component()("names", { modules: { names: NamesModule } }),
+            },
+          }),
+        ).toContain(
+          'the module "names" of the component "names" runs in Node.js, and Convex runs no Node.js code in a component.',
+        );
+        expect(
+          yield* refused({
+            components: {
+              "audit-log": Convex.Component()("audit-log", { modules: { log: LogModule } }),
+            },
+          }),
+        ).toContain('"audit-log" cannot be the name of a component: use letters, digits and _.');
+        expect(
+          yield* refused({ components: { empty: Convex.Component()("empty", { modules: {} }) } }),
+        ).toContain('The component "empty" has no module.');
+        // The Layer of a module of the component implements less than the module lists.
+        expect(
+          yield* refusal(
+            specOf({ components: { audit: Audit } }, (module) => listed(module).slice(1)),
+          ),
+        ).toContain(
+          'The module "log" of the component "audit" lists functions that its Layer does not implement: log:append.',
+        );
       }),
     local,
   );

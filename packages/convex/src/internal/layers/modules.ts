@@ -6,13 +6,15 @@
  * A class names its own file, so the bundle of a module holds only that
  * file's code. The schema, the jobs, the auth config and the components are
  * data: their modules are written from it, and import no file of the app.
+ * A component that the app defines holds `modules`, `schema` and `crons` of
+ * its own, and gets a folder of generated modules as the app does.
  */
 import { existsSync, realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import { type AuthConfig, type AuthValue, isEnvironmentVariable } from "../../AuthConfig.ts";
-import type { Component } from "../../Component.ts";
+import type { AnyLocalComponent, Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { AnyHttpModule } from "../../HttpModule.ts";
@@ -70,14 +72,11 @@ export interface BundlerOptions {
   readonly includeSourcesContent?: boolean;
 }
 
-/** A component that the app mounts: its name and the import specifier of its definition. */
-export interface ComponentSpec {
-  readonly name: string;
-  readonly from: string;
-}
-
-/** What a deploy learns about the app. Plain data, so it can be a resource prop. */
-export interface AppSpec {
+/**
+ * What the app and a component that the app defines both hold: files of
+ * functions, tables and jobs.
+ */
+export interface PartSpec {
   readonly modules: ReadonlyArray<ModuleSpec>;
   readonly schema?: {
     readonly tables: ReadonlyArray<string>;
@@ -85,6 +84,35 @@ export interface AppSpec {
     readonly exported: string;
   };
   readonly crons?: { readonly jobs: ReadonlyArray<CronJobSpec> };
+}
+
+/** A component from a package: its name and the import specifier of its definition. */
+export interface PackageComponentSpec {
+  readonly name: string;
+  readonly from: string;
+}
+
+/** A component that the app defines: its name and what it holds. */
+export interface LocalComponentSpec extends PartSpec {
+  readonly name: string;
+}
+
+/** A component that the app mounts. */
+export type ComponentSpec = PackageComponentSpec | LocalComponentSpec;
+
+/** Whether the app defines the component, and Alchemy writes its modules. */
+export const isLocalSpec = (component: ComponentSpec): component is LocalComponentSpec =>
+  "modules" in component;
+
+/**
+ * The folder of a component that the app defines, seen from the functions
+ * folder of the app. Convex names a component definition in a push by this
+ * path, so both builders use it.
+ */
+export const localDefinitionPath = (name: string) => `../components/${name}`;
+
+/** What a deploy learns about the app. Plain data, so it can be a resource prop. */
+export interface AppSpec extends PartSpec {
   readonly http?: HttpSpec;
   readonly auth?: AuthConfig;
   readonly components?: ReadonlyArray<ComponentSpec>;
@@ -100,22 +128,34 @@ export interface ModuleInput {
   readonly implemented: ReadonlyArray<string>;
 }
 
-/** The app as `Convex.Functions` gets it. */
-export interface AppInput {
+/** The files of functions, the tables and the jobs of the app or of a component. */
+export interface PartInput {
   readonly modules: ReadonlyArray<ModuleInput>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
   readonly crons?: Readonly<Record<string, CronJob>> | undefined;
+}
+
+/** A component under its key in `components`, a local one with what its Layers implement. */
+export type ComponentInput = { readonly key: string } & (
+  | { readonly component: Component<string, unknown> }
+  | { readonly component: AnyLocalComponent; readonly part: PartInput }
+);
+
+/** The app as `Convex.Functions` gets it. */
+export interface AppInput extends PartInput {
   readonly http?: AnyHttpModule | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
-  readonly components?: Readonly<Record<string, Component<string, unknown>>> | undefined;
+  readonly components?: ReadonlyArray<ComponentInput> | undefined;
   readonly node?: NodeOptions | undefined;
   readonly bundler?: BundlerOptions | undefined;
 }
 
 /** The props that need Convex's own bundler, which the generated folder gets. */
 export const folderOnly = (spec: Pick<AppSpec, "components" | "node">) => [
-  ...((spec.components ?? []).length > 0 ? ["`components`"] : []),
+  ...((spec.components ?? []).some((component) => !isLocalSpec(component))
+    ? ["`components` from a package"]
+    : []),
   ...((spec.node?.externalPackages ?? []).length > 0 ? ["`node.externalPackages`"] : []),
 ];
 
@@ -218,93 +258,6 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     return { main: real, name: exportName };
   });
 
-  const listedBy = new Map<string, string>();
-  const kindOf = new Map<string, FunctionKind>();
-  for (const { name, module } of app.modules) {
-    const { main } = module;
-    if (!isModuleName(name)) {
-      return yield* invalid(
-        main,
-        `"${name}" cannot be the name of a Convex module: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated or _deps.`,
-      );
-    }
-    for (const fn of module.functions) {
-      listedBy.set(fn.path, name);
-      kindOf.set(fn.path, fn.kind);
-    }
-  }
-
-  const specs: Array<ModuleSpec> = [];
-  for (const { name, module, implemented } of app.modules) {
-    const { main } = module;
-    const node = module.runtime === "node";
-    const listed = new Set<string>();
-    for (const fn of module.functions) {
-      const path = splitPath(fn.path);
-      if (!fn.path.includes(":") || path.module !== name) {
-        return yield* invalid(
-          main,
-          `The module "${name}" lists "${fn.path}", but that path does not start with "${name}:". A module serves only the paths that start with its name in \`modules\`.`,
-        );
-      }
-      if (!IDENTIFIER.test(path.name)) {
-        return yield* invalid(
-          main,
-          `"${fn.path}" cannot be a function of a generated module: the part after the colon must be an identifier.`,
-        );
-      }
-      if (listed.has(fn.path)) {
-        return yield* invalid(main, `The module "${name}" lists "${fn.path}" two times.`);
-      }
-      listed.add(fn.path);
-    }
-    for (const path of implemented) {
-      if (listed.has(path)) continue;
-      const owner = listedBy.get(path);
-      return yield* invalid(
-        main,
-        `The Layer of the module "${name}" implements "${path}", which the module does not list. ${
-          owner !== undefined
-            ? `The module "${owner}" lists it, and a path can be served by one module only.`
-            : splitPath(path).module === name
-              ? "Add its declaration to `functions`."
-              : `Its path names the module "${splitPath(path).module}": give that module its own \`Convex.Module\` class.`
-        }`,
-      );
-    }
-    const missing = [...listed].filter((path) => !implemented.includes(path));
-    if (missing.length > 0) {
-      return yield* invalid(
-        main,
-        `The module "${name}" lists functions that its Layer does not implement: ${missing.join(", ")}.`,
-      );
-    }
-    if (listed.size === 0) {
-      return yield* invalid(main, `The module "${name}" lists no function.`);
-    }
-    const notActions = module.functions.filter((fn) => fn.kind !== "action");
-    if (node && notActions.length > 0) {
-      return yield* invalid(
-        main,
-        `The module "${name}" runs in Node.js, where Convex runs only actions. These are not actions: ${notActions.map((fn) => `${fn.path} (${fn.kind})`).join(", ")}. Move them to a module of the default runtime.`,
-      );
-    }
-    const where = yield* place(
-      module,
-      `the module "${name}"`,
-      node,
-      (other) => other.kind === "functions" && pathsOf(other) === pathsOf(module),
-    );
-    specs.push({
-      module: name,
-      ...where,
-      node,
-      functions: module.functions
-        .map((fn) => ({ path: fn.path, kind: fn.kind }))
-        .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-    });
-  }
-
   /** What Convex makes of a named prop, or the reason why it would refuse it. */
   const evaluated = <A>(prop: string, make: () => A) =>
     Effect.try({
@@ -316,47 +269,159 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
         ),
     });
 
-  let schema: AppSpec["schema"];
-  if (app.schema !== undefined) {
-    const tables = app.schema;
-    const names = tables.map((table) => table.name);
-    const twice = names.find((name, index) => names.indexOf(name) !== index);
-    if (twice !== undefined) {
-      return yield* invalid(
-        "schema",
-        `\`schema\` lists two tables with the name "${twice}". A table has one definition.`,
-      );
+  /**
+   * The modules, the schema and the jobs of the app, or of the component
+   * that the app defines under the name `component`.
+   */
+  const describePart = Effect.fn(function* (part: PartInput, component?: string) {
+    const owner = component === undefined ? "" : ` of the component "${component}"`;
+    const at = (prop: string) =>
+      component === undefined ? prop : `components.${component}.${prop}`;
+    const listedBy = new Map<string, string>();
+    const kindOf = new Map<string, FunctionKind>();
+    for (const { name, module } of part.modules) {
+      const { main } = module;
+      if (!isModuleName(name)) {
+        return yield* invalid(
+          main,
+          `"${name}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated or _deps.`,
+        );
+      }
+      for (const fn of module.functions) {
+        listedBy.set(fn.path, name);
+        kindOf.set(fn.path, fn.kind);
+      }
     }
-    schema = {
-      tables: names,
-      exported: yield* evaluated("schema", () => exportedSchema(tables)),
-    };
-  }
 
-  let crons: AppSpec["crons"];
-  if (app.crons !== undefined) {
-    for (const [name, job] of Object.entries(app.crons)) {
-      const { path } = job.function;
-      const kind = kindOf.get(path);
-      // The types of `crons` say the same when `modules` is written next to it.
-      if (kind === undefined) {
+    const modules: Array<ModuleSpec> = [];
+    for (const { name, module, implemented } of part.modules) {
+      const { main } = module;
+      const label = `the module "${name}"${owner}`;
+      const node = module.runtime === "node";
+      if (node && component !== undefined) {
         return yield* invalid(
-          "crons",
-          `The cron job "${name}" runs "${path}", and no module in \`modules\` lists that function. Add the module that serves it to \`modules\`.`,
+          main,
+          `${label} runs in Node.js, and Convex runs no Node.js code in a component. Remove \`runtime: "node"\`, or move the module to the app.`,
         );
       }
-      // The type of `Convex.cronJob` says the same for a declaration.
-      if (kind === "query") {
+      const listed = new Set<string>();
+      for (const fn of module.functions) {
+        const path = splitPath(fn.path);
+        if (!fn.path.includes(":") || path.module !== name) {
+          return yield* invalid(
+            main,
+            `The module "${name}"${owner} lists "${fn.path}", but that path does not start with "${name}:". A module serves only the paths that start with its name in \`modules\`.`,
+          );
+        }
+        if (!IDENTIFIER.test(path.name)) {
+          return yield* invalid(
+            main,
+            `"${fn.path}" cannot be a function of a generated module: the part after the colon must be an identifier.`,
+          );
+        }
+        if (listed.has(fn.path)) {
+          return yield* invalid(main, `The module "${name}"${owner} lists "${fn.path}" two times.`);
+        }
+        listed.add(fn.path);
+      }
+      for (const path of implemented) {
+        if (listed.has(path)) continue;
+        const lister = listedBy.get(path);
         return yield* invalid(
-          "crons",
-          `The cron job "${name}" runs "${path}", which is a query. Convex schedules only mutations and actions.`,
+          main,
+          `The Layer of the module "${name}"${owner} implements "${path}", which the module does not list. ${
+            lister !== undefined
+              ? `The module "${lister}" lists it, and a path can be served by one module only.`
+              : splitPath(path).module === name
+                ? "Add its declaration to `functions`."
+                : `Its path names the module "${splitPath(path).module}": give that module its own \`Convex.Module\` class.`
+          }`,
         );
       }
+      const missing = [...listed].filter((path) => !implemented.includes(path));
+      if (missing.length > 0) {
+        return yield* invalid(
+          main,
+          `The module "${name}"${owner} lists functions that its Layer does not implement: ${missing.join(", ")}.`,
+        );
+      }
+      if (listed.size === 0) {
+        return yield* invalid(main, `The module "${name}"${owner} lists no function.`);
+      }
+      const notActions = module.functions.filter((fn) => fn.kind !== "action");
+      if (node && notActions.length > 0) {
+        return yield* invalid(
+          main,
+          `The module "${name}" runs in Node.js, where Convex runs only actions. These are not actions: ${notActions.map((fn) => `${fn.path} (${fn.kind})`).join(", ")}. Move them to a module of the default runtime.`,
+        );
+      }
+      const where = yield* place(
+        module,
+        label,
+        node,
+        (other) => other.kind === "functions" && pathsOf(other) === pathsOf(module),
+      );
+      modules.push({
+        module: name,
+        ...where,
+        node,
+        functions: module.functions
+          .map((fn) => ({ path: fn.path, kind: fn.kind }))
+          .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+      });
     }
-    // Convex checks the names, and the schedules are mapped to its forms.
-    const jobs = app.crons;
-    crons = { jobs: yield* evaluated("crons", () => cronJobSpecs(jobs)) };
-  }
+
+    let schema: PartSpec["schema"];
+    if (part.schema !== undefined) {
+      const tables = part.schema;
+      const names = tables.map((table) => table.name);
+      const twice = names.find((name, index) => names.indexOf(name) !== index);
+      if (twice !== undefined) {
+        return yield* invalid(
+          at("schema"),
+          `\`schema\`${owner} lists two tables with the name "${twice}". A table has one definition.`,
+        );
+      }
+      schema = {
+        tables: names,
+        exported: yield* evaluated(at("schema"), () => exportedSchema(tables)),
+      };
+    }
+
+    let crons: PartSpec["crons"];
+    if (part.crons !== undefined) {
+      for (const [name, job] of Object.entries(part.crons)) {
+        const { path } = job.function;
+        const kind = kindOf.get(path);
+        // The types of `crons` say the same when `modules` is written next to it.
+        if (kind === undefined) {
+          return yield* invalid(
+            at("crons"),
+            `The cron job "${name}"${owner} runs "${path}", and no module in \`modules\`${owner} lists that function. Add the module that serves it to \`modules\`.`,
+          );
+        }
+        // The type of `Convex.cronJob` says the same for a declaration.
+        if (kind === "query") {
+          return yield* invalid(
+            at("crons"),
+            `The cron job "${name}"${owner} runs "${path}", which is a query. Convex schedules only mutations and actions.`,
+          );
+        }
+      }
+      // Convex checks the names, and the schedules are mapped to its forms.
+      const jobs = part.crons;
+      crons = { jobs: yield* evaluated(at("crons"), () => cronJobSpecs(jobs)) };
+    }
+
+    const spec: PartSpec = {
+      modules,
+      ...(schema === undefined ? {} : { schema }),
+      ...(crons === undefined ? {} : { crons }),
+    };
+    return spec;
+  });
+
+  const part = yield* describePart(app);
 
   const http =
     app.http === undefined
@@ -364,7 +429,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       : yield* place(app.http, "the HTTP module", false, (other) => other.kind === "http");
 
   const components: Array<ComponentSpec> = [];
-  for (const [name, component] of Object.entries(app.components ?? {})) {
+  for (const input of app.components ?? []) {
+    const { key: name, component } = input;
     // The types of `components` say the same. A value can reach it by another way.
     if (component.name !== name) {
       return yield* invalid(
@@ -372,13 +438,31 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
         `\`components\` holds under "${name}" the component "${component.name}". The key is the name that the app mounts the component under, and the handlers call it by the name of the value.`,
       );
     }
-    if (component.from.startsWith(".") || component.from.startsWith("/")) {
+    if ("part" in input) {
+      // Convex's rule for the name of a component. It is also the name of a folder.
+      if (!COMPONENT_NAME.test(name)) {
+        return yield* invalid(
+          "components",
+          `"${name}" cannot be the name of a component: use letters, digits and _.`,
+        );
+      }
+      if (input.part.modules.length === 0) {
+        return yield* invalid(
+          `components.${name}.modules`,
+          `The component "${name}" has no module. Pass at least one \`Convex.Module\` class in its \`modules\`.`,
+        );
+      }
+      components.push({ name, ...(yield* describePart(input.part, name)) });
+      continue;
+    }
+    const { from } = input.component;
+    if (from.startsWith(".") || from.startsWith("/")) {
       return yield* invalid(
         "components",
-        `The component "${name}" comes from "${component.from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config": a component in a folder of the app is not built yet.`,
+        `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`modules\` and \`schema\` to \`Convex.Component\`.`,
       );
     }
-    components.push({ name, from: component.from });
+    components.push({ name, from });
   }
 
   const memory = app.node?.defaultMemoryMb;
@@ -387,9 +471,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   }
 
   const spec: AppSpec = {
-    modules: specs,
-    ...(schema === undefined ? {} : { schema }),
-    ...(crons === undefined ? {} : { crons }),
+    ...part,
     ...(http === undefined ? {} : { http }),
     ...(components.length === 0 ? {} : { components }),
     ...(app.node === undefined ? {} : { node: app.node }),
@@ -398,22 +480,64 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   return spec;
 });
 
+/** The name of a component: letters, digits and `_`, as Convex asks. */
+const COMPONENT_NAME = /^[A-Za-z0-9_]+$/;
+
 /** The files that `spec` was read from, for a message. */
 export const sourceOf = (spec: AppSpec) =>
-  [...spec.modules, spec.http]
+  [
+    ...spec.modules,
+    spec.http,
+    ...(spec.components ?? []).flatMap((component) =>
+      isLocalSpec(component) ? component.modules : [],
+    ),
+  ]
     .flatMap((module) => (module === undefined ? [] : [module.main]))
     .join(", ");
 
+/** How a builder names the files that a generated module imports. */
+export interface GlueImports {
+  /**
+   * The import specifier of the file `target` of a class, seen from the
+   * generated module `module`. `component` is the name of the component
+   * whose folder holds the module, and absent for a module of the app.
+   */
+  readonly file: (module: string, target: string, component?: string) => string;
+  /** The import specifier of the definition of a component that the app defines, seen from `convex.config` of the app. */
+  readonly definition: (component: LocalComponentSpec) => string;
+}
+
+/** The generated modules of the app and of each component that the app defines. */
+export interface Glue {
+  /** The modules of the functions folder of the app. */
+  readonly app: ReadonlyArray<GlueModule>;
+  /** The modules of the folder of each component, with its `convex.config`. */
+  readonly components: ReadonlyArray<{
+    readonly name: string;
+    readonly modules: ReadonlyArray<GlueModule>;
+  }>;
+}
+
 /**
  * The modules that Alchemy writes for `spec`, after a check of the values
- * that are known only at the push. `importPath` gives the import specifier
- * of `target`, seen from a generated module.
+ * that are known only at the push.
  */
 export const glueOf = (
   spec: AppSpec,
-  importPath: (module: string, target: string) => string,
-): Effect.Effect<ReadonlyArray<GlueModule>, InvalidConvexProject> =>
-  checkAuth(spec.auth).pipe(Effect.map(() => moduleGlue(spec, importPath)));
+  imports: GlueImports,
+): Effect.Effect<Glue, InvalidConvexProject> =>
+  checkAuth(spec.auth).pipe(
+    Effect.map((): Glue => ({
+      app: moduleGlue(spec, imports),
+      components: (spec.components ?? []).filter(isLocalSpec).map((component) => ({
+        name: component.name,
+        modules: [
+          ...partGlue(component, (module, target) => imports.file(module, target, component.name)),
+          definitionGlue(component.name),
+        ],
+      })),
+    })),
+  );
 
 /** The name of a variable, as it can stand after `process.env.` in a module. */
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -477,13 +601,17 @@ const authGlue = (auth: AuthConfig): GlueModule => {
  * `convex.config` of the functions folder: the app with its components.
  * Convex finds a component only from a static import in this file.
  */
-const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
+const configGlue = (
+  components: ReadonlyArray<ComponentSpec>,
+  definition: GlueImports["definition"],
+): GlueModule => ({
   module: "convex.config",
   node: false,
   text: [
     `import { defineApp } from "convex/server";`,
     ...components.map(
-      (component, index) => `import component${index} from ${JSON.stringify(component.from)};`,
+      (component, index) =>
+        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? definition(component) : component.from)};`,
     ),
     ``,
     `const app = defineApp();`,
@@ -493,6 +621,21 @@ const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
     ),
     ``,
     `export default app;`,
+    ``,
+  ].join("\n"),
+});
+
+/**
+ * `convex.config` of the folder of a component that the app defines. The app
+ * mounts it under the same name.
+ */
+const definitionGlue = (name: string): GlueModule => ({
+  module: "convex.config",
+  node: false,
+  text: [
+    `import { defineComponent } from "convex/server";`,
+    ``,
+    `export default defineComponent(${JSON.stringify(name)});`,
     ``,
   ].join("\n"),
 });
@@ -547,17 +690,20 @@ const cronsGlue = (jobs: ReadonlyArray<CronJobSpec>): GlueModule => {
   };
 };
 
+/** The import clause of the class `name` of a file, bound to `local`. */
+const imported = (name: string, local: string) =>
+  name === "default" ? local : local === name ? `{ ${local} }` : `{ ${name} as ${local} }`;
+
 /**
- * The modules of the functions folder for `spec`. A module of a class
- * imports only the file of that class. `importPath` gives the import
- * specifier of `target`, seen from a generated module.
+ * The modules of functions, the schema and the jobs of the app or of a
+ * component. A module of a class imports only the file of that class.
+ * `importPath` gives the import specifier of `target`, seen from the
+ * generated module `module`.
  */
-export function moduleGlue(
-  spec: AppSpec,
+const partGlue = (
+  spec: PartSpec,
   importPath: (module: string, target: string) => string,
-): ReadonlyArray<GlueModule> {
-  const imported = (name: string, local: string) =>
-    name === "default" ? local : local === name ? `{ ${local} }` : `{ ${name} as ${local} }`;
+): ReadonlyArray<GlueModule> => {
   const modules = spec.modules.map((module): GlueModule => {
     const exports = module.functions.map((fn) => splitPath(fn.path).name);
     const taken = new Set([...exports, ...exports.map((_, index) => `served${index}`)]);
@@ -574,11 +720,19 @@ export function moduleGlue(
     ];
     return { module: module.module, node: module.node, text: lines.join("\n") };
   });
+  return [
+    ...modules,
+    ...(spec.schema === undefined ? [] : [schemaGlue(spec.schema.exported)]),
+    ...(spec.crons === undefined ? [] : [cronsGlue(spec.crons.jobs)]),
+  ];
+};
 
+/** The modules of the functions folder of the app for `spec`. */
+export function moduleGlue(spec: AppSpec, imports: GlueImports): ReadonlyArray<GlueModule> {
   const http = (where: HttpSpec): GlueModule => {
     const local = localName(where.name, new Set());
     const lines = [
-      `import ${imported(where.name, local)} from ${JSON.stringify(importPath("http", where.main))};`,
+      `import ${imported(where.name, local)} from ${JSON.stringify(imports.file("http", where.main))};`,
       ``,
       `export default ${local}.serve();`,
       ``,
@@ -586,11 +740,11 @@ export function moduleGlue(
     return { module: "http", node: false, text: lines.join("\n") };
   };
   return [
-    ...modules,
-    ...(spec.schema === undefined ? [] : [schemaGlue(spec.schema.exported)]),
-    ...(spec.crons === undefined ? [] : [cronsGlue(spec.crons.jobs)]),
+    ...partGlue(spec, (module, target) => imports.file(module, target)),
     ...(spec.http === undefined ? [] : [http(spec.http)]),
     ...(spec.auth === undefined ? [] : [authGlue(spec.auth)]),
-    ...((spec.components ?? []).length === 0 ? [] : [configGlue(spec.components ?? [])]),
+    ...((spec.components ?? []).length === 0
+      ? []
+      : [configGlue(spec.components ?? [], imports.definition)]),
   ];
 }

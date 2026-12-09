@@ -196,6 +196,25 @@ export const encodeArgs = <F extends FunctionDeclaration>(fn: F, args: Args<F>) 
   Schema.encodeEffect(fn.args)(args) as Effect.Effect<Record<string, Value>, Schema.SchemaError>;
 
 /**
+ * The answer of a call of `fn`: its decoded result, or its typed failure from
+ * the data of a thrown `ConvexError`. Any other throw is a defect.
+ * @internal
+ */
+export const answerOf = <F extends FunctionDeclaration>(
+  fn: F,
+  call: () => Promise<unknown>,
+): Effect.Effect<Success<F>, Failure<F>> =>
+  Effect.tryPromise({ try: call, catch: (cause) => new CallRejected({ cause }) }).pipe(
+    Effect.catchTag("CallRejected", ({ cause }) =>
+      Option.match(convexErrorData(cause), {
+        onNone: () => Effect.die(cause),
+        onSome: (data) => decodeFailure(fn, data, cause),
+      }),
+    ),
+    Effect.flatMap((value) => decodeSuccess(fn, value)),
+  );
+
+/**
  * Call a query, mutation or action from an action, typed by its declaration.
  * Each call is its own transaction.
  *
@@ -209,23 +228,13 @@ export const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, ar
   const runner = yield* Runner;
   const encoded = yield* encodeArgs(fn, args);
   const reference = referenceTo(fn);
-  const value = yield* Effect.tryPromise({
-    try: () =>
-      fn.kind === "query"
-        ? runner.runQuery(reference as FunctionReference<"query">, encoded)
-        : fn.kind === "mutation"
-          ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
-          : runner.runAction(reference as FunctionReference<"action">, encoded),
-    catch: (cause) => new CallRejected({ cause }),
-  }).pipe(
-    Effect.catchTag("CallRejected", ({ cause }) =>
-      Option.match(convexErrorData(cause), {
-        onNone: () => Effect.die(cause),
-        onSome: (data) => decodeFailure(fn, data, cause),
-      }),
-    ),
+  return yield* answerOf(fn, () =>
+    fn.kind === "query"
+      ? runner.runQuery(reference as FunctionReference<"query">, encoded)
+      : fn.kind === "mutation"
+        ? runner.runMutation(reference as FunctionReference<"mutation">, encoded)
+        : runner.runAction(reference as FunctionReference<"action">, encoded),
   );
-  return yield* decodeSuccess(fn, value);
 }) as <F extends FunctionDeclaration>(
   fn: F,
   args: Args<F>,

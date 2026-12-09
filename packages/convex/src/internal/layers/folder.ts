@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { buildPushRequest } from "../bundle/pushRequest.ts";
 import { cliRulesOf, resolveConvexPackage } from "../bundle/toolchain.ts";
-import { type AppSpec, glueOf, type NodeOptions } from "./modules.ts";
+import { type AppSpec, glueOf, localDefinitionPath, type NodeOptions } from "./modules.ts";
 
 /** The parts of a hand-written app that a generated app does not read. */
 const HAND_WRITTEN = ["convex", "convex.json"];
@@ -63,8 +63,10 @@ export const checkNodeOptions = Effect.fn(function* (
 /**
  * Writes the app of `spec` to `<rootDir>/.alchemy/convex/<name>/app` and
  * returns that folder: a `package.json` that lists `convex`, a `convex.json`
- * when the app has options of `node` or `bundler`, and each generated module
- * below `convex/`. A module imports the file of its class by a relative path.
+ * when the app has options of `node` or `bundler`, each generated module
+ * below `convex/`, and the modules of each component that the app defines
+ * below `components/<name>/`. A module imports the file of its class by a
+ * relative path.
  * The folder is removed first, so it never holds a module of an earlier
  * deploy.
  */
@@ -75,10 +77,19 @@ export const writeGeneratedApp = Effect.fn(function* (input: GeneratedAppInput) 
   const rootDir = yield* refuseHandWritten(input.rootDir);
   const appDir = path.join(rootDir, ".alchemy", "convex", input.name, "app");
   const functionsDir = path.join(appDir, "convex");
-  const modules = yield* glueOf(spec, (module, target) => {
-    const from = path.dirname(path.join(functionsDir, module));
-    const specifier = path.relative(from, target).split(path.sep).join("/");
-    return specifier.startsWith(".") ? specifier : `./${specifier}`;
+  /** The folder of the generated modules of the app, or of a component that the app defines. */
+  const folderOf = (component?: string) =>
+    component === undefined
+      ? functionsDir
+      : path.join(functionsDir, ...localDefinitionPath(component).split("/"));
+  const glue = yield* glueOf(spec, {
+    file: (module, target, component) => {
+      const from = path.dirname(path.join(folderOf(component), module));
+      const specifier = path.relative(from, target).split(path.sep).join("/");
+      return specifier.startsWith(".") ? specifier : `./${specifier}`;
+    },
+    // Convex's bundler finds a component by the import of this file.
+    definition: (component) => `${localDefinitionPath(component.name)}/convex.config`,
   });
   const { version } = yield* resolveConvexPackage(rootDir);
 
@@ -96,11 +107,20 @@ export const writeGeneratedApp = Effect.fn(function* (input: GeneratedAppInput) 
       `${JSON.stringify({ node: spec.node ?? {}, bundler: spec.bundler ?? {} }, null, 2)}\n`,
     );
   }
-  for (const module of modules) {
-    const file = path.join(functionsDir, `${module.module}.ts`);
-    yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-    // Convex's bundler reads the runtime of a file from the first line.
-    yield* fs.writeFileString(file, module.node ? `"use node";\n\n${module.text}` : module.text);
+  const folders = [
+    { dir: functionsDir, modules: glue.app },
+    ...glue.components.map((component) => ({
+      dir: folderOf(component.name),
+      modules: component.modules,
+    })),
+  ];
+  for (const { dir, modules } of folders) {
+    for (const module of modules) {
+      const file = path.join(dir, `${module.module}.ts`);
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      // Convex's bundler reads the runtime of a file from the first line.
+      yield* fs.writeFileString(file, module.node ? `"use node";\n\n${module.text}` : module.text);
+    }
   }
   return appDir;
 });
