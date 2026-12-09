@@ -1329,11 +1329,14 @@ export const ServiceProvider = () =>
             },
           });
           if (instanceDelta !== undefined) {
-            yield* serviceInstanceUpdate({
+            yield* withEnvironmentConfigLock(
               environmentId,
-              serviceId: current.id,
-              input: instanceDelta,
-            });
+              serviceInstanceUpdate({
+                environmentId,
+                serviceId: current.id,
+                input: instanceDelta,
+              }),
+            );
             needsDeploy = true;
             instance = (yield* getInstance(environmentId, current.id)) ?? instance;
           }

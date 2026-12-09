@@ -31,6 +31,7 @@ import {
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
   id: service.id,
@@ -1058,16 +1059,19 @@ export const MySQLProvider = () =>
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = startCommand !== undefined && observedStart !== startCommand;
       if (imageChanged || regionChanged || sleepOn || startChanged) {
-        yield* serviceInstanceUpdate({
+        yield* withEnvironmentConfigLock(
           environmentId,
-          serviceId: current.id,
-          input: {
-            ...(imageChanged ? { source: { image: sourceImage } } : {}),
-            ...(regionChanged ? { region: props.region } : {}),
-            ...(sleepOn ? { sleepApplication: false } : {}),
-            ...(startChanged ? { startCommand } : {}),
-          },
-        });
+          serviceInstanceUpdate({
+            environmentId,
+            serviceId: current.id,
+            input: {
+              ...(imageChanged ? { source: { image: sourceImage } } : {}),
+              ...(regionChanged ? { region: props.region } : {}),
+              ...(sleepOn ? { sleepApplication: false } : {}),
+              ...(startChanged ? { startCommand } : {}),
+            },
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }

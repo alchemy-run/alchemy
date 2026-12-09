@@ -47,6 +47,7 @@ import { mintRpcToken, RPC_TOKEN_ENV } from "./rpc-token.ts";
 import { ensureServiceDomain, type ServiceDomainRecord } from "./ServiceDomain.ts";
 import { readServiceIpv6Egress, syncServiceIpv6Egress } from "./ServiceIpv6Egress.ts";
 import { readServicePlacement, syncServicePlacement } from "./ServiceRegion.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 import { attachVolumeToService } from "./Volume.ts";
 
 const serviceFields = <E>(service: Query<RailwayService, E>) => ({
@@ -1237,7 +1238,10 @@ export const FunctionProvider = () =>
             props,
           });
           if (instanceDelta !== undefined) {
-            yield* serviceInstanceUpdate(environmentId, current.id, instanceDelta);
+            yield* withEnvironmentConfigLock(
+              environmentId,
+              serviceInstanceUpdate(environmentId, current.id, instanceDelta),
+            );
             needsDeploy = true;
             instance = (yield* getInstance(environmentId, current.id)) ?? instance;
           }
