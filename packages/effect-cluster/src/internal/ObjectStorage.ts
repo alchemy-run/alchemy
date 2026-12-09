@@ -26,6 +26,43 @@ export const VERSION_KEY = "~version";
 /** Rows an instance reads when it starts: an object this small is then all in memory. */
 const PRELOAD_ROWS = 128;
 
+/** Callback prefix preloaded alongside hot metadata so cold starts skip a separate list query. */
+const CALLBACK_PREFIX = "cb:";
+
+/** Maximum callback rows preloaded on start; below this the whole `cb:` range is covered. */
+const PRELOAD_CALLBACKS = 64;
+
+/**
+ * Hot metadata keys read on nearly every cold start across Domain objects.
+ * Preloaded in the initial `start()` query so a large tail of `receipt:*` or
+ * `seen:*` rows does not evict them into individual round-trip `SELECT`s.
+ */
+const PRELOAD_KEYS: ReadonlyArray<string> = [
+  "bf:id",
+  "bf:tick",
+  "bf:tick-progress",
+  "compacted",
+  "compacting",
+  "drain-progress",
+  "in-pruned",
+  "in-seq",
+  "inbox-progress",
+  "inbox-seq",
+  "intent",
+  "meta",
+  "outbox-progress",
+  "outbox-seq",
+  "reached",
+  "registered",
+  "removed",
+  "rev-n",
+  "revs",
+  "routed",
+  "rw-job",
+  "snapshot",
+  "~alarm",
+];
+
 /**
  * How long an instance answers from memory without asking the database
  * whether the object is still at its version. Well inside the time a
@@ -55,6 +92,10 @@ interface Row {
   readonly value: string;
   /** When it was last written; `null` for a row from before rows kept it. */
   readonly at: string | number | null;
+}
+
+interface PreloadRow extends Row {
+  readonly kind: number;
 }
 
 /** What an instance keeps in memory at most, in characters of keys and values. */
@@ -103,6 +144,11 @@ interface Range {
   readonly from: string;
   readonly to: string | undefined;
 }
+
+const CALLBACK_RANGE: Range = {
+  from: CALLBACK_PREFIX,
+  to: afterPrefix(CALLBACK_PREFIX)!,
+};
 
 /** The keys a list asks for; `undefined` when its bounds aren't known as keys. */
 const rangeOf = ({ prefix, start, startAfter, end }: ListOptions): Range | undefined => {
@@ -204,17 +250,36 @@ const makeCache = () => {
     },
     set,
     remove,
-    /** `range` was read whole, and these are its rows. */
+    /** `range` was read whole, and `read` is its rows in ascending key order. */
     read: (range: Range, read: ReadonlyArray<readonly [string, string]>) => {
+      const start = indexOf(range.from);
       const until = range.to === undefined ? keys.length : indexOf(range.to);
-      for (const key of keys.splice(indexOf(range.from), until - indexOf(range.from))) {
+      for (let i = start; i < until; i++) {
+        const key = keys[i]!;
         characters -= key.length + rows.get(key)!.length;
         rows.delete(key);
       }
-      for (const key of absent) {
-        if (within(key, range) && absent.delete(key)) characters -= key.length;
+      if (absent.size > 0) {
+        for (const key of absent) {
+          if (within(key, range) && absent.delete(key)) characters -= key.length;
+        }
       }
-      for (const [key, value] of read) set(key, value);
+      const inserted: Array<string> = [];
+      for (let i = 0; i < read.length; i++) {
+        const [key, value] = read[i]!;
+        inserted.push(key);
+        rows.set(key, value);
+        characters += key.length + value.length;
+      }
+      if (start === 0 && until === keys.length) {
+        keys = inserted;
+      } else {
+        const next: Array<string> = [];
+        for (let i = 0; i < start; i++) next.push(keys[i]!);
+        for (let i = 0; i < inserted.length; i++) next.push(inserted[i]!);
+        for (let i = until; i < keys.length; i++) next.push(keys[i]!);
+        keys = next;
+      }
       // One run in place of every run it touches.
       let { from, to } = range;
       const apart: Array<Range> = [];
@@ -289,11 +354,14 @@ export const objectStorage = (
   let operation = 0;
   /** The operation each row a sweep may delete was last read from the database in. */
   const readIn = new Map<string, number>();
-  const keep = (key: string, value: string, at: number, read = false) => {
-    cache.set(key, value);
+  const recordAge = (key: string, at: number, read = false) => {
     if (sweptAfter(key) === undefined) return;
     ages.set(key, at);
     if (read) readIn.set(key, operation);
+  };
+  const keep = (key: string, value: string, at: number, read = false) => {
+    cache.set(key, value);
+    recordAge(key, at, read);
   };
   const drop = (key: string) => {
     cache.remove(key);
@@ -346,26 +414,65 @@ export const objectStorage = (
       confirmed = now;
       return;
     }
-    const rows = yield* sql<Row>`SELECT key, value, at FROM ${table}
+    const rows = yield* sql<PreloadRow>`SELECT 0 AS kind, key, value, at FROM ${table}
       WHERE object = ${object} AND key = ${VERSION_KEY}
       UNION ALL
-      (SELECT key, value, at FROM ${table}
+      (SELECT 1 AS kind, key, value, at FROM ${table}
         WHERE object = ${object} AND key <> ${VERSION_KEY}
-        ORDER BY key DESC LIMIT ${PRELOAD_ROWS})`;
+        ORDER BY key DESC LIMIT ${PRELOAD_ROWS})
+      UNION ALL
+      SELECT 2 AS kind, key, value, at FROM ${table}
+        WHERE object = ${object} AND ${sql.in("key", PRELOAD_KEYS)}
+      UNION ALL
+      (SELECT 3 AS kind, key, value, at FROM ${table}
+        WHERE object = ${object}
+          AND key >= ${CALLBACK_RANGE.from}
+          AND key < ${CALLBACK_RANGE.to!}
+        ORDER BY key LIMIT ${PRELOAD_CALLBACKS})`;
     cache.clear();
     ages.clear();
     readIn.clear();
     version = undefined;
-    const read: Array<[string, string]> = [];
+    const tail: Array<PreloadRow> = [];
+    const hot = new Map<string, PreloadRow>();
+    const callbacks: Array<PreloadRow> = [];
     for (const row of rows) {
-      if (row.key === VERSION_KEY) version = row.value;
-      else read.push([row.key, row.value]);
+      const kind = Number(row.kind);
+      if (kind === 0) version = row.value;
+      else if (kind === 1) tail.push(row);
+      else if (kind === 2) hot.set(row.key, row);
+      else callbacks.push(row);
     }
-    cache.read(
-      { from: read.length < PRELOAD_ROWS ? "" : read[read.length - 1]![0], to: undefined },
-      read,
-    );
-    for (const row of rows) if (row.key !== VERSION_KEY) keep(row.key, row.value, writtenAt(row));
+    const hasSwept = (options.swept?.() ?? []).length > 0;
+    tail.reverse();
+    const tailPairs: Array<[string, string]> = tail.map((row) => [row.key, row.value]);
+    const allInTail = tail.length < PRELOAD_ROWS;
+    cache.read({ from: allInTail ? "" : tailPairs[0]![0], to: undefined }, tailPairs);
+    if (hasSwept) {
+      for (const row of tail) recordAge(row.key, writtenAt(row));
+    }
+    if (!allInTail) {
+      const cbPairs: Array<[string, string]> = callbacks.map((row) => [row.key, row.value]);
+      if (callbacks.length < PRELOAD_CALLBACKS) {
+        cache.read(CALLBACK_RANGE, cbPairs);
+      } else {
+        cache.read(
+          { from: CALLBACK_RANGE.from, to: after(cbPairs[cbPairs.length - 1]![0]) },
+          cbPairs,
+        );
+      }
+      if (hasSwept) {
+        for (const row of callbacks) recordAge(row.key, writtenAt(row));
+      }
+      for (const key of PRELOAD_KEYS) {
+        const row = hot.get(key);
+        if (row === undefined) {
+          cache.remove(key);
+        } else if (cache.get(key) === undefined) {
+          keep(row.key, row.value, writtenAt(row));
+        }
+      }
+    }
     started = true;
     confirmed = now;
   });
@@ -397,11 +504,11 @@ export const objectStorage = (
 
   /**
    * Write `writes` in one statement, if the object is still at the version
-   * this instance last saw.
+   * this instance last saw. Returns the number of rows deleted by the statement.
    */
   const commit = (writes: ReadonlyMap<string, string | null>) =>
     Effect.gen(function* () {
-      if (writes.size === 0) return;
+      if (writes.size === 0) return 0;
       yield* start;
       const puts: Record<string, string> = {};
       const deletes: Array<string> = [];
@@ -411,7 +518,7 @@ export const objectStorage = (
       }
       const at = yield* Clock.currentTimeMillis;
       const next = String(Number(version ?? 0) + 1);
-      const [fence] = yield* sql<{ held: number }>`WITH fence AS (
+      const [fence] = yield* sql<{ held: number; deleted: number }>`WITH fence AS (
           INSERT INTO ${table} (object, key, value, at)
           VALUES (${object}, ${VERSION_KEY}, ${next}, ${at})
           ON CONFLICT (object, key) DO UPDATE SET value = excluded.value, at = excluded.at
@@ -422,6 +529,7 @@ export const objectStorage = (
           WHERE object = ${object}
             AND key IN (SELECT json_array_elements_text(${JSON.stringify(deletes)}::json))
             AND EXISTS (SELECT 1 FROM fence)
+          RETURNING 1
         ), put AS (
           INSERT INTO ${table} (object, key, value, at)
           SELECT ${object}::text, entry.key, entry.value, ${at}::bigint
@@ -429,7 +537,9 @@ export const objectStorage = (
           WHERE EXISTS (SELECT 1 FROM fence)
           ON CONFLICT (object, key) DO UPDATE SET value = excluded.value, at = excluded.at
         )
-        SELECT count(*)::int AS held FROM fence`.pipe(
+        SELECT
+          (SELECT count(*)::int FROM fence) AS held,
+          (SELECT count(*)::int FROM gone) AS deleted`.pipe(
         // The statement may have committed: what is in memory can't be trusted.
         Effect.tapCause(() => Effect.sync(forget)),
       );
@@ -441,12 +551,13 @@ export const objectStorage = (
         else keep(key, value, at);
       }
       cache.trim();
+      return Number(fence.deleted ?? 0);
     });
 
   /** Write now, or with the open transaction. */
   const write = (writes: ReadonlyMap<string, string | null>) =>
     Effect.suspend(() => {
-      if (writing === undefined) return commit(writes);
+      if (writing === undefined) return Effect.asVoid(commit(writes));
       for (const [key, value] of writes) writing.set(key, value);
       return Effect.void;
     });
@@ -492,20 +603,27 @@ export const objectStorage = (
           ${query.reverse ? sql`ORDER BY key DESC` : sql`ORDER BY key`}
           ${take !== undefined ? sql`LIMIT ${take}` : sql``}`;
         rows = read.map((row) => [row.key, row.value]);
+        if (query.reverse) rows.reverse();
         if (range === undefined) {
           // Nothing to say of the keys between them.
-        } else if (take === undefined || rows.length < take) {
-          cache.read(range, rows);
+          for (const row of read) keep(row.key, row.value, writtenAt(row), true);
         } else {
-          // Cut short: whole only as far as the last row read.
-          const last = rows[rows.length - 1]![0];
-          cache.read(
-            query.reverse ? { from: last, to: range.to } : { from: range.from, to: after(last) },
-            rows,
-          );
+          if (take === undefined || rows.length < take) {
+            cache.read(range, rows);
+          } else {
+            // Cut short: whole only as far as the last row read.
+            const boundary = query.reverse ? rows[0]![0] : rows[rows.length - 1]![0];
+            cache.read(
+              query.reverse
+                ? { from: boundary, to: range.to }
+                : { from: range.from, to: after(boundary) },
+              rows,
+            );
+          }
+          if ((options.swept?.() ?? []).length > 0) {
+            for (const row of read) recordAge(row.key, writtenAt(row), true);
+          }
         }
-        for (const row of read) keep(row.key, row.value, writtenAt(row), true);
-        if (query.reverse) rows.reverse();
       }
       if (written.length > 0) {
         const merged = new Map(rows);
@@ -543,12 +661,38 @@ export const objectStorage = (
     delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
       run<number | boolean>(
         Effect.gen(function* () {
-          const keys = typeof keyOrKeys === "string" ? [keyOrKeys] : keyOrKeys;
+          const single = typeof keyOrKeys === "string";
+          const unique = single
+            ? keyOrKeys === VERSION_KEY
+              ? []
+              : [keyOrKeys]
+            : [...new Set(keyOrKeys)].filter((key) => key !== VERSION_KEY);
+          if (unique.length === 0) return single ? false : 0;
           yield* start;
-          yield* load(keys);
-          const there = [...new Set(keys)].filter((key) => typeof known(key) === "string");
-          yield* write(new Map(there.map((key) => [key, null])));
-          return typeof keyOrKeys === "string" ? there.length > 0 : there.length;
+          const present: Array<string> = [];
+          const unknown: Array<string> = [];
+          for (const key of unique) {
+            const value = known(key);
+            if (typeof value === "string") present.push(key);
+            else if (value === undefined) unknown.push(key);
+          }
+          if (present.length === 0 && unknown.length === 0) return single ? false : 0;
+          if (writing === undefined) {
+            const targets = unknown.length === 0 ? present : [...present, ...unknown];
+            const deleted = yield* commit(new Map(targets.map((key) => [key, null])));
+            return single ? deleted > 0 : deleted;
+          }
+          if (unknown.length > 0) {
+            const rows = yield* sql<{ key: string }>`SELECT key FROM ${table}
+              WHERE object = ${object} AND ${sql.in("key", unknown)}`;
+            const found = new Set(rows.map((row) => row.key));
+            for (const key of unknown) {
+              if (found.has(key)) present.push(key);
+              else drop(key);
+            }
+          }
+          for (const key of present) writing.set(key, null);
+          return single ? present.length > 0 : present.length;
         }),
       )) as ObjectStorage["delete"],
     list: <T>(query: ListOptions = {}) =>
