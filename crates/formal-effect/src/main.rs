@@ -58,6 +58,8 @@ fn main() {
             .aggregates
             .iter()
             .flat_map(|aggregate| &aggregate.commands)
+            // A decision's command is sent as any other is.
+            .chain(request.decisions.iter().map(|decision| &decision.command))
             .filter(|command| command.caller)
             .map(|command| serde_json::json!({ "name": command.name, "fields": command.fields }))
             .collect::<Vec<_>>(),

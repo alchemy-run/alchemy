@@ -1,4 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
 import { Coffer } from "./Coffer.aggregate.ts";
 import { BringForward, DeleteCoffer, DropDeposits, ForgetOwner } from "./Coffer.history.ts";
 
@@ -12,6 +13,10 @@ export class Strongroom extends Domain.Model("Strongroom", {
   rewrites: [ForgetOwner, DeleteCoffer],
   compactions: [BringForward],
 }) {}
+
+export const BringForwardLive = BringForward.toLayer(
+  Effect.succeed(Effect.fn(function* (_batch: Domain.Compaction.Batch<typeof Coffer>) {})),
+);
 
 /** The same, with a rewrite that takes away the deposits a withdrawal drew on. */
 export class Burgled extends Domain.Model("Burgled", {

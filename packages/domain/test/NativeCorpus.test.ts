@@ -17,21 +17,12 @@ const dir = new URL("./fixtures/", import.meta.url);
  * is one the engine's answers are now held against real runs of.
  */
 const notRun: Record<string, string> = {
-  // A caller's command is refused without someone to send it as, and no caller is made.
-  "Board.Board": "nothing a caller sends",
-  "Club.Careless": "nothing a caller sends",
-  "Club.Club": "nothing a caller sends",
-  "Club.Vague": "nothing a caller sends",
-  "Scale.Scale": "nothing a caller sends",
   // An external system has to be answered for: a real run has none to ask.
   "Booking.Booking": "needs alchemy/Domain/ExternalSystem/Numbers",
   "Booth.Booth": "needs alchemy/Domain/ExternalSystem/Numbers",
   "Shop.Shop": "needs alchemy/Domain/ExternalSystem/Risk",
   "Ticket.Tickets": "needs alchemy/Domain/ExternalSystem/Numbers",
   "Concierge.Concierge": "needs Concierge/Helper",
-  // What compacts an aggregate is built with a Layer the fixture does not export.
-  "Safe.Safe": "needs alchemy/Domain/Compaction/BringForward",
-  "Strongroom.Strongroom": "needs alchemy/Domain/Compaction/BringForward",
   "LazyClub.LazyClub":
     "the engine does not read it: Member is declared with something that is no object",
   "Vault.Tampering":

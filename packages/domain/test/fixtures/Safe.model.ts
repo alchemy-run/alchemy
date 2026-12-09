@@ -67,6 +67,8 @@ export class Safe extends Domain.Model("Safe", {
 export const SafeLive = BringForward.toLayer(
   Effect.succeed(Effect.fn(function* (_batch: Domain.Compaction.Batch<typeof Coffer>) {})),
 );
+/** The same, by the name of what it builds. */
+export const BringForwardLive = SafeLive;
 
 /** Every model here has the one aggregate, and callers send it the same commands. */
 export class SafeApi extends Domain.Api("SafeApi", {
