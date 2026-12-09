@@ -12,7 +12,7 @@ import type {
 /** Options for {@link WriteStorageClient.createNamespace}. */
 export interface CreateKVNamespaceOptions {
   /** Where the namespace's data may live; set only at creation. */
-  jurisdiction?: "eu" | "fedramp";
+  jurisdiction?: kv.NamespacesCreateRequestJurisdiction;
 }
 
 /**
