@@ -9,20 +9,23 @@ A **checkout** is Polar's hosted payment page: it shows one or more products, ta
 
 <Tree
   nodes={[
-    { id: "link", label: "BuyPro", type: "Checkout link · stable URL", icon: "link" },
-    { id: "page", label: "checkout", type: "Polar's hosted page" },
+    { id: "link", label: "BuyPro", type: "Checkout link", icon: "link" },
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "launch", label: "LAUNCH25", type: "Discount", icon: "percent" },
+    { id: "page", label: "checkout", type: "Polar's hosted page", areas: ["monthly yearly", "field field"], phoneAreas: ["monthly yearly", "field field"] },
     { id: "monthly", label: "Pro (monthly)", type: "Product", parent: "page" },
     { id: "yearly", label: "Pro (yearly)", type: "Product", parent: "page" },
     { id: "field", label: "company", type: "Custom field", parent: "page" },
-    { id: "launch", label: "LAUNCH25", type: "Discount", icon: "percent" },
-    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
   ]}
+  areas={["link page", "api page", "launch page"]}
+  phoneAreas={["link api", "page page", "launch launch"]}
+  colGap={4}
   links={[
     { from: "link", to: "page", label: "opens" },
-    { from: "api", to: "page", label: "creates one per visitor" },
+    { from: "api", to: "page", label: "creates" },
     { from: "launch", to: "page", label: "applies" },
   ]}
-  caption="A link and a runtime open the same hosted page: the products to choose from, the questions you ask, and the discount that applies."
+  caption="A link and a runtime open the same hosted page: the products to choose from and the questions you ask, with the discount applied. The Worker creates one page per visitor."
 />
 
 ## Checkout links

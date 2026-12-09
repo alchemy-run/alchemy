@@ -69,8 +69,9 @@ type Outcome = { ok?: any; error?: string; message?: string };
 const call = (name: BindingName, input: unknown) =>
   Effect.gen(function* () {
     const { url } = yield* stack;
-    // Stay under the sandbox's 100 requests a minute (see limit.ts).
-    yield* Effect.sleep("700 millis");
+    // About 40 calls a minute, well under the sandbox's 100 a minute (see
+    // limit.ts), leaving room for the deploy's own requests.
+    yield* Effect.sleep("1500 millis");
     return yield* HttpClient.execute(
       HttpClientRequest.post(`${url.replace(/\/+$/, "")}/call/${name}`).pipe(
         HttpClientRequest.bodyJsonUnsafe(input),

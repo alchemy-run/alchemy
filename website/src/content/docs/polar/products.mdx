@@ -11,13 +11,15 @@ Prices are immutable. When you change one, Polar archives it and adds a new pric
 
 <Tree
   nodes={[
-    { id: "pro", label: "Pro", type: "Product · monthly" },
+    { id: "pro", label: "Pro", type: "Product · monthly", areas: ["metered metered", "old new"], phoneAreas: ["metered metered", "old new"] },
+    { id: "metered", label: "$0.005 / call", type: "metered unit · current", parent: "pro" },
     { id: "old", label: "$15 / month", type: "fixed · archived", parent: "pro", dashed: true, tone: "muted" },
     { id: "new", label: "$20 / month", type: "fixed · current", parent: "pro", tone: "accent" },
-    { id: "metered", label: "$0.005 / call", type: "metered unit · current", parent: "pro" },
-    { id: "sam", label: "user-17", type: "subscribed in March", icon: "circle-user-round" },
-    { id: "ana", label: "user-42", type: "subscribed today", icon: "circle-user-round" },
+    { id: "sam", label: "user-17", type: "since March", icon: "circle-user-round" },
+    { id: "ana", label: "user-42", type: "since today", icon: "circle-user-round" },
   ]}
+  areas={["pro pro", "sam ana"]}
+  phoneAreas={["pro pro", "sam ana"]}
   links={[
     { from: "sam", to: "old", label: "pays" },
     { from: "ana", to: "new", label: "pays" },

@@ -11,14 +11,17 @@ A customer's **state** is what they have right now: their active subscriptions, 
 
 <Tree
   nodes={[
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
     { id: "cust", label: "user-42", type: "Customer · external id" },
     { id: "sub", label: "Pro", type: "subscription · active", parent: "cust" },
     { id: "grant", label: "Single sign-on", type: "benefit grant", parent: "cust" },
     { id: "meter", label: "API calls", type: "meter · 1,204 of 10,000", parent: "cust" },
-    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
   ]}
-  links={[{ from: "api", to: "cust", label: "GetCustomerStateByExternalId" }]}
-  caption="One call returns everything the customer has. The Worker checks the grant and the meter balance, never the payment."
+  areas={["api cust"]}
+  phoneAreas={["api", "cust"]}
+  colGap={6.5}
+  links={[{ from: "api", to: "cust", label: "reads state" }]}
+  caption="One call, GetCustomerStateByExternalId, returns everything the customer has. The Worker checks the grant and the meter balance, never the payment."
 />
 
 ## Create a customer on sign-up

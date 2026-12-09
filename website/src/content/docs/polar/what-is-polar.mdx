@@ -11,20 +11,23 @@ Take one small app: an API on a Cloudflare Worker, sold as a monthly plan with a
 
 <Tree
   nodes={[
-    { id: "org", label: "acme", type: "Polar organization" },
-    { id: "pro", label: "Pro", type: "Product · monthly", parent: "org", specs: [["price", "$20 / month"], ["price", "$0.005 / call"]] },
-    { id: "sso", label: "Single sign-on", type: "Benefit · feature flag", parent: "org", icon: "badge-check" },
-    { id: "meter", label: "API calls", type: "Meter · count", parent: "org", icon: "gauge" },
-    { id: "cust", label: "user-42", type: "Customer", parent: "org", icon: "circle-user-round" },
     { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "org", label: "acme", type: "Polar organization", icon: "brand:polar", areas: ["meter pro", "cust sso"], phoneAreas: ["sso pro", "cust meter"], colGap: 4 },
+    { id: "meter", label: "API calls", type: "Meter · count", parent: "org", icon: "gauge" },
+    { id: "pro", label: "Pro", type: "Product · monthly", parent: "org", specs: [["price", "$20 / month"], ["price", "$0.005 / call"]] },
+    { id: "sso", label: "Single sign-on", type: "Benefit", parent: "org", icon: "badge-check" },
+    { id: "cust", label: "user-42", type: "Customer", parent: "org", icon: "circle-user-round" },
   ]}
+  areas={["api org"]}
+  phoneAreas={["org", "api"]}
+  colGap={4}
   links={[
+    { from: "api", to: "meter", label: "events" },
+    { from: "pro", to: "meter", label: "bills" },
     { from: "pro", to: "sso", label: "grants" },
-    { from: "pro", to: "meter", label: "charges for" },
-    { from: "api", to: "meter", label: "ingests events" },
-    { from: "cust", to: "pro", label: "subscribes" },
+    { from: "meter", to: "cust", label: "counts" },
   ]}
-  caption="The plan, its benefit, its meter and its customers all live in one organization. The Worker sits outside: it only sends events and calls Polar's API."
+  caption="The plan, its benefit, its meter and its customers all live in one organization; the meter counts each customer's events separately. The Worker sits outside: it only sends usage events and calls Polar's API."
 />
 
 ## Organizations and environments

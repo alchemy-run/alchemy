@@ -9,12 +9,15 @@ Polar tells your app what happened by **webhooks**: it POSTs each event to an en
 
 <Tree
   nodes={[
-    { id: "polar", label: "acme", type: "Polar organization" },
-    { id: "endpoint", label: "alchemy-…", type: "Webhook endpoint · order.paid", parent: "polar", specs: [["secret", "whsec_…"]] },
-    { id: "api", label: "Api", type: "your Worker" },
+    { id: "polar", label: "acme", type: "Polar organization", icon: "brand:polar" },
+    { id: "endpoint", label: "alchemy-…", type: "Webhook endpoint", parent: "polar", specs: [["events", "order.paid"], ["secret", "whsec_…"]] },
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
     { id: "route", label: "/webhooks/polar", type: "verifies, then runs your handler", parent: "api", specs: [["secret", "bound at deploy"]] },
   ]}
-  links={[{ from: "endpoint", to: "route", label: "POSTs signed events" }]}
+  areas={["polar api"]}
+  phoneAreas={["polar", "api"]}
+  colGap={4}
+  links={[{ from: "endpoint", to: "route", label: "POSTs" }]}
   caption="consumeEvents creates the endpoint at the Worker's URL and binds the same secret into the Worker, which refuses any delivery it can't verify."
 />
 

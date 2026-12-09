@@ -11,14 +11,17 @@ A **benefit** is what a customer gets for buying a product. Polar keeps a **gran
   nodes={[
     { id: "team", label: "Team", type: "Product" },
     { id: "sso", label: "Single sign-on", type: "Benefit · feature flag", icon: "badge-check" },
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
     { id: "cust", label: "user-42", type: "Customer", icon: "circle-user-round" },
     { id: "grant", label: "Single sign-on", type: "grant · active", parent: "cust", tone: "accent" },
-    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
   ]}
+  areas={["team sso", "api cust"]}
+  phoneAreas={["team", "sso", "cust", "api"]}
+  colGap={4}
   links={[
     { from: "team", to: "sso", label: "grants" },
-    { from: "sso", to: "grant", label: "granted on payment" },
-    { from: "api", to: "cust", label: "reads state" },
+    { from: "sso", to: "grant", label: "on payment" },
+    { from: "api", to: "cust", label: "reads" },
   ]}
   caption="The product says which benefits it grants. Each paying customer holds a grant, and the Worker checks the grant instead of the payment."
 />
