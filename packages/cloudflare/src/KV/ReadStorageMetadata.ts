@@ -14,7 +14,7 @@ export interface KVNamespaceInfo {
 }
 
 /** Options shared by the account-level KV bindings. */
-export interface KVTokenOptions {
+export interface KVStorageTokenOptions {
   /**
    * A Secrets Store secret holding an API token with the binding's
    * permission group on the account. Bind one made outside the stack with
@@ -28,7 +28,7 @@ export interface KVTokenOptions {
   token?: Secret;
 }
 
-export interface ReadKVMetadataClient {
+export interface ReadStorageMetadataClient {
   /** Read a namespace by id; `undefined` when the account has none with that id. */
   getNamespace(
     namespaceId: string,
@@ -50,24 +50,26 @@ export interface ReadKVMetadataClient {
  * **Example:** List the account's namespaces from a Worker
  * ```typescript
  * Effect.gen(function* () {
- *   const kv = yield* Cloudflare.KV.ReadKVMetadata();
+ *   const kv = yield* Cloudflare.KV.ReadStorageMetadata();
  *   return {
  *     fetch: Effect.gen(function* () {
  *       const all = yield* kv.listNamespaces();
  *       return yield* HttpServerResponse.json(all.filter((ns) => ns.title.startsWith("tenant-")));
  *     }),
  *   };
- * }).pipe(Effect.provide(Cloudflare.KV.ReadKVMetadataHttp));
+ * }).pipe(Effect.provide(Cloudflare.KV.ReadStorageMetadataHttp));
  * ```
  *
  * @binding
  * @product KV
  * @category Storage
  */
-export interface ReadKVMetadata extends Binding.Service<
-  ReadKVMetadata,
-  "Cloudflare.KV.ReadKVMetadata",
-  (options?: KVTokenOptions) => Effect.Effect<ReadKVMetadataClient>
+export interface ReadStorageMetadata extends Binding.Service<
+  ReadStorageMetadata,
+  "Cloudflare.KV.ReadStorageMetadata",
+  (options?: KVStorageTokenOptions) => Effect.Effect<ReadStorageMetadataClient>
 > {}
 
-export const ReadKVMetadata = Binding.Service<ReadKVMetadata>("Cloudflare.KV.ReadKVMetadata");
+export const ReadStorageMetadata = Binding.Service<ReadStorageMetadata>(
+  "Cloudflare.KV.ReadStorageMetadata",
+);

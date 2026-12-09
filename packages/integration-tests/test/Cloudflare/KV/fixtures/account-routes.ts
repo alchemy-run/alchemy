@@ -6,17 +6,17 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 /**
  * Routes over the account-level KV bindings, shared by the fixtures:
  *
- * - `POST /namespaces/:title`: `WriteKV.createNamespace`.
- * - `DELETE /namespaces/:id`: `WriteKV.deleteNamespace`.
- * - `GET /namespaces` and `GET /namespaces/:id`: `WriteKV`'s reads.
- * - `GET /metadata` and `GET /metadata/:id`: `ReadKVMetadata`'s.
+ * - `POST /namespaces/:title`: `WriteStorage.createNamespace`.
+ * - `DELETE /namespaces/:id`: `WriteStorage.deleteNamespace`.
+ * - `GET /namespaces` and `GET /namespaces/:id`: `WriteStorage`'s reads.
+ * - `GET /metadata` and `GET /metadata/:id`: `ReadStorageMetadata`'s.
  *
  * `getNamespace` answers `null` when missing. A failure answers 500 with its
  * `_tag` and `message`.
  */
 export const accountRoutes = (clients: {
-  write: Cloudflare.KV.WriteKVClient;
-  metadata?: Cloudflare.KV.ReadKVMetadataClient;
+  write: Cloudflare.KV.WriteStorageClient;
+  metadata?: Cloudflare.KV.ReadStorageMetadataClient;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;

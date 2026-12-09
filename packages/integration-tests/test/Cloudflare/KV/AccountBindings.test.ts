@@ -18,8 +18,8 @@ import KVAccountTokenWorker, {
 import KVAccountWorker from "./fixtures/account-worker.ts";
 
 /**
- * Live tests for the account-level KV bindings, `WriteKV` and
- * `ReadKVMetadata`: namespaces made, read and deleted at runtime, each binding
+ * Live tests for the account-level KV bindings, `WriteStorage` and
+ * `ReadStorageMetadata`: namespaces made, read and deleted at runtime, each binding
  * on a token with exactly its one permission group.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -181,7 +181,7 @@ const deleteTitled = (url: string, title: string) =>
 
 describe.sequential("KV account bindings", () => {
   test(
-    "WriteKV creates, gets, lists and deletes a namespace",
+    "WriteStorage creates, gets, lists and deletes a namespace",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const title = yield* namespaceTitle(stage, "life");
@@ -202,7 +202,7 @@ describe.sequential("KV account bindings", () => {
   );
 
   test(
-    "WriteKV createNamespace of a taken title fails NamespaceTitleAlreadyExists",
+    "WriteStorage createNamespace of a taken title fails NamespaceTitleAlreadyExists",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const title = yield* namespaceTitle(stage, "twice");
@@ -217,7 +217,7 @@ describe.sequential("KV account bindings", () => {
   );
 
   test(
-    "WriteKV createNamespace with a title over KV's limit fails TitleTooLong",
+    "WriteStorage createNamespace with a title over KV's limit fails TitleTooLong",
     Effect.gen(function* () {
       const { url } = yield* stack;
       // KV refuses a title over 512 characters (measured).
@@ -229,7 +229,7 @@ describe.sequential("KV account bindings", () => {
   );
 
   test(
-    "WriteKV with a token from the Secrets Store creates and deletes a namespace",
+    "WriteStorage with a token from the Secrets Store creates and deletes a namespace",
     Effect.gen(function* () {
       const { tokenUrl, stage } = yield* stack;
       const title = yield* namespaceTitle(stage, "token");
@@ -243,7 +243,7 @@ describe.sequential("KV account bindings", () => {
   );
 
   test(
-    "ReadKVMetadata lists and reads namespaces",
+    "ReadStorageMetadata lists and reads namespaces",
     Effect.gen(function* () {
       const { tokenUrl, stage } = yield* stack;
       const title = yield* namespaceTitle(stage, "meta");
@@ -264,8 +264,8 @@ describe.sequential("KV account bindings", () => {
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
-        // The token Worker's WriteKV reads its token from the Secrets Store,
-        // so its minted token is for ReadKVMetadata alone.
+        // The token Worker's WriteStorage reads its token from the Secrets Store,
+        // so its minted token is for ReadStorageMetadata alone.
         expect(yield* mintedTokens(stage)).toEqual({
           KVAccountWorkerToken: ["Workers KV Storage Write"],
           KVAccountTokenWorkerToken: ["Workers KV Storage Metadata Read"],

@@ -2,8 +2,12 @@ import * as kv from "@distilled.cloud/cloudflare/kv";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import { makeKVAuth, makeReadKVMetadataClient, toKVNamespaceInfo } from "./internal.ts";
-import { WriteKV } from "./WriteKV.ts";
+import {
+  makeKVStorageAuth,
+  makeReadStorageMetadataClient,
+  toKVNamespaceInfo,
+} from "./internal/Storage.ts";
+import { WriteStorage } from "./WriteStorage.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -12,19 +16,19 @@ import { WriteKV } from "./WriteKV.ts";
  * that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.KV.WriteKV
+ * @provides Cloudflare.KV.WriteStorage
  * @product KV
  * @category Storage
  */
-export const WriteKVHttp = Layer.effect(
-  WriteKV,
+export const WriteStorageHttp = Layer.effect(
+  WriteStorage,
   Effect.gen(function* () {
-    const makeAuth = yield* makeKVAuth("Workers KV Storage Write");
+    const makeAuth = yield* makeKVStorageAuth("Workers KV Storage Write");
     return Effect.fn(function* (options) {
       const auth = yield* makeAuth(options);
       const { authorize, accountId } = auth;
       return {
-        ...makeReadKVMetadataClient(auth),
+        ...makeReadStorageMetadataClient(auth),
         createNamespace: (title, createOptions) =>
           authorize(
             Effect.gen(function* () {

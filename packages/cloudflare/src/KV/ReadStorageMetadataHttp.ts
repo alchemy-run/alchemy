@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import { makeKVAuth, makeReadKVMetadataClient } from "./internal.ts";
-import { ReadKVMetadata } from "./ReadKVMetadata.ts";
+import { makeKVStorageAuth, makeReadStorageMetadataClient } from "./internal/Storage.ts";
+import { ReadStorageMetadata } from "./ReadStorageMetadata.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -11,16 +11,16 @@ import { ReadKVMetadata } from "./ReadKVMetadata.ts";
  * it reads that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.KV.ReadKVMetadata
+ * @provides Cloudflare.KV.ReadStorageMetadata
  * @product KV
  * @category Storage
  */
-export const ReadKVMetadataHttp = Layer.effect(
-  ReadKVMetadata,
+export const ReadStorageMetadataHttp = Layer.effect(
+  ReadStorageMetadata,
   Effect.gen(function* () {
-    const auth = yield* makeKVAuth("Workers KV Storage Metadata Read");
+    const auth = yield* makeKVStorageAuth("Workers KV Storage Metadata Read");
     return Effect.fn(function* (options) {
-      return makeReadKVMetadataClient(yield* auth(options));
+      return makeReadStorageMetadataClient(yield* auth(options));
     });
   }),
 ).pipe(Layer.provide(ReadSecretBinding));

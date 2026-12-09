@@ -21,9 +21,9 @@ export const operatorTokenSecretName = Effect.map(
 );
 
 /**
- * A Worker whose `WriteKV` calls the Cloudflare API with the operator's
+ * A Worker whose `WriteStorage` calls the Cloudflare API with the operator's
  * token from the Secrets Store, found with `Secret.lookup` the way a platform
- * finds one made outside its stack, and whose `ReadKVMetadata` has no `token`,
+ * finds one made outside its stack, and whose `ReadStorageMetadata` has no `token`,
  * so the deploy mints it one granted `Workers KV Storage Metadata Read` only. Routes: see
  * {@link accountRoutes}.
  */
@@ -36,10 +36,12 @@ export default class KVAccountTokenWorker extends Cloudflare.Worker<KVAccountTok
       storeId: store.storeId,
       name: yield* operatorTokenSecretName,
     });
-    const write = yield* Cloudflare.KV.WriteKV({ token });
-    const metadata = yield* Cloudflare.KV.ReadKVMetadata();
+    const write = yield* Cloudflare.KV.WriteStorage({ token });
+    const metadata = yield* Cloudflare.KV.ReadStorageMetadata();
     return { fetch: accountRoutes({ write, metadata }) };
   }).pipe(
-    Effect.provide(Layer.mergeAll(Cloudflare.KV.WriteKVHttp, Cloudflare.KV.ReadKVMetadataHttp)),
+    Effect.provide(
+      Layer.mergeAll(Cloudflare.KV.WriteStorageHttp, Cloudflare.KV.ReadStorageMetadataHttp),
+    ),
   ),
 ) {}
