@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { doWork, OtelCollector, waitForWorkSpan, withCollectorUrl } from "../Utils/Telemetry.ts";
 import TracedApi from "./fixtures/traced-api.ts";
@@ -1263,6 +1264,58 @@ test.provider(
       expect(after.source?.repo ?? null).toBeNull();
 
       yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 300_000,
+  },
+);
+
+const readDeploymentTriggers = (projectId: string, environmentId: string, serviceId: string) =>
+  Query.items(
+    RailwayApi.deploymentTriggers({ projectId, environmentId, serviceId, first: 50 }).pipe(
+      Query.map((trigger) => ({ branch: trigger.branch, repository: trigger.repository })),
+    ),
+  ).pipe(
+    Stream.runCollect,
+    Effect.map((triggers) => Array.from(triggers)),
+  );
+
+// Creating a service with a branch makes Railway create its deployment
+// trigger, which it lists only after a while. Needs a repo the token's
+// GitHub connection can deploy: RAILWAY_TEST_GITHUB_REPO=owner/name, with
+// RAILWAY_TEST_GITHUB_BRANCH (default `main`).
+const triggerRepo = process.env.RAILWAY_TEST_GITHUB_REPO;
+const triggerBranch = process.env.RAILWAY_TEST_GITHUB_BRANCH ?? "main";
+
+test.provider.skipIf(triggerRepo === undefined)(
+  "a github repo service created with a branch keeps one deployment trigger",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { api } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Triggered", {
+            project,
+            environment,
+            repo: triggerRepo!,
+            branch: triggerBranch,
+          });
+          return { api };
+        }),
+      );
+
+      const triggers = yield* readDeploymentTriggers(
+        api.projectId,
+        api.environmentId,
+        api.serviceId,
+      );
+      expect(triggers).toEqual([{ branch: triggerBranch, repository: triggerRepo }]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(api.serviceId)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: ["provider:railway", "provider:railway:service", "live"],
