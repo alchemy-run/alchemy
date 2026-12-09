@@ -192,3 +192,64 @@ test.provider(
     }),
   { tags: tags("host"), timeout: 180_000 },
 );
+
+test.provider(
+  "copies a manifest to a host over SSH and removes it with the unit",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const sshd = yield* throwawaySshd;
+
+      const lingerBefore = (yield* run([
+        "loginctl",
+        "show-user",
+        sshd.user,
+        "--property=Linger",
+        "--value",
+      ])).stdout;
+      yield* Effect.addFinalizer(() =>
+        lingerBefore === "no"
+          ? run(["loginctl", "disable-linger", sshd.user]).pipe(Effect.ignore)
+          : Effect.void,
+      );
+
+      const deploy = (message: string) =>
+        Quadlet.Kube("staged", {
+          yaml: {
+            apiVersion: "v1",
+            kind: "Pod",
+            metadata: { name: `alchemy-test-staged-${stack.stage}`.toLowerCase() },
+            spec: {
+              containers: [{ name: "main", image: "docker.io/library/alpine:3", args: [message] }],
+            },
+          },
+          scope: "user",
+          running: false,
+          linger: true,
+          host: {
+            address: "127.0.0.1",
+            port: sshd.port,
+            user: sshd.user,
+            knownHosts: sshd.knownHosts,
+            configFile: sshd.configFile,
+          },
+        });
+
+      yield* stack.destroy();
+
+      const first = yield* stack.deploy(deploy("one"));
+      expect(first.stagePath).toBeDefined();
+      expect(yield* fs.readFileString(`${first.stagePath}/play.yaml`)).toContain('"one"');
+      expect(yield* fs.readFileString(first.path)).toContain(`Yaml=${first.stagePath}/play.yaml`);
+
+      // A changed manifest is copied again, over the old directory.
+      const second = yield* stack.deploy(deploy("two"));
+      expect(second.stagePath).toBe(first.stagePath);
+      expect(yield* fs.readFileString(`${first.stagePath}/play.yaml`)).toContain('"two"');
+
+      yield* stack.destroy();
+      expect(yield* fs.exists(first.path)).toBe(false);
+      expect(yield* fs.exists(first.stagePath!)).toBe(false);
+    }),
+  { tags: tags("host"), timeout: 180_000 },
+);
