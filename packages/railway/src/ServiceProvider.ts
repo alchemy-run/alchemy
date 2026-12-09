@@ -842,7 +842,7 @@ const ensureInstance = (input: {
     );
     // A new environment materializes every added instance at once, which can
     // take minutes; without the instance, later calls fail far from the cause.
-    return yield* awaitInstance(input.environmentId, input.serviceId, 60);
+    return yield* awaitInstance(input.environmentId, input.serviceId, 40);
   });
 
 // Railway keeps one service per project with an instance per environment.
