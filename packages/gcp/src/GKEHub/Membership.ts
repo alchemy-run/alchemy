@@ -1,4 +1,4 @@
-import * as gkehub from "@distilled.cloud/gcp/unstable/gkehub_v1";
+import * as gkehub from "@distilled.cloud/gcp/gkehub_v1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -205,11 +205,9 @@ export const MembershipProvider = () =>
           .createProjectsLocationsMemberships({
             parent: `projects/${env.project}/locations/${location}`,
             membershipId,
-            body: {
-              description: news.description,
-              labels,
-              endpoint: { gkeCluster: { resourceLink: resourceLinkOf(news.cluster) } },
-            },
+            description: news.description,
+            labels,
+            endpoint: { gkeCluster: { resourceLink: resourceLinkOf(news.cluster) } },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (operation !== undefined) yield* waitForOperation(operation);
@@ -226,7 +224,8 @@ export const MembershipProvider = () =>
             updateMask: [labelsChanged && "labels", descriptionChanged && "description"]
               .filter(Boolean)
               .join(","),
-            body: { labels, description: news.description },
+            labels,
+            description: news.description,
           });
           yield* waitForOperation(operation);
           current = yield* getByName(current.name ?? name);
