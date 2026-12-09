@@ -20,9 +20,3 @@ export class ListMessages extends Convex.Query<ListMessages>()("messages:list", 
   args: Schema.Struct({ channel: Schema.String }),
   returns: Schema.Array(Messages.Document),
 }) {}
-
-// `schema.ts` of the app. It is here, so the schema bundle holds no handler code.
-export class AppSchema extends Convex.SchemaModule<AppSchema>()({
-  main: import.meta.url,
-  tables: [Messages],
-}) {}

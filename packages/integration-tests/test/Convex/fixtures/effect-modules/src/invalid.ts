@@ -21,27 +21,23 @@ const CountLive = Layer.succeed(
   }),
 );
 
-/** Lists `stats:count` in the module `messages`. The types refuse it too. */
+/**
+ * Lists `stats:count` next to the functions of `messages`, so no name in
+ * `modules` fits it. The types of `modules` refuse it under each name.
+ */
 export class ListsAnotherModule extends Convex.Module<ListsAnotherModule>()(
-  "messages",
-  {
-    main: import.meta.url,
-    // @ts-expect-error the path "stats:count" does not start with "messages:"
-    functions: [AddMessage, ListMessages, CountMessages],
-  },
+  { main: import.meta.url, functions: [AddMessage, ListMessages, CountMessages] },
   Layer.mergeAll(MessagesLive, CountLive),
 ) {}
 
 /** Its Layer implements `stats:count`, which the module does not list. The types allow it. */
 export class ImplementsAnotherModule extends Convex.Module<ImplementsAnotherModule>()(
-  "messages",
   { main: import.meta.url, functions: [AddMessage, ListMessages] },
   Layer.mergeAll(MessagesLive, CountLive),
 ) {}
 
 /** Lists `messages:list`, which its Layer does not implement. The types refuse it too. */
 export class ListsMore extends Convex.Module<ListsMore>()(
-  "messages",
   { main: import.meta.url, functions: [AddMessage, ListMessages] },
   // @ts-expect-error the Layer does not provide ListMessages
   Layer.succeed(
@@ -54,16 +50,8 @@ export class ListsMore extends Convex.Module<ListsMore>()(
 
 /** Its Layer also implements `messages:add`, which the module `messages` serves. */
 export class ImplementsListedElsewhere extends Convex.Module<ImplementsListedElsewhere>()(
-  "stats",
   { main: import.meta.url, functions: [CountMessages] },
   Layer.mergeAll(CountLive, MessagesLive),
-) {}
-
-/** A second module with the name `messages` and the same functions. */
-export class SecondMessages extends Convex.Module<SecondMessages>()(
-  "messages",
-  { main: import.meta.url, functions: [AddMessage, ListMessages] },
-  MessagesLive,
 ) {}
 
 export class Peek extends Convex.Query<Peek>()("peek:first", {
@@ -90,7 +78,6 @@ const PeekLive = Layer.mergeAll(
 
 /** A Node.js module with a query. */
 export class NodeWithQuery extends Convex.Module<NodeWithQuery>()(
-  "peek",
   { main: import.meta.url, functions: [Peek, Touch], runtime: "node" },
   PeekLive,
 ) {}

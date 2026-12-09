@@ -22,7 +22,6 @@ const StatsLive = Layer.succeed(
 );
 
 export class StatsModule extends Convex.Module<StatsModule>()(
-  "stats/channels",
   { main: import.meta.url, functions: [CountMessages] },
   StatsLive,
 ) {}

@@ -1,12 +1,13 @@
-// A Node.js module and the schema class in one file. A deploy refuses it:
-// the schema is evaluated in the default runtime, and its bundle would hold
-// this whole file.
+// A Node.js module and the HTTP class in one file. A deploy refuses it: the
+// routes run in the default runtime, and their bundle would hold this whole
+// file.
 import { createHash } from "node:crypto";
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Messages } from "../messages.ts";
 
 export class Hash extends Convex.Action<Hash>()("node_side:hash", {
   args: Schema.Struct({ text: Schema.String }),
@@ -14,7 +15,6 @@ export class Hash extends Convex.Action<Hash>()("node_side:hash", {
 }) {}
 
 export class NodeSide extends Convex.Module<NodeSide>()(
-  "node_side",
   { main: import.meta.url, functions: [Hash], runtime: "node" },
   Layer.succeed(
     Hash,
@@ -24,7 +24,7 @@ export class NodeSide extends Convex.Module<NodeSide>()(
   ),
 ) {}
 
-export class SchemaInNodeFile extends Convex.SchemaModule<SchemaInNodeFile>()({
-  main: import.meta.url,
-  tables: [Messages],
-}) {}
+export class HttpInNodeFile extends Convex.HttpModule<HttpInNodeFile>()(
+  { main: import.meta.url },
+  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
+) {}

@@ -18,7 +18,6 @@ const BarrelLive = Layer.succeed(
 );
 
 export class BarrelModule extends Convex.Module<BarrelModule>()(
-  "barrel",
   { main: import.meta.url, functions: [Ping] },
   BarrelLive,
 ) {}

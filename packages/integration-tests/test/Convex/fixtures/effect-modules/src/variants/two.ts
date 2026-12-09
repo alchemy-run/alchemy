@@ -18,7 +18,6 @@ const EchoLive = Layer.succeed(
 );
 
 export class TwoDefault extends Convex.Module<TwoDefault>()(
-  "two_default",
   { main: import.meta.url, functions: [Echo] },
   EchoLive,
 ) {}
@@ -36,7 +35,6 @@ const HashLive = Layer.succeed(
 );
 
 export class TwoNode extends Convex.Module<TwoNode>()(
-  "two_node",
   { main: import.meta.url, functions: [Hash], runtime: "node" },
   HashLive,
 ) {}

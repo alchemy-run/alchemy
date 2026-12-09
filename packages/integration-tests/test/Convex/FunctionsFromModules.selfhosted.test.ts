@@ -1,6 +1,7 @@
-// Exploration: `Convex.Functions` deploys an app whose modules are classes:
-// `Convex.Module`, one of the default runtime and one of Node.js, and the
-// schema, crons and HTTP classes, to a self-hosted backend in Docker.
+// Exploration: `Convex.Functions` deploys an app that it gets by name:
+// `modules` with `Convex.Module` classes, one of the default runtime and one
+// of Node.js, and `schema`, `crons` and `http`, to a self-hosted backend in
+// Docker.
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import * as Docker from "@alchemy.run/docker";
@@ -22,10 +23,11 @@ import { BACKEND_IMAGE } from "./aws/support.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
-import { CronsUnknownFunction } from "./fixtures/effect-modules/src/invalid-special.ts";
+import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
 import { ImplementsAnotherModule } from "./fixtures/effect-modules/src/invalid.ts";
 import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
-import { AppSchema } from "./fixtures/effect-modules/src/messages.ts";
+import { Messages } from "./fixtures/effect-modules/src/messages.ts";
+import { RawModule } from "./fixtures/effect-modules/src/raw.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import { AnnotatedModule } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
@@ -39,14 +41,26 @@ const options = {
   timeout: 300_000,
 };
 
+const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
+
 const INSTANCE_NAME = "alchemy-push-test";
 /** A fixed test secret: 32 bytes, hex. */
 const INSTANCE_SECRET = Redacted.make(
   "4361726c4d6172784361726c4d6172784361726c4d6172784361726c4d617278",
 );
 
-/** The schema, a default-runtime module, a Node.js module, and a module in a folder. */
-const MODULES = [AppSchema, MessagesModule, DigestModule, StatsModule];
+type Push = Pick<
+  Convex.FunctionsDeclaration,
+  "modules" | "schema" | "crons" | "http" | "via" | "files" | "rootDir"
+>;
+
+/** A default-runtime module, a Node.js module, a module in a folder, and the table. */
+const APP = {
+  modules: { messages: MessagesModule, digest: DigestModule, "stats/channels": StatsModule },
+  schema: [Messages],
+} satisfies Push;
+
+const WAYS: ReadonlyArray<"rolldown" | "folder"> = ["rolldown", "folder"];
 
 interface Backend {
   readonly url: string;
@@ -72,8 +86,6 @@ const makeBackend = Effect.gen(function* () {
     sitePort,
   } satisfies Backend;
 });
-
-type Push = Pick<Convex.FunctionsDeclaration, "modules" | "via">;
 
 const app = (suffix: string, backend: Backend, push?: Push) =>
   Effect.gen(function* () {
@@ -112,6 +124,20 @@ const ready = (backend: Backend) =>
     );
   });
 
+/** The answer of a query of the dashboard, which only the admin key may call. */
+const adminQuery = (backend: Backend, path: string) =>
+  Effect.tryPromise(async (): Promise<unknown> => {
+    const response = await fetch(`${backend.url}/api/query`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Convex ${Redacted.value(backend.adminKey)}`,
+      },
+      body: JSON.stringify({ path, args: {}, format: "json" }),
+    });
+    return await response.json();
+  });
+
 /**
  * The mutation and the query of the default runtime, the Node.js action that
  * calls the query, and the query of the module in a folder. Each way writes
@@ -146,9 +172,9 @@ test.provider(
       yield* ready(backend);
 
       // rolldown is the default for `modules`.
-      yield* stack.deploy(app("both", backend, { modules: MODULES }));
+      yield* stack.deploy(app("both", backend, APP));
       const rolldown = yield* exercise(backend, "rolldown");
-      yield* stack.deploy(app("both", backend, { modules: MODULES, via: "folder" }));
+      yield* stack.deploy(app("both", backend, { ...APP, via: "folder" }));
       const folder = yield* exercise(backend, "folder");
 
       expect(rolldown).toEqual({
@@ -172,7 +198,10 @@ test.provider(
       yield* stack.deploy(app("root", backend));
       yield* ready(backend);
       yield* stack.deploy(
-        app("root", backend, { modules: [...MODULES, BarrelModule, AnnotatedModule] }),
+        app("root", backend, {
+          ...APP,
+          modules: { ...APP.modules, barrel: BarrelModule, annotated: AnnotatedModule },
+        }),
       );
       const client = new ConvexHttpClient(backend.url);
       expect(yield* Effect.tryPromise(() => client.query(anyApi.barrel!.ping!, {}))).toBe("pong");
@@ -185,12 +214,95 @@ test.provider(
   options,
 );
 
+/** The schema that the backend holds as the active one, in its own JSON text. */
+const Schemas = Schema.Struct({
+  value: Schema.Struct({ active: Schema.optional(Schema.String) }),
+});
+
+const activeSchema = (backend: Backend) =>
+  adminQuery(backend, "_system/frontend/getSchemas").pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schemas)),
+    Effect.map(({ value }): unknown =>
+      value.active === undefined ? null : JSON.parse(value.active),
+    ),
+  );
+
+/** A document for `messages` whose `channel` is a number. The table wants a string. */
+const insertRaw = (backend: Backend) =>
+  Effect.tryPromise({
+    try: (): Promise<null> =>
+      new ConvexHttpClient(backend.url).mutation(anyApi.raw!.insert!, { channel: 1 }),
+    catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+  });
+
+/**
+ * `schema.ts` as a file that imports the tables, which Convex's bundler
+ * bundles with the code of the app: the way of a hand-written folder.
+ */
+const SCHEMA_FROM_CODE = {
+  rootDir: MODULES_DIR,
+  files: {
+    "schema.ts": [
+      `import * as Convex from "@alchemy.run/convex/Server";`,
+      `import { Messages } from "../../../../../src/messages.ts";`,
+      ``,
+      `export default Convex.schema(Messages);`,
+      ``,
+    ].join("\n"),
+  },
+} satisfies Push;
+
+test.provider(
+  "the schema written from data has the index, is enforced, and is for the backend the same as the schema bundled from code",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("schema", backend));
+      yield* ready(backend);
+      expect(yield* activeSchema(backend)).toBe(null);
+
+      const withRaw = { ...APP, modules: { ...APP.modules, raw: RawModule } };
+      const views: Array<unknown> = [];
+      for (const via of WAYS) {
+        yield* stack.deploy(app("schema", backend, { ...withRaw, via }));
+        // The query of `messages:list` reads by the index `by_channel`.
+        expect((yield* exercise(backend, `schema-${via}`)).bodies).toEqual(["hello"]);
+        // The backend refuses a document that the schema does not allow.
+        const refused = yield* insertRaw(backend).pipe(Effect.flip);
+        yield* Effect.sync(() => console.log(`REFUSED ${via} ${JSON.stringify(refused)}`));
+        expect(refused).toContain("does not match the schema");
+        expect(refused).toContain("channel");
+        views.push(yield* activeSchema(backend));
+      }
+
+      // The same tables as a schema module that is bundled from code.
+      yield* stack.deploy(app("schema", backend, SCHEMA_FROM_CODE));
+      const fromCode = yield* activeSchema(backend);
+      yield* Effect.sync(() => console.log(`ACTIVE SCHEMA ${JSON.stringify(fromCode)}`));
+      expect(fromCode).not.toBe(null);
+      expect(views).toEqual([fromCode, fromCode]);
+
+      // Without a schema the same write passes. Then the schema comes back,
+      // and the backend refuses the push for the document that is there.
+      yield* stack.deploy(app("schema", backend, { modules: { raw: RawModule } }));
+      expect(yield* activeSchema(backend)).toBe(null);
+      expect(yield* insertRaw(backend)).toBe(null);
+      const exit = yield* stack.deploy(app("schema", backend, withRaw)).pipe(Effect.exit);
+      const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+      yield* Effect.sync(() =>
+        console.log(`PUSH REFUSED ${JSON.stringify(message.slice(0, 600))}`),
+      );
+      expect(message).toContain("SchemaValidationFailed");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
 const listed = (backend: Backend, channel: string) =>
   Effect.tryPromise((): Promise<ReadonlyArray<{ readonly body: string }>> =>
     new ConvexHttpClient(backend.url).query(anyApi.messages!.list!, { channel }),
   );
-
-const WAYS: ReadonlyArray<"rolldown" | "folder"> = ["rolldown", "folder"];
 
 /** What the dashboard's list of cron jobs says about a job, as far as the test reads it. */
 const CronJobs = Schema.Struct({
@@ -213,7 +325,7 @@ for (const via of WAYS) {
         yield* stack.deploy(app(`special-${via}`, backend));
         yield* ready(backend);
         yield* stack.deploy(
-          app(`special-${via}`, backend, { modules: [...MODULES, AppCrons, AppHttp], via }),
+          app(`special-${via}`, backend, { ...APP, crons: AppCrons, http: AppHttp, via }),
         );
 
         // The job `tick` adds a message to the channel `cron` each second.
@@ -227,21 +339,7 @@ for (const via of WAYS) {
         // The job `weekly` has not run. The backend read `0 9 * * MON` as
         // Monday at 09:00 UTC: the dashboard's query gives the next time.
         expect(yield* listed(backend, "weekly")).toEqual([]);
-        const answer: unknown = yield* Effect.tryPromise(async () => {
-          const response = await fetch(`${backend.url}/api/query`, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              authorization: `Convex ${Redacted.value(backend.adminKey)}`,
-            },
-            body: JSON.stringify({
-              path: "_system/frontend/listCronJobs",
-              args: {},
-              format: "json",
-            }),
-          });
-          return await response.json();
-        });
+        const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");
         const { value: jobs } = yield* Schema.decodeUnknownEffect(CronJobs)(answer);
         expect(jobs.map((job) => job.name).toSorted()).toEqual(["tick", "weekly"]);
         const next = jobs.find((job) => job.name === "weekly")?.nextRun.nextTs ?? "0";
@@ -274,6 +372,8 @@ for (const via of WAYS) {
   );
 }
 
+const NOWHERE = { url: "http://127.0.0.1:9", adminKey: Redacted.make("not-a-key") };
+
 test.provider(
   "a cron job for a function that no module serves stops the deploy and names the job and the function",
   (stack) =>
@@ -282,8 +382,9 @@ test.provider(
       const exit = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-cron", {
-            backend: { url: "http://127.0.0.1:9", adminKey: Redacted.make("not-a-key") },
-            modules: [...MODULES, CronsUnknownFunction],
+            backend: NOWHERE,
+            ...APP,
+            crons: UnknownFunction,
           }),
         )
         .pipe(Effect.exit);
@@ -299,7 +400,7 @@ test.provider(
 );
 
 test.provider(
-  "a Layer that implements a function of another module stops the deploy and names the function",
+  "a Layer that implements a function of another module, and an HTTP class in `modules`, stop the deploy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -307,8 +408,8 @@ test.provider(
       const exit = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid", {
-            backend: { url: "http://127.0.0.1:9", adminKey: Redacted.make("not-a-key") },
-            modules: [ImplementsAnotherModule],
+            backend: NOWHERE,
+            modules: { messages: ImplementsAnotherModule },
           }),
         )
         .pipe(Effect.exit);
@@ -317,6 +418,23 @@ test.provider(
       expect(message).toContain("InvalidConvexProject");
       expect(message).toContain(
         'The Layer of the module "messages" implements "stats:count", which the module does not list.',
+      );
+
+      // The types refuse it, and a deploy without type check refuses it too.
+      const routes = yield* stack
+        .deploy(
+          Convex.Functions("Functions-invalid", {
+            backend: NOWHERE,
+            modules: {
+              messages: MessagesModule,
+              // @ts-expect-error the HTTP class is not a module of functions
+              routes: AppHttp,
+            },
+          }),
+        )
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(routes) ? Cause.pretty(routes.cause) : "").toContain(
+        '`modules` holds under "routes" a class that is not made with `Convex.Module`. Pass the HTTP routes as `http`.',
       );
       yield* stack.destroy();
     }),
