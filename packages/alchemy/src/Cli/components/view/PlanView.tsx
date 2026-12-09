@@ -444,10 +444,15 @@ function PlanRowView(props: {
         >
           {modeNote && <Text tone="muted">({modeNote})</Text>}
           {row.id !== row.resourceType ? <Text tone="muted">({row.resourceType})</Text> : null}
-          {row.deletes?.length ? (
-            <Text color={namespaceStyle("delete").color}>(deletes {row.deletes.join(", ")})</Text>
-          ) : null}
         </TaskRow>
+        {/* One line per deletion, so a long list never crowds out the row. */}
+        {row.deletes?.map((deleted) => (
+          <DetailLine key={deleted} paddingLeft={row.depth * 2 + 2}>
+            <Text color={namespaceStyle("delete").color} wrap="truncate-end">
+              deletes {deleted}
+            </Text>
+          </DetailLine>
+        ))}
         {yaml}
       </Box>
     );

@@ -377,19 +377,21 @@ it(
 );
 
 it(
-  "names what an update deletes on its row in the plan review",
+  "names what an update deletes under its row in the plan review, one line each",
   () => {
+    const deletes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"].map(
+      (name) => `Durable Object namespace app_${name}`,
+    );
     const tree = new PlanTree(
-      planWith([
-        {
-          ...updateNode({ classes: ["Space", "Files"] }, { classes: ["Files"] }, "App"),
-          deletes: ["table app_Space"],
-        },
-      ]),
+      planWith([{ ...updateNode({ classes: deletes }, { classes: [] }, "App"), deletes }]),
       { viewport: "full" },
     );
-    const output = formatStatic(<Plan tree={tree} />, { columns: 120 });
-    expect(output).toContain("(deletes table app_Space)");
+    const lines = formatStatic(<Plan tree={tree} />, { columns: 80 }).split("\n");
+    // The row keeps its name and type whole however many things it deletes.
+    expect(lines).toContain("~ App (Test.Resource)");
+    for (const deleted of deletes) {
+      expect(lines.some((line) => line.endsWith(`deletes ${deleted}`))).toBe(true);
+    }
   },
   { tags: ["unit", "local"] },
 );
