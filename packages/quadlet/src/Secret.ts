@@ -11,7 +11,6 @@ import {
   normalizeHost,
   type HostInput,
   type QuadletHost,
-  type Transport,
 } from "./internal/host.ts";
 import { physicalNameOf } from "./internal/quadlet.ts";
 import {
@@ -125,8 +124,6 @@ export interface Secret extends Resource<
  */
 export const Secret = Resource<Secret>("Quadlet.Secret");
 
-const inspect = inspectSecret;
-
 const attributesOf = (
   name: string,
   stored: StoredSecret,
@@ -169,7 +166,7 @@ export const SecretProvider = () =>
 
         lookup: Effect.fn("quadlet.secret.lookup")(function* ({ name, host }) {
           return yield* transports.use(host, (transport) =>
-            inspect(transport, name).pipe(
+            inspectSecret(transport, name).pipe(
               Effect.map((stored) => (stored ? attributesOf(name, stored, host) : undefined)),
             ),
           );
@@ -186,7 +183,7 @@ export const SecretProvider = () =>
           const name = output?.secretName ?? (yield* physicalNameOf(id, olds, instanceId));
           return yield* transports.use(olds.host, (transport) =>
             Effect.gen(function* () {
-              const stored = yield* inspect(transport, name);
+              const stored = yield* inspectSecret(transport, name);
               if (stored === undefined) return undefined;
               const attrs = attributesOf(name, stored, olds.host);
               if (output) return attrs;
@@ -212,7 +209,7 @@ export const SecretProvider = () =>
           // The props did not change, but the stored secret may have, out of band.
           return yield* transports.use(news.host, (transport) =>
             Effect.gen(function* () {
-              const stored = yield* inspect(transport, name);
+              const stored = yield* inspectSecret(transport, name);
               if (stored === undefined || !holds(stored, news.value)) {
                 return { action: "update" } as const;
               }
@@ -234,7 +231,7 @@ export const SecretProvider = () =>
             Effect.gen(function* () {
               // Observe, then write only the delta: a rewrite gives the secret a new id,
               // which restarts every container that reads it.
-              const observed = yield* inspect(transport, name);
+              const observed = yield* inspectSecret(transport, name);
               if (
                 observed === undefined ||
                 !holds(observed, value) ||
@@ -243,7 +240,7 @@ export const SecretProvider = () =>
                 yield* storeSecret(transport, name, value, labels);
                 yield* session.note(`Stored secret ${name}`);
               }
-              const stored = yield* inspect(transport, name);
+              const stored = yield* inspectSecret(transport, name);
               if (stored === undefined) {
                 return yield* new SystemctlError({
                   args: ["podman", "secret", "inspect", name],
@@ -259,7 +256,7 @@ export const SecretProvider = () =>
         delete: Effect.fn("quadlet.secret.delete")(function* ({ instanceId, output }) {
           return yield* transports.use(output.host, (transport) =>
             Effect.gen(function* () {
-              const stored = yield* inspect(transport, output.secretName);
+              const stored = yield* inspectSecret(transport, output.secretName);
               if (stored === undefined) return;
               // A replacement under the same name rewrote the secret under its own
               // instance: the old generation must not remove it.

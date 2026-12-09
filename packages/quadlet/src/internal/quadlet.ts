@@ -502,16 +502,11 @@ export interface LifecycleConfig<P extends QuadletProps> {
 export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>) =>
   Effect.gen(function* () {
     const transports = yield* QuadletTransports;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const podmanKind = KINDS[config.kind].podman;
-
-    /** Staging reads and packs files on the machine that runs the deploy. */
+    /** Staging reads and packs files on the machine that runs the deploy: capture them at build, provide them per call. */
+    const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const withFiles = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
-      effect.pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, path),
-      );
+      effect.pipe(Effect.provideContext(files));
+    const podmanKind = KINDS[config.kind].podman;
 
     const directoryOf = (transport: Transport, props: Pick<QuadletProps, "directory" | "scope">) =>
       props.directory !== undefined
@@ -706,11 +701,11 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
      */
     const removeUnitFile = (
       transport: Transport,
-      systemctl: ReturnType<typeof makeSystemctl>,
       target: { path: string; unitName: string; scope: UnitScope },
       instanceId: string,
     ) =>
       Effect.gen(function* () {
+        const systemctl = makeSystemctl(transport);
         const live = yield* transport.readFileIfPresent(target.path);
         const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
         if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return false;
@@ -949,7 +944,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
               : undefined;
 
           // A user manager that stops with its last session takes the unit with it.
-          if (spec.scope === "user") yield* ensureLinger(transport, systemctl, news, file, session);
+          if (spec.scope === "user") yield* ensureLinger(transport, news, file, session);
 
           // The files the unit reads must be on the host before it starts.
           if (staged) {
@@ -975,7 +970,6 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           if (stale) {
             const removed = yield* removeUnitFile(
               transport,
-              systemctl,
               { ...stale, scope: spec.scope },
               instanceId,
             );
@@ -1073,18 +1067,13 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
 
           // A replacement under the same name rewrote the file under its own
           // instance: the old generation must not stop or remove it.
-          if (!(yield* removeUnitFile(transport, systemctl, output, instanceId))) return;
+          if (!(yield* removeUnitFile(transport, output, instanceId))) return;
 
           // The container is gone, so the build it ran from can go too. Its image stays in the store.
           const companion = output.companion;
           const companionRemoved =
             companion !== undefined &&
-            (yield* removeUnitFile(
-              transport,
-              systemctl,
-              { ...companion, scope: output.scope },
-              instanceId,
-            ));
+            (yield* removeUnitFile(transport, { ...companion, scope: output.scope }, instanceId));
           yield* systemctl.daemonReload(output.scope);
 
           // The generated unit only creates the object, and stopping it keeps it.
@@ -1264,7 +1253,6 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
  */
 const ensureLinger = (
   transport: Transport,
-  systemctl: ReturnType<typeof makeSystemctl>,
   props: QuadletProps,
   file: string,
   session: { note: (message: string) => Effect.Effect<void> },
@@ -1272,7 +1260,7 @@ const ensureLinger = (
   Effect.gen(function* () {
     yield* Effect.annotateCurrentSpan({ file });
     const user = yield* transport.user;
-    if (yield* systemctl.lingers(user)) return;
+    if (yield* makeSystemctl(transport).lingers(user)) return;
     if (props.linger === true) {
       yield* command(transport, ["loginctl", "enable-linger", user]).pipe(
         Effect.mapError((cause) =>
