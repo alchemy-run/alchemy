@@ -53,6 +53,21 @@ export interface Fetcher {
   connect(address: SocketAddress | string, options?: SocketOptions): TcpSocket;
 }
 
+/**
+ * Key under which a typed client carries the native Fetcher it calls. A
+ * client's property names belong to the methods it proxies, so APIs that hand
+ * a Fetcher to workerd read it from here rather than from `raw`.
+ */
+export const FetcherSource: unique symbol = Symbol.for("alchemy/FetcherSource");
+
+export interface FetcherSource {
+  readonly [FetcherSource]: Effect.Effect<cf.Fetcher>;
+}
+
+/** The native Fetcher of a {@link Fetcher} or of a client that carries one. */
+export const nativeFetcherOf = (fetcher: Fetcher | FetcherSource): Effect.Effect<cf.Fetcher> =>
+  FetcherSource in fetcher ? fetcher[FetcherSource] : Effect.succeed(fetcher.raw);
+
 export const toCloudflareFetcher = Effect.fn(function* (fetcher: Fetcher) {
   const context = yield* Effect.context();
   return {
