@@ -31,7 +31,7 @@ import type * as Scope from "effect/Scope";
 import type { AuthConfig } from "./AuthConfig.ts";
 import { type AnyComponent, type ComponentsByName, isLocalComponent } from "./Component.ts";
 import { fromDeployment } from "./Credentials.ts";
-import type { CronJob } from "./CronJob.ts";
+import type { ConvexCronJobs, CronJob } from "./CronJob.ts";
 import type { AnyHttpModule } from "./HttpModule.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
@@ -46,15 +46,22 @@ import {
   describeModules,
   folderOnly,
   implementedPaths,
+  type ModuleInput,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
 import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
-import type { AnyFunctionModule, FunctionPaths, ModulesByName } from "./Module.ts";
+import {
+  type AnyFunctionModule,
+  type FunctionPaths,
+  isModule,
+  type ModulesByName,
+} from "./Module.ts";
+import { isModuleFile, type ModuleFile } from "./ModuleFile.ts";
 import type { Providers } from "./Providers.ts";
 import type { DeclarationServices } from "./Serve.ts";
-import type { Table } from "./Table.ts";
+import type { ConvexSchema, Table } from "./Table.ts";
 
 export {
   BundleFailed,
@@ -382,6 +389,31 @@ export type Functions = Resource<
  * });
  * ```
  *
+ * ### Files That Already Hold Convex Functions
+ * An entry of `modules` can be a file whose exports are Convex functions,
+ * made with `Convex.moduleFile`: a hand-written file, or the output of a
+ * library on top of Convex. `http` takes a file whose default export is
+ * Convex's `HttpRouter`. `schema` takes Convex's own schema and `crons`
+ * Convex's own list of jobs, as values. Alchemy does not run such a file at
+ * deploy, so it sets no variable for it.
+ *
+ * **Example:** Hand-written Convex files, pushed without a `convex/` folder
+ * ```typescript
+ * import schema from "./src/schema.ts";
+ * import crons from "./src/crons.ts";
+ *
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   schema,
+ *   crons,
+ *   modules: {
+ *     messages: Convex.moduleFile(import.meta.resolve("./src/messages.ts")),
+ *     digest: Convex.moduleFile(import.meta.resolve("./src/digest.ts"), { runtime: "node" }),
+ *   },
+ *   http: Convex.moduleFile(import.meta.resolve("./src/http.ts")),
+ * });
+ * ```
+ *
  * The modules are bundled with Alchemy's bundler. An app with a component
  * from a package or with `node.externalPackages` needs Convex's own bundler:
  * Alchemy writes the app to `<rootDir>/.alchemy/convex/<id>/app` and bundles
@@ -402,7 +434,7 @@ export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
  * of an app without one (`modules` and its siblings).
  */
 export type FunctionsDeclaration<
-  Modules = Record<string, AnyFunctionModule>,
+  Modules = Record<string, AnyFunctionModule | ModuleFile>,
   Components = Record<string, AnyComponent>,
 > = Omit<InputProps<FunctionsProps>, "rootDir" | "app"> & {
   /**
@@ -432,24 +464,37 @@ export type FunctionsDeclaration<
    * deployment. Alchemy builds the Layer of each module at deploy, as it does
    * for `functions`, and bundles each module from the file of its class, for
    * the runtime that the class names.
+   *
+   * An entry can also be a file that already holds Convex functions, made
+   * with `Convex.moduleFile`. Alchemy bundles that file and does not run it
+   * at deploy.
    */
   modules?: ModulesByName<Modules>;
   /**
    * `schema.ts` of an app without a `convex/` folder: every table of the
-   * app. Alchemy writes the schema module from the tables at deploy. No file
-   * of the app is bundled for it.
+   * app, or Convex's own schema, which `defineSchema` returns. Alchemy
+   * writes the schema module from it at deploy. No file of the app is
+   * bundled for it.
    */
-  schema?: ReadonlyArray<Table<any, any, any>>;
+  schema?: ReadonlyArray<Table<any, any, any>> | ConvexSchema;
   /**
    * `crons.ts` of an app without a `convex/` folder: every scheduled job,
    * made with `Convex.cronJob`, under its name. The function of a job is one
    * that a class in `modules` lists. A job is data: its name, its schedule,
    * the path of its function and the encoded arguments are a part of this
    * resource's props, and so of the state.
+   *
+   * It also takes Convex's own list of jobs, which `cronJobs()` returns.
+   * Alchemy reads the same data from it.
    */
-  crons?: Readonly<Record<string, CronJob<FunctionPaths<Modules>>>>;
-  /** `http.ts` of an app without a `convex/` folder: the class made with `Convex.HttpModule`. */
-  http?: AnyHttpModule;
+  // `modules` alone says what the modules are: a job names no module into being.
+  crons?: NoInfer<Readonly<Record<string, CronJob<FunctionPaths<Modules>>>>> | ConvexCronJobs;
+  /**
+   * `http.ts` of an app without a `convex/` folder: the class made with
+   * `Convex.HttpModule`, or a file whose default export is Convex's
+   * `HttpRouter`, made with `Convex.moduleFile`.
+   */
+  http?: AnyHttpModule | ModuleFile;
   /**
    * `auth.config.ts` of an app without a `convex/` folder: the providers
    * whose tokens the deployment takes. A value is a text, which can be the
@@ -504,7 +549,10 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       functions,
       ...rest
     } = props;
-    const modules = Object.entries(named).map(([name, module]) => ({ name, module }));
+    const entries: ReadonlyArray<{
+      readonly name: string;
+      readonly module: AnyFunctionModule | ModuleFile;
+    }> = Object.entries(named).map(([name, module]) => ({ name, module }));
     if (
       [props.modules, schema, crons, http, auth, components].every((prop) => prop === undefined)
     ) {
@@ -522,13 +570,19 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       });
     }
     // The types of `modules` say the same. A value can reach it by another way.
-    const stray = modules.find(({ module }) => module.kind !== "functions");
+    const stray = entries.find(
+      ({ module }) => !isModuleFile(module) && !(isModule(module) && module.kind === "functions"),
+    );
     if (stray !== undefined) {
       return yield* new InvalidConvexProject({
         path: "modules",
-        message: `\`modules\` holds under "${stray.name}" a class that is not made with \`Convex.Module\`. Pass the HTTP routes as \`http\`.`,
+        message: `\`modules\` holds under "${stray.name}" a value that is not made with \`Convex.Module\` or \`Convex.moduleFile\`. Pass the HTTP routes as \`http\`.`,
       });
     }
+    // A class has a Layer to build. A file made with `Convex.moduleFile` is not run at deploy.
+    const modules = entries.flatMap(({ name, module }) =>
+      isModuleFile(module) ? [] : [{ name, module }],
+    );
     // A component that the app defines has modules of its own, with their own Layers.
     const mounted = Object.entries(components ?? {}).map(([key, component]) => ({
       key,
@@ -553,7 +607,13 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
         bound: built.bound[index] ?? [],
       };
     };
-    const ofApp = modules.map(implemented);
+    const ofClasses = modules.map(implemented);
+    // In the order of `modules`.
+    const ofApp = entries.flatMap(({ name, module }): ReadonlyArray<ModuleInput> => {
+      if (isModuleFile(module)) return [{ name, file: module }];
+      const built = ofClasses.find((other) => other.name === name);
+      return built === undefined ? [] : [built];
+    });
     const componentInputs: Array<ComponentInput> = [];
     for (const { key, component, modules: listed } of mounted) {
       if (!isLocalComponent(component)) {
@@ -585,8 +645,8 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       node,
       bundler,
     });
-    // The folder of the app comes from a class, which names its file.
-    const anchor = modules[0]?.module ?? http;
+    // The folder of the app comes from a class or a file of `modules`, or from `http`.
+    const anchor = entries[0]?.module ?? http;
     const rootDir =
       rest.rootDir ?? (anchor === undefined ? undefined : yield* packageDirOf(anchor.main));
     if (rootDir === undefined) {

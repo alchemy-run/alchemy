@@ -108,6 +108,26 @@ export const convexInterval = (name: string, duration: Duration.Duration): Inter
 };
 
 /**
+ * Convex's own list of jobs: what `cronJobs()` of `convex/server` returns,
+ * with the jobs that were added to it. `crons` of `Convex.Functions` takes
+ * it in place of jobs made with {@link cronJob}.
+ */
+export interface ConvexCronJobs {
+  readonly isCrons: true;
+  readonly crons: Readonly<Record<string, ConvexCronJob>>;
+}
+
+/** Whether a value is Convex's own list of jobs. */
+export const isConvexCronJobs = (value: unknown): value is ConvexCronJobs =>
+  typeof value === "object" &&
+  value !== null &&
+  "isCrons" in value &&
+  value.isCrons === true &&
+  "crons" in value &&
+  typeof value.crons === "object" &&
+  value.crons !== null;
+
+/**
  * A job as plain data: what the generated `crons` module is written from. It
  * is a part of the resource's props, so the arguments are in the state.
  */
@@ -117,8 +137,16 @@ export interface CronJobSpec {
   readonly path: string;
   /** The encoded arguments, in the JSON form of Convex values. */
   readonly args: JSONValue;
-  readonly schedule: Extract<ConvexCronJob["schedule"], { type: "interval" | "cron" }>;
+  readonly schedule: ConvexCronJob["schedule"];
 }
+
+/** The jobs of Convex's own list, as plain data. */
+export const convexCronJobSpecs = (jobs: ConvexCronJobs): ReadonlyArray<CronJobSpec> =>
+  Object.entries(jobs.crons).map(([name, job]) => {
+    // Convex keeps the arguments as a list of one JSON value.
+    const [args] = Array.isArray(job.args) ? job.args : [job.args];
+    return { name, path: job.name, args: args ?? {}, schedule: job.schedule };
+  });
 
 /**
  * What Convex makes of `jobs`, as plain data. Throws when Convex refuses a
@@ -139,13 +167,5 @@ export const cronJobSpecs = (
       crons.interval(name, convexInterval(name, job.schedule), reference, args);
     }
   }
-  return Object.entries(crons.crons).map(([name, job]) => {
-    const { schedule } = job;
-    if (schedule.type !== "interval" && schedule.type !== "cron") {
-      throw new Error(`The cron job "${name}" has a schedule of the type ${schedule.type}.`);
-    }
-    // Convex keeps the arguments as a list of one JSON value.
-    const [args] = Array.isArray(job.args) ? job.args : [job.args];
-    return { name, path: job.name, args: args ?? {}, schedule };
-  });
+  return convexCronJobSpecs(crons);
 };

@@ -247,6 +247,14 @@ type TablesOf<Tables extends ReadonlyArray<Table<any, any, any>>> = {
 };
 
 /**
+ * Convex's own schema: what `defineSchema` of `convex/server` returns.
+ * `schema` of `Convex.Functions` takes it in place of the tables.
+ */
+export interface ConvexSchema {
+  readonly tables: Readonly<Record<string, unknown>>;
+}
+
+/**
  * The `convex/schema.ts` default export for these tables. Mix in tables
  * defined with `defineTable` by spreading `definition`s into `defineSchema`
  * yourself instead.
