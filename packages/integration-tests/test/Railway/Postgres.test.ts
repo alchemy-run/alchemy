@@ -81,7 +81,11 @@ const readService = Query.fn((id: string) => {
 
 const readServiceInstance = Query.fn((environmentId: string, serviceId: string) => {
   const instance = RailwayApi.serviceInstance({ environmentId, serviceId });
-  return { serviceId: instance.serviceId, image: instance.source.image };
+  return {
+    serviceId: instance.serviceId,
+    image: instance.source.image,
+    deletedAt: instance.deletedAt,
+  };
 });
 
 const readVolumeInstance = Query.fn((id: string) => {
@@ -91,6 +95,7 @@ const readVolumeInstance = Query.fn((id: string) => {
     volumeId: volume.volumeId,
     mountPath: volume.mountPath,
     serviceId: volume.serviceId,
+    deletedAt: volume.deletedAt,
   };
 });
 
@@ -347,8 +352,10 @@ test.provider(
         created.prod.serviceId,
       );
       expect(prodInstance.serviceId).toEqual(created.prod.serviceId);
+      expect(prodInstance.deletedAt).toBeNull();
       const prodVolume = yield* readVolumeInstance(created.prod.volumeInstanceId);
       expect(prodVolume.serviceId).toEqual(created.prod.serviceId);
+      expect(prodVolume.deletedAt).toBeNull();
 
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");

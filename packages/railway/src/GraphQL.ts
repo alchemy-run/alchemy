@@ -76,8 +76,7 @@ export const addServiceInstance = (environmentId: string, serviceId: string, ima
 /**
  * Whether an environment other than `environmentId` holds an instance of the
  * service. A database {@link addServiceInstance} shared with another
- * environment keeps its service and volume when this environment's copy is
- * deleted.
+ * environment keeps its volume when this environment's copy is deleted.
  */
 export const sharedWithOtherEnvironments = (serviceId: string, environmentId: string) =>
   collect(

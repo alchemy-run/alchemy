@@ -1272,27 +1272,30 @@ export const MySQLProvider = () =>
           );
         }
       }
-      // A database another environment shares (see addServiceInstance) keeps
-      // its service and volume: delete only this environment's instance.
-      const shared =
-        serviceId.length > 0 &&
-        environmentId.length > 0 &&
-        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Delete the SERVICE next — its teardown cascades onto the proxies.
+      // Another environment may share it (see addServiceInstance), so delete
+      // only this environment's instance; Railway drops the service with its
+      // last instance.
+      const scoped = environmentId.length > 0;
       if (serviceId.length > 0) {
-        yield* serviceDelete(serviceId, shared ? environmentId : undefined).pipe(
+        yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
           Effect.catchTag("RailwayNotFound", () => Effect.void),
         );
         yield* waitUntilDeleted(
           "Service",
           serviceId,
-          shared
+          scoped
             ? getInstance(environmentId, serviceId).pipe(
                 Effect.map((instance) => instance === undefined),
               )
             : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
         );
       }
+      // The volume is shared too: delete it only once no environment uses it.
+      const shared =
+        scoped &&
+        serviceId.length > 0 &&
+        (yield* sharedWithOtherEnvironments(serviceId, environmentId));
       // Proxies usually disappear with the service; wait for the cascade
       // instead of fighting the teardown's lock, then force-delete any
       // survivor (which no-ops on NotFound).

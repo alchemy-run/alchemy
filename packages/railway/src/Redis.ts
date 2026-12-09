@@ -20,7 +20,6 @@ import {
   addServiceInstance,
   environmentServiceInstances,
   projectServices,
-  sharedWithOtherEnvironments,
   waitUntilDeleted,
 } from "./GraphQL.ts";
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
@@ -837,17 +836,17 @@ export const RedisProvider = () =>
       const serviceId = output.serviceId;
       const environmentId = output.environmentId;
       if (serviceId.length === 0) return;
-      // A database another environment shares (see addServiceInstance)
-      // keeps its service: delete only this environment's instance.
-      const shared =
-        environmentId.length > 0 && (yield* sharedWithOtherEnvironments(serviceId, environmentId));
-      yield* serviceDelete(serviceId, shared ? environmentId : undefined).pipe(
+      // Another environment may share the service (see addServiceInstance), so
+      // delete only this environment's instance; Railway drops the service
+      // with its last instance.
+      const scoped = environmentId.length > 0;
+      yield* serviceDelete(serviceId, scoped ? environmentId : undefined).pipe(
         Effect.catchTag("RailwayNotFound", () => Effect.void),
       );
       yield* waitUntilDeleted(
         "Service",
         serviceId,
-        shared
+        scoped
           ? getInstance(environmentId, serviceId).pipe(
               Effect.map((instance) => instance === undefined),
             )
