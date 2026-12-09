@@ -16,7 +16,7 @@ import { Network, vpcNetworkBinding, type NetworkClient, type NetworkTarget } fr
  * @layer
  * @provides Cloudflare.Tunnel.Network
  * @product Workers VPC
- * @category Networking
+ * @category Cloudflare One (Zero Trust)
  */
 export const NetworkBinding = Layer.effect(
   Network,

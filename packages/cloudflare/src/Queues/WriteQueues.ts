@@ -59,7 +59,7 @@ export interface WriteQueuesClient extends ReadQueuesMetadataClient {
  *
  * @binding
  * @product Queues
- * @category Messaging
+ * @category Storage & Databases
  */
 export interface WriteQueues extends Binding.Service<
   WriteQueues,

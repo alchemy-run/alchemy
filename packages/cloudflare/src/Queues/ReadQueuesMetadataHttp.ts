@@ -52,7 +52,7 @@ export const makeReadQueuesMetadataClient = ({
  * @layer
  * @provides Cloudflare.Queues.ReadQueuesMetadata
  * @product Queues
- * @category Messaging
+ * @category Storage & Databases
  */
 export const ReadQueuesMetadataHttp = Layer.effect(
   ReadQueuesMetadata,

@@ -61,7 +61,7 @@ export interface ReadQueuesMetadataClient {
  *
  * @binding
  * @product Queues
- * @category Messaging
+ * @category Storage & Databases
  */
 export interface ReadQueuesMetadata extends Binding.Service<
   ReadQueuesMetadata,

@@ -15,7 +15,7 @@ import { WriteQueues } from "./WriteQueues.ts";
  * @layer
  * @provides Cloudflare.Queues.WriteQueues
  * @product Queues
- * @category Messaging
+ * @category Storage & Databases
  */
 export const WriteQueuesHttp = Layer.effect(
   WriteQueues,

@@ -81,7 +81,7 @@ export interface NetworkClient {
  *
  * @binding
  * @product Workers VPC
- * @category Networking
+ * @category Cloudflare One (Zero Trust)
  */
 export interface Network extends Binding.Service<
   Network,
