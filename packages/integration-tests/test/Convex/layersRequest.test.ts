@@ -77,7 +77,7 @@ const bindingsSpec = (lookup: Lookup) =>
 const ADMIN_KEY = "push-request-test|not-a-key";
 
 /** The request that the app's own CLI builds in `appDir`. Copied from pushRequest.test.ts. */
-const requestFromCli = Effect.fn(function* (appDir: string) {
+const requestFromCli = Effect.fn(function* (appDir: string, cli: string = CONVEX_CLI) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -93,7 +93,7 @@ const requestFromCli = Effect.fn(function* (appDir: string) {
   );
   const child = yield* spawner.spawn(
     ChildProcess.make(
-      CONVEX_CLI,
+      cli,
       [
         "deploy",
         "--typecheck",
@@ -345,6 +345,42 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
       }),
     local,
   );
+
+  // A folder outside the repository with a catalog app: a `package.json`
+  // that lists `convex`, its own `node_modules`, and a `files.ts` that
+  // exports `files()`. The test runs only when it is set.
+  const outside = process.env.CONVEX_EXPLORE_CATALOG_APP;
+  if (outside !== undefined) {
+    it.effect(
+      "approach D: the files of a catalog app outside the repository give the request that its convex deploy builds",
+      () =>
+        Effect.gen(function* () {
+          const app: { readonly files: () => Record<string, string> } = yield* Effect.promise(
+            () => import(`${outside}/files.ts`),
+          );
+          const input = { rootDir: outside, name: "request-catalog" };
+          const appDir = yield* writeGeneratedFiles(input, () => Effect.succeed(app.files()));
+          const { value: request, ms } = yield* timed(buildPushRequest({ appDir }));
+          const fromCli = yield* requestFromCli(appDir, `${outside}/node_modules/.bin/convex`);
+          expect(textOf(request) === fromCli).toBe(true);
+          yield* Effect.sync(() =>
+            console.log(
+              `OUTSIDE ${JSON.stringify({
+                ms,
+                bytes: textOf(request).length,
+                app: modulesOf(request),
+                components: request.componentDefinitions.map((component) => ({
+                  path: component.definitionPath,
+                  schema: component.schema?.path,
+                  functions: component.functions.map((module) => module.path),
+                })),
+              })}`,
+            ),
+          );
+        }),
+      local,
+    );
+  }
 
   it.effect(
     "sizes and build times, next to the hand-written folder",

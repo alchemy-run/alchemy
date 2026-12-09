@@ -166,36 +166,42 @@ test.provider(
   options,
 );
 
+/** A backend, and on it the functions folder that `files` holds as text. */
+const catalog = (
+  suffix: string,
+  backend: Backend,
+  push?: { readonly rootDir: string; readonly files: Record<string, string> },
+) =>
+  Effect.gen(function* () {
+    const container = yield* Docker.Container("Backend", {
+      name: `alchemy-test-convex-push-layers-${suffix}`,
+      image: BACKEND_IMAGE,
+      environment: { INSTANCE_NAME, INSTANCE_SECRET },
+      ports: [{ external: backend.port, internal: 3210 }],
+      start: true,
+    });
+    if (push !== undefined) {
+      yield* Convex.Functions(`Functions-${suffix}`, {
+        backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
+        // No module of the catalog's Convex host is a file of the app.
+        ...push,
+        // The app outside the repository is in no git work tree.
+        memo: false,
+      });
+    }
+  });
+
 test.provider(
   "the functions of a command catalog, in a component, are pushed from text and answer",
   (stack) =>
     Effect.gen(function* () {
-      const catalog = (backend: Backend, push: boolean) =>
-        Effect.gen(function* () {
-          const container = yield* Docker.Container("Backend", {
-            name: "alchemy-test-convex-push-layers-catalog",
-            image: BACKEND_IMAGE,
-            environment: { INSTANCE_NAME, INSTANCE_SECRET },
-            ports: [{ external: backend.port, internal: 3210 }],
-            start: true,
-          });
-          if (push) {
-            yield* Convex.Functions("Functions-catalog", {
-              backend: {
-                url: Output.map(container.id, () => backend.url),
-                adminKey: backend.adminKey,
-              },
-              rootDir: CATALOG_DIR,
-              // No module of the catalog's Convex host is a file of the app.
-              files: catalogFiles(),
-            });
-          }
-        });
       yield* stack.destroy();
       const backend = yield* makeBackend;
-      yield* stack.deploy(catalog(backend, false));
+      yield* stack.deploy(catalog("catalog", backend));
       yield* ready(backend);
-      yield* stack.deploy(catalog(backend, true));
+      yield* stack.deploy(
+        catalog("catalog", backend, { rootDir: CATALOG_DIR, files: catalogFiles() }),
+      );
 
       const client = new ConvexHttpClient(backend.url);
       const note = { channel: "general", body: "hello" };
@@ -220,6 +226,56 @@ test.provider(
     }),
   options,
 );
+
+/**
+ * A folder outside the repository with a catalog app: a `package.json`, and
+ * a `files.ts` that exports `files()`. The test runs only when it is set.
+ */
+const OUTSIDE = process.env.CONVEX_EXPLORE_CATALOG_APP;
+if (OUTSIDE !== undefined) {
+  test.provider(
+    "the functions of a catalog app outside the repository are pushed from text and answer",
+    (stack) =>
+      Effect.gen(function* () {
+        const outside: {
+          readonly files: () => Record<string, string>;
+          /** Calls of functions in `probe`, and a part of what each returns. */
+          readonly checks: ReadonlyArray<{
+            readonly kind: "query" | "mutation";
+            readonly fn: string;
+            readonly args: Record<string, unknown>;
+            readonly result: unknown;
+          }>;
+        } = yield* Effect.promise(() => import(`${OUTSIDE}/files.ts`));
+        yield* stack.destroy();
+        const backend = yield* makeBackend;
+        yield* stack.deploy(catalog("outside", backend));
+        yield* ready(backend);
+        yield* stack.deploy(
+          catalog("outside", backend, { rootDir: OUTSIDE, files: outside.files() }),
+        );
+
+        const client = new ConvexHttpClient(backend.url);
+        // Commands of the app's catalog, through its component.
+        expect(outside.checks.length).toBeGreaterThan(0);
+        for (const check of outside.checks) {
+          const reference = anyApi.probe![check.fn]!;
+          const result: unknown = yield* Effect.tryPromise(() =>
+            check.kind === "query"
+              ? client.query(reference, check.args)
+              : client.mutation(reference, check.args),
+          );
+          if (typeof check.result === "object" && check.result !== null) {
+            expect(result).toMatchObject(check.result);
+          } else {
+            expect(result).toBe(check.result);
+          }
+        }
+        yield* stack.destroy();
+      }),
+    options,
+  );
+}
 
 for (const [name, way] of WAYS) {
   test.provider(
