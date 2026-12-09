@@ -558,8 +558,8 @@ const waitUntilSynced = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      // Five minutes: a new environment creates many volumes, which sync slowly.
-      times: 60,
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
       schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () => getByInstanceId(volumeInstanceId)),
@@ -575,8 +575,8 @@ const waitForInstance = (environmentId: string, projectId: string, volumeId: str
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      // Five minutes: a new environment creates many volumes, which sync slowly.
-      times: 60,
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
       schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () =>

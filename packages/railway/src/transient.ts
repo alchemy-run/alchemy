@@ -27,23 +27,17 @@ export const waitOutCreateRateLimit = <A, E extends { readonly _tag: string }, R
 
 /**
  * Railway throttles volume creation: a new environment that creates many
- * volumes at once is answered `You are creating volumes too quickly. Try
- * again in a sec`. Railway sends that as `BAD_USER_INPUT`, so the SDK types
- * it as `RailwayValidationError`, not `RailwayRateLimited`. Retry that
- * rejection (and `RailwayRateLimited`) every 5 seconds, up to 30 times; a
- * throttled create created nothing. Other validation errors propagate.
+ * volumes at once is answered `You are creating volumes too quickly`. A
+ * throttled create created nothing, so retry it every 5 seconds, up to 10
+ * times.
  */
 export const waitOutVolumeCreateThrottle = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   effect.pipe(
     Effect.retry({
-      while: (error) =>
-        error._tag === "RailwayRateLimited" ||
-        (error._tag === "RailwayValidationError" &&
-          "message" in error &&
-          String(error.message).includes("creating volumes too quickly")),
-      times: 30,
+      while: (error) => error._tag === "RailwayRateLimited",
+      times: 10,
       schedule: Schedule.spaced("5 seconds"),
     }),
   );

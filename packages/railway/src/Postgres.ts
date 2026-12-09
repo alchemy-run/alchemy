@@ -812,8 +812,8 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.PostgresVolumePending",
-      times: 60,
-      // Volume attachment can lag creation by minutes in a new environment.
+      times: 18,
+      // Volume attachment lags creation in a new environment.
       // Keep the wait bounded and retain the volume ID/state on exhaustion.
       schedule: Schedule.spaced("5 seconds"),
     }),

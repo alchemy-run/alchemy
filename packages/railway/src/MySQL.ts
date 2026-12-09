@@ -808,8 +808,8 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.MySQLVolumePending",
-      // Five minutes: a new environment creates many volumes, which sync slowly.
-      times: 60,
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
       schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.MySQLVolumePending", () => observe),
