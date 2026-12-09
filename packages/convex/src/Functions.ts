@@ -480,7 +480,7 @@ export const Functions = Object.assign((id: string, props: FunctionsDeclaration)
   (<const Id extends string>(
     id: Id,
     props: FunctionsDeclaration,
-  ) => ReturnType<typeof FunctionsResource>);
+  ) => Effect.Effect<Functions, never, Providers>);
 
 const plain = (env: FunctionsProps["env"]) =>
   Object.fromEntries(
