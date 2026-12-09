@@ -92,6 +92,8 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
+A deployment that can't evaluate the schema gives no table sizes. The deploy then stops with `LargeIndexDeletion` when the push drops any index, and the other two checks don't run.
+
 ## Bind resources from your functions
 
 When your actions bind other resources, pass their Layer as `functions`, and the push sets what those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).

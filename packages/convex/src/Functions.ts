@@ -103,7 +103,8 @@ export type FunctionsProps = FunctionsTarget & {
    * Push when it drops an index of a table with 100,000 documents or more,
    * or adds one that is not staged to such a table. Without it the deploy
    * fails before the push, as `convex deploy` does without
-   * `--skip-large-indexes-check`.
+   * `--skip-large-indexes-check`. When the deployment gives no table sizes,
+   * it also fails for a push that drops any index.
    * @default false
    */
   skipLargeIndexesCheck?: boolean;
@@ -201,6 +202,10 @@ export type Functions = Resource<
  * (`LargeIndexDeletion`), adds an index that is not staged to such a table
  * and would wait for its backfill (`LargeIndexBackfill`), or discards the
  * validation of a staged validator (`StagedValidatorDeletion`).
+ *
+ * A deployment that cannot evaluate the schema gives no table sizes. The
+ * deploy then stops with `LargeIndexDeletion` when the push drops any index,
+ * and the other two checks do not run.
  *
  * **Example:** Allow a push that changes indexes of large tables
  * ```typescript

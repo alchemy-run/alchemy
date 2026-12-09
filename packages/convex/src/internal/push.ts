@@ -7,7 +7,7 @@ import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "../Credentials.ts";
 import { buildPushRequest, type PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
-import { checkSchema } from "./schemaChecks.ts";
+import { checkRemovedIndexes, checkSchema } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
 export type PushTarget =
@@ -22,7 +22,7 @@ export type PushTarget =
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
   /** What the deployment answered, with every secret removed. */
   readonly message: string;
-  readonly step: "startPush" | "waitForSchema" | "finishPush";
+  readonly step: "evaluatePush" | "startPush" | "waitForSchema" | "finishPush";
   /** The kind of failure, such as `InvalidConfig` or `BadAdminKey`. */
   readonly code: string;
 }> {}
@@ -70,7 +70,7 @@ const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
   "InvalidInput",
 ]);
 
-/** The body of `startPush` and of `evaluateSchema`. */
+/** The body of `startPush`, `evaluateSchema` and `evaluatePush`. */
 export const pushBody = (
   adminKey: Redacted.Redacted<string>,
   request: PushRequest,
@@ -141,13 +141,14 @@ export const pushCode = <R>(input: {
   const prepare = Effect.gen(function* () {
     const body = pushBody(adminKey, yield* buildPushRequest({ appDir: input.rootDir }));
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
-      // As in the CLI, the checks are advisory: a failed evaluation skips them.
+      // As in the CLI, a failed evaluation skips the backfill check and the
+      // staged validator check. The deletion check then reads evaluatePush.
       const evaluation = yield* Push.evaluateSchema(body).pipe(
         onTarget,
         Effect.catch((error) =>
           Effect.as(
             Effect.logDebug(
-              `Skipped the schema checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
+              `Skipped the backfill and staged validator checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
             ),
             undefined,
           ),
@@ -159,6 +160,12 @@ export const pushCode = <R>(input: {
           skipLargeIndexesCheck: input.skipLargeIndexesCheck,
           allowUnstagingSchema: input.allowUnstagingSchema,
         });
+      } else if (!input.skipLargeIndexesCheck) {
+        const predicted = yield* Push.evaluatePush(body).pipe(
+          onTarget,
+          Effect.mapError(failed("evaluatePush")),
+        );
+        yield* checkRemovedIndexes(predicted, { url });
       }
     }
     const started = yield* Push.startPush(body).pipe(
@@ -171,6 +178,8 @@ export const pushCode = <R>(input: {
     );
     let schema = yield* wait;
     while (schema.type === "inProgress") schema = yield* wait;
+    const status: string = schema.type;
+    if (schema.type === "complete") return started;
     if (schema.type === "failed") {
       return yield* new SchemaValidationFailed({
         tableName: schema.tableName ?? undefined,
@@ -183,7 +192,11 @@ export const pushCode = <R>(input: {
     if (schema.type === "raceDetected") {
       return yield* concurrent("the schema of this push was replaced by another push");
     }
-    return started;
+    // The commit follows only an explicit `complete`.
+    return yield* failed("waitForSchema")({
+      _tag: "UnexpectedSchemaStatus",
+      message: `the deployment gave the schema status ${status}, which is not complete`,
+    });
   });
 
   const commit = (started: Push.StartPushResponse) =>

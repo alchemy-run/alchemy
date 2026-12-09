@@ -12,8 +12,8 @@ export interface IndexOnLargeTable {
   readonly componentPath: string;
   /** `<table>.<index>`. */
   readonly name: string;
-  /** The documents in the table. */
-  readonly documents: number;
+  /** The documents in the table. Absent when the deployment could not give the size. */
+  readonly documents?: number;
 }
 
 export interface DiscardedValidator {
@@ -22,7 +22,7 @@ export interface DiscardedValidator {
   readonly tableName: string;
 }
 
-/** The push drops an index of a large table. Nothing was pushed. */
+/** The push drops an index of a large table, or of a table whose size is unknown. Nothing was pushed. */
 export class LargeIndexDeletion extends Data.TaggedError("LargeIndexDeletion")<{
   readonly message: string;
   readonly indexes: ReadonlyArray<IndexOnLargeTable>;
@@ -88,14 +88,23 @@ export const discardedValidators = (
     })),
   );
 
+/** The indexes that the push drops, as `evaluatePush` lists them: with no table size. */
+export const removedIndexes = (
+  evaluation: Push.EvaluatePushResponse,
+): ReadonlyArray<IndexOnLargeTable> =>
+  Object.entries(evaluation.schemaChange.indexDiffs ?? {}).flatMap(([componentPath, diff]) =>
+    (diff?.removedIndexes ?? []).map((index) => ({ componentPath, name: index.name })),
+  );
+
 const inComponent = (componentPath: string, name: string) =>
   componentPath === "" ? name : `${componentPath}:${name}`;
 
 const listed = (indexes: ReadonlyArray<IndexOnLargeTable>) =>
   indexes
-    .map(
-      (index) => `${inComponent(index.componentPath, index.name)} (${index.documents} documents)`,
-    )
+    .map((index) => {
+      const name = inComponent(index.componentPath, index.name);
+      return index.documents === undefined ? name : `${name} (${index.documents} documents)`;
+    })
     .join(", ");
 
 /** Fails for a push that `convex deploy` stops without a terminal. A check that a prop allows does not run. */
@@ -132,5 +141,23 @@ export const checkSchema = Effect.fn(function* (
         message: `This push discards the staged schema validation of ${tables.map((table) => inComponent(table.componentPath, table.tableName)).join(", ")} on ${url}. A validator that is staged again starts its validation from zero. Set allowUnstagingSchema to allow it.`,
       });
     }
+  }
+});
+
+/**
+ * The deletion check for a deployment that gave no schema evaluation. The CLI
+ * sizes the tables with a system query then. Here no size is known, so a push
+ * that drops any index fails.
+ */
+export const checkRemovedIndexes = Effect.fn(function* (
+  evaluation: Push.EvaluatePushResponse,
+  options: { readonly url: string },
+) {
+  const removed = removedIndexes(evaluation);
+  if (removed.length > 0) {
+    return yield* new LargeIndexDeletion({
+      indexes: removed,
+      message: `This push drops indexes on ${options.url}: ${listed(removed)}. The backend could not give the sizes of their tables, so the push stops as for a large table. The documents stay, but a dropped index must be backfilled again to get it back. Set skipLargeIndexesCheck: true to confirm the push.`,
+    });
   }
 });
