@@ -1115,6 +1115,25 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Polar",
+    intro:
+      "Polar products, prices, meters, benefits, discounts, checkout links and webhooks as Stack resources, with usage events, checkouts and customer entitlements as bindings in a Worker or Lambda.",
+    pages: {
+      slugs: [
+        "polar/index",
+        "polar/what-is-polar",
+        "polar/setup",
+        "polar/organizations-and-tokens",
+        "polar/products",
+        "polar/benefits",
+        "polar/usage-billing",
+        "polar/checkout",
+        "polar/customers",
+        "polar/webhooks",
+      ],
+    },
+  },
+  {
     heading: "Docker",
     intro:
       "Local and CI Docker as Stack resources — images, containers, networks, and volumes driven through the active Docker CLI context; cloud container runtimes (Cloudflare Containers, ECS) consume the pushed image refs from their own hubs.",

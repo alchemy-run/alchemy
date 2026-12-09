@@ -1,0 +1,82 @@
+---
+title: Benefits
+description: Feature flags, meter credits, license keys, downloads and integrations that a Polar purchase grants and revokes.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **benefit** is what a customer gets for buying a product. Polar keeps a **grant** per customer and benefit: it grants the benefit when an order is paid or a subscription starts, and revokes it when the subscription ends. Your app never tracks who paid for what; it asks Polar what a customer has.
+
+<Tree
+  nodes={[
+    { id: "team", label: "Team", type: "Product" },
+    { id: "sso", label: "Single sign-on", type: "Benefit · feature flag", icon: "badge-check" },
+    { id: "cust", label: "user-42", type: "Customer", icon: "circle-user-round" },
+    { id: "grant", label: "Single sign-on", type: "grant · active", parent: "cust", tone: "accent" },
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+  ]}
+  links={[
+    { from: "team", to: "sso", label: "grants" },
+    { from: "sso", to: "grant", label: "granted on payment" },
+    { from: "api", to: "cust", label: "reads state" },
+  ]}
+  caption="The product says which benefits it grants. Each paying customer holds a grant, and the Worker checks the grant instead of the payment."
+/>
+
+## Feature flags
+
+A `feature_flag` benefit is an entitlement your app checks:
+
+```typescript
+const sso = yield* Polar.Benefit("Sso", {
+  type: "feature_flag",
+  description: "Single sign-on",
+});
+```
+
+Check it at runtime with a customer's state:
+
+```typescript
+const customerState = yield* Polar.GetCustomerStateByExternalId();
+
+const state = yield* customerState({ external_id: userId });
+const hasSso = state.granted_benefits.some((grant) => grant.benefit_id === ssoId);
+```
+
+## Meter credits
+
+`meter_credit` adds units to a [meter](/polar/usage-billing) each period, so a plan can include usage before metered prices charge for more:
+
+```typescript
+const credits = yield* Polar.Benefit("ApiCredits", {
+  type: "meter_credit",
+  description: "10k API calls / month",
+  meterId: apiCalls.id,
+  units: 10_000,
+  rollover: true,
+});
+```
+
+## License keys
+
+Polar issues, validates and counts activations of license keys:
+
+```typescript
+const keys = yield* Polar.Benefit("LicenseKeys", {
+  type: "license_keys",
+  description: "Desktop app license",
+  prefix: "ACME",
+  expires: { ttl: 1, timeframe: "year" },
+  activations: { limit: 3, enableCustomerAdmin: true },
+});
+```
+
+Validate a key from your app with `Polar.ValidateLicenseKey`, and activate it on a machine with `Polar.ActivateLicenseKey`.
+
+## Custom benefits and integrations
+
+A `custom` benefit is one you fulfil yourself, with a private `note` the customer sees. `downloadables` shares uploaded files, and `discord`, `github_repository` and `slack_shared_channel` grant a role, repository access or a channel once the matching Polar integration is installed in your organization.
+
+## Changes
+
+Changing a benefit's `type` replaces it; everything else updates in place. Destroying a benefit revokes it from everyone who has it. See the [`Benefit` reference](/providers/polar/reference/benefit).

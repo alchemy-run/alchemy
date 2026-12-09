@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { checkoutLinksGet } from "@distilled.cloud/polar";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -80,5 +81,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(first.link.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

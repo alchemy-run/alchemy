@@ -1,0 +1,106 @@
+---
+title: Usage billing
+description: Send usage events from your app, turn them into quantities with Polar meters, and charge for them with metered prices.
+---
+
+import Log from "../../../components/diagrams/Log.astro";
+
+Usage billing in Polar has three parts. Your app sends **events**: a name, the customer, and metadata such as how many tokens a request used. A **meter** picks events with a filter and aggregates them into a quantity per customer and period. A **metered price** on a product charges for that quantity when the period ends.
+
+<Log
+  lanes={[
+    {
+      id: "events",
+      label: "user-42's events",
+      type: "ingested by your Worker",
+      records: ["api_call", "page_view", "api_call", "api_call", "page_view", "api_call"],
+    },
+  ]}
+  cursors={[{ lane: "events", at: 6, label: "API calls meter: 4" }]}
+  writer="IngestEvents"
+  caption="Every event is kept. The API calls meter matches name = api_call and counts four of the six; a second meter could count page views from the same events."
+/>
+
+## Declare a meter
+
+A meter's `filter` matches events by name, timestamp, or a metadata key, and its `aggregation` turns them into a quantity:
+
+```typescript
+const apiCalls = yield* Polar.Meter("ApiCalls", {
+  name: "API calls",
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "api_call" }],
+  },
+  aggregation: { func: "count" },
+});
+```
+
+Sum a numeric metadata property instead of counting, and show it in its own unit:
+
+```typescript
+const tokens = yield* Polar.Meter("Tokens", {
+  unit: "token",
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "llm_completion" }],
+  },
+  aggregation: { func: "sum", property: "total_tokens" },
+});
+```
+
+`max`, `min` and `avg` work the same way. Polar no longer accepts new `unique` aggregations.
+
+## Charge for it
+
+A `metered_unit` price on a product charges per unit of the meter, in cents:
+
+```typescript
+const api = yield* Polar.Product("Api", {
+  recurringInterval: "month",
+  prices: [
+    { amountType: "fixed", priceAmount: 1000 },
+    { amountType: "metered_unit", meterId: apiCalls.id, unitAmount: "0.5", capAmount: 10000 },
+  ],
+});
+```
+
+`capAmount` caps the charge per period. A [meter-credit benefit](/polar/benefits#meter-credits) includes units before the price applies.
+
+## Send events
+
+`Polar.IngestEvents` sends events from your Worker or Lambda. Identify the customer by your own id:
+
+```typescript
+const ingest = yield* Polar.IngestEvents();
+
+yield* ingest({
+  events: [
+    {
+      name: "llm_completion",
+      external_customer_id: userId,
+      metadata: { total_tokens: 1832, model: "claude" },
+    },
+  ],
+});
+```
+
+## Read usage
+
+`Polar.GetMeterQuantities` returns a meter's quantity over time, and `Polar.ListCustomerMeters` what each customer has used and has left:
+
+```typescript
+const quantities = yield* Polar.GetMeterQuantities();
+
+const usage = yield* quantities({
+  id: meterId,
+  start_timestamp: "2026-12-01T00:00:00Z",
+  end_timestamp: "2026-12-31T23:59:59Z",
+  interval: "day",
+  external_customer_id: userId,
+});
+```
+
+## Destroying a meter
+
+Polar can't delete a meter, so destroying it archives it, and deploying the same logical id again restores the archived meter. See the [`Meter` reference](/providers/polar/reference/meter).

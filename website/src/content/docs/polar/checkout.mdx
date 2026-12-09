@@ -1,0 +1,103 @@
+---
+title: Checkout
+description: Sell with Polar's hosted checkout, through permanent checkout links or a checkout per visitor, with discounts, custom fields and embedding.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **checkout** is Polar's hosted payment page: it shows one or more products, takes the card, applies tax, and creates the order or subscription. You start one two ways. A **checkout link** is a permanent URL you declare in the Stack and share. A runtime can create a checkout per visitor, prefilled with who they are.
+
+<Tree
+  nodes={[
+    { id: "link", label: "BuyPro", type: "Checkout link · stable URL", icon: "link" },
+    { id: "page", label: "checkout", type: "Polar's hosted page" },
+    { id: "monthly", label: "Pro (monthly)", type: "Product", parent: "page" },
+    { id: "yearly", label: "Pro (yearly)", type: "Product", parent: "page" },
+    { id: "field", label: "company", type: "Custom field", parent: "page" },
+    { id: "launch", label: "LAUNCH25", type: "Discount", icon: "percent" },
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+  ]}
+  links={[
+    { from: "link", to: "page", label: "opens" },
+    { from: "api", to: "page", label: "creates one per visitor" },
+    { from: "launch", to: "page", label: "applies" },
+  ]}
+  caption="A link and a runtime open the same hosted page: the products to choose from, the questions you ask, and the discount that applies."
+/>
+
+## Checkout links
+
+```typescript
+const buy = yield* Polar.CheckoutLink("BuyPro", {
+  products: [monthly.id, yearly.id],
+  successUrl: "https://example.com/welcome?checkout_id={CHECKOUT_ID}",
+});
+// buy.url
+```
+
+Every field updates in place and the URL stays the same, so a link in an email keeps working after you change the products.
+
+## A checkout per visitor
+
+`Polar.CreateCheckout` starts a checkout for the signed-in user, so the order is tied to your user id:
+
+```typescript
+const createCheckout = yield* Polar.CreateCheckout();
+
+const checkout = yield* createCheckout({
+  body: {
+    products: [productId],
+    external_customer_id: userId,
+    customer_email: email,
+    success_url: "https://example.com/welcome?checkout_id={CHECKOUT_ID}",
+  },
+});
+// redirect to checkout.url
+```
+
+## Discounts
+
+A discount takes a percentage (in basis points) or a fixed amount per currency off, for one payment, every payment, or some months:
+
+```typescript
+const launch = yield* Polar.Discount("Launch", {
+  code: "LAUNCH25",
+  type: "percentage",
+  basisPoints: 2500,
+  duration: "repeating",
+  durationInMonths: 3,
+});
+```
+
+Apply it to a link with `discountId: launch.id`, or let buyers type the code. Polar can't change a discount's `type` or `duration`, so changing either replaces it.
+
+## Custom fields
+
+A custom field asks the buyer a question: text, a number, a date, a checkbox or a choice. Attach it to a product:
+
+```typescript
+const company = yield* Polar.CustomField("Company", {
+  type: "text",
+  slug: "company",
+  name: "Company",
+});
+
+const pro = yield* Polar.Product("Pro", {
+  recurringInterval: "month",
+  prices: [{ amountType: "fixed", priceAmount: 2000 }],
+  attachedCustomFields: [{ customFieldId: company.id, required: true }],
+});
+```
+
+Answers arrive on the checkout and order as `custom_field_data.company`.
+
+## Embed checkout on your site
+
+Polar's embedded checkout opens the page in an iframe on your site. Allow each site with `EmbedHost`:
+
+```typescript
+yield* Polar.EmbedHost("Site", { host: "example.com" });
+yield* Polar.EmbedHost("Previews", { host: "*.preview.example.com" });
+```
+
+HTTPS is always allowed; HTTP only for local hosts like `localhost`.

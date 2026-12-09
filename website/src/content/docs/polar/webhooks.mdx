@@ -1,0 +1,52 @@
+---
+title: Webhooks
+description: Receive Polar events — orders paid, subscriptions canceled, benefits granted — in a Worker, verified with Standard Webhooks signatures.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Polar tells your app what happened by **webhooks**: it POSTs each event to an endpoint's URL, signed with the endpoint's secret the Standard Webhooks way (`webhook-id`, `webhook-timestamp` and `webhook-signature` headers). Polar retries a delivery that fails, so the same event can arrive more than once.
+
+<Tree
+  nodes={[
+    { id: "polar", label: "acme", type: "Polar organization" },
+    { id: "endpoint", label: "alchemy-…", type: "Webhook endpoint · order.paid", parent: "polar", specs: [["secret", "whsec_…"]] },
+    { id: "api", label: "Api", type: "your Worker" },
+    { id: "route", label: "/webhooks/polar", type: "verifies, then runs your handler", parent: "api", specs: [["secret", "bound at deploy"]] },
+  ]}
+  links={[{ from: "endpoint", to: "route", label: "POSTs signed events" }]}
+  caption="consumeEvents creates the endpoint at the Worker's URL and binds the same secret into the Worker, which refuses any delivery it can't verify."
+/>
+
+## Handle events in a Worker
+
+`Polar.consumeEvents` creates the endpoint, binds its secret, and runs your handler for each verified delivery:
+
+```typescript
+yield* Polar.consumeEvents(
+  { events: ["order.paid", "subscription.canceled"] },
+  Effect.fn(function* (event) {
+    if (event.type === "order.paid") {
+      // event.data is the Order
+    }
+  }),
+);
+```
+
+Provide `Polar.ConsumeEventsLive` on the Worker. A delivery with a bad signature gets a 401 and never reaches the handler. Dedupe on `event.event_id`: it stays the same across retries.
+
+Under `alchemy dev` the Worker isn't public, so no endpoint is created.
+
+## Endpoints elsewhere
+
+Declare a `WebhookEndpoint` to send events to a URL you own, or as messages to a Discord or Slack channel:
+
+```typescript
+const sales = yield* Polar.WebhookEndpoint("SalesChannel", {
+  url: discordWebhookUrl,
+  format: "discord",
+  events: ["order.paid"],
+});
+```
+
+`apiVersion` pins the payload version, so a new Polar release doesn't change what your handler receives. Polar endpoints carry no metadata, so a generated endpoint name starts with `alchemy-`, which is how Alchemy finds the endpoints it owns.

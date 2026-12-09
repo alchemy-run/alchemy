@@ -5,6 +5,7 @@ import { discountsGet } from "@distilled.cloud/polar";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -98,5 +99,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(replaced.id)).toEqual(true);
     }).pipe(Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

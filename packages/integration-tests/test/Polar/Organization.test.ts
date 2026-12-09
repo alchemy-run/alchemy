@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { organizationDomainsList, organizationsListEmbedHosts } from "@distilled.cloud/polar";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -39,7 +40,7 @@ test.provider(
       yield* stack.destroy();
       expect(yield* hosts()).not.toContain(`*.${host}`);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );
 
 test.provider(
@@ -68,5 +69,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* listed()).not.toContain(domain);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

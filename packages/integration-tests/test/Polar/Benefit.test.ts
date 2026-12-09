@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { benefitsGet } from "@distilled.cloud/polar";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -77,7 +78,7 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(replaced.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );
 
 test.provider(
@@ -135,5 +136,5 @@ test.provider(
       expect(yield* isGone(first.credits.id)).toEqual(true);
       expect(yield* isGone(first.keys.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

@@ -5,6 +5,7 @@ import { webhooksGetWebhookEndpoint } from "@distilled.cloud/polar";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -62,5 +63,5 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(created.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

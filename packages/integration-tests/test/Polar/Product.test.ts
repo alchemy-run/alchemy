@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import { productsGet } from "@distilled.cloud/polar";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import { polarSandbox } from "./limit.ts";
 
 const { test } = Test.make({ providers: Polar.providers() });
 
@@ -104,7 +105,7 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(first.pro.id)).toEqual(true);
     }),
-  { tags, timeout: 180_000 },
+  { tags, timeout: 180_000, exclusive: polarSandbox },
 );
 
 test.provider(
@@ -131,7 +132,7 @@ test.provider(
       yield* stack.destroy();
       expect(yield* isGone(yearly.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );
 
 test.provider(
@@ -194,7 +195,7 @@ test.provider(
       expect(yield* isGone(tip.id)).toEqual(true);
       expect(yield* isGone(seats.id)).toEqual(true);
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );
 
 test.provider(
@@ -214,5 +215,5 @@ test.provider(
       expect((yield* provider.lookup!({ externalId }))?.id).toEqual(product.id);
       yield* stack.destroy();
     }),
-  { tags, timeout: 120_000 },
+  { tags, timeout: 120_000, exclusive: polarSandbox },
 );

@@ -56,6 +56,7 @@ function providersSidebarEntry() {
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
       { label: "Stripe", link: "/stripe" },
+      { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
       { label: "Kubernetes", link: "/kubernetes" },
       { label: "Rivet", link: "/rivet" },
@@ -1997,6 +1998,37 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Stripe"),
+          ],
+        },
+        {
+          label: "Polar",
+          items: [
+            { label: "Overview", link: "/polar" },
+            { label: "What is Polar?", link: "/polar/what-is-polar" },
+            { label: "Setup", link: "/polar/setup" },
+            {
+              label: "Accounts & access",
+              items: [
+                { label: "Organizations and tokens", link: "/polar/organizations-and-tokens" },
+              ],
+            },
+            {
+              label: "Catalog",
+              items: [
+                { label: "Products and prices", link: "/polar/products" },
+                { label: "Benefits", link: "/polar/benefits" },
+                { label: "Usage billing", link: "/polar/usage-billing" },
+              ],
+            },
+            {
+              label: "Selling",
+              items: [
+                { label: "Checkout", link: "/polar/checkout" },
+                { label: "Customers and entitlements", link: "/polar/customers" },
+                { label: "Webhooks", link: "/polar/webhooks" },
+              ],
+            },
+            providerResourcesEntry("Polar"),
           ],
         },
         {
