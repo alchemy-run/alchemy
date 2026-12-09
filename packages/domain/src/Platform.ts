@@ -853,6 +853,12 @@ export interface AggregateStore {
   readonly state: (id: string) => Effect.Effect<{ readonly state: Json; readonly version: number }>;
   /** Read the committed events of an instance (tests and diagnostics; optional). */
   readonly events?: (id: string) => Effect.Effect<ReadonlyArray<StoredEvent>>;
+  /** Read committed events with `after < seq <= through` (optional bounded range read). */
+  readonly eventsRange?: (
+    id: string,
+    after: number,
+    through: number,
+  ) => Effect.Effect<ReadonlyArray<StoredEvent>>;
   /** The stored state and version of an instance, then every new one. */
   readonly changes: (
     id: string,
