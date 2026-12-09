@@ -17,8 +17,10 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 import * as BindingsApp from "./fixtures/effect-bindings-layers/src/app.ts";
+import * as AppWithStats from "./fixtures/effect-layers/src/app-with-stats.ts";
 import * as App from "./fixtures/effect-layers/src/app.ts";
-import { CONVEX_CLI, EFFECT_FIXTURE_DIR } from "./support.ts";
+import * as Stack from "./fixtures/effect-layers/src/stack.ts";
+import { CONVEX_CLI, EFFECT_BINDINGS_FIXTURE_DIR, EFFECT_FIXTURE_DIR } from "./support.ts";
 
 const local = { tags: ["provider:convex", "local"], timeout: 180_000 };
 
@@ -43,6 +45,16 @@ const specOf = (lookup: Lookup) =>
     implemented: IMPLEMENTED,
     lookup,
     tables: lookup === "registry" ? [App.Messages] : undefined,
+  });
+
+/** The same app with a second module, `stats/channels`. */
+const statsSpec = (lookup: Lookup) =>
+  discover({
+    main: NodeFs.realpathSync(`${LAYERS_DIR}/src/app-with-stats.ts`),
+    module: AppWithStats,
+    implemented: [...IMPLEMENTED, "stats/channels:count"],
+    lookup,
+    tables: lookup === "registry" ? [AppWithStats.Messages] : undefined,
   });
 
 const bindingsSpec = (lookup: Lookup) =>
@@ -191,6 +203,54 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
   }
 
   it.effect(
+    "two modules share code through _deps chunks (A and C)",
+    () =>
+      Effect.gen(function* () {
+        const spec = yield* statsSpec("exports");
+        const input = { spec, rootDir: LAYERS_DIR, name: "request-stats" };
+        const appDir = yield* writeGeneratedApp(input);
+        const folder = yield* buildPushRequest({ appDir });
+        expect(textOf(folder) === (yield* requestFromCli(appDir))).toBe(true);
+        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-stats-rolldown" });
+        for (const request of [folder, rolldown]) {
+          expect(modulesOf(request)).toEqual(["isolate messages.js", "isolate stats/channels.js"]);
+          expect(
+            request.appDefinition.changedModules.some((module) => module.path.startsWith("_deps/")),
+          ).toBe(true);
+        }
+      }),
+    local,
+  );
+
+  it.effect(
+    "an entry module that also declares infrastructure does not give a module for the Convex runtime (A and C)",
+    () =>
+      Effect.gen(function* () {
+        const spec = yield* discover({
+          main: NodeFs.realpathSync(`${LAYERS_DIR}/src/stack.ts`),
+          module: Stack,
+          implemented: IMPLEMENTED,
+          lookup: "exports",
+          tables: undefined,
+        });
+        const input = { spec, rootDir: LAYERS_DIR, name: "request-stack" };
+        // esbuild resolves every import before it removes unused code, and
+        // the deploy-time code imports `node:` modules.
+        const folder = yield* folderPushRequest(input).pipe(Effect.flip);
+        expect(folder._tag).toBe("BundleFailed");
+        expect(folder.message).toContain('Could not resolve "node:');
+        // rolldown builds it, but the top-level calls of the entry module
+        // (the container, the Functions resource) stay, with their imports.
+        // The backend refuses the module: see the self-hosted test.
+        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-stack-rolldown" });
+        const [module] = rolldown.appDefinition.changedModules;
+        expect(module?.source).toMatch(/^import "node:crypto";/);
+        expect(module?.source).toContain("Docker.Container");
+      }),
+    local,
+  );
+
+  it.effect(
     "a Node.js action that binds a queue builds as a node module (A and C)",
     () =>
       Effect.gen(function* () {
@@ -239,10 +299,10 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
     () =>
       Effect.gen(function* () {
         const spec = yield* specOf("exports");
-        for (const build of [folderPushRequest, rolldownPushRequest]) {
-          const error = yield* build({ spec, rootDir: EFFECT_FIXTURE_DIR, name: "refused" }).pipe(
-            Effect.flip,
-          );
+        const input = { spec, rootDir: EFFECT_FIXTURE_DIR, name: "refused" };
+        const folder = yield* folderPushRequest(input).pipe(Effect.flip);
+        const rolldown = yield* rolldownPushRequest(input).pipe(Effect.flip);
+        for (const error of [folder, rolldown]) {
           expect(error._tag).toBe("InvalidConvexProject");
           expect(error.message).toContain("convex");
         }
@@ -254,6 +314,9 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
     "sizes and build times, next to the hand-written folder",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        // A folder to write the numbers and the requests to, to compare them by hand.
+        const out = process.env.CONVEX_EXPLORE_OUT;
         const rows: Record<string, unknown> = {};
         const measure = Effect.fn(function* <E, R>(
           name: string,
@@ -263,10 +326,30 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
           const first = yield* timed(build);
           const { value, ms } = yield* timed(build);
           rows[name] = { firstMs: first.ms, ms, ...sizeOf(value) };
+          if (out !== undefined) {
+            yield* fs.writeFileString(
+              `${out}/${name.replaceAll(/[^A-Za-z0-9]+/g, "-")}.json`,
+              textOf(value),
+            );
+          }
         });
         yield* measure(
           "hand-written convex/ (today)",
           buildPushRequest({ appDir: EFFECT_FIXTURE_DIR }),
+        );
+        yield* measure(
+          "bindings: hand-written convex/ (today)",
+          buildPushRequest({ appDir: EFFECT_BINDINGS_FIXTURE_DIR }),
+        );
+        const bindings = {
+          spec: yield* bindingsSpec("exports"),
+          rootDir: BINDINGS_LAYERS_DIR,
+          name: "measure-bindings",
+        };
+        yield* measure("bindings: A folder (exports)", folderPushRequest(bindings));
+        yield* measure(
+          "bindings: C rolldown (exports)",
+          rolldownPushRequest({ ...bindings, name: "measure-bindings-rolldown" }),
         );
         for (const lookup of ["exports", "registry"] as const) {
           const spec = yield* specOf(lookup);
@@ -280,10 +363,8 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
           );
         }
         yield* Effect.sync(() => console.log(`MEASURED ${JSON.stringify(rows, null, 2)}`));
-        const out = process.env.CONVEX_EXPLORE_OUT;
         if (out !== undefined) {
-          const fs = yield* FileSystem.FileSystem;
-          yield* fs.writeFileString(out, `${JSON.stringify(rows, null, 2)}\n`);
+          yield* fs.writeFileString(`${out}/measured.json`, `${JSON.stringify(rows, null, 2)}\n`);
         }
       }),
     local,

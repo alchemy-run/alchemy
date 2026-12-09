@@ -35,8 +35,12 @@ const INSTANCE_SECRET = Redacted.make(
 );
 
 const LAYERS_DIR = `${import.meta.dirname}/fixtures/effect-layers`;
-/** The entry module: the `effect` fixture's declarations, and its Layer as the default export. */
-const MAIN = `${LAYERS_DIR}/src/app.ts`;
+/**
+ * The entry module: the `effect` fixture's declarations and one more module,
+ * `stats/channels`, with their Layer as the default export. Two modules make
+ * the bundler split shared code into `_deps/` chunks.
+ */
+const MAIN = `${LAYERS_DIR}/src/app-with-stats.ts`;
 
 interface Backend {
   readonly url: string;
@@ -53,7 +57,7 @@ const makeBackend = Effect.gen(function* () {
   return { url: `http://127.0.0.1:${port}`, adminKey, port } satisfies Backend;
 });
 
-type Way = Pick<Convex.FunctionsDeclaration, "via" | "discover" | "tables">;
+type Way = Pick<Convex.FunctionsDeclaration, "via" | "discover" | "tables" | "main">;
 
 const app = (suffix: string, backend: Backend, way?: Way) =>
   Effect.gen(function* () {
@@ -121,6 +125,11 @@ const exercise = (backend: Backend) =>
     );
     expect(count).toBe(1);
     expect((yield* list("general")).map((row) => row.body)).toContain("> 1 messages");
+    // The second module, in a folder.
+    const total: number = yield* Effect.tryPromise(() =>
+      client.query(anyApi.stats!.channels!.count!, { channel: "general" }),
+    );
+    expect(total).toBe(2);
     // A typed failure reaches the caller as a ConvexError with the encoded value.
     const failure = yield* Effect.tryPromise(() =>
       client.mutation(anyApi.messages!.add!, { channel: "", body: "x" }),
@@ -134,6 +143,26 @@ const WAYS: ReadonlyArray<readonly [name: string, way: Way]> = [
   ["c-exports", { via: "rolldown", discover: "exports" }],
   ["c-registry", { via: "rolldown", discover: "registry", tables: [Messages] }],
 ];
+
+test.provider(
+  "an entry module that also declares infrastructure is refused by the backend (rolldown)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("c-stack", backend));
+      yield* ready(backend);
+      // rolldown bundles it, but the module still imports `node:` modules of
+      // the deploy-time code, which the Convex runtime does not have.
+      const failed = yield* stack
+        .deploy(app("c-stack", backend, { via: "rolldown", main: `${LAYERS_DIR}/src/stack.ts` }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(String(failed)).toContain("Unsupported scheme (node) in node:");
+      yield* stack.destroy();
+    }),
+  options,
+);
 
 for (const [name, way] of WAYS) {
   test.provider(
@@ -153,7 +182,7 @@ for (const [name, way] of WAYS) {
             (yield* fs.readDirectory(
               `${LAYERS_DIR}/.alchemy/convex/Functions-${name}/app/convex`,
             )).toSorted(),
-          ).toEqual(["messages.ts", "schema.ts"]);
+          ).toEqual(["messages.ts", "schema.ts", "stats"]);
         }
         yield* stack.destroy();
       }),
