@@ -20,6 +20,7 @@ import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
 import EffectApiCaller from "./fixtures/effect-apis/caller.ts";
 import BoundContainerService from "./fixtures/service-bound-container.ts";
+import ExtraFilesService from "./fixtures/service-extra-files.ts";
 import PublishOnlyService from "./fixtures/service-publish-only.ts";
 import BoundRedisService from "./fixtures/service-redis.ts";
 import SidecarService from "./fixtures/service-sidecar.ts";
@@ -746,4 +747,26 @@ test.provider(
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "effect-native Function serves files shipped beside its bundle",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* ExtraFilesService;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+
+      const body = yield* fetchJson<{ public: string; root: string }>(out.uri!);
+      expect(body).toEqual({ public: "hello from public", root: "hello from root" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(out.name)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
 );

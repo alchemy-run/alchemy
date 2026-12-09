@@ -1,5 +1,6 @@
 // Ported from convex 1.48.0, src/cli/lib/checkForLargeIndexDeletion.ts,
 // checkForLargeIndexBackfill.ts and checkForStagedValidatorDeletion.ts.
+// These files are the same in convex 1.51.1.
 import type * as Push from "@distilled.cloud/convex/unstable/functions";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";

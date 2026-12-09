@@ -1,5 +1,6 @@
 // Ported from convex 1.48.0, src/cli/lib/components/definition/bundle.ts
 // (componentGraph, bundleDefinitions, registerEsbuildReads) and directoryStructure.ts.
+// These files are the same in convex 1.51.1.
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";

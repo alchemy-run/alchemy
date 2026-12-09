@@ -140,6 +140,7 @@
     { "path": "../fly/tsconfig.json" },
     { "path": "../github/tsconfig.json" },
     { "path": "../stripe/tsconfig.json" },
+    { "path": "../polar/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" }
   ]
 }

@@ -1,12 +1,3 @@
-/**
- * The Durable Object class declaration shared by every engine whose
- * Workers run on workerd (Cloudflare, a workerd cluster): the inline, class
- * and tagged forms, the binding each registers on its hosting Worker, and
- * the namespace `yield*` returns. An engine supplies its Worker, its state
- * service, and the binding it records for a class.
- *
- * @internal
- */
 import type * as cf from "@cloudflare/workers-types";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,6 +11,16 @@ import {
   resolveDurableObjectNamespace,
   type DurableObjectHostLike,
 } from "../DurableObject.ts";
+/**
+ * The Durable Object class declaration shared by every engine whose
+ * Workers run on workerd (Cloudflare, a workerd cluster): the inline, class
+ * and tagged forms, the binding each registers on its hosting Worker, and
+ * the namespace `yield*` returns. An engine supplies its Worker, its state
+ * service, and the binding it records for a class.
+ *
+ * @internal
+ */
+import { HostedExport } from "../HostedExport.ts";
 import type { RpcStubOptions } from "./RpcStub.ts";
 
 /** The props a class declaration carries, whatever the engine. */
@@ -204,7 +205,7 @@ export const makeDurableObjectClass = <
       return engine.external(namespace, args[1] as ClassProps | undefined);
     } else if (Effect.isEffect(propsOrImpl)) {
       // inline Effect class
-      return effectClass(
+      return class extends effectClass(
         Effect.tap(
           binding(
             undefined,
@@ -217,7 +218,9 @@ export const makeDurableObjectClass = <
               Effect.provideService(engine.state, engine.planState()),
             ),
         ),
-      );
+      ) {
+        static readonly [HostedExport] = className;
+      };
     } else {
       // Tagged Effect class. Yielding the class resolves the `tag`, which
       // forces the `CounterLive` Layer (built by `Counter.make(impl)`) to
@@ -225,6 +228,7 @@ export const makeDurableObjectClass = <
       // the class would never be registered with the Worker's exports
       // map and the deployed bundle would have no class to instantiate.
       return class extends effectClass(tag as Effect.Effect<any, never, any>) {
+        static readonly [HostedExport] = className;
         static make = (impl: Effect.Effect<Effect.Effect<any>, never, any>) =>
           Layer.effect(tag, make(impl));
 

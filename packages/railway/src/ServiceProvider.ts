@@ -887,7 +887,6 @@ const toAttrs = (input: {
   rpcToken: input.rpcToken,
   domainId: input.domain?.id,
   deploymentId: input.instance?.latestDeployment?.id,
-  deploymentStatus: input.instance?.latestDeployment?.status,
   code: { hash: input.codeHash },
 });
 
@@ -1110,7 +1109,6 @@ export const ServiceProvider = () =>
             rpcToken: plainEnvValue(news.rpcToken) ?? "",
             domainId: undefined,
             deploymentId: undefined,
-            deploymentStatus: undefined,
             code: { hash: "" },
           } satisfies Service["Attributes"];
         }),
