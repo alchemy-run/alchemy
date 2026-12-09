@@ -32,6 +32,7 @@ import {
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -1047,11 +1048,14 @@ export const PostgresProvider = () =>
       const regionChanged = props.region !== undefined && props.region !== observedRegion;
       const sleepOn = instance?.sleepApplication !== false;
       if (imageChanged || regionChanged || sleepOn) {
-        yield* serviceInstanceUpdate(environmentId, current.id, {
-          ...(imageChanged ? { source: { image: sourceImage } } : {}),
-          ...(regionChanged ? { region: props.region } : {}),
-          ...(sleepOn ? { sleepApplication: false } : {}),
-        });
+        yield* withEnvironmentConfigLock(
+          environmentId,
+          serviceInstanceUpdate(environmentId, current.id, {
+            ...(imageChanged ? { source: { image: sourceImage } } : {}),
+            ...(regionChanged ? { region: props.region } : {}),
+            ...(sleepOn ? { sleepApplication: false } : {}),
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }

@@ -20,6 +20,7 @@ import { environmentServiceInstances, waitUntilDeleted, projectServices } from "
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, projectEnvironmentIds, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -763,11 +764,14 @@ export const RedisProvider = () =>
       const observedStart = instance?.startCommand ?? undefined;
       const startChanged = (observedStart ?? undefined) !== startCommand;
       if (imageChanged || regionChanged || startChanged) {
-        yield* serviceInstanceUpdate(environmentId, current.id, {
-          ...(imageChanged ? { source: { image } } : {}),
-          ...(regionChanged ? { region: props.region } : {}),
-          ...(startChanged ? { startCommand: startCommand ?? null } : {}),
-        });
+        yield* withEnvironmentConfigLock(
+          environmentId,
+          serviceInstanceUpdate(environmentId, current.id, {
+            ...(imageChanged ? { source: { image } } : {}),
+            ...(regionChanged ? { region: props.region } : {}),
+            ...(startChanged ? { startCommand: startCommand ?? null } : {}),
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
