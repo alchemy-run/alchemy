@@ -42,6 +42,8 @@ const LAYERS_DIR = `${import.meta.dirname}/fixtures/effect-layers`;
  * the bundler split shared code into `_deps/` chunks.
  */
 const MAIN = `${LAYERS_DIR}/src/app-with-stats.ts`;
+/** The same app as one default export: `{ functions, tables, layer }`. */
+const CATALOG_MAIN = `${LAYERS_DIR}/src/catalog.ts`;
 const CATALOG_DIR = `${import.meta.dirname}/fixtures/command-catalog`;
 
 interface Backend {
@@ -144,6 +146,9 @@ const WAYS: ReadonlyArray<readonly [name: string, way: Way]> = [
   ["a-registry", { via: "folder", discover: "registry", tables: [Messages] }],
   ["c-exports", { via: "rolldown", discover: "exports" }],
   ["c-registry", { via: "rolldown", discover: "registry", tables: [Messages] }],
+  // The entry module exports one value: the declarations, the tables and the Layer.
+  ["a-catalog", { via: "folder", discover: "catalog", main: CATALOG_MAIN }],
+  ["c-catalog", { via: "rolldown", discover: "catalog", main: CATALOG_MAIN }],
 ];
 
 test.provider(

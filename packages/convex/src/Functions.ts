@@ -355,6 +355,9 @@ export type FunctionsDeclaration = Omit<InputProps<FunctionsProps>, "rootDir" | 
    *   table, and the generated modules import them by name.
    * - `registry`: the generated modules look a declaration up by its path at
    *   run time, and the tables come from `tables`.
+   * - `catalog`: the default export of the entry module is the whole app as
+   *   one value, `{ functions: [each declaration], tables: [each table], layer }`.
+   *   The list of functions is `functions`; no other export is read.
    * @default "exports"
    */
   discover?: Lookup;
@@ -385,8 +388,7 @@ const fromMain = (id: string, props: FunctionsDeclaration & { main: string }) =>
     );
     // A corner cut: the Layer comes from a dynamic import, so its type is not
     // checked. A Layer that needs a service the stack lacks fails at deploy.
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion, effecttsgo/any-unknown-in-error-context -- see above
-    const layer = functions ?? ((yield* layerOf(file, module)) as FunctionsLayer);
+    const layer = functions ?? ((yield* layerOf(file, module, lookup)) as FunctionsLayer);
     const built = yield* constructed(id, { ...rest, rootDir: rest.rootDir ?? packageDir }, layer);
     const entry = yield* discover({
       main: file,

@@ -40,7 +40,9 @@ const splitPath = (path: string) => {
 };
 
 const declarationOf = (fn: EntryFunction) =>
-  fn.name ?? `Convex.declared(${JSON.stringify(fn.path)})`;
+  fn.index !== undefined
+    ? `catalog.functions[${fn.index}]`
+    : (fn.name ?? `Convex.declared(${JSON.stringify(fn.path)})`);
 
 /**
  * The modules of the functions folder for `spec`: one for each module part of
@@ -78,17 +80,21 @@ export const glueModules = Effect.fn(function* (
       );
     }
     const imported = entries.flatMap(({ fn }) => (fn.name === undefined ? [] : [fn.name]));
+    const from = JSON.stringify(importPath(module));
+    const layer = spec.lookup === "catalog" ? "catalog.layer" : "layer";
     const lines = [
       ...(node ? [`"use node";`, ``] : []),
       `import * as Convex from ${JSON.stringify(SERVER)};`,
-      imported.length === 0
-        ? `import layer from ${JSON.stringify(importPath(module))};`
-        : `import layer, { ${imported.join(", ")} } from ${JSON.stringify(importPath(module))};`,
+      spec.lookup === "catalog"
+        ? `import catalog from ${from};`
+        : imported.length === 0
+          ? `import layer from ${from};`
+          : `import layer, { ${imported.join(", ")} } from ${from};`,
       ``,
       ...entries.map(({ name, fn }, index) =>
         isBindingName(name)
-          ? `export const ${name} = Convex.serve(${declarationOf(fn)}, layer);`
-          : `const served${index} = Convex.serve(${declarationOf(fn)}, layer);\nexport { served${index} as ${name} };`,
+          ? `export const ${name} = Convex.serve(${declarationOf(fn)}, ${layer});`
+          : `const served${index} = Convex.serve(${declarationOf(fn)}, ${layer});\nexport { served${index} as ${name} };`,
       ),
       ``,
     ];
@@ -98,22 +104,30 @@ export const glueModules = Effect.fn(function* (
   if (spec.tables.length > 0) {
     const named = spec.tables.flatMap((table) => (table.name === undefined ? [] : [table.name]));
     const lines =
-      spec.lookup === "exports"
+      spec.lookup === "catalog"
         ? [
             `import * as Convex from ${JSON.stringify(SERVER)};`,
-            `import { ${named.join(", ")} } from ${JSON.stringify(importPath("schema"))};`,
+            `import catalog from ${JSON.stringify(importPath("schema"))};`,
             ``,
-            `export default Convex.schema(${named.join(", ")});`,
+            `export default Convex.schema(...catalog.tables);`,
             ``,
           ]
-        : [
-            `import * as Convex from ${JSON.stringify(SERVER)};`,
-            // Evaluates the modules that define the tables.
-            `import ${JSON.stringify(importPath("schema"))};`,
-            ``,
-            `export default Convex.schemaOf(${spec.tables.map((table) => JSON.stringify(table.table)).join(", ")});`,
-            ``,
-          ];
+        : spec.lookup === "exports"
+          ? [
+              `import * as Convex from ${JSON.stringify(SERVER)};`,
+              `import { ${named.join(", ")} } from ${JSON.stringify(importPath("schema"))};`,
+              ``,
+              `export default Convex.schema(${named.join(", ")});`,
+              ``,
+            ]
+          : [
+              `import * as Convex from ${JSON.stringify(SERVER)};`,
+              // Evaluates the modules that define the tables.
+              `import ${JSON.stringify(importPath("schema"))};`,
+              ``,
+              `export default Convex.schemaOf(${spec.tables.map((table) => JSON.stringify(table.table)).join(", ")});`,
+              ``,
+            ];
     modules.push({ module: "schema", node: false, text: lines.join("\n") });
   }
   return modules;

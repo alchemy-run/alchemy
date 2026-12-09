@@ -13,16 +13,22 @@ import type { FunctionKind } from "../../Function.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { declarations, type Declared } from "../registry.ts";
 
-/** How a generated module gets a declaration: by an export name of the entry module, or from the registry. */
-export type Lookup = "exports" | "registry";
+/**
+ * How a generated module gets a declaration: by an export name of the entry
+ * module, from the registry, or from the catalog that the entry module
+ * exports as its default.
+ */
+export type Lookup = "exports" | "registry" | "catalog";
 
 export interface EntryFunction {
   /** `<module>:<export>`, such as `messages:list`. */
   readonly path: string;
   readonly kind: FunctionKind;
   readonly node: boolean;
-  /** The export of the entry module that holds the declaration. Absent with the registry. */
+  /** The export of the entry module that holds the declaration. Only with `exports`. */
   readonly name?: string;
+  /** The place of the declaration in the catalog's `functions`. Only with `catalog`. */
+  readonly index?: number;
 }
 
 export interface EntryTable {
@@ -65,16 +71,60 @@ const isTable = (value: unknown): value is TableLike =>
   "schema" in value &&
   typeof value.insert === "function";
 
-/** The Layer that the entry module exports as its default. */
-export const layerOf = (main: string, module: Readonly<Record<string, unknown>>) =>
-  Layer.isLayer(module.default)
-    ? Effect.succeed(module.default)
-    : Effect.fail(
-        new InvalidConvexProject({
-          path: main,
-          message: `${main} must export the Layer of the app's functions as its default export.`,
-        }),
-      );
+/**
+ * The whole app as one value: every declaration, every table, and the Layer
+ * that implements the declarations. With `catalog`, the entry module exports
+ * it as its default, and nothing else of the module is read.
+ */
+interface CatalogLike {
+  readonly functions: ReadonlyArray<Declared>;
+  readonly tables: ReadonlyArray<TableLike>;
+  readonly layer: unknown;
+}
+
+const catalogOf = (
+  main: string,
+  module: Readonly<Record<string, unknown>>,
+): Effect.Effect<CatalogLike, InvalidConvexProject> => {
+  const value = module.default;
+  if (
+    isRecord(value) &&
+    Array.isArray(value.functions) &&
+    value.functions.every(isDeclaration) &&
+    (value.tables === undefined || (Array.isArray(value.tables) && value.tables.every(isTable))) &&
+    Layer.isLayer(value.layer)
+  ) {
+    const catalog: CatalogLike = {
+      functions: value.functions,
+      tables: value.tables ?? [],
+      layer: value.layer,
+    };
+    return Effect.succeed(catalog);
+  }
+  return Effect.fail(
+    new InvalidConvexProject({
+      path: main,
+      message: `${main} must export the app's catalog as its default export: { functions: [each declaration], tables: [each table], layer }.`,
+    }),
+  );
+};
+
+/** The Layer of the entry module: its default export, or the `layer` of its catalog. */
+export const layerOf = (
+  main: string,
+  module: Readonly<Record<string, unknown>>,
+  lookup: Lookup = "exports",
+) =>
+  lookup === "catalog"
+    ? catalogOf(main, module).pipe(Effect.map((catalog) => catalog.layer))
+    : Layer.isLayer(module.default)
+      ? Effect.succeed(module.default)
+      : Effect.fail(
+          new InvalidConvexProject({
+            path: main,
+            message: `${main} must export the Layer of the app's functions as its default export.`,
+          }),
+        );
 
 /**
  * Lists the functions and tables to deploy.
@@ -96,6 +146,38 @@ export const discover = Effect.fn(function* (input: {
   const invalid = (message: string) => new InvalidConvexProject({ path: main, message });
   if (input.implemented.length === 0) {
     return yield* invalid(`The Layer of ${main} implements no declared Convex function.`);
+  }
+  const byPath = (a: { readonly path: string }, b: { readonly path: string }) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+
+  if (lookup === "catalog") {
+    // The list is the catalog's. The built Layer only checks it.
+    const catalog = yield* catalogOf(main, module);
+    const listed = catalog.functions.map((declaration, index) => ({
+      path: declaration.path,
+      kind: declaration.kind,
+      node: declaration.node,
+      index,
+    }));
+    const missing = listed.filter((fn) => !input.implemented.includes(fn.path));
+    if (missing.length > 0) {
+      return yield* invalid(
+        `The catalog of ${main} lists declarations that its Layer does not implement: ${missing.map((fn) => fn.path).join(", ")}.`,
+      );
+    }
+    const unlisted = input.implemented.filter((path) => !listed.some((fn) => fn.path === path));
+    if (unlisted.length > 0) {
+      return yield* invalid(
+        `The Layer of ${main} implements functions that its catalog does not list: ${unlisted.join(", ")}. Add their declarations to \`functions\`.`,
+      );
+    }
+    const spec: EntrySpec = {
+      main,
+      lookup,
+      functions: listed.toSorted(byPath),
+      tables: catalog.tables.map((table) => ({ table: table.name })),
+    };
+    return spec;
   }
   const exported = Object.entries(module).filter(([name]) => name !== "default");
   const functions: Array<EntryFunction> = [];
@@ -156,8 +238,6 @@ export const discover = Effect.fn(function* (input: {
     for (const table of input.tables ?? []) tables.push({ table: table.name });
   }
 
-  const byPath = (a: { readonly path: string }, b: { readonly path: string }) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   const spec: EntrySpec = { main, lookup, functions: functions.toSorted(byPath), tables };
   return spec;
 });

@@ -25,6 +25,7 @@ import { files as catalogFiles } from "./fixtures/command-catalog/src/files.ts";
 import * as BindingsApp from "./fixtures/effect-bindings-layers/src/app.ts";
 import * as AppWithStats from "./fixtures/effect-layers/src/app-with-stats.ts";
 import * as App from "./fixtures/effect-layers/src/app.ts";
+import * as Catalog from "./fixtures/effect-layers/src/catalog.ts";
 import * as Stack from "./fixtures/effect-layers/src/stack.ts";
 import { CONVEX_CLI, EFFECT_BINDINGS_FIXTURE_DIR, EFFECT_FIXTURE_DIR } from "./support.ts";
 
@@ -224,6 +225,53 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
           expect(
             request.appDefinition.changedModules.some((module) => module.path.startsWith("_deps/")),
           ).toBe(true);
+        }
+      }),
+    local,
+  );
+
+  it.effect(
+    "an entry module that exports one catalog needs no export scan (A and C)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const main = NodeFs.realpathSync(`${LAYERS_DIR}/src/catalog.ts`);
+        const implemented = [...IMPLEMENTED, "stats/channels:count"];
+        const spec = yield* discover({
+          main,
+          module: Catalog,
+          implemented,
+          lookup: "catalog",
+          tables: undefined,
+        });
+        const input = { spec, rootDir: LAYERS_DIR, name: "request-catalog-entry" };
+        const appDir = yield* writeGeneratedApp(input);
+        expect(yield* fs.readFileString(`${appDir}/convex/stats/channels.ts`)).toBe(
+          [
+            `import * as Convex from "@alchemy.run/convex/Server";`,
+            `import catalog from "../../../../../../src/catalog.ts";`,
+            ``,
+            `export const count = Convex.serve(catalog.functions[7], catalog.layer);`,
+            ``,
+          ].join("\n"),
+        );
+        const folder = yield* buildPushRequest({ appDir });
+        expect(textOf(folder) === (yield* requestFromCli(appDir))).toBe(true);
+        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-catalog-rolldown" });
+        for (const request of [folder, rolldown]) {
+          expect(modulesOf(request)).toEqual(["isolate messages.js", "isolate stats/channels.js"]);
+          expect(request.appDefinition.schema?.path).toBe("schema.js");
+        }
+        // A declaration in the list that the Layer does not implement, and the reverse, both fail.
+        for (const paths of [IMPLEMENTED, [...implemented, "other:one"]]) {
+          const error = yield* discover({
+            main,
+            module: Catalog,
+            implemented: paths,
+            lookup: "catalog",
+            tables: undefined,
+          }).pipe(Effect.flip);
+          expect(error._tag).toBe("InvalidConvexProject");
         }
       }),
     local,
