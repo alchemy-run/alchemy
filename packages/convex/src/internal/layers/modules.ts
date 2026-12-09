@@ -256,7 +256,6 @@ export function moduleGlue(
           ? `{ ${local} }`
           : `{ ${module.name} as ${local} }`;
     const lines = [
-      ...(module.node ? [`"use node";`, ``] : []),
       `import ${imported} from ${JSON.stringify(importPath(module.module, module.main))};`,
       ``,
       ...exports.map((name, index) =>

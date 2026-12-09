@@ -96,7 +96,13 @@ export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: Ap
     };
     return glueOf(input.spec, relative).pipe(
       Effect.map((modules) =>
-        Object.fromEntries(modules.map((module) => [`${module.module}.ts`, module.text])),
+        Object.fromEntries(
+          modules.map((module) => [
+            `${module.module}.ts`,
+            // Convex's bundler reads the runtime of a file from this line.
+            module.node ? `"use node";\n\n${module.text}` : module.text,
+          ]),
+        ),
       ),
     );
   });

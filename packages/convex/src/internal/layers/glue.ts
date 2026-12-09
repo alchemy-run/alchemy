@@ -10,7 +10,9 @@ import type { EntryFunction, EntrySpec } from "./entry.ts";
 export interface GlueModule {
   /** The path below the functions folder without an extension, such as `messages` or `schema`. */
   readonly module: string;
+  /** Runs in Node.js. As a file in `convex/` it starts with `"use node";`. */
   readonly node: boolean;
+  /** The text without the `"use node";` line. */
   readonly text: string;
 }
 
@@ -85,7 +87,6 @@ export const glueModules = Effect.fn(function* (
     const from = JSON.stringify(importPath(module));
     const layer = spec.lookup === "catalog" ? "catalog.layer" : "layer";
     const lines = [
-      ...(node ? [`"use node";`, ``] : []),
       `import * as Convex from ${JSON.stringify(SERVER)};`,
       spec.lookup === "catalog"
         ? `import catalog from ${from};`
