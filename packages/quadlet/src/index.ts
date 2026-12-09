@@ -1,5 +1,7 @@
+export * from "./Artifact.ts";
 export * from "./Build.ts";
 export * from "./Container.ts";
+export * from "./Kube.ts";
 export * from "./Image.ts";
 export type { HostInput, QuadletHost } from "./internal/host.ts";
 export {

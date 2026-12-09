@@ -316,6 +316,17 @@ export const renderPod = (props: SharedTypedProps): Record<string, QuadletValue>
   return section;
 };
 
+/** The keys of a `[Kube]` section the typed props describe: only ports and networks are shared with containers. */
+export const renderKube = (
+  props: Pick<SharedTypedProps, "ports" | "networks">,
+): Record<string, QuadletValue> => {
+  const { PublishPort, Network } = renderShared(props);
+  const section: Record<string, QuadletValue> = {};
+  put(section, "PublishPort", PublishPort);
+  put(section, "Network", Network);
+  return section;
+};
+
 /** Typed keys first, the raw section on top: a key set in both is the raw one, whole. */
 export const mergeSections = (
   typed: Record<string, QuadletValue>,
