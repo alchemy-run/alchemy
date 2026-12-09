@@ -159,4 +159,36 @@ describe("AI.renderDeclarations", { tags: ["unit"] }, () => {
       }),
     ).toThrow(/Two different schemas in `tools` are named `Account`/);
   });
+
+  test("a recursive schema without a name is written out a few levels deep, then `unknown`", () => {
+    interface Where {
+      readonly title?: string;
+      readonly and?: ReadonlyArray<Where>;
+    }
+    // Each call builds a new schema, so the recursion never meets the same AST twice.
+    const Where = (): Schema.Codec<Where> =>
+      Schema.Struct({
+        title: Schema.optional(Schema.String),
+        and: Schema.optional(Schema.Array(Schema.suspend(Where))),
+      });
+    const find: AI.DeclaredTool = {
+      name: "find",
+      description: "Find articles.",
+      parameters: Schema.Struct({ where: Where() }),
+    };
+    expect(AI.renderDeclarations("async", { tools: [find] })).toBe(
+      `declare namespace tools {
+  /** Find articles. */
+  function find(args: {
+    readonly where: {
+      readonly title?: string;
+      readonly and?: ReadonlyArray<{
+        readonly title?: string;
+        readonly and?: ReadonlyArray<{ title?: string; and?: ReadonlyArray<unknown> }>;
+      }>;
+    };
+  }): Promise<string>;
+}`,
+    );
+  });
 });
