@@ -530,6 +530,9 @@ pub struct Report {
     /// What the request chose to leave out, such as what an operator runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// What the proofs took for granted, where one leans on it and it is not shown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub assumed: Vec<String>,
     /// What a search sends: each command a caller can send with the values tried for each
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]

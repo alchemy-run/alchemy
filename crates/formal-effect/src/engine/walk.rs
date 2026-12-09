@@ -143,6 +143,7 @@ impl Engine for Walk {
                 unread
             },
             left: model.left.clone(),
+            assumed: Vec::new(),
             tried: serde_json::Value::Null,
         }
     }

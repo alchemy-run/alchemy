@@ -299,6 +299,9 @@ struct Query {
     by: Option<Sym>,
 }
 
+/// The most a whole number is and is still held exactly: `Number.MAX_SAFE_INTEGER`.
+const SAFE: &str = "9007199254740991";
+
 /// The most ways through one command that are followed before giving up on its aggregate.
 const PATHS: usize = 4_096;
 /// The deepest calls go: code that calls itself for ever is not followed for ever.
@@ -609,6 +612,10 @@ impl<'m> Run<'m> {
                         if let Some((written, _)) = bound.and_then(number) {
                             self.path.push(format!("({operator} {name} {written})"));
                         }
+                    }
+                    // A whole number a schema lets through is one held exactly.
+                    if whole {
+                        self.path.push(format!("(<= (- {SAFE}) {name} {SAFE})"));
                     }
                 }
                 S::Num(name, whole)
@@ -2020,6 +2027,34 @@ impl<'m> Run<'m> {
         });
     }
 
+    /// Ask whether every whole number of a state an aggregate is left in is one held
+    /// exactly. A proof takes that it is: past there adding one gives the number back, and
+    /// nothing said of whole numbers holds. This is how it is known where a proof leans on it.
+    fn exact(&self, aggregate: Sym, state: &S, ty: &Type, queries: &mut Vec<Query>) {
+        let mut goals = Vec::new();
+        self.exactly(state, ty, &mut goals);
+        if !goals.is_empty() {
+            let held = Truth::Term(format!("(and true {})", goals.join(" ")));
+            self.ask(exact_of(self.model, aggregate), held, queries);
+        }
+    }
+
+    fn exactly(&self, value: &S, ty: &Type, goals: &mut Vec<String>) {
+        match (ty, value) {
+            (Type::Num { int: true, .. }, S::Num(term, _)) => {
+                goals.push(format!("(<= (- {SAFE}) {term} {SAFE})"));
+            }
+            (Type::Struct { fields, .. }, _) => {
+                for (key, inner) in fields {
+                    if let Ok(field) = self.member(value, self.program.names.met(key)) {
+                        self.exactly(&field, inner, goals);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Whether a value is one a type allows: what the solver must agree to for it to be, or
     /// `None` where it is not, whatever the solver says.
     fn fits(&self, value: &S, ty: &Type) -> P<Option<Vec<String>>> {
@@ -2234,6 +2269,7 @@ impl<'m> Run<'m> {
             None => Truth::Known(false),
         };
         self.ask(schema_of(self.model, aggregate.name), fitted, queries);
+        self.exact(aggregate.name, &after, state_type, queries);
         let asked: Vec<usize> = (0..self.model.checks.len())
             .filter(|at| {
                 let check = &self.model.checks[*at];
@@ -7354,6 +7390,7 @@ impl Run<'_> {
             None => Truth::Known(false),
         };
         self.ask(schema_of(model, aggregate.name), fitted, queries);
+        self.exact(aggregate.name, &after, state_type, queries);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -7413,6 +7450,7 @@ impl Run<'_> {
             None => Truth::Known(false),
         };
         self.ask(schema_of(model, aggregate.name), fitted, queries);
+        self.exact(aggregate.name, &after, state_type, queries);
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![after.clone()])?;
             let held = self.truth(&held);
@@ -7634,6 +7672,7 @@ impl Run<'_> {
                     None => Truth::Known(false),
                 };
                 self.ask(schema_of(model, defined.name), fitted, queries);
+                self.exact(defined.name, &after[slot].1, state_type, queries);
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
                     let held = self.held(&model.checks[*at].rule, vec![after[slot].1.clone()])?;
                     let held = self.truth(&held);
@@ -8221,6 +8260,68 @@ fn note(what: &str) {
     }
 }
 
+/// The place of the question of whether an aggregate's whole numbers stay ones held exactly.
+fn exact_of(model: &Model, aggregate: Sym) -> usize {
+    usize::MAX / 4
+        + model
+            .aggregates
+            .iter()
+            .position(|one| one.name == aggregate)
+            .unwrap_or(0)
+}
+
+/// Where a writer is not shown to leave whole numbers held exactly: the aggregate by its
+/// place, what was being run, and what the solver was asked. The first found for each.
+static INEXACT: std::sync::Mutex<Vec<(usize, Option<Sym>, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// What the proofs had take for granted of whole numbers, where they lean on it: for each
+/// aggregate something is proved of, a writer not shown to keep its whole numbers ones
+/// JavaScript holds exactly, with a state and a command the solver gave.
+pub fn assumed(model: &Model, solver: &str, proved: &[bool]) -> Vec<String> {
+    let names = &model.program.names;
+    let found: Vec<(usize, Option<Sym>, String)> = INEXACT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|(at, _, _)| {
+            let aggregate = model.aggregates[*at].name;
+            model
+                .checks
+                .iter()
+                .zip(proved)
+                .any(|(check, proved)| *proved && check.of == aggregate)
+        })
+        .cloned()
+        .collect();
+    let texts: Vec<&str> = found.iter().map(|(_, _, text)| text.as_str()).collect();
+    let models = examples(solver, &texts);
+    found
+        .iter()
+        .zip(models)
+        .map(|((at, by, text), model_of)| {
+            let aggregate = names.text(model.aggregates[*at].name);
+            let by = by.map_or("a step".to_string(), |by| names.text(by).to_string());
+            let mut said = format!(
+                "the whole numbers {aggregate} holds stay ones JavaScript holds exactly, none past {SAFE}: {by} is not shown to keep them so"
+            );
+            if let Some(model_of) = model_of {
+                let (state, command) = example(text, &model_of);
+                let mut from = Vec::new();
+                if !state.is_empty() {
+                    from.push(format!("a state with {}", state.join(", ")));
+                }
+                if !command.is_empty() {
+                    from.push(format!("a command with {}", command.join(", ")));
+                }
+                if !from.is_empty() {
+                    said.push_str(&format!(", from {}", from.join(", by ")));
+                }
+            }
+            said
+        })
+        .collect()
+}
+
 /// The place of the question every proof of an aggregate rests on: that whatever records
 /// on it leaves a state its schema allows.
 fn schema_of(model: &Model, aggregate: Sym) -> usize {
@@ -8571,6 +8672,16 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 if !*no {
                     note(&format!("not kept: {}\n{}", query.check, query.text));
                     open(model, query);
+                    let exact = query
+                        .check
+                        .checked_sub(usize::MAX / 4)
+                        .filter(|at| *at < model.aggregates.len());
+                    if let Some(at) = exact {
+                        let mut all = INEXACT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if !all.iter().any(|(known, _, _)| *known == at) {
+                            all.push((at, query.by, query.text.clone()));
+                        }
+                    }
                 }
             }
             for (at, aggregate) in model.aggregates.iter().enumerate() {

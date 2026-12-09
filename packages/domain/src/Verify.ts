@@ -905,7 +905,7 @@ export interface Report {
   readonly model: string;
   readonly rules: ReadonlyArray<Rule>;
   /** What the engine searched, for the rules no proof settled. */
-  readonly search: Omit<Native.Report, "rules" | "unread" | "left" | "tried">;
+  readonly search: Omit<Native.Report, "rules" | "unread" | "left" | "tried" | "assumed">;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread: ReadonlyArray<string>;
   /** Each part of the check that was not done. */
@@ -942,6 +942,7 @@ export const report = (
       unread,
       left,
       tried: _tried,
+      assumed,
       ...search
     } = yield* Native.check(model, {
       ...engine,
@@ -993,6 +994,8 @@ export const report = (
       relocked: unlocked.relocked,
       assumptions: [
         "a number is exact: nothing is rounded, and none is too big to hold",
+        // Where a proof leans on that for a whole number, and what would take one past it.
+        ...(assumed ?? []),
         "an external system answers what its schema allows, and nothing else",
         "middleware lets every caller in: who sends a command is anyone its request context allows",
         "what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given",

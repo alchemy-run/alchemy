@@ -253,6 +253,12 @@ export interface Report {
   /** What the options chose to leave out, such as what an operator runs. */
   readonly left?: ReadonlyArray<string>;
   /**
+   * What the proofs took for granted, where one leans on it and it is not
+   * shown: a command not shown to keep whole numbers ones JavaScript holds
+   * exactly, with a state and a command it would not from.
+   */
+  readonly assumed?: ReadonlyArray<string>;
+  /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
    */

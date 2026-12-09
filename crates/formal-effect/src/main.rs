@@ -84,6 +84,7 @@ fn main() {
     // had first, so a search need only look for the rest.
     let mut proved = vec![false; first + declared];
     let mut solver_of = None;
+    let mut assumed = Vec::new();
     if request.proofs {
         // What the program is given goes with it, each part after a tab.
         let solver = std::iter::once(request.solver.clone().unwrap_or_else(|| "z3".to_string()))
@@ -92,6 +93,7 @@ fn main() {
             .join("\t");
         let (checks, relations, whole) = prove::prove(&model, &solver);
         solver_of = Some(solver.clone());
+        assumed = prove::assumed(&model, &solver, &checks);
         for at in whole {
             proved[at] = true;
         }
@@ -220,6 +222,7 @@ fn main() {
         }
     }
     report.tried = tried;
+    report.assumed = assumed;
     lap("done");
     println!("{}", serde_json::to_string(&report).unwrap());
 }

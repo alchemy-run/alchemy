@@ -3,6 +3,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Garage, GarageApi, Odometer } from "./fixtures/Odometer.model.ts";
 import { Stride, Strides, StridesApi } from "./fixtures/Stride.model.ts";
 
 const source = new URL("./fixtures/Stride.model.ts", import.meta.url);
@@ -59,6 +60,69 @@ it.effect(
         "      Step is not shown to keep it\n      from a state with at = 3",
       );
       expect(rendered).toContain("      the proof does not follow NameTag");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+interface Miles {
+  readonly evolve: Record<string, (state: { miles: number }, event: unknown) => { miles: number }>;
+  readonly transitions: Record<
+    string,
+    (step: { before: { miles: number }; after: { miles: number } }) => boolean
+  >;
+}
+
+it.effect(
+  "a proof says where it leans on whole numbers being held exactly",
+  () =>
+    Effect.gen(function* () {
+      const garage = new URL("./fixtures/Odometer.model.ts", import.meta.url);
+      const report = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: true,
+      });
+      expect(report.unread ?? []).toEqual([]);
+      expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual([
+        ["Odometer.ADriveMoves", "proved"],
+        ["Trip.AHopMoves", "proved"],
+      ]);
+      // The meter that stops at a thousand needs nothing taken for granted. The odometer
+      // does: a drive is not shown to leave a number held exactly, and here is one that
+      // does not.
+      expect(report.assumed).toHaveLength(1);
+      const said = report.assumed![0]!;
+      expect(said).toMatch(
+        /^the whole numbers Odometer holds stay ones JavaScript holds exactly, none past 9007199254740991: Drive is not shown to keep them so, from a state with miles = \d+, by a command with id = "[^"]*", by = \d+$/,
+      );
+      const [, miles, by] = /miles = (\d+), by a command with .*by = (\d+)$/.exec(said)!;
+      expect(BigInt(miles!) + BigInt(by!) > BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+      // The real code, from there: the drive leaves a number that is not held exactly, and
+      // one more mile from it does not move, which is what the rule proved says never is.
+      const real = (Odometer as unknown as { readonly definition: Miles }).definition;
+      const past = real.evolve.Drove!({ miles: Number(miles) }, { by: Number(by) });
+      expect(Number.isSafeInteger(past.miles)).toBe(false);
+      const stuck = { miles: 2 ** 53 };
+      expect(
+        real.transitions.ADriveMoves!({
+          before: stuck,
+          after: real.evolve.Drove!(stuck, { by: 1 }),
+        }),
+      ).toBe(false);
+
+      // With no proofs there is nothing taken for granted, and nothing said.
+      const searched = yield* Native.check(Garage, {
+        source: garage,
+        apis: [GarageApi],
+        proofs: false,
+      });
+      expect(searched.assumed).toBeUndefined();
+
+      // A verification lists it with what it assumes.
+      const rendered = Verify.render(
+        yield* Verify.report(Garage, { source: garage, apis: [GarageApi] }),
+      );
+      expect(rendered.slice(rendered.indexOf("Assumed"))).toContain(`  - ${said}`);
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

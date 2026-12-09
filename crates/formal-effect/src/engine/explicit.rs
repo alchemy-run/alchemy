@@ -2378,6 +2378,7 @@ impl Engine for Explicit {
                 unread
             },
             left: model.left.clone(),
+            assumed: Vec::new(),
             tried: serde_json::Value::Null,
         }
     }
