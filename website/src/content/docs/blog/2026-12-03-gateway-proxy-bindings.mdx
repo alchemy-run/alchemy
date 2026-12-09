@@ -60,10 +60,11 @@ $ env | grep -i token
   caption="The token and the code we don't trust share one environment. One prompt injection and the token is in a pastebin."
 />
 
-## The fix everyone writes
+## Keeping the token out by hand
 
-Move the token out. Put a Worker next to the sandbox, give it the binding,
-and let the sandbox call the Worker instead:
+The token has to live somewhere the agent can't reach. Without help from
+the framework, that means writing a proxy: a separate Worker that holds
+the binding and calls GitHub on the sandbox's behalf.
 
 ```typescript
 // proxy.ts: a second Worker, written and deployed by hand
