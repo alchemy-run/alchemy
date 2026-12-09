@@ -11,3 +11,7 @@ export * from "./WriteQueueBinding.ts";
 export * from "./WriteQueueHttp.ts";
 export * from "./WriteQueueLocal.ts";
 export * from "./Subscription.ts";
+export * from "./ReadQueuesMetadata.ts";
+export * from "./ReadQueuesMetadataHttp.ts";
+export * from "./WriteQueues.ts";
+export * from "./WriteQueuesHttp.ts";
