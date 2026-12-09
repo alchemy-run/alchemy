@@ -1,11 +1,18 @@
+import * as Output from "alchemy/Output";
+import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
+import type { LookupMethod, Resource } from "alchemy/Resource";
+import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
+import { envString, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { PullPolicy } from "./Image.ts";
 import { buildSpecOf, prepareBuild, type BuildLikeProps } from "./internal/build.ts";
 import {
   makeLifecycle,
   QuadletImageSourceError,
+  type OwnedSecret,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,
@@ -47,7 +54,19 @@ export interface ContainerBuild {
   auth?: RegistryAuth;
 }
 
-export interface ContainerProps extends QuadletProps, TypedContainerProps, BuildSource {
+export interface ContainerProps
+  extends QuadletProps, TypedContainerProps, BuildSource, PlatformProps {
+  /**
+   * Environment injected by the platform: the values a program's bindings and
+   * `Config` reads need at run time. Merged after `environment`, and usually
+   * not set directly.
+   *
+   * A `Redacted` value is never written to the unit file. Alchemy stores it as
+   * a Podman secret named `<name>-env-<KEY>` and the unit reads it with
+   * `Secret=…,type=env`; rotating the value restarts the container. Any other
+   * value is written to `Environment=`, as a string, or as JSON when it is not one.
+   */
+  env?: Record<string, any>;
   /**
    * The container image, rendered as `Image=` in `[Container]`: a registry
    * reference, or a `Quadlet.Image` or `Quadlet.Build`. Exactly one of `image`
@@ -93,6 +112,16 @@ export interface ContainerProps extends QuadletProps, TypedContainerProps, Build
    * @default true
    */
   running?: boolean;
+}
+
+/** Services available to an effectful `Container` impl at init time. */
+export type ContainerServices = ServerHost;
+
+/** The impl shape for an effectful `Container`: a long-running server returning `{ fetch }`. */
+export type ContainerShape = Main<ContainerServices>;
+
+export interface ContainerRuntimeContext extends HostRuntimeContext {
+  readonly Type: "Quadlet.Container";
 }
 
 export interface Container extends Resource<
@@ -234,7 +263,57 @@ export interface Container extends Resource<
  * @resource
  * @product Container
  */
-export const Container = Resource<Container>("Quadlet.Container");
+export const Container: Platform<
+  Container,
+  ContainerServices,
+  ContainerShape,
+  ContainerRuntimeContext
+> &
+  LookupMethod<Container> = Platform("Quadlet.Container", {
+  createRuntimeContext: ((id: string) => {
+    const base = createContainerRuntimeContext("Quadlet.Container")(id);
+    return {
+      ...base,
+      // A Redacted stays Redacted, so the provider keeps it in a Podman secret, not the unit file.
+      set: (bindingId: string, output: Output.Output) =>
+        Effect.sync(() => {
+          const key = bindingId.replaceAll(/[^a-zA-Z0-9]/g, "_");
+          base.env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
+          return key;
+        }),
+    };
+  }) as (id: string) => ContainerRuntimeContext,
+});
+
+/** Podman secret names allow `[a-zA-Z0-9_.-]`. */
+const envSecretName = (name: string, key: string) =>
+  `${name}-env-${key}`.replaceAll(/[^a-zA-Z0-9_.-]/g, "_");
+
+/** The `Redacted` entries of `env`: each becomes a Podman secret the unit reads as `KEY`. */
+const ownedSecretsOf = (props: ContainerProps, name: string): OwnedSecret[] =>
+  Object.entries(props.env ?? {}).flatMap(([key, value]) =>
+    Redacted.isRedacted(value)
+      ? [{ name: envSecretName(name, key), env: key, value: value as Redacted.Redacted<string> }]
+      : [],
+  );
+
+/** The props with every plain `env` entry folded into `environment`; a secret of the same name wins. */
+const withPlainEnv = (props: ContainerProps): ContainerProps => {
+  const entries = Object.entries(props.env ?? {});
+  if (entries.length === 0) return props;
+  const secrets = new Set(
+    entries.filter(([, value]) => Redacted.isRedacted(value)).map(([k]) => k),
+  );
+  const environment: Record<string, string> = {};
+  for (const [key, value] of Object.entries(props.environment ?? {})) {
+    if (!secrets.has(key)) environment[key] = value;
+  }
+  for (const [key, value] of entries) {
+    const text = Redacted.isRedacted(value) ? undefined : envString(value);
+    if (text !== undefined) environment[key] = text;
+  }
+  return { ...props, environment };
+};
 
 /** A container runs one image: a registry reference, or the one its own build produces. */
 const validateSource = (props: ContainerProps, name: string) => {
@@ -295,10 +374,11 @@ export const ContainerProvider = () =>
             specOf: (staged) => buildSpecOf(build, companionName, staged),
           };
         },
+        ownedSecrets: (props, name) => ownedSecretsOf(props, name),
         specOf: (props, name) => ({
           kind: "container",
           name,
-          body: mergeSections(renderContainer(props), props.container),
+          body: mergeSections(renderContainer(withPlainEnv(props)), props.container),
           first:
             props.image === undefined
               ? undefined

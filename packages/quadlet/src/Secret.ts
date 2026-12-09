@@ -14,6 +14,13 @@ import {
   type Transport,
 } from "./internal/host.ts";
 import { physicalNameOf } from "./internal/quadlet.ts";
+import {
+  inspectSecret,
+  removeSecret,
+  SECRET_INSTANCE_LABEL,
+  storeSecret,
+  type StoredSecret,
+} from "./internal/secret.ts";
 import { SystemctlError } from "./internal/systemctl.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -116,51 +123,7 @@ export interface Secret extends Resource<
  */
 export const Secret = Resource<Secret>("Quadlet.Secret");
 
-interface StoredSecret {
-  readonly id: string;
-  readonly data: string;
-  readonly labels: Record<string, string>;
-}
-
-const SECRET_INSTANCE_LABEL = "alchemy::instance";
-
-/** `podman secret inspect --showsecret`: the stored value is how drift is seen. `undefined` when there is no such secret. */
-const inspect = (transport: Transport, name: string) => {
-  const argv = ["podman", "secret", "inspect", "--showsecret", name];
-  return transport.exec(argv).pipe(
-    Effect.flatMap((result) => {
-      if (result.exitCode !== 0) {
-        return /no such secret|no secret with name/i.test(result.stderr)
-          ? Effect.succeed<StoredSecret | undefined>(undefined)
-          : Effect.fail(
-              new SystemctlError({
-                args: argv,
-                exitCode: result.exitCode,
-                message: `${argv.join(" ")} exited ${result.exitCode}: ${result.stderr.trim()}`,
-              }),
-            );
-      }
-      return Effect.try({
-        try: (): StoredSecret | undefined => {
-          const [entry] = JSON.parse(result.stdout) as Array<{
-            ID: string;
-            SecretData?: string;
-            Spec?: { Labels?: Record<string, string> | null };
-          }>;
-          return entry === undefined
-            ? undefined
-            : { id: entry.ID, data: entry.SecretData ?? "", labels: entry.Spec?.Labels ?? {} };
-        },
-        catch: (error) =>
-          new SystemctlError({
-            args: argv,
-            exitCode: 0,
-            message: `${argv.join(" ")} printed something that is not JSON: ${String(error)}`,
-          }),
-      });
-    }),
-  );
-};
+const inspect = inspectSecret;
 
 const attributesOf = (
   name: string,
@@ -256,26 +219,7 @@ export const SecretProvider = () =>
                 observed.data !== value ||
                 !deepEqual(observed.labels, labels)
               ) {
-                const argv = [
-                  "podman",
-                  "secret",
-                  "create",
-                  "--replace",
-                  ...Object.entries(labels).flatMap(([key, label]) => [
-                    "--label",
-                    `${key}=${label}`,
-                  ]),
-                  name,
-                  "-",
-                ];
-                const result = yield* transport.exec(argv, { stdin: value });
-                if (result.exitCode !== 0) {
-                  return yield* new SystemctlError({
-                    args: argv.slice(0, -1),
-                    exitCode: result.exitCode,
-                    message: `podman secret create ${name} exited ${result.exitCode}: ${result.stderr.trim()}`,
-                  });
-                }
+                yield* storeSecret(transport, name, value, labels);
                 yield* session.note(`Stored secret ${name}`);
               }
               const stored = yield* inspect(transport, name);
@@ -300,18 +244,7 @@ export const SecretProvider = () =>
               // instance: the old generation must not remove it.
               const owner = stored.labels[SECRET_INSTANCE_LABEL];
               if (owner !== undefined && owner !== instanceId) return;
-              const argv = ["podman", "secret", "rm", output.secretName];
-              const result = yield* transport.exec(argv);
-              if (
-                result.exitCode !== 0 &&
-                !/no such secret|no secret with name/i.test(result.stderr)
-              ) {
-                return yield* new SystemctlError({
-                  args: argv,
-                  exitCode: result.exitCode,
-                  message: `${argv.join(" ")} exited ${result.exitCode}: ${result.stderr.trim()}`,
-                });
-              }
+              yield* removeSecret(transport, output.secretName);
             }),
           );
         }),

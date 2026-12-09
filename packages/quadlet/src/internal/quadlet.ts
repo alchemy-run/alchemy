@@ -1,5 +1,5 @@
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import {
   describeHost,
   hostIdentity,
@@ -18,6 +19,7 @@ import {
   type QuadletHost,
   type Transport,
 } from "./host.ts";
+import { inspectSecret, removeSecret, SECRET_INSTANCE_LABEL, storeSecret } from "./secret.ts";
 import { removeStaged, stagedExists, type QuadletStageError, type Staged } from "./stage.ts";
 import {
   makePodman,
@@ -284,6 +286,19 @@ export interface CompanionConfig {
   readonly specOf: (staged: Staged | undefined) => FileSpec;
 }
 
+/**
+ * A Podman secret a resource creates for its own unit: a credential that
+ * reached the props as `Redacted`. The unit reads it as `Secret=<name>,type=env`,
+ * so the value never enters the unit file or `systemctl show`.
+ */
+export interface OwnedSecret {
+  /** Name of the Podman secret. */
+  readonly name: string;
+  /** The environment variable the container reads it as. */
+  readonly env: string;
+  readonly value: Redacted.Redacted<string>;
+}
+
 const SYSTEM_DIRECTORY = "/etc/containers/systemd";
 const MARKER_PREFIX = "# alchemy::";
 
@@ -346,6 +361,24 @@ export const parseMarker = (content: string): Record<string, string> =>
     }),
   );
 
+/** The Podman secrets a unit file's header says its resource owns. */
+const ownedSecretNames = (content: string | undefined): string[] =>
+  content === undefined
+    ? []
+    : (parseMarker(content)["alchemy::secrets"] ?? "").split(",").filter((name) => name.length > 0);
+
+/**
+ * A platform resource's `exports` are Effects that stay unevaluated while
+ * planning; the content hash stands for them, so they must not stop a change
+ * from reaching `isResolved`.
+ */
+const withoutEffects = <T>(props: T): T =>
+  typeof props === "object" && props !== null && "exports" in props
+    ? (Object.assign({}, props, {
+        exports: stripEffects((props as { exports: unknown }).exports),
+      }) as T)
+    : props;
+
 /** `ServiceName=` renames the unit; otherwise `<name>.service`, or `<name>-<kind>.service`. */
 export const unitNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
   `${lastOf(spec.body.ServiceName) ?? `${spec.name}${KINDS[spec.kind].suffix}`}.service`;
@@ -394,6 +427,13 @@ export interface LifecycleConfig<P extends QuadletProps> {
   readonly companion?: (props: P, name: string) => CompanionConfig | undefined;
   /** Reject props that cannot describe a unit, before anything is read or written. */
   readonly validate?: (props: P, name: string) => QuadletImageSourceError | undefined;
+  /**
+   * Podman secrets the unit reads that this resource owns. `reconcile` stores
+   * them before it starts the unit and removes the ones no longer listed; a
+   * rotated value is a new secret id, which changes the file and restarts the
+   * unit. The file's header names them so `delete` finds them without state.
+   */
+  readonly ownedSecrets?: (props: P, name: string) => ReadonlyArray<OwnedSecret>;
   /**
    * Describe the files the unit needs on its host beside its own, when it needs
    * any. Runs in `diff` and `reconcile` and writes nothing; `reconcile` writes
@@ -497,7 +537,8 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       name: string,
       transport: Transport,
     ) {
-      const marker = renderMarker(yield* createInternalTags(id), instanceId);
+      const tags = yield* createInternalTags(id);
+      const baseMarker = renderMarker(tags, instanceId);
       const staged = config.prepare
         ? yield* withFiles(config.prepare(props, name, transport))
         : undefined;
@@ -518,7 +559,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         const companionSpec = companionConfig.specOf(companionStaged);
         const content = renderFile(
           companionSpec,
-          `${marker}\n# alchemy::companion-of=${name}.${config.kind}`,
+          `${baseMarker}\n# alchemy::companion-of=${name}.${config.kind}`,
         );
         companion = {
           config: companionConfig,
@@ -532,11 +573,48 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
 
       const base = config.specOf(props, name, staged);
       // The container runs the image its companion builds, and restarts when that build's file changes.
-      const spec: FileSpec = companion
+      let spec: FileSpec = companion
         ? { ...base, first: ["Image", `${companion.config.name}.build`], inputs: companion.hash }
         : base;
+
+      // Credentials the unit reads through Podman secrets. A secret that is missing, holds
+      // another value or was relabelled is `pending`: the file then differs from the one on
+      // disk, so a plan shows the update, and `reconcile` stores it before it renders again.
+      const secrets = config.ownedSecrets?.(props, name) ?? [];
+      let marker = baseMarker;
+      if (secrets.length > 0) {
+        const labels = { ...tags, [SECRET_INSTANCE_LABEL]: instanceId };
+        const ids: string[] = [];
+        for (const secret of secrets) {
+          const stored = yield* inspectSecret(transport, secret.name);
+          const current =
+            stored !== undefined &&
+            stored.data === Redacted.value(secret.value) &&
+            deepEqual(stored.labels, labels);
+          ids.push(`${secret.name}=${current ? stored.id : "pending"}`);
+        }
+        const existing = spec.body.Secret;
+        spec = {
+          ...spec,
+          body: {
+            ...spec.body,
+            Secret: [
+              ...(existing === undefined
+                ? []
+                : typeof existing === "string"
+                  ? [existing]
+                  : existing),
+              ...secrets.map((secret) => `${secret.name},type=env,target=${secret.env}`),
+            ],
+          },
+          // A secret's id changes whenever its value is rewritten: that is what restarts the unit.
+          inputs: yield* sha256([spec.inputs ?? "", ...ids].join("\n")),
+        };
+        marker = `${baseMarker}\n# alchemy::secrets=${secrets.map((secret) => secret.name).join(",")}`;
+      }
+
       const content = renderFile(spec, marker);
-      return { spec, staged, content, hash: yield* sha256(content), marker, companion };
+      return { spec, staged, content, hash: yield* sha256(content), marker, companion, secrets };
     });
 
     type Desired = Effect.Success<ReturnType<typeof desiredOf>>;
@@ -549,6 +627,25 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         contentHash: desired.companion.hash,
         stagePath: desired.companion.staged?.dir,
       };
+
+    /** Remove Podman secrets a unit owned, unless a replacement under the same name stored them under its own instance. */
+    const removeOwnedSecrets = (
+      transport: Transport,
+      names: ReadonlyArray<string>,
+      instanceId: string,
+    ) =>
+      Effect.forEach(
+        names,
+        (secret) =>
+          Effect.gen(function* () {
+            const stored = yield* inspectSecret(transport, secret);
+            if (stored === undefined) return;
+            const owner = stored.labels[SECRET_INSTANCE_LABEL];
+            if (owner !== undefined && owner !== instanceId) return;
+            yield* removeSecret(transport, secret);
+          }),
+        { discard: true },
+      );
 
     /**
      * Stop a unit and remove its file, unless a replacement under the same name
@@ -645,10 +742,11 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       news: Input<P>;
       output: QuadletAttributes | undefined;
     }) {
-      const { id, instanceId, olds, news, output } = input;
+      const { id, instanceId, olds, output } = input;
+      const news = withoutEffects(input.news);
       if (!isResolved(news)) return undefined;
       const name = yield* physicalNameOf(id, news, instanceId);
-      // Before the greenfield early return below, so a first plan is checked too.
+      // The engine plans a new resource without calling diff, so `reconcile` checks too.
       const invalid = config.validate?.(news, name);
       if (invalid) return yield* invalid;
       // A different file, machine, unit or Podman object is a different physical
@@ -742,14 +840,40 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       return yield* transports.use(news.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
-          const desired = yield* desiredOf(id, instanceId, news, name, transport);
-          const { spec, staged, companion } = desired;
-          const unitName = unitNameOf(spec);
           const file = yield* fileOf(transport, news, name);
           const where = describeHost(normalizeHost(news.host));
 
           // Observe
           const live = yield* transport.readFileIfPresent(file);
+
+          // Store the Podman secrets before the file is rendered: it names their ids,
+          // and a rewritten secret is a new id, which restarts the unit.
+          const secrets = config.ownedSecrets?.(news, name) ?? [];
+          if (secrets.length > 0) {
+            const labels = {
+              ...(yield* createInternalTags(id)),
+              [SECRET_INSTANCE_LABEL]: instanceId,
+            };
+            for (const secret of secrets) {
+              const stored = yield* inspectSecret(transport, secret.name);
+              if (
+                stored === undefined ||
+                stored.data !== Redacted.value(secret.value) ||
+                !deepEqual(stored.labels, labels)
+              ) {
+                yield* storeSecret(transport, secret.name, Redacted.value(secret.value), labels);
+                yield* session.note(`Stored secret ${secret.name}`);
+              }
+            }
+          }
+          // Secrets the previous generation owned that this one does not read.
+          const staleSecrets = ownedSecretNames(live).filter(
+            (secret) => !secrets.some((owned) => owned.name === secret),
+          );
+
+          const desired = yield* desiredOf(id, instanceId, news, name, transport);
+          const { spec, staged, companion } = desired;
+          const unitName = unitNameOf(spec);
           const changed = live === undefined || (yield* sha256(live)) !== desired.hash;
           const companionLive = companion
             ? yield* transport.readFileIfPresent(companion.file)
@@ -860,6 +984,9 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             yield* systemctl.restart(spec.scope, unitName);
           }
 
+          // The unit no longer reads them, so they can go.
+          yield* removeOwnedSecrets(transport, staleSecrets, instanceId);
+
           return attributesOf(
             spec,
             news,
@@ -881,6 +1008,8 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       return yield* transports.use(output.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
+          // The file's header names the secrets it owns; read it before it goes.
+          const secrets = ownedSecretNames(yield* transport.readFileIfPresent(output.path));
 
           // A replacement under the same name rewrote the file under its own
           // instance: the old generation must not stop or remove it.
@@ -903,11 +1032,12 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             yield* makePodman(transport).remove(podmanKind, output.objectName);
           }
 
-          // Nothing reads the staged files once the unit is gone.
+          // Nothing reads the staged files or the secrets once the unit is gone.
           if (output.stagePath !== undefined) yield* removeStaged(transport, output.stagePath);
           if (companionRemoved && companion.stagePath !== undefined) {
             yield* removeStaged(transport, companion.stagePath);
           }
+          yield* removeOwnedSecrets(transport, secrets, instanceId);
         }),
       );
     });
