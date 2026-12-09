@@ -1,11 +1,16 @@
 import { writeFileAtomic } from "alchemy/Util/AtomicFile";
 import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as RcMap from "effect/RcMap";
+import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 /**
@@ -294,6 +299,13 @@ export const makeTransports = Effect.gen(function* () {
             ? Effect.fail(failed(host, `ssh ${destination(host)}`, result, "connect"))
             : Effect.succeed(result),
         ),
+        // A connect failure means the command never ran, so running it again is safe.
+        // Bounded: two retries add about 1.5s, and each attempt waits at most ConnectTimeout.
+        Effect.retry({
+          while: (error) => error.reason === "connect",
+          schedule: Schedule.exponential("500 millis"),
+          times: CONNECT_RETRIES,
+        }),
       );
     };
 
@@ -358,21 +370,84 @@ export const makeTransports = Effect.gen(function* () {
   ];
 
   /**
+   * One SSH connection per distinct host, shared by every resource and every
+   * lifecycle call that reaches it. A connection closes after it has been idle
+   * for {@link CONNECTION_IDLE}, or when the layer's scope closes.
+   */
+  const connections = yield* RcMap.make({
+    lookup: (key: HostKey) => ssh(hostOf(key)),
+    idleTimeToLive: CONNECTION_IDLE,
+  });
+
+  /**
    * Open the transport for a host, for the life of the surrounding scope.
    * `undefined` is the machine that runs the deploy.
    */
-  const open = (host: HostInput | undefined) => {
+  const open = (host: HostInput | undefined): Effect.Effect<Transport, HostError, Scope.Scope> => {
     const normalized = normalizeHost(host);
-    return normalized === undefined ? Effect.succeed(local) : ssh(normalized);
+    return normalized === undefined
+      ? Effect.succeed(local)
+      : RcMap.get(connections, keyOf(normalized));
   };
 
-  /** Run `use` against a host and close the connection when it finishes. */
+  /** Run `body` against a host. The connection stays open for the next caller. */
   const use = <A, E, R>(
     host: HostInput | undefined,
     body: (transport: Transport) => Effect.Effect<A, E, R>,
-  ) => open(host).pipe(Effect.flatMap(body), Effect.scoped);
+  ): Effect.Effect<A, E | HostError, R> => open(host).pipe(Effect.flatMap(body), Effect.scoped);
 
-  return { open, use };
+  return { open, use } satisfies Transports;
 });
 
-export type Transports = Effect.Success<typeof makeTransports>;
+/** How long an unused SSH connection is kept: under `ControlPersist`, so the master is still there for a reuse. */
+const CONNECTION_IDLE = "30 seconds";
+
+/** Retries of a command whose `ssh` could not connect. */
+const CONNECT_RETRIES = 2;
+
+/** What identifies a connection: every field `ssh` is invoked with. Structural, so two resources on one host share it. */
+class HostKey extends Data.Class<{
+  readonly address: string;
+  readonly user: string | undefined;
+  readonly port: number | undefined;
+  readonly knownHosts: string | undefined;
+  readonly configFile: string | undefined;
+}> {}
+
+const keyOf = (host: QuadletHost) =>
+  new HostKey({
+    address: host.address,
+    user: host.user,
+    port: host.port,
+    knownHosts: host.knownHosts,
+    configFile: host.configFile,
+  });
+
+const hostOf = (key: HostKey): QuadletHost => ({
+  address: key.address,
+  ...(key.user !== undefined ? { user: key.user } : {}),
+  ...(key.port !== undefined ? { port: key.port } : {}),
+  ...(key.knownHosts !== undefined ? { knownHosts: key.knownHosts } : {}),
+  ...(key.configFile !== undefined ? { configFile: key.configFile } : {}),
+});
+
+/** How the providers reach the machines their files live on. */
+export interface Transports {
+  /** The transport for a host, held until the surrounding scope closes. */
+  readonly open: (host: HostInput | undefined) => Effect.Effect<Transport, HostError, Scope.Scope>;
+  /** Run `body` against a host's transport. */
+  readonly use: <A, E, R>(
+    host: HostInput | undefined,
+    body: (transport: Transport) => Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | HostError, R>;
+}
+
+/**
+ * The transports every Quadlet provider shares, so one SSH connection per host
+ * serves a whole deploy instead of one per resource and call.
+ */
+export class QuadletTransports extends Context.Service<QuadletTransports, Transports>()(
+  "Quadlet.Transports",
+) {
+  static readonly layer = Layer.effect(QuadletTransports, makeTransports);
+}

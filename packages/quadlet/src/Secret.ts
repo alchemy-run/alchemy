@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import {
   hostIdentity,
-  makeTransports,
+  QuadletTransports,
   normalizeHost,
   type HostInput,
   type QuadletHost,
@@ -141,7 +141,7 @@ export const SecretProvider = () =>
   Provider.effect(
     Secret,
     Effect.gen(function* () {
-      const transports = yield* makeTransports;
+      const transports = yield* QuadletTransports;
 
       const desiredLabels = Effect.fn("quadlet.secret.labels")(function* (
         id: string,

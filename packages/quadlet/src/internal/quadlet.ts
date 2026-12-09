@@ -12,9 +12,9 @@ import * as Redacted from "effect/Redacted";
 import {
   describeHost,
   hostIdentity,
-  makeTransports,
   normalizeHost,
   QUADLET_CONCURRENCY,
+  QuadletTransports,
   type HostError,
   type HostInput,
   type QuadletHost,
@@ -501,7 +501,7 @@ export interface LifecycleConfig<P extends QuadletProps> {
 /** The provider lifecycle every Quadlet kind shares. A kind supplies how its props become a file. */
 export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>) =>
   Effect.gen(function* () {
-    const transports = yield* makeTransports;
+    const transports = yield* QuadletTransports;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const podmanKind = KINDS[config.kind].podman;
