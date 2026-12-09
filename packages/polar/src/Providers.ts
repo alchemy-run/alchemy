@@ -7,9 +7,15 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { PolarAuth } from "./AuthProvider.ts";
 import { Benefit, BenefitProvider } from "./Benefit.ts";
+import { CheckoutLink, CheckoutLinkProvider } from "./CheckoutLink.ts";
 import * as Credentials from "./Credentials.ts";
+import { CustomField, CustomFieldProvider } from "./CustomField.ts";
+import { Discount, DiscountProvider } from "./Discount.ts";
+import { EmbedHost, EmbedHostProvider } from "./EmbedHost.ts";
 import { Meter, MeterProvider } from "./Meter.ts";
+import { OrganizationDomain, OrganizationDomainProvider } from "./OrganizationDomain.ts";
 import { Product, ProductProvider } from "./Product.ts";
+import { WebhookEndpoint, WebhookEndpointProvider } from "./WebhookEndpoint.ts";
 
 export { Credentials } from "@distilled.cloud/polar/Credentials";
 
@@ -23,8 +29,33 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  * it.
  */
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([Benefit, Meter, Product])).pipe(
-    Layer.provide(Layer.mergeAll(BenefitProvider(), MeterProvider(), ProductProvider())),
+  Layer.effect(
+    Providers,
+    Provider.collection([
+      Benefit,
+      CheckoutLink,
+      CustomField,
+      Discount,
+      EmbedHost,
+      Meter,
+      OrganizationDomain,
+      Product,
+      WebhookEndpoint,
+    ]),
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        BenefitProvider(),
+        CheckoutLinkProvider(),
+        CustomFieldProvider(),
+        DiscountProvider(),
+        EmbedHostProvider(),
+        MeterProvider(),
+        OrganizationDomainProvider(),
+        ProductProvider(),
+        WebhookEndpointProvider(),
+      ),
+    ),
     Layer.provideMerge(Layer.succeed(PolarRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.providedOrDefault()),
     Layer.provideMerge(FetchHttpClient.layer),
