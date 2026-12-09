@@ -1287,9 +1287,12 @@ export const ServiceProvider = () =>
             ],
           });
           let needsDeploy = false;
+          // An uploaded program (a local context or a hosted `main`) is what
+          // runs: disconnect any image or repo source the service had, or
+          // Railway keeps deploying that instead of the upload.
+          const uploadSource = localContext !== undefined || hostedMain !== undefined;
           let localSourceChanged =
-            localContext !== undefined &&
-            (instance?.source?.repo != null || instance?.source?.image != null);
+            uploadSource && (instance?.source?.repo != null || instance?.source?.image != null);
 
           if (localSourceChanged) {
             yield* serviceDisconnect(current.id);
@@ -1386,7 +1389,7 @@ export const ServiceProvider = () =>
             });
           }
 
-          if (localContext !== undefined) {
+          if (uploadSource) {
             const triggersChanged = yield* clearDeploymentTriggers({
               projectId,
               environmentId,
@@ -1440,7 +1443,6 @@ export const ServiceProvider = () =>
             mounts: bound.mounts,
           });
 
-          const uploadSource = hostedMain !== undefined || localContext !== undefined;
           const latestOk = deployReady(instance?.latestDeployment?.status);
           const shouldUpload =
             uploadSource && (codeHash !== output?.code.hash || !latestOk || localSourceChanged);
