@@ -151,7 +151,7 @@ const local = (
   props: LocalComponentProps<unknown>,
 ): LocalComponent<string, never> => {
   const modules: Readonly<Record<string, AnyFunctionModule>> = props.modules;
-  const run = Effect.fn(function* (fn: FunctionDeclaration, args: unknown) {
+  const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
     const listed = Object.entries(modules).some(
       ([module, { functions }]) =>
         fn.path.startsWith(`${module}:`) && functions.some((other) => other.path === fn.path),
