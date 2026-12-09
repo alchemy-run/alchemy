@@ -701,10 +701,41 @@ Every prop, including `limits`, `placement`, `logpush`, `crons`, and
 `tags`, is documented on the
 [Worker reference](/providers/cloudflare/workers/worker).
 
+## Prewarm the Worker
+
+A Worker's [Construction](/infrastructure-as-effects/phases#construction-vs-runtime), the outer Effect that builds its Layers and bindings, runs on the first event an isolate serves. That first request pays for it out of its CPU budget. On a quiet Worker most requests land on a fresh isolate, so most requests pay, and on the Free plan's 10 ms per request that can be most of the budget.
+
+Set `prewarm` to run Construction when the isolate starts instead. Cloudflare gives startup its own time limit and doesn't bill it to a request:
+
+```typescript
+export default Cloudflare.Worker(
+  "Api",
+  { main: import.meta.url, prewarm: true },
+  Effect.gen(function* () {
+    // runs when the isolate starts
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("ok");
+      }),
+    };
+  }),
+);
+```
+
+Durable Objects in the Worker share that Construction, so a new object's first call is cheaper too.
+
+Workers refuse I/O, timers and random values while an isolate starts. A Construction that fetches, queries a database or sleeps can't finish there, so it runs again on the first event, as without `prewarm`, and anything it did before the I/O call runs twice. Turn `prewarm` on for Workers whose Construction only declares bindings and builds Layers, and leave it off when Construction loads data.
+
+## Adopt a Worker deployed by Wrangler
+
+A Worker Wrangler deployed is adopted by declaring it under its live
+name. See [Migrating from Wrangler](/cloudflare/migrating-from-wrangler).
+
 ## Background work and scopes
 
 The Worker's constructor runs once per isolate. The first event builds
-your Layers, and every later event reuses them. Each event then runs
+your Layers (or isolate startup, with [`prewarm`](#prewarm-the-worker)),
+and every later event reuses them. Each event then runs
 with a fresh `Scope` that closes after the response via
 `ctx.waitUntil`, so a finalizer added in a handler runs after the
 response is sent without blocking it:

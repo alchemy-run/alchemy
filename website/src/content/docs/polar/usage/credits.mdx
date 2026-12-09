@@ -1,0 +1,81 @@
+---
+title: Credits
+description: Include usage in a Polar plan with meter credits — when credits are granted, rollover, balances, overage, and crediting customers by hand.
+---
+
+import Timeline from "../../../../components/diagrams/Timeline.astro";
+
+**Credits** pay for usage in advance. Each customer has a balance on every meter they're billed on: units credited minus units consumed. Usage draws on the balance first. Once it reaches zero, a metered price on the same meter bills the rest on the next invoice, and without one the usage is free and the balance goes negative. Polar never blocks usage itself; your app decides what to do when the balance runs out.
+
+<Timeline
+  end={30}
+  lanes={[
+    { id: "credit", label: "100,000 credited", type: "start of each period" },
+    { id: "usage", label: "AI tokens used", type: "user-42" },
+  ]}
+  bars={[
+    { lane: "credit", start: 0, end: 30, label: "balance draws down", tone: "muted" },
+    { lane: "usage", start: 0, end: 22, label: "covered by credits", tone: "accent" },
+    { lane: "usage", start: 22, end: 30, label: "overage", tone: "warn" },
+  ]}
+  marks={[{ at: 22, label: "balance 0" }]}
+  ticks={[{ at: 0, label: "Dec 1" }, { at: 30, label: "Dec 31" }]}
+  caption="The plan credits 100,000 tokens at the start of the month. They run out on the 22nd, and the metered price bills the tokens after that on the January invoice."
+/>
+
+## Include usage in a plan
+
+A `meter_credit` [benefit](/polar/catalog/benefits) credits units to a meter. Attach it to a product:
+
+```typescript
+const includedTokens = yield* Polar.Benefit("AiTokensMonthly", {
+  type: "meter_credit",
+  description: "100,000 AI tokens per month",
+  meterId: aiTokens.id,
+  units: 100_000,
+  rollover: false,
+});
+
+const pro = yield* Polar.Product("Pro", {
+  recurringInterval: "month",
+  prices: [
+    { amountType: "fixed", priceAmount: 2000 },
+    { amountType: "metered_unit", meterId: aiTokens.id, unitAmount: "0.002" },
+  ],
+  benefits: [includedTokens.id],
+});
+```
+
+A subscription credits the units at the start of every billing period, and a one-time product once, at purchase. No credits are granted while a subscription is past due, and revoking the benefit removes its credits.
+
+## Rollover
+
+With `rollover: true`, unused units carry into the next period; without it, they expire. Changing the setting only affects credits granted afterwards.
+
+## Read the balance
+
+A customer's [state](/polar/customers/customers) lists each meter's `consumed_units`, `credited_units` and `balance`. Check it before expensive work:
+
+```typescript
+const customerState = yield* Polar.GetCustomerStateByExternalId();
+
+const state = yield* customerState({ external_id: userId });
+const meter = state.active_meters.find((m) => m.meter_id === aiTokensId);
+if (meter === undefined || meter.balance <= 0) {
+  // out of tokens: refuse, or let the metered price bill it
+}
+```
+
+## Credit by hand
+
+`Polar.CreditCustomerMeter` adds units outside a plan, for a goodwill gesture or to offset a wrong event:
+
+```typescript
+const credit = yield* Polar.CreditCustomerMeter();
+
+yield* credit({
+  body: { customer_id: customerId, meter_id: aiTokensId, units: 5000 },
+});
+```
+
+To name the customer by your user id instead, give the meter an `externalId` and send `external_customer_id` with `external_meter_id`. An `external_id` on the credit makes it safe to retry. `Polar.ReverseCustomerMeterCredit` takes back the unused part of a manual credit, once, within 7 days, if its period isn't invoiced yet.

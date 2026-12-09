@@ -76,7 +76,8 @@ const inIpv4Range = (address: string, range: string) => {
 /**
  * The address other runners reach this one at: an explicit
  * `CLUSTER_RUNNER_HOST`, else the local address that
- * `CLUSTER_PEERS` (a DNS name every runner resolves to) lists,
+ * `CLUSTER_PEERS` (a DNS name every runner resolves to) lists (on
+ * Railway, its private network address),
  * else the first non-internal IPv4 address.
  */
 const runnerHost = Effect.gen(function* () {
@@ -111,6 +112,13 @@ const runnerHost = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     if (address) return address;
+  }
+  // On Railway, the replica's address on the project's private network: an
+  // IPv6 unique local address (`fd12:…`). Its other addresses don't reach
+  // the other replicas.
+  if (env("RAILWAY_PRIVATE_DOMAIN")) {
+    const privateAddress = local.find((address) => /^fd[0-9a-f]{2}:/i.test(address));
+    if (privateAddress) return privateAddress;
   }
   const peers = env("CLUSTER_PEERS");
   if (peers) {
@@ -313,7 +321,9 @@ export const bootstrap = (
         ),
         ...shardGroupsConfig(),
       },
-    }).pipe(Layer.provide(clusterDatabase));
+      // Its client is what is launched beside the entities' too: an object
+      // host keeps its instances' storage through it.
+    }).pipe(Layer.provideMerge(clusterDatabase));
     // Singletons and crons run in this pool's shard group too, each with
     // the services its Construction phase had.
     const scheduled = hosted.flatMap((entry) =>

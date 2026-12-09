@@ -25,7 +25,7 @@ import { splitSqliteStatements } from "@alchemy.run/sql/SqlFile";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { gatewayName, localGatewayRuntime } from "../LocalGateway.ts";
+import { gatewayName, localGatewayRuntime, withGatewaySession } from "../LocalGateway.ts";
 import type { D1QueryResult, D1SqlExecutor } from "./ApplyMigrations.ts";
 
 export { localGatewayRuntime as localD1GatewayRuntime };
@@ -62,66 +62,69 @@ export const withLocalD1Query = <A, E, R>(
     query: (body: D1QueryBody) => Effect.Effect<D1QueryResult, LocalD1QueryError>,
   ) => Effect.Effect<A, E, R>,
 ) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const proxy = yield* open({
-        name: gatewayName("alchemy-d1-gateway", databaseId),
-        bindings: [
-          // A plain service binding onto the raw `d1` simulator, bypassing
-          // the `cloudflare-internal:d1-api` wrapper so the proxy's fetch
-          // passthrough can POST the full D1 HTTP protocol.
-          D1.raw({ binding: "D1_RAW", id: databaseId }),
-        ],
-      });
-      const raw = (proxy.env as Record<string, unknown>).D1_RAW as {
-        fetch: (input: string, init?: RequestInit) => Promise<Response>;
-      };
+  Effect.gen(function* () {
+    const proxy = yield* open({
+      name: gatewayName("alchemy-d1-gateway", databaseId),
+      bindings: [
+        // A plain service binding onto the raw `d1` simulator, bypassing
+        // the `cloudflare-internal:d1-api` wrapper so the proxy's fetch
+        // passthrough can POST the full D1 HTTP protocol.
+        D1.raw({ binding: "D1_RAW", id: databaseId }),
+      ],
+    });
+    const raw = (proxy.env as Record<string, unknown>).D1_RAW as {
+      fetch: (input: string, init?: RequestInit) => Promise<Response>;
+    };
 
-      const query = (body: D1QueryBody) =>
-        Effect.tryPromise({
-          try: async () => {
-            const response = await raw.fetch("http://d1/query", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              // The DO accepts a single D1Query or an array (one
-              // transaction) — a batch maps to the array form.
-              body: JSON.stringify("batch" in body ? body.batch : body),
-            });
-            return (await response.json()) as unknown;
-          },
-          catch: (cause) =>
-            new LocalD1QueryError({
-              message: "Failed to reach the local D1 gateway",
-              cause,
-            }),
-        }).pipe(
-          Effect.flatMap((responseBody) => {
-            // Protocol errors come back `{ success: false, error }` (a
-            // single object); successes are one envelope per statement.
-            const responses = (
-              Array.isArray(responseBody) ? responseBody : [responseBody]
-            ) as D1StatementResponse[];
-            const failed = responses.find((r) => !r.success);
-            if (failed) {
-              return Effect.fail(
-                new LocalD1QueryError({
-                  message: failed.error ?? "Local D1 query failed",
-                }),
-              );
-            }
-            return Effect.succeed({
-              result: responses.map((r) => ({
-                results: r.results,
-                success: true,
-                meta: r.meta,
-              })),
-            } as D1QueryResult);
+    const query = (body: D1QueryBody) =>
+      Effect.tryPromise({
+        try: async () => {
+          const response = await raw.fetch("http://d1/query", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            // The DO accepts a single D1Query or an array (one
+            // transaction) — a batch maps to the array form.
+            body: JSON.stringify("batch" in body ? body.batch : body),
+          });
+          if (!response.ok) {
+            // The simulator answers protocol errors as JSON; anything else
+            // (no storage owner, an internal error) is plain text.
+            throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+          }
+          return (await response.json()) as unknown;
+        },
+        catch: (cause) =>
+          new LocalD1QueryError({
+            message: `Failed to reach the local D1 gateway: ${cause instanceof Error ? cause.message : String(cause)}`,
+            cause,
           }),
-        );
+      }).pipe(
+        Effect.flatMap((responseBody) => {
+          // Protocol errors come back `{ success: false, error }` (a
+          // single object); successes are one envelope per statement.
+          const responses = (
+            Array.isArray(responseBody) ? responseBody : [responseBody]
+          ) as D1StatementResponse[];
+          const failed = responses.find((r) => !r.success);
+          if (failed) {
+            return Effect.fail(
+              new LocalD1QueryError({
+                message: failed.error ?? "Local D1 query failed",
+              }),
+            );
+          }
+          return Effect.succeed({
+            result: responses.map((r) => ({
+              results: r.results,
+              success: true,
+              meta: r.meta,
+            })),
+          } as D1QueryResult);
+        }),
+      );
 
-      return yield* use(query);
-    }),
-  );
+    return yield* use(query);
+  }).pipe(Effect.scoped, withGatewaySession);
 
 /**
  * Whether the simulator holds no user tables for `databaseId` — its data

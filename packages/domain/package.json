@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/domain",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Domain-driven backends for Alchemy: aggregates, commands, events, projections, sagas and stories over Effect.",
   "keywords": [
     "alchemy",
@@ -33,6 +33,7 @@
     "./EffectCluster": "./src/EffectCluster/index.ts",
     "./GCP": "./src/GCP/index.ts",
     "./Rivet": "./src/Rivet/index.ts",
+    "./Workerd": "./src/Workerd/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -68,9 +69,15 @@
         "bun": "./src/Rivet/index.ts",
         "default": "./lib/Rivet/index.js"
       },
+      "./Workerd": {
+        "types": "./lib/Workerd/index.d.ts",
+        "bun": "./src/Workerd/index.ts",
+        "default": "./lib/Workerd/index.js"
+      },
       "./Explore/internal/*": null,
       "./Prove/internal/*": null,
       "./Verify/internal/*": null,
+      "./internal/*": null,
       "./internal": null,
       "./*/internal": null,
       "./*": {
@@ -84,7 +91,9 @@
   },
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",
-    "build:package": "node scripts/build.ts"
+    "build:package": "node scripts/build.ts",
+    "test": "vitest run",
+    "test:coverage": "MISUSE=1 vitest run --coverage"
   },
   "dependencies": {
     "oxc-parser": "catalog:",
@@ -96,15 +105,20 @@
     "@alchemy.run/effect-cluster": "workspace:*",
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
+    "@alchemy.run/workerd": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
+    "@domain-test/rules": "workspace:*",
+    "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "catalog:",
-    "@effect/ui": "catalog:",
+    "@effect/vitest": "catalog:",
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
+    "@vitest/coverage-v8": "5.0.4",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "peerDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -112,9 +126,9 @@
     "@alchemy.run/effect-cluster": "workspace:*",
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/rivet": "workspace:*",
+    "@alchemy.run/workerd": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
     "@effect/sql-pg": "catalog:",
-    "@effect/ui": "*",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "foldkit": "catalog:"
@@ -135,13 +149,13 @@
     "@alchemy.run/rivet": {
       "optional": true
     },
+    "@alchemy.run/workerd": {
+      "optional": true
+    },
     "@distilled.cloud/cloudflare": {
       "optional": true
     },
     "@effect/sql-pg": {
-      "optional": true
-    },
-    "@effect/ui": {
       "optional": true
     },
     "foldkit": {

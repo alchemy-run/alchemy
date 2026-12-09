@@ -1401,6 +1401,22 @@ export const makeConsumer = (
           }),
         );
         if (known !== "unknown") return known === "apply";
+        if (host.singleSource?.() === true && fromTheStart(deliveries)) {
+          // Keyed by its source, and these start at its first row: there is no
+          // history before them to read, and the source routes this key live.
+          return yield* storage.exclusive(
+            Effect.gen(function* () {
+              if (yield* storage.get(doneKey(target))) return true;
+              if (yield* storage.get(backfillKey(target))) {
+                yield* buffer(target, deliveries, true);
+                yield* jobs.schedule(jobId(target), 0);
+                return false;
+              }
+              yield* storage.put({ [doneKey(target)]: true });
+              return true;
+            }),
+          );
+        }
         if (host.singleSource?.() === true) {
           // Keyed by its source: it needs no one to start it. It reads its source's
           // log, and takes these in order with it (a new instance's key reads little).
@@ -1526,6 +1542,15 @@ export const makeConsumer = (
 };
 
 export type Consumer = ReturnType<typeof makeConsumer>;
+
+/**
+ * Live deliveries from one source that start at its first row (seq 1): a key
+ * keyed by that source has nothing older to read.
+ */
+const fromTheStart = (deliveries: ReadonlyArray<Delivery>) =>
+  deliveries.length > 0 &&
+  deliveries[0]!.seq === 1 &&
+  deliveries.every((delivery) => delivery.source === deliveries[0]!.source);
 
 // ---------------------------------------------------------------- directory
 

@@ -1,0 +1,235 @@
+---
+title: App Service
+description: Run an Effect or plain fetch handler as an App Service Web App on a plan you size, keep it always on, scale its instances, stage releases in a slot, and bind Storage, Key Vault and Service Bus.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**App Service** runs web apps on an **App Service plan**: a set of
+workers of one size that you pay for by the hour, whether they serve
+traffic or not. Every app on a plan runs on every worker. In exchange the
+app is always there: no cold starts with `alwaysOn`, room for background
+loops, and a fixed monthly cost.
+
+<Tree
+  nodes={[
+    {
+      id: "plan", label: "Plan", type: "App Service plan · P1v3", icon: "server-cog",
+      areas: ["w1 w2"], phoneAreas: ["w1", "w2"], colGap: 2,
+    },
+    { id: "w1", label: "worker 1", type: "P1v3", parent: "plan", dashed: true, icon: "cpu" },
+    { id: "a1", label: "Api", type: "Web App", parent: "w1", tone: "accent", icon: "server" },
+    { id: "b1", label: "Admin", type: "Web App", parent: "w1", icon: "server" },
+    { id: "w2", label: "worker 2", type: "P1v3", parent: "plan", dashed: true, icon: "cpu" },
+    { id: "a2", label: "Api", type: "Web App", parent: "w2", tone: "accent", icon: "server" },
+    { id: "b2", label: "Admin", type: "Web App", parent: "w2", icon: "server" },
+  ]}
+  caption="A plan with capacity 2 has two workers, and both apps on the plan run on both. Scaling the plan scales every app on it."
+/>
+
+## Deploy a Web App
+
+A Web App is a class. `main: import.meta.url` makes the file both the
+bundle entry and the program:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Azure.Web.WebApp<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.succeed(HttpServerResponse.text("hello from App Service")),
+    };
+  }),
+) {}
+```
+
+Yield it from your Stack and return its URL:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Azure.providers() },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+Alchemy bundles the program for Node.js 22 on Linux, zip-deploys it, and
+runs it as the app's managed identity. With no plan given, it creates a
+`B1` Linux plan for the app. Each deploy whose bundle changed restarts the
+app.
+
+## Write a plain handler
+
+Without Effect, point `main` at a file that default-exports `fetch`.
+`env` entries become app settings:
+
+```typescript title="alchemy.run.ts"
+export const Hello = Azure.Web.WebApp("Hello", {
+  main: "./src/hello.ts",
+  env: { GREETING: "hello", UPLOADS: uploads },
+});
+export type HelloEnv = Azure.InferEnv<typeof Hello>;
+```
+
+```typescript title="src/hello.ts"
+import type { HelloEnv } from "../alchemy.run.ts";
+
+export default {
+  async fetch(request: Request, env: HelloEnv) {
+    return new Response(`${env.GREETING} (${env.UPLOADS.containerName})`);
+  },
+};
+```
+
+## Keep it always on
+
+With `alwaysOn` off, Azure unloads an app after 20 minutes without
+requests, and the next request waits for a cold start. Turn it on, on a
+Basic or higher plan:
+
+```diff lang="typescript"
+export default class Api extends Azure.Web.WebApp<Api>()(
+  "Api",
+-  { main: import.meta.url },
++  { main: import.meta.url, siteConfig: { alwaysOn: true } },
+  program,
+) {}
+```
+
+The free `F1` plan can't stay on, and it has 60 CPU minutes a day.
+
+## Run work next to `fetch`
+
+An always-on app can run loops beside its handler with `host.run`:
+
+```typescript
+import * as Schedule from "effect/Schedule";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
+
+Effect.gen(function* () {
+  const host = yield* ServerHost;
+  yield* host.run(
+    Effect.log("tick").pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
+  );
+  return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+});
+```
+
+A Web App has no triggers other than HTTP. For queue, blob or timer
+triggers, use [Azure Functions](/azure/compute/functions).
+
+## Size and scale the plan
+
+Pick the plan's size with `sku`, or create a plan and share it between
+apps. `capacity` is the number of workers:
+
+```typescript
+const plan = yield* Azure.Web.AppServicePlan("Plan", { sku: "P1v3", capacity: 3 });
+const api = yield* Azure.Web.WebApp("Api", {
+  main: "./src/api.ts",
+  serverFarmId: plan.appServicePlanId,
+  siteConfig: { alwaysOn: true },
+});
+```
+
+`F1` is for trying things out. `B1` to `B3` add `alwaysOn` and custom
+domains, `S1` and up add slots and autoscale, and Premium v3 (`P0v3`,
+`P1v3`, …) adds faster workers and zone redundancy. Changing the size
+within a family scales the plan in place.
+
+## Bind Azure resources
+
+Bindings work as they do on a Function: each assigns the smallest data
+role to the app's managed identity on one resource. This one assigns
+**Storage Blob Data Contributor** on the container:
+
+```typescript
+Effect.gen(function* () {
+  const files = yield* Azure.Storage.BlobContainerReadWrite(Files);
+  return {
+    fetch: Effect.gen(function* () {
+      yield* files.put("hello.txt", "hi");
+      const blob = yield* files.get("hello.txt");
+      return HttpServerResponse.text(blob?.text() ?? "missing");
+    }).pipe(Effect.orDie),
+  };
+}).pipe(Effect.provide(Azure.Storage.BlobContainerReadWriteHttp));
+```
+
+See [Managed identity & bindings](/azure/security/identity).
+
+## Stage a release in a slot
+
+A **deployment slot** is a live copy of the app with its own host name and
+settings. Slots need a Standard or higher plan:
+
+```typescript
+const staging = yield* Azure.Web.WebAppSlot("Staging", {
+  siteName: api.siteName,
+  name: "staging",
+  appSettings: { ENVIRONMENT: "staging" },
+});
+// staging.url → https://<app>-staging.azurewebsites.net
+```
+
+## Restart it from another runtime
+
+`RestartWebApp`, `StartWebApp` and `StopWebApp` let another runtime
+operate the app. Each assigns a custom role with only its one action, on
+this app only:
+
+```typescript
+// init
+const restart = yield* Azure.Web.RestartWebApp(api);
+// runtime
+yield* restart({ softRestart: true });
+```
+
+Provide `Azure.Web.RestartWebAppHttp`.
+
+## Lock it down
+
+Allow one IP range and send the app's outbound traffic through your
+network:
+
+```typescript
+const api = yield* Azure.Web.WebApp("Api", {
+  main: "./src/api.ts",
+  virtualNetworkSubnetId: outbound.subnetId,
+  siteConfig: {
+    ipSecurityRestrictions: [
+      { name: "office", ipAddress: "203.0.113.0/24", action: "Allow", priority: 100 },
+    ],
+  },
+});
+```
+
+The subnet is delegated to `Microsoft.Web/serverFarms`. See
+[Private access](/azure/networking/private-access#route-a-web-app-through-the-network).
+
+## Custom domains
+
+Bind your own name and a free managed certificate with
+`Azure.Web.HostNameBinding`. See
+[DNS & custom domains](/azure/networking/dns#put-a-domain-on-a-web-app).
+
+## Where next
+
+- [Choosing a runtime](/azure/compute/choosing-a-runtime) — App Service
+  next to Functions and Container Apps.
+- [Front Door & CDN](/azure/networking/front-door) — a global entry point
+  in front of the app.
+- [Web reference](/providers/azure/web#webapp) — every prop.

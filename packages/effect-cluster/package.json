@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/effect-cluster",
-  "version": "2.0.0-beta.87",
+  "version": "2.0.0-beta.88",
   "description": "Effect Cluster entities, with their database and runners on any cloud, for Alchemy.",
   "keywords": [
     "alchemy",
@@ -36,6 +36,8 @@
     "./GCP": "./src/GCP/index.ts",
     "./Hetzner": "./src/Hetzner/index.ts",
     "./Kubernetes": "./src/Kubernetes/index.ts",
+    "./Railway": "./src/Railway/index.ts",
+    "./Workerd": "./src/Workerd/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -89,8 +91,21 @@
         "worker": "./src/Kubernetes/index.ts",
         "default": "./lib/Kubernetes/index.js"
       },
+      "./Railway": {
+        "types": "./lib/Railway/index.d.ts",
+        "bun": "./src/Railway/index.ts",
+        "worker": "./src/Railway/index.ts",
+        "default": "./lib/Railway/index.js"
+      },
+      "./Workerd": {
+        "types": "./lib/Workerd/index.d.ts",
+        "bun": "./src/Workerd/index.ts",
+        "worker": "./src/Workerd/index.ts",
+        "default": "./lib/Workerd/index.js"
+      },
       "./AWS/internal/*": null,
       "./Cloudflare/internal/*": null,
+      "./Workerd/internal/*": null,
       "./internal/*": null,
       "./*": {
         "types": "./lib/*.d.ts",
@@ -118,6 +133,8 @@
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/hetzner": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
+    "@alchemy.run/railway": "workspace:*",
+    "@alchemy.run/workerd": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
@@ -129,6 +146,8 @@
     "@alchemy.run/gcp": "workspace:*",
     "@alchemy.run/hetzner": "workspace:*",
     "@alchemy.run/kubernetes": "workspace:*",
+    "@alchemy.run/railway": "workspace:*",
+    "@alchemy.run/workerd": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
   },
@@ -152,6 +171,12 @@
       "optional": true
     },
     "@alchemy.run/kubernetes": {
+      "optional": true
+    },
+    "@alchemy.run/railway": {
+      "optional": true
+    },
+    "@alchemy.run/workerd": {
       "optional": true
     }
   }

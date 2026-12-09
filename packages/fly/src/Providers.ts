@@ -149,6 +149,7 @@ export const providers = () =>
     Layer.provideMerge(fromCredentials()),
     Layer.provideMerge(Layer.succeed(FlyRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.fromAuthProvider()),
+    Layer.provideMerge(Credentials.spritesFromAuthProvider()),
     Layer.provideMerge(FlyAuth),
     Layer.provideMerge(ProfileStoreLive),
     Layer.provideMerge(CredentialsStoreLive),

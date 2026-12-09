@@ -80,6 +80,9 @@ export const DOCS_TABS: DocsTab[] = [
   ]),
   hub("AWS", "aws", "Clouds", "lambda · ECS · S3 · DynamoDB", ["/providers/aws"]),
   hub("GCP", "gcp", "Clouds", "cloud run · storage · pub/sub", ["/providers/gcp"]),
+  hub("Azure", "azure", "Clouds", "functions · container apps · storage · front door", [
+    "/providers/azure",
+  ]),
   hub("Hetzner", "hetzner", "Clouds", "servers · networks · volumes", ["/providers/hetzner"]),
   hub("Fly", "fly", "Clouds", "apps · machines · volumes", ["/providers/fly"]),
   hub("Railway", "railway", "Clouds", "services · environments · volumes", ["/providers/railway"]),
@@ -104,6 +107,7 @@ export const DOCS_TABS: DocsTab[] = [
     "/providers/betterauth",
   ]),
   hub("Stripe", "stripe", "Payments", "products · prices · webhooks", ["/providers/stripe"]),
+  hub("Polar", "polar", "Payments", "products · meters · usage billing", ["/providers/polar"]),
   hub("Axiom", "axiom", "Observability", "logs · traces · alerts", ["/providers/axiom"]),
   hub("GitHub", "github", "Source & CI", "repos · secrets · events", ["/providers/github"]),
   hub("ACME", "acme", "Certificates", "accounts · DNS-01 · certificate issuance", [
@@ -134,6 +138,7 @@ export const DOCS_TABS: DocsTab[] = [
   },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
+  hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),
   hub("Effect Cluster", "cluster", "Actors", "entities · workflows · pools", [
     "/providers/cluster",
   ]),

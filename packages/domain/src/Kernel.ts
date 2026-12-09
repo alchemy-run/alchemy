@@ -202,12 +202,12 @@ const parentOf = (delivery: Delivery) =>
 export interface Kernel {
   readonly aggregateKit: (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<AggregateKit, "push">;
   readonly decisionKit: (decision: Decision.Any) => DecisionKit;
   readonly viewKit: (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ) => Omit<ViewKit, "push">;
   readonly policyKit: (
     policy: Policy.Any,
@@ -1289,7 +1289,7 @@ const build = (
 
   const aggregateKit = (
     aggregate: Aggregate.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<AggregateKit, "push"> => {
     const def = aggregate.definition;
     const codecs = codecsOf(aggregate);
@@ -2016,7 +2016,7 @@ const build = (
 
   const viewKit = (
     view: View.Any,
-    deliver: (d: Delivery) => Effect.Effect<void>,
+    deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>,
   ): Omit<ViewKit, "push"> => {
     const def = view.definition;
     const stateful = def.state !== undefined;

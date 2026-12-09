@@ -6,7 +6,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelClass } from "../Model.ts";
+import type { List } from "../Middleware.ts";
+import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of Cloudflare's hosted models answers, and with what parameters. */
 export type ModelOptions<E = never, R = never> = Parameters<
@@ -18,7 +19,7 @@ export type ModelOptions<E = never, R = never> = Parameters<
    * the Worker's AI binding.
    */
   gateway?: Effect.Effect<Cloudflare.AI.Gateway, E, R>;
-};
+} & HarnessOptions;
 
 /**
  * Back a model with one of the models Cloudflare hosts (the `@cf/...` ids).
@@ -59,20 +60,22 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
  * @provides AI.Model
  * @peer @alchemy.run/cloudflare
  */
-export const Model = <Self, E = never, R = never>(
-  model: ModelClass<Self, string>,
-  { gateway, ...options }: ModelOptions<E, R>,
-) =>
-  gateway === undefined
+export const Model = <Self, E = never, R = never, const Ms extends List = List>(
+  model: ModelClass<Self, string, Ms>,
+  { gateway, contextWindow, maxTokens, images, ...options }: ModelOptions<E, R>,
+) => {
+  const harness: HarnessOptions = { contextWindow, maxTokens, images };
+  return gateway === undefined
     ? Layer.unwrap(
         Effect.gen(function* () {
           const ai = yield* Cloudflare.Workers.AI();
-          return model.layer(ai.model(options));
+          return model.layer(ai.model(options), harness);
         }),
       ).pipe(Layer.provide(Cloudflare.Workers.AIBinding))
     : Layer.unwrap(
         Effect.gen(function* () {
           const client = yield* Cloudflare.AI.QueryGateway(yield* gateway);
-          return model.layer(client.model(options));
+          return model.layer(client.model(options), harness);
         }),
       ).pipe(Layer.provide(Cloudflare.AI.QueryGatewayBinding));
+};

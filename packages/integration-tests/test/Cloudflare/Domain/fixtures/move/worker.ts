@@ -1,3 +1,4 @@
+import type * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import { DeployVersion } from "@alchemy.run/domain/Cloudflare/Version";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,6 +11,8 @@ export interface MoveWorkerOptions {
   readonly timeout?: Duration.Input;
   /** A bug: once deployed, the Worker's code fails to start. */
   readonly broken?: boolean;
+  /** Keep the model's Durable Objects in a jurisdiction. */
+  readonly jurisdiction?: DomainCloudflare.DurableObjectsOptions["jurisdiction"];
 }
 
 /**
@@ -26,10 +29,10 @@ export const moveWorker = (version: string, layout: 0 | 1, options: MoveWorkerOp
     return worker;
   }).pipe(
     Effect.provide(
-      hosted(
-        After.layer(Layer.empty),
-        options.timeout === undefined ? undefined : { backfillTimeout: options.timeout },
-      ),
+      hosted(After.layer(Layer.empty), {
+        ...(options.timeout === undefined ? {} : { backfillTimeout: options.timeout }),
+        ...(options.jurisdiction === undefined ? {} : { jurisdiction: options.jurisdiction }),
+      }),
     ),
     Effect.provideService(DeployVersion, layout),
   );

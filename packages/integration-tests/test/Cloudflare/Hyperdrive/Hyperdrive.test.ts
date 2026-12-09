@@ -6,9 +6,11 @@ import { assert, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hyperdrive from "@distilled.cloud/cloudflare/hyperdrive";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { State } from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -339,7 +341,20 @@ test.provider(
   },
 );
 
-test.provider(
+// Cloudflare keeps a deleted Hyperdrive's association with its CA for 25+
+// minutes (`getAssociation` still answers `[{ service: "hyperdrive", status:
+// "active" }]`), and the CA's delete fails with `CertificateInUse` meanwhile.
+// So the test pins one standing CA under a constant name: every run adopts it
+// and destroy retains it, instead of leaking a certificate per run.
+const PINNED_CA_NAME = "alchemy-test-hyperdrive-pinned-ca";
+
+const PinnedCa = Cloudflare.MtlsCertificate.MtlsCertificate("PinnedCa", {
+  name: PINNED_CA_NAME,
+  ca: true,
+  certificates: ISRG_ROOT_X1,
+}).pipe(adopt(true), RemovalPolicy.retain());
+
+test.provider.skipIf(!!process.env.FAST)(
   "dropping a CA pin replaces the config",
   (stack) =>
     Effect.gen(function* () {
@@ -349,10 +364,7 @@ test.provider(
 
       const pinnedProgram = Effect.gen(function* () {
         const project = yield* Neon.Project("PinnedProject");
-        const ca = yield* Cloudflare.MtlsCertificate.MtlsCertificate("PinnedCa", {
-          ca: true,
-          certificates: ISRG_ROOT_X1,
-        });
+        const ca = yield* PinnedCa;
         const hd = yield* Cloudflare.Hyperdrive.Connection("PinnedHyperdrive", {
           origin: project.origin,
           mtls: { caCertificateId: ca.mtlsCertificateId, sslmode: "verify-ca" },
@@ -382,10 +394,7 @@ test.provider(
       // dependency in the same step.
       const unpinnedProgram = Effect.gen(function* () {
         const project = yield* Neon.Project("PinnedProject");
-        yield* Cloudflare.MtlsCertificate.MtlsCertificate("PinnedCa", {
-          ca: true,
-          certificates: ISRG_ROOT_X1,
-        });
+        yield* PinnedCa;
         return yield* Cloudflare.Hyperdrive.Connection("PinnedHyperdrive", {
           origin: project.origin,
           mtls: { sslmode: "require" },

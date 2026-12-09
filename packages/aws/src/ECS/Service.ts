@@ -11,7 +11,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import { type LookupMethod, Resource } from "alchemy/Resource";
-import type { HostRuntimeContext, ServerHost } from "alchemy/Runtime/Process";
+import type { HostRuntimeContext } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, diffTags } from "alchemy/Tags";
 import { toMillis, toWireSeconds } from "alchemy/Util/Duration";
@@ -680,6 +681,15 @@ export interface ServicePropsBase extends PlatformProps {
    * @default "10 minutes"
    */
   deploymentStabilizationTimeout?: Duration.Input;
+
+  /**
+   * Wait for the ECS deployment to reach `COMPLETED` (and target health to
+   * converge) before create and update return. Set `false` to return as soon
+   * as ECS accepts the create or update; the rollout continues on its own.
+   * Deletes still wait for the service to drain.
+   * @default true
+   */
+  waitForStableDeployment?: boolean;
 
   /**
    * Deployment controller (`ECS`, `CODE_DEPLOY`, `EXTERNAL`). The controller
@@ -1472,6 +1482,28 @@ const ecsTagRecord = (tags: ecs.Tag[] | undefined): Record<string, string> =>
 const taskRefOf = (props: ServiceProps | undefined) =>
   props !== undefined && "task" in props ? props.task : undefined;
 
+/**
+ * The names of what a service creates for its own task definition: its
+ * family, roles, image repository and log group. Derived from the logical id,
+ * so a service whose deploy failed before its attributes were saved can still
+ * find, and delete, them.
+ */
+const ownedTaskNames = Effect.fn(function* (id: string) {
+  return {
+    taskFamily: yield* createPhysicalName({ id: `${id}-task`, maxLength: 255, lowercase: true }),
+    taskRoleName: yield* createPhysicalName({ id: `${id}-task-role`, maxLength: 64 }),
+    executionRoleName: yield* createPhysicalName({ id: `${id}-execution-role`, maxLength: 64 }),
+    repositoryName: yield* createPhysicalName({
+      id: `${id}-repo`,
+      // ECS caps an image reference at 255 characters: the registry host,
+      // this name and a 64-character tag must all fit.
+      maxLength: 128,
+      lowercase: true,
+    }),
+    logGroupName: yield* createPhysicalName({ id: `${id}-logs`, maxLength: 512, lowercase: true }),
+  };
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Managed load balancer — composition (the StaticSite pattern)
 // ───────────────────────────────────────────────────────────────────────────
@@ -2170,6 +2202,13 @@ const composeManagedIngress = (
             ],
           };
 
+    // ECS registers a service only with a target group a load balancer
+    // already forwards to, so record every listener and rule that forwards
+    // to each group; the service receives the group's ARN once they exist.
+    const attachments = new Map<string, Output.Output<string>[]>();
+    const attach = (tgKey: string, arn: Output.Output<string>) =>
+      attachments.set(tgKey, [...(attachments.get(tgKey) ?? []), arn]);
+
     // ── owned ALB + listeners ───────────────────────────────────────────
     let alb: LoadBalancer | undefined;
     const ownedListeners = new Map<number, Listener>();
@@ -2217,23 +2256,31 @@ const composeManagedIngress = (
                   messageBody: "Not Found",
                 },
               ];
-        ownedListeners.set(
-          spec.port,
-          yield* Listener(`Listener-${spec.port}`, {
-            loadBalancerArn: alb.loadBalancerArn as any,
-            port: spec.port,
-            protocol: spec.protocol.toUpperCase() as
-              | "HTTP"
-              | "HTTPS"
-              | "TCP"
-              | "UDP"
-              | "TCP_UDP"
-              | "TLS",
-            certificateArn:
-              spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
-            defaultActions,
-          }),
-        );
+        const listener = yield* Listener(`Listener-${spec.port}`, {
+          loadBalancerArn: alb.loadBalancerArn as any,
+          port: spec.port,
+          protocol: spec.protocol.toUpperCase() as
+            | "HTTP"
+            | "HTTPS"
+            | "TCP"
+            | "UDP"
+            | "TCP_UDP"
+            | "TLS",
+          certificateArn:
+            spec.protocol === "https" || spec.protocol === "tls" ? certificateArn : undefined,
+          defaultActions,
+        });
+        ownedListeners.set(spec.port, listener);
+        const defaultTgKey = conditionless
+          ? conditionless.action.type === "forward"
+            ? conditionless.action.tgKey
+            : undefined
+          : trueLike
+            ? "default|"
+            : undefined;
+        if (defaultTgKey !== undefined) {
+          attach(defaultTgKey, listener.listenerArn);
+        }
       }
     }
 
@@ -2279,13 +2326,16 @@ const composeManagedIngress = (
           ? r.listen
           : config.listener!;
       const priority = r.rule.priority ?? deriveRulePriority(`${namespacePrefix}/${ruleId}`);
-      yield* ListenerRule(ruleId, {
+      const listenerRule = yield* ListenerRule(ruleId, {
         listenerArn: ruleListener.listenerArn as any,
         priority,
         conditions,
         actions: [actionToListenerAction(r.action)],
         tags: props.tags,
       });
+      if (r.action.type === "forward") {
+        attach(r.action.tgKey, listenerRule.ruleArn);
+      }
     }
 
     // ── primary listener (attrs + URL derivation) ───────────────────────
@@ -2321,7 +2371,10 @@ const composeManagedIngress = (
       securityGroupId: managedSg?.groupId as unknown as string | undefined,
       domain: domain?.name,
       targets: [...tgSpecs.values()].map((spec) => ({
-        targetGroupArn: targetGroups.get(spec.key)!.targetGroupArn as unknown as string,
+        targetGroupArn: Output.all(
+          targetGroups.get(spec.key)!.targetGroupArn,
+          ...(attachments.get(spec.key) ?? []),
+        ).pipe(Output.map(([arn]) => arn)) as unknown as string,
         containerPort: spec.forwardPort,
         container: spec.container,
       })),
@@ -2981,45 +3034,16 @@ export const ServiceProvider = () =>
         tags: Record<string, string>;
         session: { note: (message: string) => Effect.Effect<void> };
       }) {
-        const family =
-          output?.taskFamily ??
-          (yield* createPhysicalName({
-            id: `${id}-task`,
-            maxLength: 255,
-            lowercase: true,
-          }));
-        const taskRoleName =
-          output?.taskRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-task-role`,
-            maxLength: 64,
-          }));
-        const executionRoleName =
-          output?.executionRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-execution-role`,
-            maxLength: 64,
-          }));
+        const names = yield* ownedTaskNames(id);
+        const family = output?.taskFamily ?? names.taskFamily;
+        const taskRoleName = output?.taskRoleName ?? names.taskRoleName;
+        const executionRoleName = output?.executionRoleName ?? names.executionRoleName;
         const taskPolicyName = yield* createPhysicalName({
           id: `${id}-task-policy`,
           maxLength: 128,
         });
-        const repositoryName =
-          output?.repositoryName ??
-          (yield* createPhysicalName({
-            id: `${id}-repo`,
-            // ECS caps an image reference at 255 characters: the registry host,
-            // this name and a 64-character tag must all fit.
-            maxLength: 128,
-            lowercase: true,
-          }));
-        const logGroupName =
-          output?.logGroupName ??
-          (yield* createPhysicalName({
-            id: `${id}-logs`,
-            maxLength: 512,
-            lowercase: true,
-          }));
+        const repositoryName = output?.repositoryName ?? names.repositoryName;
+        const logGroupName = output?.logGroupName ?? names.logGroupName;
 
         const taskRoleArn =
           output?.taskRoleArn ?? (yield* createTaskRoleIfNotExists({ id, roleName: taskRoleName }));
@@ -3343,8 +3367,16 @@ export const ServiceProvider = () =>
           if (!service?.serviceArn) {
             return undefined;
           }
+          // A deploy that failed after creating the service (it never
+          // stabilized) saved no attributes: recover the names of the task
+          // infrastructure it created, so a delete removes them too.
+          const recovered =
+            output?.taskFamily === undefined && olds !== undefined && taskRefOf(olds) === undefined
+              ? yield* ownedTaskNames(id)
+              : {};
           return {
             ...output!,
+            ...recovered,
             serviceArn: service.serviceArn as ServiceArn,
             serviceName: service.serviceName!,
             clusterArn: service.clusterArn as ClusterArn,
@@ -3530,18 +3562,21 @@ export const ServiceProvider = () =>
             if (!service?.serviceArn) {
               return yield* Effect.die(new Error("createService returned no service"));
             }
-            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-            const stable = yield* waitForServiceConvergence({
-              clusterArn,
-              serviceName,
-              expectedTaskDefinitionArn: task.taskDefinitionArn,
-              expectedDeploymentId: service.deployments?.find(
-                (deployment) => deployment.status === "PRIMARY",
-              )?.id,
-              mode: "stable",
-              timeout: news.deploymentStabilizationTimeout,
-            });
-            const stableService = stable.service!;
+            let stableService = service;
+            if (news.waitForStableDeployment !== false) {
+              yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+              const stable = yield* waitForServiceConvergence({
+                clusterArn,
+                serviceName,
+                expectedTaskDefinitionArn: task.taskDefinitionArn,
+                expectedDeploymentId: service.deployments?.find(
+                  (deployment) => deployment.status === "PRIMARY",
+                )?.id,
+                mode: "stable",
+                timeout: news.deploymentStabilizationTimeout,
+              });
+              stableService = stable.service!;
+            }
             // Legacy inline ingress recorded in prior attrs (service itself
             // was missing — e.g. recreated) is stale now: reap it.
             yield* reapLegacyIngress({ output, session });
@@ -3607,18 +3642,21 @@ export const ServiceProvider = () =>
                 schedule: Schedule.max([Schedule.spaced("5 seconds"), Schedule.recurs(12)]),
               }),
             );
-          yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
-          const stable = yield* waitForServiceConvergence({
-            clusterArn,
-            serviceName,
-            expectedTaskDefinitionArn: task.taskDefinitionArn,
-            expectedDeploymentId: updated.service?.deployments?.find(
-              (deployment) => deployment.status === "PRIMARY",
-            )?.id,
-            mode: "stable",
-            timeout: news.deploymentStabilizationTimeout,
-          });
-          const stableService = stable.service!;
+          let stableService = updated.service ?? observed;
+          if (news.waitForStableDeployment !== false) {
+            yield* session.note(`Waiting for ECS service ${serviceName} to stabilize`);
+            const stable = yield* waitForServiceConvergence({
+              clusterArn,
+              serviceName,
+              expectedTaskDefinitionArn: task.taskDefinitionArn,
+              expectedDeploymentId: updated.service?.deployments?.find(
+                (deployment) => deployment.status === "PRIMARY",
+              )?.id,
+              mode: "stable",
+              timeout: news.deploymentStabilizationTimeout,
+            });
+            stableService = stable.service!;
+          }
 
           // Sync tags — diff observed service tags against desired.
           const observedTags = Object.fromEntries(

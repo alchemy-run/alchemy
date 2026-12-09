@@ -9,10 +9,11 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import type { ModelClass } from "../Model.ts";
+import type { List } from "../Middleware.ts";
+import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of Anthropic's models answers, and with what key and parameters. */
-export interface ModelOptions {
+export interface ModelOptions extends HarnessOptions {
   /** The model's id at Anthropic, e.g. `"claude-opus-5-5"`. */
   readonly model: (string & {}) | AnthropicLanguageModel.Model;
   /**
@@ -46,6 +47,20 @@ export interface ModelOptions {
  * export const SmartLive = AIAnthropic.Model(Smart, { model: "claude-opus-5-5" });
  * ```
  *
+ * **Example:** Saying what the model can take
+ * ```typescript
+ * import * as AI from "@alchemy.run/ai";
+ * import * as AIAnthropic from "@alchemy.run/ai/Anthropic";
+ *
+ * export class Smart extends AI.Model<Smart>()("smart") {}
+ *
+ * export const SmartLive = AIAnthropic.Model(Smart, {
+ *   model: "claude-opus-5-5",
+ *   contextWindow: 200_000,
+ *   images: true,
+ * });
+ * ```
+ *
  * **Example:** A key of your own naming, and parameters
  * ```typescript
  * import * as AI from "@alchemy.run/ai";
@@ -65,9 +80,15 @@ export interface ModelOptions {
  * @provides AI.Model
  * @peer @effect/ai-anthropic
  */
-export const Model = <Self>(
-  model: ModelClass<Self, string>,
-  { model: id, apiKey = Config.Redacted("ANTHROPIC_API_KEY"), apiUrl, parameters }: ModelOptions,
+export const Model = <Self, const Ms extends List = List>(
+  model: ModelClass<Self, string, Ms>,
+  {
+    model: id,
+    apiKey = Config.Redacted("ANTHROPIC_API_KEY"),
+    apiUrl,
+    parameters,
+    ...harness
+  }: ModelOptions,
 ): Layer.Layer<Self, Config.ConfigError> =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -78,6 +99,7 @@ export const Model = <Self>(
           Layer.provide(AnthropicClient.layer({ apiKey: key, apiUrl })),
           Layer.provide(FetchHttpClient.layer),
         ),
+        harness,
       );
     }),
   );

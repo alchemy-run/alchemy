@@ -146,9 +146,6 @@ class ToolCall extends Context.Service<
   { readonly conversationId: string; readonly callId: string }
 >()("AI.ToolCall") {}
 
-/** What the session of the tool call acts as (`AI.Acting`), as it was stored at its start. */
-class Acting extends Context.Service<Acting, { readonly as: RequestContext.Json }>()("AI.Acting") {}
-
 /** The header a session's call carries what it acts as under. Only this module's own client sets it. */
 const ACTING = "x-alchemy-acting";
 
@@ -183,18 +180,19 @@ const READS = new Set(["get", "peek"]);
 
 /**
  * Something an `AI.Process` can mention: its name in the prose, the tools
- * mentioning it gives, and how what a session acts as is stored. `R` is
- * what running the process then requires, and `As` what a session must be
+ * mentioning it gives, and whether they act as someone. `R` is what
+ * running the process then requires, and `As` what a session must be
  * started as.
  */
 export interface Mention<R = never, As = never> {
   readonly "~alchemy/AI/Mention": {
     readonly name: string;
     readonly tools: Effect.Effect<ReadonlyArray<never>, never, R>;
-    /** Absent when nothing mentioned is behind a middleware. */
-    readonly as:
-      | ((context: Context.Context<never>) => Effect.Effect<RequestContext.Json>)
-      | undefined;
+    /**
+     * Whether something mentioned is behind a middleware: each call then
+     * runs with its session's request context in its fiber.
+     */
+    readonly acts: boolean;
   };
   /** Phantom: what a session of a process that mentions this must be started as. */
   readonly "~as"?: As;
@@ -241,11 +239,8 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
       },
       // Only what sits behind a middleware asks who is calling. With none, a
       // session acts as nobody and needs no start.
-      get as() {
-        return surface().operations.some((op) => op.rpc.middlewares.size > 0)
-          ? (context: Context.Context<never>) =>
-              RequestContext.capture.pipe(Effect.provideContext(context))
-          : undefined;
+      get acts() {
+        return surface().operations.some((op) => op.rpc.middlewares.size > 0);
       },
       tools: Effect.gen(function* () {
         const { api, operations } = surface();
@@ -289,13 +284,12 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
           return {
             "~alchemy/AI/Tool": "inline",
             toolName: name,
-            // What a plan lists the mention as: a piece of the model, not a tool.
+            // What the graph records the mention as: a piece of the model, not a tool.
             refers: { relation: op.operation, kind: "Domain", name: `${api.apiName}.${op.name}` },
             spec: command ? { ...spec, parameters: withoutCommandId(op.rpc.payloadSchema) } : spec,
             handler: (payload: unknown) =>
               Effect.gen(function* () {
                 const call = Option.getOrUndefined(yield* Effect.serviceOption(ToolCall));
-                const session = Option.getOrUndefined(yield* Effect.serviceOption(Acting));
                 // The command's id is the tool call's, so a call that is run
                 // again after a crash sends the command once, and two calls
                 // never share one.
@@ -304,7 +298,9 @@ export const of = (model: Model.Any, entries: Entries): Mention<unknown, unknown
                     ? { ...(payload as object), commandId: `${call.conversationId}:${call.callId}` }
                     : payload;
                 const value = yield* invoke(yield* clientOf, op, sent, {
-                  [ACTING]: JSON.stringify(session?.as ?? {}),
+                  // The session's request context is in this fiber: carry
+                  // it to the command's middleware, as a Worker's client does.
+                  [ACTING]: JSON.stringify(yield* RequestContext.capture),
                 });
                 return wrapped ? { value } : value;
               }).pipe(Effect.provideContext(context)),

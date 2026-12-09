@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { caseNames, runCases } from "./vault/cases.ts";
 
 const Name = Domain.Sealed(Schema.String);
@@ -177,7 +178,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
     }).pipe(Effect.provide(Domain.MemoryKeyStore)),
   );
 
-  it.live("an intermediate key is kept no longer than `keep`", () =>
+  it.effect("an intermediate key is kept no longer than `keep`", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
       const service = keyService();
@@ -188,7 +189,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
       yield* inVault(seal("c-2"), wrap, store);
       expect(service.calls).toEqual({ make: 1, unwrap: 0 });
 
-      yield* Effect.sleep("120 millis");
+      yield* TestClock.adjust("120 millis");
 
       // A new subject gets a new intermediate key, and an old one's is unwrapped again.
       yield* inVault(seal("c-3"), wrap, store);

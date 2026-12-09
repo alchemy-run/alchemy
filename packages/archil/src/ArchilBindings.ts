@@ -175,5 +175,19 @@ export const runtimePrefix = Effect.fn(function* (label: string) {
   };
 });
 
-/** `<prefix>-<name>`. */
-export const runtimeName = (prefix: string, name: string) => `${prefix}-${name}`;
+/** Longest names Archil accepts: a sandbox's is a DNS label (longer fails with HTTP 500). */
+export const MAX_SANDBOX_NAME = 63;
+export const MAX_DISK_NAME = 100;
+
+/**
+ * `<prefix>-<name>`, at most `maxLength` characters. A longer one keeps its
+ * start and ends in a hash of the whole name instead, so the same `name`
+ * always maps to the same sandbox or disk and two long names stay distinct.
+ */
+export const runtimeName = (prefix: string, name: string, maxLength: number) => {
+  const full = `${prefix}-${name}`;
+  if (full.length <= maxLength) return full;
+  const hash = fnv1a(name);
+  const room = maxLength - prefix.length - hash.length - 2;
+  return `${prefix}-${name.slice(0, Math.max(0, room)).replace(/-+$/, "")}-${hash}`;
+};

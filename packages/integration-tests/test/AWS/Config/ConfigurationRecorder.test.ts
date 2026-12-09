@@ -177,3 +177,81 @@ test.provider.skipIf(!process.env.AWS_TEST_CONFIG_RECORDER)(
     timeout: 240_000,
   },
 );
+
+// Regression for #4030: declaring the channel before the recorder makes the
+// channel's first put fail (the recorder doesn't exist yet), so it backs off
+// while the recorder is created and starts recording before the channel
+// exists. The first deploy must still converge to a recording recorder.
+test.provider.skipIf(!process.env.AWS_TEST_CONFIG_RECORDER)(
+  "start recording on the first deploy alongside a new delivery channel",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const preexisting = yield* config.describeConfigurationRecorders({});
+      if ((preexisting.ConfigurationRecorders ?? []).length > 0) {
+        return yield* Effect.die(
+          new Error(
+            "account/region already has a configuration recorder — the gated singleton lifecycle requires a clean account/region",
+          ),
+        );
+      }
+
+      yield* iam
+        .createServiceLinkedRole({ AWSServiceName: "config.amazonaws.com" })
+        .pipe(Effect.catchTag("InvalidInputException", () => Effect.succeed(undefined)));
+      const role = yield* iam.getRole({ RoleName: "AWSServiceRoleForConfig" });
+      const roleArn = role.Role.Arn;
+      const { Account: accountId } = yield* sts.getCallerIdentity({});
+      const bucketName = `alchemy-config-delivery-${accountId}`;
+      const bucketArn = `arn:aws:s3:::${bucketName}`;
+
+      const outputs = yield* stack.deploy(
+        Effect.gen(function* () {
+          const bucket = yield* Bucket("DeliveryBucket", {
+            bucketName,
+            forceDestroy: true,
+            policy: [
+              {
+                Effect: "Allow",
+                Principal: { Service: "config.amazonaws.com" },
+                Action: ["s3:GetBucketAcl", "s3:ListBucket"],
+                Resource: [bucketArn],
+              },
+              {
+                Effect: "Allow",
+                Principal: { Service: "config.amazonaws.com" },
+                Action: ["s3:PutObject"],
+                Resource: [`${bucketArn}/AWSLogs/${accountId}/Config/*`],
+                Condition: { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control" } },
+              },
+            ],
+          });
+          const channel = yield* DeliveryChannel("Channel", { s3BucketName: bucket.bucketName });
+          const recorder = yield* ConfigurationRecorder("Recorder", {
+            roleArn,
+            recordingGroup: { resourceTypes: ["AWS::S3::Bucket"] },
+            recording: true,
+          });
+          return { recorder, channel };
+        }),
+      );
+
+      const status = yield* config.describeConfigurationRecorderStatus({
+        ConfigurationRecorderNames: [outputs.recorder.recorderName],
+      });
+      expect((status.ConfigurationRecordersStatus ?? []).at(0)?.recording).toBe(true);
+
+      yield* stack.destroy();
+      const recorderGone = yield* Effect.flip(
+        config.describeConfigurationRecorders({
+          ConfigurationRecorderNames: [outputs.recorder.recorderName],
+        }),
+      );
+      expect(recorderGone._tag).toBe("NoSuchConfigurationRecorderException");
+    }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)), testLease.use),
+  {
+    tags: ["provider:aws", "provider:aws:config", "provider:aws:iam", "provider:aws:s3", "live"],
+    timeout: 240_000,
+  },
+);
