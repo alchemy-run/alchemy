@@ -3,18 +3,27 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import {
   makeLifecycle,
+  QuadletPropsError,
+  type FileSpec,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import {
+  mergeSections,
+  renderNetwork,
+  subnetProblem,
+  type TypedNetworkProps,
+} from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface NetworkProps extends QuadletProps {
+export interface NetworkProps extends QuadletProps, TypedNetworkProps {
   /**
-   * Keys of the `[Network]` section, such as `Subnet`, `Gateway`, `Driver`
-   * and `Internal`. Changing them replaces the network, because Podman keeps
-   * the options of the network that exists.
+   * Further keys of the `[Network]` section, for anything the typed props do
+   * not cover. A key set here replaces the typed one of the same name, whole.
+   * Changing any of them, or any typed prop, replaces the network, because
+   * Podman keeps the options of the network that exists.
    */
   network?: QuadletSection;
 }
@@ -56,21 +65,29 @@ export interface Network extends Resource<
  */
 export const Network = Resource<Network>("Quadlet.Network");
 
+const specOf = (props: NetworkProps, name: string): FileSpec => ({
+  kind: "network",
+  name,
+  body: mergeSections(renderNetwork(props), props.network),
+  unit: props.unit,
+  service: props.service,
+  install: false,
+  scope: props.scope ?? "system",
+});
+
 export const NetworkProvider = () =>
   Provider.effect(
     Network,
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<NetworkProps>({
         kind: "network",
-        specOf: (props, name) => ({
-          kind: "network",
-          name,
-          body: props.network ?? {},
-          unit: props.unit,
-          service: props.service,
-          install: false,
-          scope: props.scope ?? "system",
-        }),
+        validate: (props, name) => {
+          const problem = subnetProblem(props.subnets);
+          return problem === undefined
+            ? undefined
+            : new QuadletPropsError({ resource: name, message: problem });
+        },
+        specOf,
         mode: "object",
         running: () => true,
         restartOnChange: false,

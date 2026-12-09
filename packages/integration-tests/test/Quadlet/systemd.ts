@@ -6,8 +6,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-/** Run a command on this machine and return its exit code and output, read out of band of the provider. */
-export const run = (argv: ReadonlyArray<string>) =>
+/**
+ * Run a command on this machine and return its exit code and output, read out
+ * of band of the provider. `env` is added to this process's environment.
+ */
+export const run = (argv: ReadonlyArray<string>, env?: Record<string, string>) =>
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const result = yield* spawner
@@ -16,6 +19,7 @@ export const run = (argv: ReadonlyArray<string>) =>
           stdin: "ignore",
           stdout: "pipe",
           stderr: "pipe",
+          ...(env === undefined ? {} : { env, extendEnv: true }),
         }),
       )
       .pipe(
@@ -24,13 +28,18 @@ export const run = (argv: ReadonlyArray<string>) =>
             {
               exitCode: child.exitCode,
               stdout: child.stdout.pipe(Stream.decodeText, Stream.mkString),
+              stderr: child.stderr.pipe(Stream.decodeText, Stream.mkString),
             },
             { concurrency: "unbounded" },
           ),
         ),
         Effect.scoped,
       );
-    return { exitCode: Number(result.exitCode), stdout: result.stdout.trim() };
+    return {
+      exitCode: Number(result.exitCode),
+      stdout: result.stdout.trim(),
+      stderr: result.stderr.trim(),
+    };
   });
 
 /**
@@ -73,6 +82,13 @@ const InspectedContainer = Schema.Struct({
     WorkingDir: Schema.String,
     User: Schema.String,
     Healthcheck: Schema.optional(Schema.Struct({ Test: Schema.Array(Schema.String) })),
+    StartupHealthCheck: Schema.optional(Schema.Struct({ Test: Schema.Array(Schema.String) })),
+    StopSignal: Schema.optional(Schema.String),
+    StopTimeout: Schema.optional(Schema.Number),
+    // An array when the container sets one, `null` when the image has none.
+    Entrypoint: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+    Annotations: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    Timezone: Schema.optional(Schema.String),
   }),
   Mounts: Schema.Array(
     Schema.Struct({
@@ -85,6 +101,17 @@ const InspectedContainer = Schema.Struct({
   HostConfig: Schema.Struct({
     Tmpfs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
     RestartPolicy: Schema.optional(Schema.Struct({ Name: Schema.String })),
+    Ulimits: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ Name: Schema.String, Soft: Schema.Number, Hard: Schema.Number }),
+      ),
+    ),
+    ShmSize: Schema.optional(Schema.Number),
+    PidsLimit: Schema.optional(Schema.Number),
+    Init: Schema.optional(Schema.Boolean),
+    LogConfig: Schema.optional(
+      Schema.Struct({ Type: Schema.String, Tag: Schema.optional(Schema.String) }),
+    ),
   }),
 });
 export type InspectedContainer = typeof InspectedContainer.Type;
@@ -98,6 +125,59 @@ export const podmanInspect = (name: string) =>
     Effect.flatMap((result) => decodeContainers(result.stdout)),
     Effect.map(([container]) => container),
   );
+
+/** `podman <kind> inspect` for a network, volume or pod: the settings the engine actually applied, `undefined` when there is none. */
+const InspectedNetwork = Schema.Struct({
+  name: Schema.String,
+  driver: Schema.String,
+  internal: Schema.Boolean,
+  dns_enabled: Schema.Boolean,
+  ipv6_enabled: Schema.Boolean,
+  labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  options: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  subnets: Schema.Array(
+    Schema.Struct({
+      subnet: Schema.String,
+      gateway: Schema.optional(Schema.String),
+      lease_range: Schema.optional(
+        Schema.Struct({ start_ip: Schema.String, end_ip: Schema.String }),
+      ),
+    }),
+  ),
+});
+
+const InspectedVolume = Schema.Struct({
+  Name: Schema.String,
+  Driver: Schema.String,
+  Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  Options: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+});
+
+const InspectedPod = Schema.Struct({
+  Name: Schema.String,
+  ExitPolicy: Schema.String,
+  Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  InfraConfig: Schema.Struct({ HostAdd: Schema.NullOr(Schema.Array(Schema.String)) }),
+});
+
+const inspected = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  kind: "network" | "volume" | "pod",
+  schema: S,
+) => {
+  const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.NonEmptyArray(schema)));
+  return (name: string) =>
+    run(["podman", kind, "inspect", name]).pipe(
+      Effect.flatMap((result) =>
+        result.exitCode !== 0
+          ? Effect.succeed(undefined)
+          : decode(result.stdout).pipe(Effect.map(([entry]) => entry)),
+      ),
+    );
+};
+
+export const podmanNetwork = inspected("network", InspectedNetwork);
+export const podmanVolume = inspected("volume", InspectedVolume);
+export const podmanPod = inspected("pod", InspectedPod);
 
 const InspectedSecret = Schema.Array(
   Schema.Struct({

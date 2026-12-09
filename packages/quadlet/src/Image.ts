@@ -9,13 +9,13 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import { authFileOf, makeStaged, stageDirOf, type RegistryAuth } from "./internal/stage.ts";
-import { mergeSections } from "./internal/typed.ts";
+import { mergeSections, renderPull, type TypedPullProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
 /** When Podman contacts the registry: the values of `Pull=`. */
 export type PullPolicy = "always" | "missing" | "never" | "newer";
 
-export interface ImageProps extends QuadletProps {
+export interface ImageProps extends QuadletProps, TypedPullProps {
   /**
    * The image to pull, fully qualified (`docker.io/library/nginx:1`). A tag is
    * resolved once on the host, when it is first pulled: pin a digest
@@ -159,6 +159,7 @@ export const ImageProvider = () =>
                   ? { AuthFile: props.authFile }
                   : {}),
               ...(props.certDir ? { CertDir: props.certDir } : {}),
+              ...renderPull(props),
             },
             props.options,
           ),

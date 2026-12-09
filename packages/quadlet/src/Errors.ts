@@ -2,6 +2,7 @@
 export {
   QuadletImageSourceError,
   QuadletPodNameError,
+  QuadletPropsError,
   QuadletUnitError,
   QuadletVolumeChangeError,
 } from "./internal/quadlet.ts";

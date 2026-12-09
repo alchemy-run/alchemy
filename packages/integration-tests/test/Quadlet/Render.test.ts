@@ -1,6 +1,15 @@
 import { hostIdentity, normalizeHost } from "@alchemy.run/quadlet/internal/host";
 import { parseMarker, renderMarker } from "@alchemy.run/quadlet/internal/quadlet";
-import { mergeSections, renderContainer } from "@alchemy.run/quadlet/internal/typed";
+import {
+  mergeSections,
+  renderBuild,
+  renderContainer,
+  renderKube,
+  renderNetwork,
+  renderPod,
+  renderVolume,
+  subnetProblem,
+} from "@alchemy.run/quadlet/internal/typed";
 import { describe, expect, it } from "@alchemy.run/test";
 
 const tags = ["unit", "provider:quadlet", "local"];
@@ -91,6 +100,138 @@ describe("typed sections", () => {
       expect(section.Memory).toBe("256m");
       expect(section.DropCapability).toEqual(["ALL"]);
       expect(section.Exec).toBeUndefined();
+    },
+    { tags },
+  );
+
+  it(
+    "writes nothing for props that are not set",
+    () => {
+      expect(renderContainer({})).toEqual({});
+      expect(renderPod({ labels: {}, dns: [] })).toEqual({});
+      expect(renderNetwork({ subnets: [] })).toEqual({});
+      expect(renderVolume({})).toEqual({});
+      expect(renderKube({})).toEqual({});
+    },
+    { tags },
+  );
+
+  it(
+    "writes an entrypoint of several words as the JSON array Podman reads",
+    () => {
+      expect(renderContainer({ entrypoint: ["/bin/sh", "-c"] }).Entrypoint).toBe(
+        '["/bin/sh","-c"]',
+      );
+      // A string is passed as is, and `%` in a JSON array is escaped for systemd.
+      expect(renderContainer({ entrypoint: "/entry.sh" }).Entrypoint).toBe("/entry.sh");
+      expect(renderContainer({ entrypoint: ["echo", "100%"] }).Entrypoint).toBe('["echo","100%%"]');
+    },
+    { tags },
+  );
+
+  it(
+    "quotes raw podman arguments one word each, and keeps booleans and numbers",
+    () => {
+      const section = renderContainer({
+        podmanArgs: ["--annotation=a b", "--oom-score-adj=100"],
+        globalArgs: ["--log-level=debug"],
+        notify: "healthy",
+        runInit: false,
+        stopTimeout: 0,
+      });
+      expect(section.PodmanArgs).toEqual(['"--annotation=a b"', "--oom-score-adj=100"]);
+      expect(section.GlobalArgs).toEqual(["--log-level=debug"]);
+      expect(section.Notify).toBe("healthy");
+      // `false` and `0` are values, not absent.
+      expect(section.RunInit).toBe("false");
+      expect(section.StopTimeout).toBe("0");
+    },
+    { tags },
+  );
+
+  it(
+    "writes the startup health check and the reload action",
+    () => {
+      const section = renderContainer({
+        healthCheck: {
+          command: ["curl", "-f", "http://localhost/"],
+          startup: { command: "true", interval: "1s", retries: 5, successes: 2 },
+          maxLogCount: 3,
+        },
+        reload: { command: ["nginx", "-s", "reload"] },
+      });
+      expect(section.HealthCmd).toBe("curl -f http://localhost/");
+      expect(section.HealthStartupCmd).toBe("true");
+      expect(section.HealthStartupInterval).toBe("1s");
+      expect(section.HealthStartupRetries).toBe("5");
+      expect(section.HealthStartupSuccess).toBe("2");
+      expect(section.HealthMaxLogCount).toBe("3");
+      expect(section.ReloadCmd).toBe("nginx -s reload");
+      expect(section.ReloadSignal).toBeUndefined();
+      expect(renderContainer({ reload: { signal: "SIGHUP" } }).ReloadSignal).toBe("SIGHUP");
+    },
+    { tags },
+  );
+
+  it(
+    "writes one Options line per driver option, and pairs subnets with their gateways",
+    () => {
+      const section = renderNetwork({
+        subnets: [
+          { subnet: "10.1.0.0/24", gateway: "10.1.0.1" },
+          { subnet: "10.2.0.0/24", gateway: "10.2.0.1" },
+        ],
+        options: { mtu: "1400", isolate: "true" },
+        internal: true,
+        disableDns: false,
+      });
+      expect(section.Subnet).toEqual(["10.1.0.0/24", "10.2.0.0/24"]);
+      expect(section.Gateway).toEqual(["10.1.0.1", "10.2.0.1"]);
+      expect(section.IPRange).toBeUndefined();
+      expect(section.Options).toEqual(["isolate=true", "mtu=1400"]);
+      expect(section.Internal).toBe("true");
+      expect(section.DisableDNS).toBe("false");
+    },
+    { tags },
+  );
+
+  it(
+    "refuses subnets whose gateways or ranges Podman would pair with the wrong subnet",
+    () => {
+      expect(subnetProblem(undefined)).toBeUndefined();
+      expect(subnetProblem([{ subnet: "a" }, { subnet: "b" }])).toBeUndefined();
+      expect(
+        subnetProblem([
+          { subnet: "a", gateway: "g1", ipRange: "r1" },
+          { subnet: "b", gateway: "g2", ipRange: "r2" },
+        ]),
+      ).toBeUndefined();
+      expect(subnetProblem([{ subnet: "a" }, { subnet: "b", gateway: "g2" }])).toContain(
+        "set 'gateway' on every subnet",
+      );
+      expect(subnetProblem([{ subnet: "a", ipRange: "r1" }, { subnet: "b" }])).toContain(
+        "set 'ipRange' on every subnet",
+      );
+    },
+    { tags },
+  );
+
+  it(
+    "writes a build's os through PodmanArgs, since a [Build] section has no OS key",
+    () => {
+      const section = renderBuild({
+        os: "linux",
+        podmanArgs: ["--squash"],
+        secrets: [
+          { id: "npm", src: "/etc/npmrc" },
+          { id: "token", env: "TOKEN" },
+        ],
+        tlsVerify: false,
+      });
+      expect(section.OS).toBeUndefined();
+      expect(section.PodmanArgs).toEqual(["--os=linux", "--squash"]);
+      expect(section.Secret).toEqual(["id=npm,src=/etc/npmrc", "id=token,env=TOKEN"]);
+      expect(section.TLSVerify).toBe("false");
     },
     { tags },
   );

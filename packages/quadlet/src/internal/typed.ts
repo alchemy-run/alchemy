@@ -99,10 +99,51 @@ export interface HealthCheck {
   startPeriod?: string;
   /** What to do when the container turns unhealthy. */
   onFailure?: HealthOnFailure;
+  /**
+   * A probe that runs until it succeeds, before the regular check starts. With
+   * `notify: "healthy"`, the unit is ready once it passes.
+   */
+  startup?: StartupHealthCheck;
+  /** Where Podman stores health check logs: `local`, `file` or `none`. */
+  logDestination?: string;
+  /** How many health check attempts Podman keeps in its log. */
+  maxLogCount?: number;
+  /** The most characters Podman keeps of one health check's output. */
+  maxLogSize?: number;
+}
+
+/** The startup probe of a {@link HealthCheck}. */
+export interface StartupHealthCheck {
+  /** The probe, as for {@link HealthCheck.command}. */
+  command: string | string[];
+  /** Time between startup probes, such as `1s`. */
+  interval?: string;
+  /** Failures before Podman restarts the container. */
+  retries?: number;
+  /** Successes needed before the regular check takes over. */
+  successes?: number;
+  /** Time before one startup probe counts as failed. */
+  timeout?: string;
+}
+
+/** Options every Quadlet file accepts. */
+export interface CommonTypedProps {
+  /** `containers.conf` modules to load for this unit (`ContainersConfModule=`). */
+  containersConfModules?: string[];
+  /**
+   * Arguments passed between `podman` and its subcommand (`GlobalArgs=`), such
+   * as `--log-level=debug`. Each entry is one argument.
+   */
+  globalArgs?: string[];
+  /**
+   * Arguments appended to the `podman` command (`PodmanArgs=`), for a flag the
+   * typed props do not cover. Each entry is one argument.
+   */
+  podmanArgs?: string[];
 }
 
 /** The typed props a container and a pod have in common. */
-export interface SharedTypedProps {
+export interface SharedTypedProps extends CommonTypedProps {
   /** Ports published on the host. */
   ports?: PortMapping[];
   /**
@@ -118,6 +159,14 @@ export interface SharedTypedProps {
   hostname?: string;
   /** DNS servers. */
   dns?: string[];
+  /** DNS search domains. `.` clears the defaults. */
+  dnsSearch?: string[];
+  /** DNS resolver options, such as `ndots:2`. */
+  dnsOptions?: string[];
+  /** Extra `/etc/hosts` entries: host name to address. */
+  addHosts?: Record<string, string>;
+  /** The user namespace mode, such as `auto`, `keep-id` or `host`. */
+  userns?: string;
 }
 
 const refOf = (value: QuadletRef) => (typeof value === "string" ? value : value.ref);
@@ -173,7 +222,7 @@ const portOf = (port: PortMapping) => {
   return `${host}${port.external}:${port.internal}${protocol}`;
 };
 
-const volumeOf = (mount: VolumeMount) => {
+export const volumeOf = (mount: VolumeMount) => {
   const flags = [...(mount.readOnly ? ["ro"] : []), ...(mount.options ?? [])];
   return `${refOf(mount.source)}:${mount.target}${flags.length ? `:${flags.join(",")}` : ""}`;
 };
@@ -188,15 +237,34 @@ const networkOf = (entry: QuadletRef | NetworkAttachment) => {
   return `${refOf(entry.network)}${options.length ? `:${options.join(",")}` : ""}`;
 };
 
-/** The keys a container and a pod share. */
-export const renderShared = (props: SharedTypedProps): Record<string, QuadletValue> =>
+/** Arguments are words systemd splits on whitespace: each is quoted whole. */
+const argsOf = (args: readonly string[] | undefined) => args?.map((arg) => word(literal(arg)));
+
+/** The keys every Quadlet file accepts. */
+export const renderCommon = (props: CommonTypedProps): Record<string, QuadletValue> =>
   compact({
+    ContainersConfModule: props.containersConfModules,
+    GlobalArgs: argsOf(props.globalArgs),
+    PodmanArgs: argsOf(props.podmanArgs),
+  });
+
+/** The keys a container and a pod share. */
+export const renderShared = (props: SharedTypedProps): Record<string, QuadletValue> => ({
+  ...renderCommon(props),
+  ...compact({
     PublishPort: props.ports?.map(portOf),
     Network: props.networks?.map(networkOf),
     Volume: props.volumes?.map(volumeOf),
     HostName: props.hostname,
     DNS: props.dns,
-  });
+    DNSSearch: props.dnsSearch,
+    DNSOption: props.dnsOptions,
+    AddHost: Object.entries(props.addHosts ?? {})
+      .sort(byKey)
+      .map(([host, address]) => `${host}:${address}`),
+    UserNS: props.userns,
+  }),
+});
 
 /** `key=value` words for keys systemd splits on whitespace (`Environment=`, `Label=`, `BuildArg=`), sorted by key. */
 export const assignments = (record: Record<string, string> | undefined) =>
@@ -210,7 +278,11 @@ export const renderLabels = (labels: Record<string, string> | undefined, extra: 
 export interface TypedContainerProps extends SharedTypedProps {
   /** The command to run, replacing the image's `CMD`. A string is the command line as systemd parses it; an array is quoted for you. */
   exec?: string | string[];
-  /** Replace the image's `ENTRYPOINT`. */
+  /**
+   * Replace the image's `ENTRYPOINT`. An array is the executable and its
+   * arguments; a string is passed to Podman as is, so it is one executable, or
+   * a JSON array you wrote yourself.
+   */
   entrypoint?: string | string[];
   /**
    * Environment variables. They are written to the unit file and show in
@@ -247,6 +319,49 @@ export interface TypedContainerProps extends SharedTypedProps {
   healthCheck?: HealthCheck;
   /** Let `podman auto-update` replace the container when its image changes. */
   autoUpdate?: "registry" | "local";
+  /**
+   * When systemd considers the unit started. `true` waits for the container to
+   * send `sd_notify` itself, `"healthy"` waits for its health check to pass, and
+   * `false` is as soon as the container runs.
+   * @default false
+   */
+  notify?: boolean | "healthy";
+  /** The signal that stops the container, such as `SIGQUIT`. @default the image's `STOPSIGNAL`, else `SIGTERM` */
+  stopSignal?: string;
+  /** Seconds to wait for the container to stop before Podman kills it. @default 10 */
+  stopTimeout?: number;
+  /** When Podman pulls the image: `always`, `missing`, `never` or `newer`. @default "missing" */
+  pull?: "always" | "missing" | "never" | "newer";
+  /** Resource limits, such as `{ nofile: "1024:2048" }`. */
+  ulimits?: Record<string, string>;
+  /** Namespaced kernel parameters, such as `{ "net.core.somaxconn": "1024" }`. */
+  sysctls?: Record<string, string>;
+  /** Size of `/dev/shm`, such as `256m`. */
+  shmSize?: string;
+  /** The most processes the container may run. `-1` is unlimited. */
+  pidsLimit?: number;
+  /** OCI annotations on the container. */
+  annotations?: Record<string, string>;
+  /** The Podman log driver, such as `journald` or `k8s-file`. */
+  logDriver?: string;
+  /** Log driver options, such as `{ max-size: "10m" }`. */
+  logOptions?: Record<string, string>;
+  /** Run a minimal init as PID 1, to forward signals and reap zombies. */
+  runInit?: boolean;
+  /** Forbid the container's processes from gaining privileges through setuid or capabilities. */
+  noNewPrivileges?: boolean;
+  /** The container's time zone, such as `Europe/Paris`, or `local`. */
+  timezone?: string;
+  /** Supplementary groups, by name or id. `keep-groups` keeps the user's own. */
+  groupAdd?: string[];
+  /** The seccomp profile: a path to a JSON profile, or `unconfined`. */
+  seccompProfile?: string;
+  /** Mounts in `podman run --mount` syntax, such as `type=bind,source=/a,destination=/b`. */
+  mounts?: string[];
+  /** Start the container together with its pod. @default true */
+  startWithPod?: boolean;
+  /** What `systemctl reload` does: run a command in the container, or send it a signal. */
+  reload?: { command: string | string[] } | { signal: string };
 }
 
 const secretOf = (entry: SecretRef | SecretMount) => {
@@ -278,6 +393,10 @@ const tmpfsOf = (mount: TmpfsMount) => {
   return `${mount.path}${options.length ? `:${options.join(",")}` : ""}`;
 };
 
+/** A number or boolean key's value, `undefined` when it is not set. */
+const text = (value: number | boolean | string | undefined) =>
+  value === undefined ? undefined : String(value);
+
 const renderHealthCheck = (check: HealthCheck | undefined) =>
   check === undefined
     ? {}
@@ -286,16 +405,37 @@ const renderHealthCheck = (check: HealthCheck | undefined) =>
         HealthInterval: check.interval,
         HealthTimeout: check.timeout,
         HealthStartPeriod: check.startPeriod,
-        HealthRetries: check.retries === undefined ? undefined : String(check.retries),
+        HealthRetries: text(check.retries),
         HealthOnFailure: check.onFailure,
+        HealthLogDestination: check.logDestination,
+        HealthMaxLogCount: text(check.maxLogCount),
+        HealthMaxLogSize: text(check.maxLogSize),
+        HealthStartupCmd:
+          check.startup === undefined ? undefined : shellLine(check.startup.command),
+        HealthStartupInterval: check.startup?.interval,
+        HealthStartupRetries: text(check.startup?.retries),
+        HealthStartupSuccess: text(check.startup?.successes),
+        HealthStartupTimeout: check.startup?.timeout,
       });
+
+const renderReload = (reload: TypedContainerProps["reload"]) =>
+  compact({
+    ReloadCmd: reload !== undefined && "command" in reload ? shellLine(reload.command) : undefined,
+    ReloadSignal: reload !== undefined && "signal" in reload ? reload.signal : undefined,
+  });
 
 /** The keys of a `[Container]` section the typed props describe. */
 export const renderContainer = (props: TypedContainerProps): Record<string, QuadletValue> => ({
   ...renderShared(props),
   ...compact({
     Exec: props.exec === undefined ? undefined : commandLine(props.exec),
-    Entrypoint: props.entrypoint === undefined ? undefined : commandLine(props.entrypoint),
+    // Podman's `--entrypoint` is one string, not a word list: more than one word is a JSON array.
+    Entrypoint:
+      props.entrypoint === undefined
+        ? undefined
+        : typeof props.entrypoint === "string"
+          ? props.entrypoint
+          : literal(JSON.stringify(props.entrypoint)),
     Environment: entries(props.environment).map((entry) => word(literal(entry))),
     EnvironmentFile: props.environmentFiles,
     Secret: props.secrets?.map(secretOf),
@@ -311,23 +451,305 @@ export const renderContainer = (props: TypedContainerProps): Record<string, Quad
     Memory: props.memory,
     Label: renderLabels(props.labels, secretVersions(props.secrets)),
     AutoUpdate: props.autoUpdate,
+    Notify: text(props.notify),
+    StopSignal: props.stopSignal,
+    StopTimeout: text(props.stopTimeout),
+    Pull: props.pull,
+    Ulimit: assignments(props.ulimits),
+    Sysctl: assignments(props.sysctls),
+    ShmSize: props.shmSize,
+    PidsLimit: text(props.pidsLimit),
+    Annotation: assignments(props.annotations),
+    LogDriver: props.logDriver,
+    LogOpt: assignments(props.logOptions),
+    RunInit: text(props.runInit),
+    NoNewPrivileges: text(props.noNewPrivileges),
+    Timezone: props.timezone,
+    GroupAdd: props.groupAdd,
+    SeccompProfile: props.seccompProfile,
+    Mount: props.mounts?.map(literal),
+    StartWithPod: text(props.startWithPod),
   }),
   ...renderHealthCheck(props.healthCheck),
+  ...renderReload(props.reload),
 });
+
+/** The typed props of a `.pod` file. */
+export interface TypedPodProps extends SharedTypedProps {
+  /** What the pod does when its last container exits: `stop` or `continue`. @default "stop" */
+  exitPolicy?: "stop" | "continue";
+  /** Size of `/dev/shm`, shared by the pod's containers, such as `256m`. */
+  shmSize?: string;
+  /** Seconds to wait for the pod's containers to stop before Podman kills them. */
+  stopTimeout?: number;
+}
 
 /** The keys of a `[Pod]` section the typed props describe. */
-export const renderPod = (props: SharedTypedProps): Record<string, QuadletValue> => ({
+export const renderPod = (props: TypedPodProps): Record<string, QuadletValue> => ({
   ...renderShared(props),
-  ...compact({ Label: renderLabels(props.labels) }),
+  ...compact({
+    Label: renderLabels(props.labels),
+    ExitPolicy: props.exitPolicy,
+    ShmSize: props.shmSize,
+    StopTimeout: text(props.stopTimeout),
+  }),
 });
 
-/** The keys of a `[Kube]` section the typed props describe: only ports and networks are shared with containers. */
-export const renderKube = (
-  props: Pick<SharedTypedProps, "ports" | "networks">,
-): Record<string, QuadletValue> => {
+/** The typed props of a `.kube` file. */
+export interface TypedKubeProps extends CommonTypedProps {
+  /** Ports published on the host. */
+  ports?: PortMapping[];
+  /** Networks to join, as for a container. */
+  networks?: Array<QuadletRef | NetworkAttachment>;
+  /**
+   * The unit's exit code when a container fails: `all` fails only if every
+   * container does, `any` if one does, `none` never.
+   * @default "none"
+   */
+  exitCodePropagation?: "all" | "any" | "none";
+  /** Remove volumes too when the unit stops (`podman kube down --force`). */
+  kubeDownForce?: boolean;
+  /** The Podman log driver, such as `journald`. */
+  logDriver?: string;
+  /** The user namespace mode, such as `auto`. */
+  userns?: string;
+}
+
+/** The keys of a `[Kube]` section the typed props describe. */
+export const renderKube = (props: TypedKubeProps): Record<string, QuadletValue> => {
   const { PublishPort, Network } = renderShared(props);
-  return compact({ PublishPort, Network });
+  return {
+    ...renderCommon(props),
+    ...compact({
+      PublishPort,
+      Network,
+      ExitCodePropagation: props.exitCodePropagation,
+      KubeDownForce: text(props.kubeDownForce),
+      LogDriver: props.logDriver,
+      UserNS: props.userns,
+    }),
+  };
 };
+
+/** One subnet of a network, with the gateway and address range that belong to it. */
+export interface NetworkSubnet {
+  /** The subnet in CIDR notation, such as `10.89.0.0/24`. */
+  subnet: string;
+  /** The gateway containers use. Podman picks the subnet's first address when it is left out. */
+  gateway?: string;
+  /** The addresses containers are given, in CIDR notation, such as `10.89.0.128/25`. */
+  ipRange?: string;
+}
+
+/** The typed props of a `.network` file. */
+export interface TypedNetworkProps extends CommonTypedProps {
+  /** The network driver. @default "bridge" */
+  driver?: "bridge" | "macvlan" | "ipvlan";
+  /**
+   * The network's subnets. Podman pairs the gateways and ranges with the
+   * subnets by position, so either every entry sets `gateway` or none does,
+   * and the same for `ipRange`.
+   */
+  subnets?: NetworkSubnet[];
+  /** Give the network IPv6 addresses as well as IPv4. */
+  ipv6?: boolean;
+  /** Cut the network off from the outside: containers on it cannot reach beyond it. */
+  internal?: boolean;
+  /** Turn off the network's DNS, so containers cannot resolve each other by name. */
+  disableDns?: boolean;
+  /** DNS servers for containers on this network. */
+  dns?: string[];
+  /** How addresses are handed out: `host-local`, `dhcp` or `none`. @default "host-local" */
+  ipamDriver?: "host-local" | "dhcp" | "none";
+  /** The bridge's name, or for `macvlan` and `ipvlan` the parent interface. */
+  interfaceName?: string;
+  /** Driver options, such as `{ mtu: "1400", isolate: "true" }`. */
+  options?: Record<string, string>;
+  /** Labels on the network. */
+  labels?: Record<string, string>;
+  /** Remove the network when its service stops. */
+  deleteOnStop?: boolean;
+}
+
+/**
+ * Why a network's subnets cannot be written, or `undefined` when they can.
+ * Quadlet writes `Subnet=`, `Gateway=` and `IPRange=` as separate lists that
+ * Podman pairs by position: a gateway for only some subnets would attach to the wrong one.
+ */
+export const subnetProblem = (subnets: ReadonlyArray<NetworkSubnet> | undefined) => {
+  const unpaired = (field: "gateway" | "ipRange") => {
+    const set = (subnets ?? []).filter((entry) => entry[field] !== undefined).length;
+    return set !== 0 && set !== (subnets ?? []).length;
+  };
+  return unpaired("gateway")
+    ? "Podman pairs gateways with subnets by position: set 'gateway' on every subnet, or on none."
+    : unpaired("ipRange")
+      ? "Podman pairs ranges with subnets by position: set 'ipRange' on every subnet, or on none."
+      : undefined;
+};
+
+/** The keys of a `[Network]` section the typed props describe. */
+export const renderNetwork = (props: TypedNetworkProps): Record<string, QuadletValue> => ({
+  ...renderCommon(props),
+  ...compact({
+    Driver: props.driver,
+    Subnet: props.subnets?.map((entry) => entry.subnet),
+    Gateway: props.subnets?.flatMap((entry) =>
+      entry.gateway === undefined ? [] : [entry.gateway],
+    ),
+    IPRange: props.subnets?.flatMap((entry) =>
+      entry.ipRange === undefined ? [] : [entry.ipRange],
+    ),
+    IPv6: text(props.ipv6),
+    Internal: text(props.internal),
+    DisableDNS: text(props.disableDns),
+    DNS: props.dns,
+    IPAMDriver: props.ipamDriver,
+    InterfaceName: props.interfaceName,
+    // One `--opt` per line: Quadlet does not split a value on commas.
+    Options: entries(props.options).map(literal),
+    Label: renderLabels(props.labels),
+    NetworkDeleteOnStop: text(props.deleteOnStop),
+  }),
+});
+
+/** The typed props of a `.volume` file. */
+export interface TypedVolumeProps extends CommonTypedProps {
+  /** The volume driver: `local`, `image`, or a plugin. @default "local" */
+  driver?: string;
+  /**
+   * The image the volume is a copy of: a `Quadlet.Image` (or its `ref`), or an
+   * image name. Needs `driver: "image"`. A `.build` is not accepted: Quadlet
+   * resolves only `.image` units here.
+   */
+  image?: QuadletRef;
+  /** The device to mount, such as `/dev/sdb1` or `tmpfs`. */
+  device?: string;
+  /** The device's filesystem type, as for `mount -t`. */
+  type?: string;
+  /** Mount options, as for `mount -o`, such as `uid=1000,size=64m`. */
+  mountOptions?: string;
+  /** The user that owns the volume's mount point. Not passed to `mount`. */
+  uid?: number;
+  /** The group that owns the volume's mount point. Not passed to `mount`. */
+  gid?: number;
+  /** The user passed to `mount` as `uid=`, by name or id. */
+  user?: string | number;
+  /** The group passed to `mount` as `gid=`, by name or id. */
+  group?: string | number;
+  /** Copy the image's files into the volume the first time it is used. */
+  copy?: boolean;
+  /** Labels on the volume. */
+  labels?: Record<string, string>;
+}
+
+/** The keys of a `[Volume]` section the typed props describe. */
+export const renderVolume = (props: TypedVolumeProps): Record<string, QuadletValue> => ({
+  ...renderCommon(props),
+  ...compact({
+    Driver: props.driver,
+    Image: props.image === undefined ? undefined : refOf(props.image),
+    Device: props.device,
+    Type: props.type,
+    Options: props.mountOptions,
+    UID: text(props.uid),
+    GID: text(props.gid),
+    User: text(props.user),
+    Group: text(props.group),
+    Copy: text(props.copy),
+    Label: renderLabels(props.labels),
+  }),
+});
+
+/**
+ * A secret a build reads, as `podman build --secret`. It names a file or an
+ * environment variable of the machine that builds: a `Quadlet.Secret` is not
+ * visible to the build.
+ */
+export type BuildSecret =
+  | {
+      /** The id the Dockerfile mounts it by (`RUN --mount=type=secret,id=…`). */
+      id: string;
+      /** Path, on the host, of the file that holds the secret. */
+      src: string;
+    }
+  | {
+      /** The id the Dockerfile mounts it by. */
+      id: string;
+      /** Environment variable of the build unit that holds the secret, set with `service.Environment`. */
+      env: string;
+    };
+
+/** The typed props of a `.build` file beyond the image's own settings. */
+export interface TypedBuildProps extends CommonTypedProps {
+  /**
+   * Build for this operating system. A `[Build]` section has no key for it, so
+   * Alchemy passes `--os` through `PodmanArgs=`.
+   * @default the host's
+   */
+  os?: string;
+  /** The network the build's `RUN` steps use: a `Quadlet.Network` (or its `ref`), or a mode such as `host`. */
+  network?: QuadletRef;
+  /** Volumes and bind mounts available during `RUN` steps. */
+  volumes?: VolumeMount[];
+  /** Environment variables set in the built image. */
+  environment?: Record<string, string>;
+  /** OCI annotations on the image. */
+  annotations?: Record<string, string>;
+  /** DNS servers for the build's `RUN` steps. */
+  dns?: string[];
+  /** Verify the registry's TLS certificate for base images. @default true */
+  tlsVerify?: boolean;
+  /** Times to retry a failed pull of a base image. */
+  retry?: number;
+  /** Delay between retries, such as `10s`. */
+  retryDelay?: string;
+  /** Remove intermediate containers even when the build fails. @default true */
+  forceRm?: boolean;
+  /** Path, on the host, of an alternate `.containerignore`. */
+  ignoreFile?: string;
+  /** Supplementary groups for the build's `RUN` steps. */
+  groupAdd?: string[];
+  /** Secrets the Dockerfile mounts during a `RUN` step. */
+  secrets?: BuildSecret[];
+}
+
+/** The keys of a `[Build]` section the typed props describe. */
+export const renderBuild = (props: TypedBuildProps): Record<string, QuadletValue> => ({
+  ...renderCommon(props),
+  ...compact({
+    PodmanArgs: [
+      ...(props.os === undefined ? [] : [`--os=${props.os}`]),
+      ...(argsOf(props.podmanArgs) ?? []),
+    ],
+    Network: props.network === undefined ? undefined : refOf(props.network),
+    Volume: props.volumes?.map(volumeOf),
+    Environment: assignments(props.environment),
+    Annotation: assignments(props.annotations),
+    DNS: props.dns,
+    TLSVerify: text(props.tlsVerify),
+    Retry: text(props.retry),
+    RetryDelay: props.retryDelay,
+    ForceRM: text(props.forceRm),
+    IgnoreFile: props.ignoreFile,
+    GroupAdd: props.groupAdd,
+    Secret: props.secrets?.map((secret) =>
+      "src" in secret ? `id=${secret.id},src=${secret.src}` : `id=${secret.id},env=${secret.env}`,
+    ),
+  }),
+});
+
+/** The typed props `.image` and `.artifact` files share beyond their pull settings. */
+export interface TypedPullProps extends CommonTypedProps {
+  /** Path, on the host, of a key that decrypts an encrypted image or artifact. */
+  decryptionKey?: string;
+}
+
+/** The keys of an `[Image]` or `[Artifact]` section these props describe. */
+export const renderPull = (props: TypedPullProps): Record<string, QuadletValue> => ({
+  ...renderCommon(props),
+  ...compact({ DecryptionKey: props.decryptionKey }),
+});
 
 /** Typed keys first, the raw section on top: a key set in both is the raw one, whole. */
 export const mergeSections = (

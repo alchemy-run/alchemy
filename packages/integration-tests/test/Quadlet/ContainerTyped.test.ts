@@ -159,6 +159,84 @@ test.provider(
 );
 
 test.provider(
+  "applies the stop, limit, logging and health props to the running container, and restarts on a change",
+  (stack) =>
+    Effect.gen(function* () {
+      const name = `alchemy-test-quadlet-limits-${stack.stage}`.toLowerCase();
+
+      const deploy = (stopTimeout: number) =>
+        Quadlet.Container("app", {
+          image: "docker.io/library/alpine:3",
+          // The entrypoint is two words, so Podman needs it as a JSON array.
+          entrypoint: ["/bin/sh", "-c"],
+          exec: ["trap 'exit 0' TERM INT; sleep 300 & wait"],
+          stopSignal: "SIGINT",
+          stopTimeout,
+          ulimits: { nofile: "1024:2048" },
+          sysctls: { "net.core.somaxconn": "1024" },
+          shmSize: "64m",
+          pidsLimit: 100,
+          annotations: { "acme.note": "typed props" },
+          logDriver: "journald",
+          logOptions: { tag: "typed" },
+          runInit: true,
+          timezone: "UTC",
+          // `healthy` holds the unit in `activating` until the startup probe passes.
+          notify: "healthy",
+          healthCheck: {
+            command: "true",
+            interval: "1s",
+            startup: { command: "true", interval: "1s", successes: 1 },
+          },
+          container: { ContainerName: name },
+          // A probe that never passes would otherwise block `systemctl start` for the 900s default.
+          service: { TimeoutStartSec: "60" },
+          scope: "user",
+        });
+
+      yield* stack.destroy();
+
+      const app = yield* stack.deploy(deploy(20));
+      expect(yield* activeState(app.unitName)).toBe("active");
+
+      const before = yield* podmanInspect(name);
+      expect(before.Config.Entrypoint).toEqual(["/bin/sh", "-c"]);
+      expect(before.Config.StopSignal).toBe("SIGINT");
+      expect(before.Config.StopTimeout).toBe(20);
+      expect(before.Config.Annotations?.["acme.note"]).toBe("typed props");
+      expect(before.Config.Timezone).toBe("UTC");
+      expect(before.Config.StartupHealthCheck?.Test).toEqual(["CMD-SHELL", "true"]);
+      // Rootless Podman adds an `RLIMIT_NPROC` of its own: the requested limit is among them.
+      expect(before.HostConfig.Ulimits).toContainEqual({
+        Name: "RLIMIT_NOFILE",
+        Soft: 1024,
+        Hard: 2048,
+      });
+      expect(before.HostConfig.ShmSize).toBe(64 * 1024 * 1024);
+      expect(before.HostConfig.PidsLimit).toBe(100);
+      expect(before.HostConfig.Init).toBe(true);
+      expect(before.HostConfig.LogConfig).toMatchObject({ Type: "journald", Tag: "typed" });
+      // The sysctl is not in `inspect`: read it from inside the container.
+      expect(
+        (yield* run(["podman", "exec", name, "cat", "/proc/sys/net/core/somaxconn"])).stdout,
+      ).toBe("1024");
+      expect((yield* stack.plan(deploy(20))).resources.app?.action).toBe("noop");
+
+      // Changing one prop restarts the container and leaves the others as they were.
+      yield* stack.deploy(deploy(30));
+      const after = yield* podmanInspect(name);
+      expect(after.Id).not.toBe(before.Id);
+      expect(after.Config.StopTimeout).toBe(30);
+      expect(after.Config.StopSignal).toBe("SIGINT");
+      expect(after.HostConfig.Ulimits).toEqual(before.HostConfig.Ulimits);
+      expect(after.HostConfig.PidsLimit).toBe(100);
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);
+
+test.provider(
   "restarts a container that reads a secret when the secret is rotated",
   (stack) =>
     Effect.gen(function* () {

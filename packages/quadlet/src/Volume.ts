@@ -3,17 +3,21 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import {
   makeLifecycle,
+  QuadletPropsError,
+  type FileSpec,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import { mergeSections, renderVolume, type TypedVolumeProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface VolumeProps extends QuadletProps {
+export interface VolumeProps extends QuadletProps, TypedVolumeProps {
   /**
-   * Keys of the `[Volume]` section, such as `Driver`, `Label` and `Options`.
-   * Changing them fails the plan: see {@link Volume}.
+   * Further keys of the `[Volume]` section, for anything the typed props do
+   * not cover. A key set here replaces the typed one of the same name, whole.
+   * Changing any of them, or any typed prop, fails the plan: see {@link Volume}.
    */
   volume?: QuadletSection;
 }
@@ -55,21 +59,33 @@ export interface Volume extends Resource<
  */
 export const Volume = Resource<Volume>("Quadlet.Volume");
 
+const specOf = (props: VolumeProps, name: string): FileSpec => ({
+  kind: "volume",
+  name,
+  body: mergeSections(renderVolume(props), props.volume),
+  unit: props.unit,
+  service: props.service,
+  install: false,
+  scope: props.scope ?? "system",
+});
+
 export const VolumeProvider = () =>
   Provider.effect(
     Volume,
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<VolumeProps>({
         kind: "volume",
-        specOf: (props, name) => ({
-          kind: "volume",
-          name,
-          body: props.volume ?? {},
-          unit: props.unit,
-          service: props.service,
-          install: false,
-          scope: props.scope ?? "system",
-        }),
+        // Quadlet resolves `Image=<name>.image` to the unit that pulled it, but has no such rule for `.build`.
+        validate: (props, name) =>
+          props.image !== undefined &&
+          (typeof props.image === "string" ? props.image : props.image.ref).endsWith(".build")
+            ? new QuadletPropsError({
+                resource: name,
+                message:
+                  "A volume's 'image' cannot be a Quadlet.Build: Quadlet only resolves '.image' units. Run the build into a tag and pull it with a Quadlet.Image, or name the tag.",
+              })
+            : undefined,
+        specOf,
         mode: "object",
         running: () => true,
         restartOnChange: false,

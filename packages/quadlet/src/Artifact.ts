@@ -9,10 +9,10 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import { authFileOf, makeStaged, stageDirOf, type RegistryAuth } from "./internal/stage.ts";
-import { mergeSections } from "./internal/typed.ts";
+import { mergeSections, renderPull, type TypedPullProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface ArtifactProps extends QuadletProps {
+export interface ArtifactProps extends QuadletProps, TypedPullProps {
   /**
    * The OCI artifact to pull, fully qualified (`ghcr.io/acme/config:1`). A tag
    * is resolved once on the host: pin a digest (`@sha256:…`) to control what
@@ -121,6 +121,7 @@ export const ArtifactProvider = () =>
                   : {}),
               ...(props.certDir ? { CertDir: props.certDir } : {}),
               ...(props.quiet ? { Quiet: "true" } : {}),
+              ...renderPull(props),
             },
             props.options,
           ),

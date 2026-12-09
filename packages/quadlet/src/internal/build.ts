@@ -14,16 +14,15 @@ import {
   type StageFile,
 } from "./stage.ts";
 import type { UnitScope } from "./systemctl.ts";
-import { assignments, mergeSections } from "./typed.ts";
+import { assignments, mergeSections, renderBuild, type TypedBuildProps } from "./typed.ts";
 
 /** The props of a `.build` file: what `Quadlet.Build` takes, and what a container's companion build is made from. */
-export interface BuildLikeProps extends BuildSource {
+export interface BuildLikeProps extends BuildSource, TypedBuildProps {
   tag?: string;
   buildArgs?: Record<string, string>;
   target?: string;
   pull?: PullPolicy;
   arch?: string;
-  os?: string;
   variant?: string;
   labels?: Record<string, string>;
   auth?: RegistryAuth;
@@ -83,11 +82,11 @@ export const buildSpecOf = (
     ...(props.target ? { Target: props.target } : {}),
     ...(props.pull ? { Pull: props.pull } : {}),
     ...(props.arch ? { Arch: props.arch } : {}),
-    ...(props.os ? { OS: props.os } : {}),
     ...(props.variant ? { Variant: props.variant } : {}),
     ...(props.labels && Object.keys(props.labels).length > 0
       ? { Label: assignments(props.labels) }
       : {}),
+    ...renderBuild(props),
   };
   return {
     kind: "build",

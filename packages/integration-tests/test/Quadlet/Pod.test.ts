@@ -12,6 +12,7 @@ import {
   LONG_RUNNING,
   loadState,
   podmanExists,
+  podmanPod,
   run,
   tags,
   userDirectory,
@@ -237,6 +238,45 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* podmanExists("pod", generated.objectName)).toBe(false);
+    }),
+  { tags: tags("pod"), timeout: 180_000 },
+);
+
+test.provider(
+  "applies the typed pod props to the pod Podman created",
+  (stack) =>
+    Effect.gen(function* () {
+      // The pod name becomes its hostname (`systemd-<name>`), which Linux caps at 64 characters.
+      const name = `aqd-typed-${stack.stage}`.toLowerCase();
+
+      const deploy = (exitPolicy: "stop" | "continue") =>
+        Quadlet.Pod("Pod", {
+          name,
+          networks: ["host"],
+          exitPolicy,
+          shmSize: "64m",
+          stopTimeout: 15,
+          addHosts: { db: "10.0.0.5" },
+          labels: { "acme.tier": "web" },
+          scope: "user",
+        });
+
+      yield* stack.destroy();
+
+      const pod = yield* stack.deploy(deploy("continue"));
+      expect(yield* activeState(pod.unitName)).toBe("active");
+      const created = yield* podmanPod(pod.objectName);
+      expect(created?.ExitPolicy).toBe("continue");
+      expect(created?.Labels?.["acme.tier"]).toBe("web");
+      expect(created?.InfraConfig.HostAdd).toContain("db:10.0.0.5");
+      expect((yield* stack.plan(deploy("continue"))).resources.Pod?.action).toBe("noop");
+
+      // A pod's settings are read when it is created: a change recreates it.
+      yield* stack.deploy(deploy("stop"));
+      expect((yield* podmanPod(pod.objectName))?.ExitPolicy).toBe("stop");
+
+      yield* stack.destroy();
+      expect(yield* podmanExists("pod", pod.objectName)).toBe(false);
     }),
   { tags: tags("pod"), timeout: 180_000 },
 );

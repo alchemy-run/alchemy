@@ -11,10 +11,10 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
-import { mergeSections, renderPod, type SharedTypedProps } from "./internal/typed.ts";
+import { mergeSections, renderPod, type TypedPodProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface PodProps extends QuadletProps, SharedTypedProps {
+export interface PodProps extends QuadletProps, TypedPodProps {
   /**
    * Further keys of the `[Pod]` section, for anything the typed props do not
    * cover. A key set here replaces the typed one of the same name, whole.

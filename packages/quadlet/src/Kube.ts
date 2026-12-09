@@ -10,19 +10,13 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import { makeStaged, stageDirOf, type StageFile } from "./internal/stage.ts";
-import {
-  mergeSections,
-  renderKube,
-  type NetworkAttachment,
-  type PortMapping,
-  type QuadletRef,
-} from "./internal/typed.ts";
+import { mergeSections, renderKube, type TypedKubeProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Kubernetes YAML: the text of a manifest, or an object that is written as JSON, which YAML reads. */
 export type KubeManifest = string | object;
 
-export interface KubeProps extends QuadletProps {
+export interface KubeProps extends QuadletProps, TypedKubeProps {
   /**
    * The manifest `podman kube play` runs: Pod, Deployment, PersistentVolumeClaim
    * or Service documents. Give the YAML text, or an object that Alchemy writes
@@ -31,10 +25,6 @@ export interface KubeProps extends QuadletProps {
   yaml: KubeManifest;
   /** ConfigMap manifests the play reads, such as `{ apiVersion: "v1", kind: "ConfigMap", … }`. */
   configMaps?: KubeManifest[];
-  /** Ports published on the host. */
-  ports?: PortMapping[];
-  /** Networks the play joins. */
-  networks?: Array<QuadletRef | NetworkAttachment>;
   /** Update the images the manifest runs from their registries. */
   autoUpdate?: "registry" | "local";
   /**
@@ -54,8 +44,8 @@ export interface KubeProps extends QuadletProps {
   restart?: RestartPolicy;
   /**
    * Further keys of the `[Kube]` section, for anything the typed props do not
-   * cover, such as `KubeDownForce` or `ExitCodePropagation`. A key set here
-   * replaces the typed one of the same name, whole.
+   * cover, such as `SetWorkingDirectory`. A key set here replaces the typed
+   * one of the same name, whole.
    */
   kube?: QuadletSection;
 }

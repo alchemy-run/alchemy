@@ -11,9 +11,10 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import type { BuildSource, RegistryAuth } from "./internal/stage.ts";
+import type { TypedBuildProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
-export interface BuildProps extends QuadletProps, BuildSource {
+export interface BuildProps extends QuadletProps, BuildSource, TypedBuildProps {
   /**
    * Tag of the image the build produces, rendered as `ImageTag=`.
    * @default `localhost/<name>:latest`
@@ -27,8 +28,6 @@ export interface BuildProps extends QuadletProps, BuildSource {
   pull?: PullPolicy;
   /** Build for this architecture, such as `arm64`. @default the host's */
   arch?: string;
-  /** Build for this operating system. @default the host's */
-  os?: string;
   /** Build for this variant, such as `v8`. */
   variant?: string;
   /** Labels on the image. */

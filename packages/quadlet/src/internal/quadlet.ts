@@ -172,6 +172,13 @@ export class QuadletImageSourceError extends Data.TaggedError("QuadletImageSourc
   readonly message: string;
 }> {}
 
+/** Props that cannot be written as a unit file: a combination Podman would misread or refuse. */
+export class QuadletPropsError extends Data.TaggedError("QuadletPropsError")<{
+  /** The resource's file name. Not `name`: that would shadow the error's own. */
+  readonly resource: string;
+  readonly message: string;
+}> {}
+
 /** A pod's name is also its hostname, which is longer than Linux allows. */
 export class QuadletPodNameError extends Data.TaggedError("QuadletPodNameError")<{
   readonly resource: string;
@@ -465,7 +472,7 @@ export interface LifecycleConfig<P extends QuadletProps> {
   readonly validate?: (
     props: P,
     name: string,
-  ) => QuadletImageSourceError | QuadletPodNameError | undefined;
+  ) => QuadletImageSourceError | QuadletPodNameError | QuadletPropsError | undefined;
   /** The longest name `reconcile` generates when `name` is not set. @default 63 */
   readonly maxNameLength?: number;
   /**
