@@ -5,7 +5,7 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -39,7 +39,9 @@ import {
   alchemyRuntimeEnv,
   isManagedServiceAccount,
   mergeContainerEnv,
-  mountCloudSqlInstances,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -391,11 +393,12 @@ export type ServiceProps = PlatformProps & {
   build?: Bundle.BundleConfig & BuildCacheOptions & { install?: PackageInstall };
   /**
    * Host files or directories baked into the image next to `main`
-   * (`dest` is relative to `/app`; `"."` merges into `/app`). When set on
-   * an external (non-Effect) `main`, the program is not bundled: `main`
-   * is copied as-is and run by `node` on `node:26-slim`. Content-hashed,
-   * so a changed file rolls out a new revision. `GCP.Website.*` uses this
-   * to ship framework build output.
+   * (`dest` is relative to `/app`; `"."` merges into `/app`), e.g. a web
+   * app's build output an Effect program serves with `HttpStaticServer`.
+   * When set on an external (non-Effect) `main`, the program is not
+   * bundled: `main` is copied as-is and run by `node` on `node:26-slim`.
+   * Content-hashed, so a changed file rolls out a new revision.
+   * `GCP.Website.*` uses this to ship framework build output.
    */
   extraFiles?: ReadonlyArray<ExtraFile>;
 };
@@ -997,13 +1000,13 @@ const containerNeedsSync = (
     }
     if (
       container.resources?.cpuIdle !== undefined &&
-      container.resources.cpuIdle !== current.resources?.cpuIdle
+      container.resources.cpuIdle !== (current.resources?.cpuIdle === true)
     ) {
       return true;
     }
     if (
       container.resources?.startupCpuBoost !== undefined &&
-      container.resources.startupCpuBoost !== current.resources?.startupCpuBoost
+      container.resources.startupCpuBoost !== (current.resources?.startupCpuBoost === true)
     ) {
       return true;
     }
@@ -1043,10 +1046,10 @@ const containerNeedsSync = (
 
 const scalingFingerprint = (scaling: ServiceScaling | undefined) =>
   JSON.stringify({
-    min: scaling?.minInstanceCount ?? null,
+    min: scaling?.minInstanceCount ?? 0,
     max: scaling?.maxInstanceCount ?? null,
     mode: scaling?.scalingMode ?? "",
-    manual: scaling?.manualInstanceCount ?? null,
+    manual: scaling?.manualInstanceCount ?? 0,
   });
 
 const trafficFingerprint = (traffic: TrafficTarget[] | undefined) =>
@@ -1115,16 +1118,10 @@ const templateNeedsSync = (
   ) {
     return true;
   }
-  if (
-    desired.vpcAccess !== undefined &&
-    JSON.stringify(desired.vpcAccess) !== JSON.stringify(current.vpcAccess ?? {})
-  ) {
+  if (desired.vpcAccess !== undefined && !deepEqual(desired.vpcAccess, current.vpcAccess ?? {})) {
     return true;
   }
-  if (
-    desired.volumes !== undefined &&
-    JSON.stringify(desired.volumes) !== JSON.stringify(current.volumes ?? [])
-  ) {
+  if (desired.volumes !== undefined && !deepEqual(desired.volumes, current.volumes ?? [])) {
     return true;
   }
   if (
@@ -1483,9 +1480,12 @@ const makeServiceProvider = () =>
         ];
       }
 
-      const mounted = mountCloudSqlInstances(template, hostBindings);
+      const mounted = mountBoundVolumes(template, hostBindings);
       template.volumes = mounted.volumes;
       template.containers = mounted.containers;
+      const connected = yield* connectBoundVolumes(template, hostBindings);
+      template.vpcAccess = connected.vpcAccess;
+      template.executionEnvironment = connected.executionEnvironment;
 
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.
@@ -1578,6 +1578,7 @@ const makeServiceProvider = () =>
       const trafficChanged =
         news.traffic !== undefined &&
         trafficFingerprint(current.traffic) !== trafficFingerprint(news.traffic);
+      Object.assign(template, clearStaleBoundVolumes(template, current.template));
       const templateChanged = templateNeedsSync(template, current.template);
 
       if (

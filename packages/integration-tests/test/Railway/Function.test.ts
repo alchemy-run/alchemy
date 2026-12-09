@@ -1,4 +1,5 @@
 import * as Railway from "@alchemy.run/railway";
+import { serviceIpv6Egress } from "@alchemy.run/railway/ServiceIpv6Egress";
 import { activeReplicaRegions, serviceRegionPlacement } from "@alchemy.run/railway/ServiceRegion";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -7,6 +8,7 @@ import { Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { AsyncPing } from "./fixtures/async-ping-fn.ts";
@@ -378,5 +380,137 @@ test.provider(
       "live",
     ],
     timeout: 180_000,
+  },
+);
+
+test.provider(
+  "set IPv6 egress on a function, leave it alone when omitted, then turn it off",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (ipv6Egress: boolean | undefined) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const ping = yield* Railway.Function("FnIpv6Egress", {
+            project,
+            environment,
+            source: `console.log("tick");`,
+            http: false,
+            ipv6Egress,
+          });
+          return { ping };
+        });
+      const observed = (fn: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(fn.environmentId, fn.projectId).pipe(
+          Effect.flatMap((environment) => serviceIpv6Egress(environment.config, fn.serviceId)),
+        );
+
+      const enabled = program(true);
+      const created = yield* stack.deploy(enabled);
+      expect(created.ping.ipv6Egress).toEqual(true);
+      expect(yield* observed(created.ping)).toEqual(Option.some(true));
+
+      // Deploying the same setting again changes nothing.
+      expect((yield* stack.plan(enabled)).resources.FnIpv6Egress?.action).toEqual("noop");
+
+      // Omitted right after `true`, so resetting to the default would show.
+      const left = yield* stack.deploy(program(undefined));
+      expect(left.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(left.ping.ipv6Egress).toEqual(true);
+      expect(yield* observed(left.ping)).toEqual(Option.some(true));
+
+      const disabled = yield* stack.deploy(program(false));
+      expect(disabled.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(disabled.ping.ipv6Egress).toEqual(false);
+      expect(yield* observed(disabled.ping)).toEqual(Option.some(false));
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.ping.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:function",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
+  "set a function's replica count, with and without a region",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployReplicas = (props: { region?: string; replicas?: number; source?: string }) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            const ping = yield* Railway.Function("FnReplicas", {
+              project,
+              environment,
+              http: false,
+              ...props,
+              source: props.source ?? `console.log("tick");`,
+            });
+            return { ping };
+          }),
+        );
+      const placed = (fn: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(fn.environmentId, fn.projectId).pipe(
+          Effect.map((config) =>
+            activeReplicaRegions(serviceRegionPlacement(config.config, fn.serviceId)),
+          ),
+        );
+
+      // No `region`: the count runs in the region Railway placed the function in.
+      const created = yield* deployReplicas({ replicas: 2 });
+      expect(created.ping.replicas).toEqual(2);
+      const createdPlacement = yield* placed(created.ping);
+      expect(createdPlacement).toHaveLength(1);
+      expect(createdPlacement[0]?.replicas).toEqual(2);
+
+      // `region` alone: the replicas move there and keep their count.
+      const region = "europe-west4-drams3a";
+      const moved = yield* deployReplicas({ region });
+      expect(moved.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(moved.ping.region).toEqual(region);
+      expect(moved.ping.replicas).toEqual(2);
+      expect(yield* placed(moved.ping)).toEqual([{ region, replicas: 2 }]);
+
+      // `replicas` alone changes.
+      const scaled = yield* deployReplicas({ region, replicas: 3 });
+      expect(scaled.ping.serviceId).toEqual(created.ping.serviceId);
+      expect(scaled.ping.replicas).toEqual(3);
+      expect(yield* placed(scaled.ping)).toEqual([{ region, replicas: 3 }]);
+
+      // New code with `replicas` omitted: the settings update keeps the count.
+      const kept = yield* deployReplicas({ region, source: `console.log("tock");` });
+      expect(kept.ping.code.hash).not.toEqual(scaled.ping.code.hash);
+      expect(kept.ping.replicas).toEqual(3);
+      expect(yield* placed(kept.ping)).toEqual([{ region, replicas: 3 }]);
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.ping.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:function",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 240_000,
   },
 );

@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { Book } from "./fixtures/Book.aggregate.ts";
 import { Chores, ChoresApi, GiveUpLive, ReminderLive } from "./fixtures/Chore.model.ts";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
@@ -179,6 +180,18 @@ it.effect(
       const failed = yield* Verify.aggregate(Counter).pipe(Effect.flip);
       expect(failed._tag).toBe("NotVerified");
       expect(failed.message).toContain("✗ NeverGoesDown");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a whole number written into a key is read as its digits",
+  () =>
+    Effect.gen(function* () {
+      // `KeyHasTheMonth` holds because a month is at least five digits: the
+      // solver proves it only when it knows the exact text of the number.
+      const report = yield* Verify.aggregate(Book);
+      expect(Verify.render(report)).toContain("✓ KeyHasTheMonth");
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

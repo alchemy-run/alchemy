@@ -25,8 +25,8 @@ export interface RegistryCredentials {
   server: string;
   /** Registry authentication username. */
   username: string;
-  /** Registry password or access token. */
-  password: string | Redacted.Redacted<string>;
+  /** Registry password or access token. Use `Redacted.make(...)` or `Config.Redacted(...)`. */
+  password: Redacted.Redacted<string>;
 }
 
 const RegistryAuth = Schema.String.pipe(
@@ -170,6 +170,11 @@ export class Docker extends Context.Service<
       ) => Effect.Effect<CommandOutput, PlatformError>;
       /** Starts a container. */
       readonly start: (
+        name: string,
+        context?: string,
+      ) => Effect.Effect<CommandOutput, PlatformError>;
+      /** Resumes a paused container. */
+      readonly unpause: (
         name: string,
         context?: string,
       ) => Effect.Effect<CommandOutput, PlatformError>;
@@ -763,6 +768,11 @@ const makeDocker = (options: DockerOptions) =>
           if (stderr.match(/already exists/i)) {
             return systemError({ _tag: "AlreadyExists", args, description: stderr });
           }
+          // An image a container still refers to: a removed service's task
+          // can outlive it by a moment.
+          if (stderr.match(/is using its referenced image/i)) {
+            return systemError({ _tag: "Busy", args, description: stderr });
+          }
           return systemError({
             _tag: "Unknown",
             args,
@@ -810,10 +820,9 @@ const makeDocker = (options: DockerOptions) =>
             }),
           ),
           Effect.map((current) => {
-            const password = Redacted.isRedacted(credentials.password)
-              ? Redacted.value(credentials.password)
-              : credentials.password;
-            const auth = Base64.encode(`${credentials.username}:${password}`);
+            const auth = Base64.encode(
+              `${credentials.username}:${Redacted.value(credentials.password)}`,
+            );
             // Preserve Docker's file/helper fallback, contexts, and builders.
             return {
               DOCKER_AUTH_CONFIG: JSON.stringify({
@@ -913,10 +922,9 @@ const makeDocker = (options: DockerOptions) =>
         }
       }
       const config = yield* Effect.sync(() => {
-        const password = Redacted.isRedacted(credentials.password)
-          ? Redacted.value(credentials.password)
-          : credentials.password;
-        const auth = Buffer.from(`${credentials.username}:${password}`).toString("base64");
+        const auth = Buffer.from(
+          `${credentials.username}:${Redacted.value(credentials.password)}`,
+        ).toString("base64");
         return JSON.stringify({ auths: { [credentials.server]: { auth } } });
       });
       yield* fs.writeFileString(path.join(dir, "config.json"), config);
@@ -1012,6 +1020,7 @@ const makeDocker = (options: DockerOptions) =>
         remove: (name, force, context) =>
           run([...formatArgs({ context }), "container", "rm", name, ...(force ? ["-f"] : [])]),
         start: (name, context) => run([...formatArgs({ context }), "container", "start", name]),
+        unpause: (name, context) => run([...formatArgs({ context }), "container", "unpause", name]),
         stop: (name, context) => run([...formatArgs({ context }), "container", "stop", name]),
       },
       image: {
