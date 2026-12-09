@@ -751,6 +751,54 @@ export const renderPull = (props: TypedPullProps): Record<string, QuadletValue> 
   ...compact({ DecryptionKey: props.decryptionKey }),
 });
 
+/**
+ * What systemd does with the unit when its target is reached: the `[Install]`
+ * keys Quadlet honors. A unit that is `enabled` starts at boot through the
+ * targets named here.
+ */
+export interface QuadletInstall {
+  /** Targets that start this unit, such as `multi-user.target`. @default "multi-user.target" (`default.target` for a `user` unit) */
+  wantedBy?: string[];
+  /** Targets that require this unit: they fail when it does. */
+  requiredBy?: string[];
+  /** Targets that keep this unit running, restarting it when it stops. */
+  upheldBy?: string[];
+  /** Further names the unit answers to. */
+  alias?: string[];
+}
+
+/** The keys of an `[Install]` section these props describe. */
+export const renderInstall = (install: QuadletInstall): Record<string, QuadletValue> =>
+  compact({
+    WantedBy: install.wantedBy,
+    RequiredBy: install.requiredBy,
+    UpheldBy: install.upheldBy,
+    Alias: install.alias,
+  });
+
+/** Settings of Quadlet itself, rendered as the `[Quadlet]` section. */
+export interface QuadletSettings {
+  /**
+   * Quadlet makes a unit wait for the network by default, so a pull can reach
+   * its registry. `false` leaves that out, for a unit that needs no network or
+   * orders itself with `unit`.
+   * @default true
+   */
+  defaultDependencies?: boolean;
+  /**
+   * How a unit depends on the paths it mounts: `Requires` stops it when a mount
+   * goes away, `Wants` does not. `Wants` needs systemd 256 or later.
+   */
+  setMountsDependency?: "Requires" | "Wants";
+}
+
+/** The keys of a `[Quadlet]` section these settings describe. */
+export const renderQuadlet = (settings: QuadletSettings): Record<string, QuadletValue> =>
+  compact({
+    DefaultDependencies: text(settings.defaultDependencies),
+    SetMountsDependency: settings.setMountsDependency,
+  });
+
 /** Typed keys first, the raw section on top: a key set in both is the raw one, whole. */
 export const mergeSections = (
   typed: Record<string, QuadletValue>,

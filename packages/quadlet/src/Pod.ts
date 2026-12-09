@@ -11,7 +11,13 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
-import { mergeSections, renderPod, type TypedPodProps } from "./internal/typed.ts";
+import {
+  mergeSections,
+  renderInstall,
+  renderPod,
+  type QuadletInstall,
+  type TypedPodProps,
+} from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface PodProps extends QuadletProps, TypedPodProps {
@@ -26,6 +32,12 @@ export interface PodProps extends QuadletProps, TypedPodProps {
    * @default true
    */
   enabled?: boolean;
+  /**
+   * The targets that start, require or uphold the pod, replacing the default
+   * `WantedBy=`. Ignored when `enabled` is `false`.
+   * @default `WantedBy=multi-user.target` (`default.target` for a `user` unit)
+   */
+  install?: QuadletInstall;
   /**
    * Keep the pod running. `false` leaves it stopped, and stops it when it runs.
    * @default true
@@ -78,6 +90,7 @@ const specOf = (props: PodProps, name: string): FileSpec => ({
   unit: props.unit,
   service: props.service,
   install: props.enabled !== false,
+  installKeys: props.install === undefined ? undefined : renderInstall(props.install),
   scope: props.scope ?? "system",
 });
 

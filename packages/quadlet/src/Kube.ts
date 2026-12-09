@@ -10,7 +10,13 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import { makeStaged, stageDirOf, type StageFile } from "./internal/stage.ts";
-import { mergeSections, renderKube, type TypedKubeProps } from "./internal/typed.ts";
+import {
+  mergeSections,
+  renderInstall,
+  renderKube,
+  type QuadletInstall,
+  type TypedKubeProps,
+} from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
 /** Kubernetes YAML: the text of a manifest, or an object that is written as JSON, which YAML reads. */
@@ -32,6 +38,12 @@ export interface KubeProps extends QuadletProps, TypedKubeProps {
    * @default true
    */
   enabled?: boolean;
+  /**
+   * The targets that start, require or uphold the unit, replacing the default
+   * `WantedBy=`. Ignored when `enabled` is `false`.
+   * @default `WantedBy=multi-user.target` (`default.target` for a `user` unit)
+   */
+  install?: QuadletInstall;
   /**
    * Keep the unit running. `false` leaves it stopped, and stops it when it runs.
    * @default true
@@ -157,6 +169,7 @@ export const KubeProvider = () =>
             props.service,
           ),
           install: props.enabled !== false,
+          installKeys: props.install === undefined ? undefined : renderInstall(props.install),
           scope: props.scope ?? "system",
         }),
         mode: "service",

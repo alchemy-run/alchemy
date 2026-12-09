@@ -44,6 +44,7 @@ import {
   type UnitScope,
   type UnitState,
 } from "./systemctl.ts";
+import { mergeSections, renderQuadlet, type QuadletSettings } from "./typed.ts";
 
 /** A Quadlet key's value. An array renders the key once per entry, as `Environment=` and `PublishPort=` allow. */
 export type QuadletValue = string | ReadonlyArray<string>;
@@ -63,6 +64,11 @@ export interface QuadletProps {
   unit?: QuadletSection;
   /** Keys of the `[Service]` section, such as `Restart` and `TimeoutStartSec`. */
   service?: QuadletSection;
+  /**
+   * Settings of Quadlet's generator, written to the `[Quadlet]` section: turn
+   * off the default wait for the network, or change how the unit depends on its mounts.
+   */
+  quadlet?: QuadletSettings;
   /**
    * `system` manages the machine's units and `user` the login user's, with
    * `systemctl --user`. A user manager needs a login session or lingering.
@@ -286,7 +292,12 @@ export interface FileSpec {
   readonly first?: readonly [string, QuadletValue];
   readonly unit?: QuadletSection;
   readonly service?: QuadletSection;
+  /** Keys of the `[Quadlet]` section: settings of the generator itself. */
+  readonly quadlet?: QuadletSection;
+  /** Whether the file has an `[Install]` section, so systemd starts the unit at boot. */
   readonly install: boolean;
+  /** The keys of that section. @default `WantedBy=` the scope's default target */
+  readonly installKeys?: QuadletSection;
   readonly scope: UnitScope;
   /**
    * Hash of what the unit reads that is not in the file: staged files, or the
@@ -363,19 +374,19 @@ export const renderMarker = (tags: Record<string, string>, instanceId: string) =
 /** The file content: a pure function of the spec and the marker, never of the clock. */
 export const renderFile = (spec: FileSpec, marker: string) => {
   const { section } = KINDS[spec.kind];
+  const install = spec.install
+    ? (spec.installKeys ?? {
+        WantedBy: spec.scope === "user" ? "default.target" : "multi-user.target",
+      })
+    : undefined;
+  const optional = (name: string, keys: QuadletSection | undefined) =>
+    keys && Object.keys(keys).length > 0 ? [renderSection(name, keys)] : [];
   const sections = [
-    ...(spec.unit && Object.keys(spec.unit).length > 0 ? [renderSection("Unit", spec.unit)] : []),
+    ...optional("Unit", spec.unit),
+    ...optional("Quadlet", spec.quadlet),
     renderSection(section, spec.body, spec.first),
-    ...(spec.service && Object.keys(spec.service).length > 0
-      ? [renderSection("Service", spec.service)]
-      : []),
-    ...(spec.install
-      ? [
-          renderSection("Install", {
-            WantedBy: spec.scope === "user" ? "default.target" : "multi-user.target",
-          }),
-        ]
-      : []),
+    ...optional("Service", spec.service),
+    ...optional("Install", install),
   ];
   const header = spec.inputs === undefined ? marker : `${marker}\n# alchemy::inputs=${spec.inputs}`;
   return `${header}\n\n${sections.map((lines) => lines.join("\n")).join("\n\n")}\n`;
@@ -520,8 +531,18 @@ export interface LifecycleConfig<P extends QuadletProps> {
 }
 
 /** The provider lifecycle every Quadlet kind shares. A kind supplies how its props become a file. */
-export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>) =>
+export const makeLifecycle = <P extends QuadletProps>(declared: LifecycleConfig<P>) =>
   Effect.gen(function* () {
+    // Every kind accepts `quadlet`, so it is applied here once, not in each resource's `specOf`.
+    const config: LifecycleConfig<P> = {
+      ...declared,
+      specOf: (props, name, staged) => {
+        const spec = declared.specOf(props, name, staged);
+        return props.quadlet === undefined
+          ? spec
+          : { ...spec, quadlet: mergeSections(renderQuadlet(props.quadlet), spec.quadlet) };
+      },
+    };
     const transports = yield* QuadletTransports;
     /** Staging reads and packs files on the machine that runs the deploy: capture them at build, provide them per call. */
     const files = yield* Effect.context<FileSystem.FileSystem | Path.Path>();

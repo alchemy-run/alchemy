@@ -23,7 +23,13 @@ import {
   type QuadletSection,
 } from "./internal/quadlet.ts";
 import type { BuildSource, RegistryAuth } from "./internal/stage.ts";
-import { mergeSections, renderContainer, type TypedContainerProps } from "./internal/typed.ts";
+import {
+  mergeSections,
+  renderContainer,
+  renderInstall,
+  type QuadletInstall,
+  type TypedContainerProps,
+} from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
 /** What systemd does when the container exits: the values of `Restart=`. */
@@ -138,6 +144,12 @@ export interface ContainerProps
    * @default true
    */
   enabled?: boolean;
+  /**
+   * The targets that start, require or uphold the unit, replacing the default
+   * `WantedBy=`. Ignored when `enabled` is `false`.
+   * @default `WantedBy=multi-user.target` (`default.target` for a `user` unit)
+   */
+  install?: QuadletInstall;
   /**
    * Keep the unit running. `false` leaves it stopped, and stops it when it runs.
    * @default true
@@ -500,6 +512,7 @@ export const ContainerProvider = () =>
             props.service,
           ),
           install: props.enabled !== false,
+          installKeys: props.install === undefined ? undefined : renderInstall(props.install),
           scope: props.scope ?? "system",
         }),
         mode: "service",

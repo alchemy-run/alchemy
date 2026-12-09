@@ -237,6 +237,60 @@ test.provider(
 );
 
 test.provider(
+  "writes the install targets and the quadlet settings, and re-renders the unit when they change",
+  (stack) =>
+    Effect.gen(function* () {
+      const base = `alchemy-test-quadlet-install-${stack.stage}`.toLowerCase();
+      const show = (unit: string, property: string) =>
+        run(["systemctl", "--user", "show", unit, `--property=${property}`, "--value"]).pipe(
+          Effect.map((result) => result.stdout),
+        );
+
+      const deploy = (waitForNetwork: boolean) =>
+        Effect.gen(function* () {
+          const plain = yield* Quadlet.Container("Plain", {
+            name: `${base}-plain`,
+            image: "docker.io/library/alpine:3",
+            exec: STAYS_UP,
+            service: { TimeoutStartSec: "120" },
+            scope: "user",
+          });
+          const wired = yield* Quadlet.Container("Wired", {
+            name: `${base}-wired`,
+            image: "docker.io/library/alpine:3",
+            exec: STAYS_UP,
+            install: { wantedBy: ["default.target"], alias: [`${base}-alias.service`] },
+            quadlet: { defaultDependencies: waitForNetwork },
+            service: { TimeoutStartSec: "120" },
+            scope: "user",
+          });
+          return { plain, wired };
+        });
+
+      yield* stack.destroy();
+
+      const { plain, wired } = yield* stack.deploy(deploy(false));
+      expect(yield* activeState(wired.unitName)).toBe("active");
+      expect(yield* show(wired.unitName, "WantedBy")).toContain("default.target");
+      expect(yield* show(wired.unitName, "Names")).toContain(`${base}-alias.service`);
+      // Quadlet orders a unit after the network by default: `defaultDependencies: false` leaves that out.
+      expect(yield* show(plain.unitName, "After")).toContain("podman-user-wait-network-online");
+      expect(yield* show(wired.unitName, "After")).not.toContain("podman-user-wait-network-online");
+      expect((yield* stack.plan(deploy(false))).resources.Wired?.action).toBe("noop");
+
+      // The setting is part of the file, so changing it updates the unit and leaves its neighbour alone.
+      const plan = yield* stack.plan(deploy(true));
+      expect(plan.resources.Wired?.action).toBe("update");
+      expect(plan.resources.Plain?.action).toBe("noop");
+      yield* stack.deploy(deploy(true));
+      expect(yield* show(wired.unitName, "After")).toContain("podman-user-wait-network-online");
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);
+
+test.provider(
   "restarts a container that reads a secret when the secret is rotated",
   (stack) =>
     Effect.gen(function* () {

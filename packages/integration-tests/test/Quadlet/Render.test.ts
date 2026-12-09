@@ -1,10 +1,12 @@
 import { hostIdentity, normalizeHost } from "@alchemy.run/quadlet/internal/host";
-import { parseMarker, renderMarker } from "@alchemy.run/quadlet/internal/quadlet";
+import { parseMarker, renderFile, renderMarker } from "@alchemy.run/quadlet/internal/quadlet";
 import {
   mergeSections,
   renderBuild,
   renderContainer,
+  renderInstall,
   renderKube,
+  renderQuadlet,
   renderNetwork,
   renderPod,
   renderVolume,
@@ -212,6 +214,59 @@ describe("typed sections", () => {
       expect(subnetProblem([{ subnet: "a", ipRange: "r1" }, { subnet: "b" }])).toContain(
         "set 'ipRange' on every subnet",
       );
+    },
+    { tags },
+  );
+
+  it(
+    "writes the default install target, an override, or no [Install] section",
+    () => {
+      const base = { kind: "container", name: "a", body: { Exec: "x" }, scope: "system" } as const;
+      const marker = "# m";
+      expect(renderFile({ ...base, install: true }, marker)).toContain(
+        "[Install]\nWantedBy=multi-user.target",
+      );
+      expect(renderFile({ ...base, install: true, scope: "user" }, marker)).toContain(
+        "WantedBy=default.target",
+      );
+      // An override replaces the default whole, rather than adding to it.
+      const custom = renderFile(
+        { ...base, install: true, installKeys: renderInstall({ requiredBy: ["a.target"] }) },
+        marker,
+      );
+      expect(custom).toContain("[Install]\nRequiredBy=a.target");
+      expect(custom).not.toContain("WantedBy");
+      expect(renderFile({ ...base, install: false }, marker)).not.toContain("[Install]");
+      // With nothing to write, a disabled or empty section is left out.
+      expect(
+        renderFile({ ...base, install: true, installKeys: renderInstall({}) }, marker),
+      ).not.toContain("[Install]");
+    },
+    { tags },
+  );
+
+  it(
+    "writes the [Quadlet] section after [Unit], only when it has keys",
+    () => {
+      const base = {
+        kind: "container",
+        name: "a",
+        body: { Exec: "x" },
+        install: false,
+        scope: "system",
+      } as const;
+      const file = renderFile(
+        {
+          ...base,
+          unit: { After: "b.service" },
+          quadlet: renderQuadlet({ defaultDependencies: false, setMountsDependency: "Wants" }),
+        },
+        "# m",
+      );
+      expect(file).toContain(
+        "[Unit]\nAfter=b.service\n\n[Quadlet]\nDefaultDependencies=false\nSetMountsDependency=Wants",
+      );
+      expect(renderFile({ ...base, quadlet: renderQuadlet({}) }, "# m")).not.toContain("[Quadlet]");
     },
     { tags },
   );

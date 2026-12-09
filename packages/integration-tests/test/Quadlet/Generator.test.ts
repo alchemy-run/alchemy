@@ -3,7 +3,9 @@ import { buildSpecOf } from "@alchemy.run/quadlet/internal/build";
 import { renderFile, renderMarker, type FileSpec } from "@alchemy.run/quadlet/internal/quadlet";
 import {
   renderContainer,
+  renderInstall,
   renderKube,
+  renderQuadlet,
   renderNetwork,
   renderPod,
   renderPull,
@@ -31,7 +33,8 @@ const spec = (
   name: string,
   body: FileSpec["body"],
   first?: FileSpec["first"],
-): FileSpec => ({ kind, name, body, first, install: false, scope: "user" });
+  extra: Partial<FileSpec> = {},
+): FileSpec => ({ kind, name, body, first, install: false, scope: "user", ...extra });
 
 /**
  * Every typed prop of every kind, set at once. Podman's generator refuses a key
@@ -103,6 +106,18 @@ const specs: ReadonlyArray<FileSpec> = [
     }),
     ["Image", "docker.io/library/alpine:3"],
   ),
+  // `[Install]` keys other than the default, and the generator's own `[Quadlet]` section.
+  spec("container", "wired", renderContainer({}), ["Image", "docker.io/library/alpine:3"], {
+    install: true,
+    installKeys: renderInstall({
+      wantedBy: ["default.target"],
+      requiredBy: ["multi-user.target"],
+      upheldBy: ["graphical.target"],
+      alias: ["wired-alias.service"],
+    }),
+    quadlet: renderQuadlet({ defaultDependencies: false, setMountsDependency: "Requires" }),
+  }),
+  spec("container", "waiting", renderContainer({}), ["Image", "docker.io/library/alpine:3"]),
   spec("container", "member", renderContainer({ pod: "group.pod", startWithPod: false }), [
     "Image",
     "docker.io/library/alpine:3",
@@ -334,6 +349,20 @@ test(
     // The generated command lines show what each typed prop became.
     const missing = EXPECTED.filter((flag) => !units.includes(flag));
     expect(missing).toEqual([]);
+
+    // `[Quadlet] DefaultDependencies=false` drops the wait for the network, and `[Install]` keeps its keys.
+    const unit = (name: string) => units.split(`---${name}.service---`)[1]?.split("\n---")[0] ?? "";
+    expect(unit("waiting")).toContain("After=podman-user-wait-network-online.service");
+    expect(unit("wired")).not.toContain("podman-user-wait-network-online.service");
+    expect(unit("wired")).toContain("[Install]");
+    for (const key of [
+      "WantedBy=default.target",
+      "RequiredBy=multi-user.target",
+      "UpheldBy=graphical.target",
+      "Alias=wired-alias.service",
+    ]) {
+      expect(unit("wired")).toContain(key);
+    }
   }),
   { tags: tags("generator") },
 );
