@@ -92,10 +92,15 @@ const notLoggedIn = (stderr: string) =>
     stderr,
   );
 
-/** The CLI wraps a refused token in this context; anything else is not the token's fault. */
+/**
+ * The causes `pass-cli` gives for a malformed or refused token. Its login-flow
+ * wrapper also covers network and server failures, so it isn't matched.
+ */
 const tokenRejected = (stderr: string) =>
   messagesOf(stderr).some((message) =>
-    /^(error in personal access token login flow|invalid personal access token)\b/i.test(message),
+    /^(invalid personal access token token format|personal access token token must\b|failed to decode personal access token key|this personal access token is invalid, expired or has been deleted)/i.test(
+      message,
+    ),
   );
 
 /** Classify a failed read by the CLI's fixed phrases; the message itself is dropped. */
