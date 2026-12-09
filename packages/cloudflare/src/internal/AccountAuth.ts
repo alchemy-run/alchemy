@@ -30,9 +30,19 @@ export interface AccountAuth {
  * creates for the host, granted `permissionGroup` on the account and nothing
  * more. `label` names the grant on the token (`KV`, `Queues`, …).
  *
+ * Pass several groups only where Cloudflare's API refuses the binding's own
+ * group alone (measured, as Pipelines needs its R2 Storage counterpart).
+ *
  * Requires `ReadSecret`: provide `ReadSecretBinding` on the binding's layer.
  */
-export const makeAccountAuth = (label: string, permissionGroup: PermissionGroupRef) =>
+const isGroupList = (
+  group: PermissionGroupRef | readonly PermissionGroupRef[],
+): group is readonly PermissionGroupRef[] => Array.isArray(group);
+
+export const makeAccountAuth = (
+  label: string,
+  permissionGroup: PermissionGroupRef | readonly [PermissionGroupRef, ...PermissionGroupRef[]],
+) =>
   Effect.gen(function* () {
     const Token = yield* AccountApiToken;
     const readSecret = yield* ReadSecret;
@@ -51,15 +61,20 @@ export const makeAccountAuth = (label: string, permissionGroup: PermissionGroupR
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const { accountId } = yield* CloudflareEnvironment.current;
         // Account-level groups: the account is the only scope.
-        yield* token.bind`${label}(${permissionGroup})`({
-          policies: [
-            {
-              effect: "allow",
-              permissionGroups: [permissionGroup],
-              resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
-            },
-          ],
-        });
+        const permissionGroups: PermissionGroupRef[] = isGroupList(permissionGroup)
+          ? [...permissionGroup]
+          : [permissionGroup];
+        yield* token.bind`${label}(${permissionGroups.map((group) => (typeof group === "string" ? group : group.id)).join(", ")})`(
+          {
+            policies: [
+              {
+                effect: "allow",
+                permissionGroups,
+                resources: { [`com.cloudflare.api.account.${accountId}`]: "*" },
+              },
+            ],
+          },
+        );
       }
       return {
         authorize: authorizeWith({ value: yield* token.value }),

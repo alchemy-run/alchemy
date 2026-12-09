@@ -16,7 +16,8 @@ import PipelinesWriteWorker from "./fixtures/account/write-worker.ts";
 /**
  * Live tests for the account-level Pipelines bindings, `WritePipelines` and
  * `ReadPipelines`: streams made, read and deleted at runtime, each binding on
- * a token with exactly its one permission group.
+ * a token with exactly its permission groups: the Pipelines group and the
+ * R2 Storage group the Pipelines API also requires.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -200,13 +201,13 @@ describe.sequential("Pipelines account bindings", () => {
   );
 
   test.provider(
-    "each binding mints a token with exactly its one permission group",
+    "each binding mints a token with exactly its permission groups",
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
         expect(yield* mintedTokens(stage)).toEqual({
-          PipelinesWriteWorkerToken: ["Pipelines Write"],
-          PipelinesReadWorkerToken: ["Pipelines Read"],
+          PipelinesWriteWorkerToken: ["Pipelines Write", "Workers R2 Storage Write"],
+          PipelinesReadWorkerToken: ["Pipelines Read", "Workers R2 Storage Read"],
         });
       }),
     { tags, timeout: 60_000 },

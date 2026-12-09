@@ -49,7 +49,7 @@ export const makeReadPipelinesClient = ({
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
- * gets one account API token granted `Pipelines Read`, unless the binding
+ * gets one account API token granted `Pipelines Read` and `Workers R2 Storage Read`, unless the binding
  * passes `token`, a Secrets Store secret holding one; then it reads that
  * secret and the deploy creates no token.
  *
@@ -61,7 +61,7 @@ export const makeReadPipelinesClient = ({
 export const ReadPipelinesHttp = Layer.effect(
   ReadPipelines,
   Effect.gen(function* () {
-    const auth = yield* makeAccountAuth("Pipelines", "Pipelines Read");
+    const auth = yield* makeAccountAuth("Pipelines", ["Pipelines Read", "Workers R2 Storage Read"]);
     return Effect.fn(function* (options) {
       return makeReadPipelinesClient(yield* auth(options));
     });

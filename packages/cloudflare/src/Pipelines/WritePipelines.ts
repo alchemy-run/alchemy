@@ -42,8 +42,10 @@ export interface WritePipelinesClient extends ReadPipelinesClient {
 
 /**
  * Make and delete the account's Pipelines streams at runtime, for example a
- * stream per customer. Grants the `Pipelines Write` permission group on the
- * account and nothing more.
+ * stream per customer. Grants the `Pipelines Write` and
+ * `Workers R2 Storage Write` permission groups on the account. The Pipelines API
+ * refuses `Pipelines Write` alone (measured: `Forbidden`), though Cloudflare's
+ * docs list it as enough.
  *
  * Cloudflare scopes the group to the whole account, so the token can change
  * any stream, sink or pipeline on it. To only list streams, use

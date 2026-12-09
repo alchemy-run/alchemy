@@ -8,7 +8,7 @@ import { WritePipelines } from "./WritePipelines.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
- * gets one account API token granted `Pipelines Write`, unless the binding
+ * gets one account API token granted `Pipelines Write` and `Workers R2 Storage Write`, unless the binding
  * passes `token`, a Secrets Store secret holding one; then it reads that
  * secret and the deploy creates no token.
  *
@@ -20,7 +20,10 @@ import { WritePipelines } from "./WritePipelines.ts";
 export const WritePipelinesHttp = Layer.effect(
   WritePipelines,
   Effect.gen(function* () {
-    const makeAuth = yield* makeAccountAuth("Pipelines", "Pipelines Write");
+    const makeAuth = yield* makeAccountAuth("Pipelines", [
+      "Pipelines Write",
+      "Workers R2 Storage Write",
+    ]);
     return Effect.fn(function* (options) {
       const auth = yield* makeAuth(options);
       const { authorize, accountId } = auth;

@@ -57,8 +57,10 @@ export interface ReadPipelinesClient {
 
 /**
  * Read the account's Pipelines streams (ids, names, endpoints) at runtime,
- * never the records sent to them. Grants the `Pipelines Read` permission
- * group on the account and nothing more.
+ * never the records sent to them. Grants the `Pipelines Read` and
+ * `Workers R2 Storage Read` permission groups on the account. The Pipelines API
+ * refuses `Pipelines Read` alone (measured: `Forbidden`), though Cloudflare's
+ * docs list it as enough.
  *
  * ### Find a stream by name
  * **Example:** List the account's streams from a Worker
