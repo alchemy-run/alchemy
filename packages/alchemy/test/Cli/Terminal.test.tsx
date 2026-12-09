@@ -377,6 +377,29 @@ it(
 );
 
 it(
+  "names what an update deletes under its row in the plan review, one line each",
+  () => {
+    const classes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"];
+    const deletes = classes.map((name) => ({
+      name: `app_${name}`,
+      type: "Cloudflare.DurableObject",
+    }));
+    const tree = new PlanTree(
+      planWith([{ ...updateNode({ classes }, { classes: [] }, "App"), deletes }]),
+      { viewport: "full" },
+    );
+    const lines = formatStatic(<Plan tree={tree} />, { columns: 80 }).split("\n");
+    // The row keeps its name and type whole however many things it deletes,
+    // and each deletion is drawn under it like a deleted resource.
+    expect(lines).toContain("~ App (Test.Resource)");
+    for (const name of classes) {
+      expect(lines).toContain(`  - app_${name} (Cloudflare.DurableObject)`);
+    }
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
   "keeps the plan summary visible and updates it during apply",
   () => {
     const { service } = makeStatic();
