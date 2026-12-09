@@ -1339,6 +1339,13 @@ export interface ViteOptions {
   };
 }
 
+/**
+ * The metadata part of a Worker's script upload, as a dispatch-namespace
+ * Worker records it in {@link Worker} `uploadMetadata`. A named interface, so
+ * a Worker's inferred type never has to name the SDK's type.
+ */
+export interface WorkerUploadMetadata extends workers.PutScriptMetadata {}
+
 // PERF: deliberately NOT `Bindings extends WorkerBindings`. The constraint
 // forced the checker to prove the generic `NormalizedBindings<...>` mapped
 // type assignable to the ~30-member `WorkerBindingResource` union at every
@@ -1505,6 +1512,26 @@ export type Worker<Bindings = any> = Resource<
      * Alchemy are never listed, and never deleted.
      */
     secretNames?: string[] | undefined;
+    /**
+     * The shape of this Worker's last upload, for a Worker in a dispatch
+     * namespace: its bindings (service-binding `props` included), Durable
+     * Object and entrypoint `exports`, compatibility date and flags, limits,
+     * placement, observability and code update strategy. A script can be put
+     * again with the same metadata, for example through
+     * `WriteScripts.putScript`. Cloudflare's settings and bindings reads
+     * return neither service-binding props nor Durable Object declarations,
+     * so this is the deployed value, not an observed one. Secret values, tags
+     * and assets are left out. `undefined` outside a dispatch namespace.
+     */
+    uploadMetadata?: WorkerUploadMetadata | undefined;
+    /**
+     * Cloudflare's hash of this Worker's code, for a Worker in a dispatch
+     * namespace: every module it uploaded, and nothing else, so a deploy that
+     * changes only bindings or settings keeps it. A caller can tell whether
+     * the code changed. Read from Cloudflare, so code changed outside Alchemy
+     * shows as drift. `undefined` outside a dispatch namespace.
+     */
+    etag?: string | undefined;
     hash?: {
       assets: string | undefined;
       bundle: string | undefined;
