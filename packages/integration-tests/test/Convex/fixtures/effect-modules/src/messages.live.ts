@@ -23,6 +23,6 @@ export const MessagesLive = Layer.mergeAll(AddMessageLive, ListMessagesLive);
 
 export class MessagesModule extends Convex.Module<MessagesModule>()(
   "messages",
-  { main: import.meta.url, functions: [AddMessage, ListMessages], tables: [Messages] },
+  { main: import.meta.url, functions: [AddMessage, ListMessages] },
   MessagesLive,
 ) {}

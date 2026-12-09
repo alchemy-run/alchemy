@@ -94,10 +94,3 @@ export class NodeWithQuery extends Convex.Module<NodeWithQuery>()(
   { main: import.meta.url, functions: [Peek, Touch], runtime: "node" },
   PeekLive,
 ) {}
-
-/** A Node.js module that lists a table. */
-export class NodeWithTable extends Convex.Module<NodeWithTable>()(
-  "peek",
-  { main: import.meta.url, functions: [Touch], runtime: "node", tables: [Messages] },
-  PeekLive,
-) {}

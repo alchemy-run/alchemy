@@ -1,30 +1,52 @@
-// Exploration: the push request of an app whose modules are `Convex.Module`
-// classes, one of them a Node.js module. No backend is called here.
+// Exploration: the push request of an app whose modules are classes:
+// `Convex.Module`, one of them a Node.js module, and the schema, crons and
+// HTTP classes. No backend is called here.
 import {
   buildPushRequest,
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { folderPushRequest, writeGeneratedApp } from "@alchemy.run/convex/internal/layers/folder";
-import { describeModules, type ModulesSpec } from "@alchemy.run/convex/internal/layers/modules";
+import {
+  type AnyModule,
+  describeModules,
+  isAnyModule,
+  type ModulesSpec,
+} from "@alchemy.run/convex/internal/layers/modules";
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
-import { type AnyModule, isModule } from "@alchemy.run/convex/Module";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
+import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
+import {
+  CronsBothDays,
+  CronsHalfSecond,
+  CronsQuery,
+  CronsSameName,
+  CronsUnknownFunction,
+  CronsWithSeconds,
+  CronsWithZone,
+  CronsWrongArgs,
+  SecondCrons,
+  SecondHttp,
+  SecondSchema,
+  TableTwice,
+} from "./fixtures/effect-modules/src/invalid-special.ts";
 import {
   ImplementsAnotherModule,
   ImplementsListedElsewhere,
   ListsAnotherModule,
   ListsMore,
   NodeWithQuery,
-  NodeWithTable,
   SecondMessages,
 } from "./fixtures/effect-modules/src/invalid.ts";
 import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
+import { AppSchema } from "./fixtures/effect-modules/src/messages.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
+import { NodeSide, SchemaInNodeFile } from "./fixtures/effect-modules/src/variants/node-schema.ts";
 import { AnnotatedModule } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
 import { StackedModule } from "./fixtures/effect-modules/src/variants/stack.ts";
 import { TwoDefault, TwoNode } from "./fixtures/effect-modules/src/variants/two.ts";
@@ -33,7 +55,11 @@ const local = { tags: ["provider:convex", "local"], timeout: 180_000 };
 
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
 
-const listed = (module: AnyModule) => module.functions.map((fn) => fn.path);
+const listed = (module: AnyModule) =>
+  module.kind === "functions" ? module.functions.map((fn) => fn.path) : [];
+
+/** Every class of the fixture app: the schema, three modules of functions, the jobs and the routes. */
+const APP = [AppSchema, MessagesModule, DigestModule, StatsModule, AppCrons, AppHttp];
 
 /** The spec of `modules`, as if each Layer implemented exactly what its module lists. */
 const specOf = (modules: ReadonlyArray<AnyModule>) =>
@@ -87,6 +113,7 @@ const sizeOf = (request: PushRequest) => {
     bytes: JSON.stringify(request).length,
     modules: modulesOf(request),
     files: request.appDefinition.changedModules.length,
+    schema: request.appDefinition.schema?.source.length ?? 0,
     code: all.reduce((sum, module) => sum + module.source.length, 0),
     sourceMaps: all.reduce((sum, module) => sum + (module.sourceMap?.length ?? 0), 0),
   };
@@ -102,16 +129,30 @@ const measure = <E, R>(build: Effect.Effect<PushRequest, E, R>) =>
 
 layer(PlatformServices)("convex push request from module classes", (it) => {
   it.effect(
-    "a default-runtime module and a Node.js module each get a bundle of their own (rolldown and folder)",
+    "each class gets a bundle of its own file: functions of two runtimes, schema, crons and HTTP (rolldown and folder)",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const spec = yield* specOf([MessagesModule, DigestModule, StatsModule]);
+        const spec = yield* specOf(APP);
         expect(spec.modules.map((module) => [module.module, module.name, module.node])).toEqual([
           ["messages", "MessagesModule", false],
           ["digest", "DigestModule", true],
           ["stats/channels", "StatsModule", false],
         ]);
+        expect(spec.schema).toEqual({
+          main: `${MODULES_DIR}/src/messages.ts`,
+          name: "AppSchema",
+          tables: ["messages"],
+        });
+        expect(spec.crons).toEqual({
+          main: `${MODULES_DIR}/src/crons.ts`,
+          name: "AppCrons",
+          jobs: [
+            { name: "tick", path: "messages:add" },
+            { name: "weekly", path: "messages:add" },
+          ],
+        });
+        expect(spec.http).toEqual({ main: `${MODULES_DIR}/src/http.ts`, name: "AppHttp" });
         const input = { spec, rootDir: MODULES_DIR, name: "request-modules" };
         const appDir = yield* writeGeneratedApp(input);
         const text = (file: string) => fs.readFileString(`${appDir}/convex/${file}`);
@@ -134,13 +175,28 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
             ``,
           ].join("\n"),
         );
-        // Only the module that lists a table is imported for the schema.
+        // The schema is read from the file of the tables, which has no handler.
         expect(yield* text("schema.ts")).toBe(
           [
-            `import * as Convex from "@alchemy.run/convex/Server";`,
-            `import { MessagesModule as module0 } from "../../../../../src/messages.live.ts";`,
+            `import { AppSchema } from "../../../../../src/messages.ts";`,
             ``,
-            `export default Convex.schema(...module0.tables);`,
+            `export default AppSchema.serve();`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* text("crons.ts")).toBe(
+          [
+            `import { AppCrons } from "../../../../../src/crons.ts";`,
+            ``,
+            `export default AppCrons.serve();`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* text("http.ts")).toBe(
+          [
+            `import { AppHttp } from "../../../../../src/http.ts";`,
+            ``,
+            `export default AppHttp.serve();`,
             ``,
           ].join("\n"),
         );
@@ -148,11 +204,16 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         const rolldown = yield* rolldownPushRequest({ ...input, name: "request-modules-rolldown" });
         for (const request of [folder, rolldown]) {
           expect(modulesOf(request)).toEqual([
+            "isolate crons.js",
+            "isolate http.js",
             "isolate messages.js",
             "isolate stats/channels.js",
             "node digest.js",
           ]);
           expect(request.appDefinition.schema?.path).toBe("schema.js");
+          // The schema bundle holds the tables, and no module of functions.
+          expect(request.appDefinition.schema?.source).toContain("by_channel");
+          expect(request.appDefinition.schema?.source).not.toContain("MessagesModule");
           // The code of the Node.js module is in no bundle of the default runtime.
           expect(importsOf(request, "isolate")).toEqual([]);
           expect(importsOf(request, "node")).toEqual(["node:crypto"]);
@@ -235,7 +296,9 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
     () =>
       Effect.gen(function* () {
         const error = yield* specOf([TwoDefault, TwoNode]).pipe(Effect.flip);
-        expect(error.message).toContain('"two_default" and "two_node" are in the same file');
+        expect(error.message).toContain(
+          'holds the module "two_default" and the module "two_node", and only one of them runs in Node.js',
+        );
         // Why: the unused class stays in the bundle of the other module.
         const spec: ModulesSpec = {
           modules: [
@@ -245,7 +308,6 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
               name: "TwoDefault",
               node: false,
               functions: [{ path: "two_default:echo", kind: "query" }],
-              tables: [],
             },
           ],
         };
@@ -311,11 +373,77 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         expect(yield* refused([NodeWithQuery])).toContain(
           "These are not actions: peek:first (query).",
         );
-        // A table in a Node.js module.
-        expect(yield* refused([NodeWithTable], () => ["peek:touch"])).toContain(
-          'The Node.js module "peek" lists the tables messages.',
-        );
         expect(yield* refused([])).toContain("`modules` is empty");
+      }),
+    local,
+  );
+
+  it.effect(
+    "a second schema, crons or HTTP class, and a job that Convex cannot run, fail and name the fault",
+    () =>
+      Effect.gen(function* () {
+        const refused = (modules: ReadonlyArray<AnyModule>) =>
+          specOf(modules).pipe(
+            Effect.flip,
+            Effect.map((error) => `${error._tag}: ${error.message}`),
+          );
+
+        // At most one class of each special kind.
+        expect(yield* refused([AppSchema, MessagesModule, SecondSchema])).toContain(
+          "InvalidConvexProject: `modules` has 2 classes made with `Convex.SchemaModule`",
+        );
+        expect(yield* refused([MessagesModule, AppCrons, SecondCrons])).toContain(
+          "`modules` has 2 classes made with `Convex.CronsModule`",
+        );
+        expect(yield* refused([AppHttp, SecondHttp])).toContain(
+          "`modules` has 2 classes made with `Convex.HttpModule`",
+        );
+        expect(yield* refused([TableTwice])).toContain(
+          'The schema module lists two tables with the name "messages".',
+        );
+        // The schema is evaluated in the default runtime.
+        expect(yield* refused([NodeSide, SchemaInNodeFile])).toContain(
+          'holds the module "node_side" and the schema module, and only one of them runs in Node.js',
+        );
+
+        // A job for a function that no module of the push serves.
+        expect(yield* refused([MessagesModule, CronsUnknownFunction])).toContain(
+          'The cron job "haunt" runs "ghost:run", and no module in `modules` lists that function.',
+        );
+        // The module that serves the function of the jobs is not in the list.
+        expect(yield* refused([AppCrons])).toContain(
+          'The cron job "tick" runs "messages:add", and no module in `modules` lists that function.',
+        );
+        expect(yield* refused([MessagesModule, CronsQuery])).toContain(
+          'The cron job "read" runs "messages:list", which is a query.',
+        );
+        // What does not map onto the schedules of Convex.
+        expect(yield* refused([MessagesModule, CronsHalfSecond])).toContain(
+          'The cron job "fast" has an interval of',
+        );
+        expect(yield* refused([MessagesModule, CronsWithZone])).toContain(
+          'The cron job "local" has a time zone.',
+        );
+        expect(yield* refused([MessagesModule, CronsWithSeconds])).toContain(
+          'The cron job "precise" has a seconds field.',
+        );
+        expect(yield* refused([MessagesModule, CronsBothDays])).toContain(
+          'The cron job "both" limits both the day of the month and the day of the week.',
+        );
+        // Convex refuses a name that it has already.
+        expect(yield* refused([MessagesModule, CronsSameName])).toContain(
+          "The `crons` module cannot be made:",
+        );
+        expect(yield* refused([MessagesModule, CronsWrongArgs])).toContain(
+          "The `crons` module cannot be made:",
+        );
+
+        // What the valid jobs become.
+        const jobs = AppCrons.serve().crons;
+        expect(jobs.tick?.schedule).toEqual({ type: "interval", seconds: 1 });
+        expect(jobs.weekly?.schedule).toEqual({ type: "cron", cron: "0 9 * * MON" });
+        expect(jobs.tick?.name).toBe("messages:add");
+        expect(jobs.tick?.args).toEqual([{ channel: "cron", body: "tick" }]);
       }),
     local,
   );
@@ -324,8 +452,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
     "sizes and build times of the mixed app",
     () =>
       Effect.gen(function* () {
-        const spec = yield* specOf([MessagesModule, DigestModule, StatsModule]);
-        const input = { spec, rootDir: MODULES_DIR };
+        const input = { spec: yield* specOf(APP), rootDir: MODULES_DIR };
         const rows = {
           rolldown: yield* measure(rolldownPushRequest({ ...input, name: "measure-rolldown" })),
           folder: yield* measure(folderPushRequest({ ...input, name: "measure-folder" })),
@@ -350,7 +477,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
             const exports: Readonly<Record<string, unknown>> = yield* Effect.promise(
               () => import(`${outside}/${file}`),
             );
-            modules.push(...Object.values(exports).filter(isModule));
+            modules.push(...Object.values(exports).filter(isAnyModule));
           }
           const input = { spec: yield* specOf(modules), rootDir: outside };
           const rows: Record<string, unknown> = {
