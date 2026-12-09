@@ -27,8 +27,13 @@ import {
   isConvexCronJobs,
 } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
-import type { AnyHttpModule } from "../../HttpModule.ts";
-import { type AnyFunctionModule, isModule, type ModuleBase } from "../../Module.ts";
+import type { ServedHttpModule } from "../../HttpModule.ts";
+import {
+  type AnyFunctionModule,
+  isModule,
+  type ModuleBase,
+  type ServedModule,
+} from "../../Module.ts";
 import { isModuleFile, type ModuleFile } from "../../ModuleFile.ts";
 import { type ConvexSchema, schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
@@ -43,7 +48,7 @@ import {
 } from "./glue.ts";
 
 /** A class with a file of its own: a module of functions, or the HTTP routes. */
-export type AnyModule = AnyFunctionModule | AnyHttpModule;
+export type AnyModule = AnyFunctionModule | ServedModule | ServedHttpModule;
 
 export interface ModuleSpec {
   /** The module part of the function paths, such as `messages`. */
@@ -168,6 +173,7 @@ export type ModuleInput = { readonly name: string } & (
       readonly implemented: ReadonlyArray<string>;
     }
   | { readonly file: ModuleFile }
+  | { readonly served: ServedModule }
 );
 
 /** The files of functions, the tables and the jobs of the app or of a component. */
@@ -185,7 +191,7 @@ export type ComponentInput = { readonly key: string } & (
 
 /** The app as `Convex.Functions` gets it. */
 export interface AppInput extends PartInput {
-  readonly http?: AnyHttpModule | ModuleFile | undefined;
+  readonly http?: ServedHttpModule | ModuleFile | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
   readonly components?: ReadonlyArray<ComponentInput> | undefined;
@@ -238,9 +244,11 @@ const isTables = (
 ): schema is ReadonlyArray<Table<any, any, any>> => Array.isArray(schema);
 
 /** What tells one module of functions from another: the paths that it lists. */
-const pathsOf = (module: AnyFunctionModule) =>
-  module.functions
-    .map((fn) => fn.path)
+const pathsOf = (module: AnyFunctionModule | ServedModule) =>
+  ("exports" in module
+    ? module.exports.map((fn) => fn.name)
+    : module.functions.map((fn) => fn.path)
+  )
     .toSorted()
     .join("\n");
 
@@ -369,7 +377,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const unlisted = new Set<string>();
     for (const input of part.modules) {
       const { name } = input;
-      const { main } = "file" in input ? input.file : input.module;
+      const { main } =
+        "file" in input ? input.file : "served" in input ? input.served : input.module;
       if (!isModuleName(name)) {
         return yield* invalid(
           main,
@@ -379,6 +388,10 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       if ("file" in input) {
         if (input.file.functions === undefined) unlisted.add(name);
         for (const fn of input.file.functions ?? []) kindOf.set(`${name}:${fn}`, "unknown");
+        continue;
+      }
+      if ("served" in input) {
+        for (const fn of input.served.exports) kindOf.set(`${name}:${fn.name}`, fn.kind);
         continue;
       }
       for (const fn of input.module.functions) {
@@ -433,6 +446,52 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           file: true,
           ...(functions === undefined ? {} : { exports: functions.toSorted() }),
           ...(record === undefined ? {} : { record }),
+        });
+        continue;
+      }
+      if ("served" in input) {
+        const { served } = input;
+        const node = served.runtime === "node";
+        if (component !== undefined) {
+          return yield* invalid(
+            served.main,
+            `${label} is not made with \`Convex.Module\`. A component that the app defines takes only such classes.`,
+          );
+        }
+        if (served.exports.length === 0) {
+          return yield* invalid(served.main, `${label} has no function.`);
+        }
+        for (const [index, fn] of served.exports.entries()) {
+          if (!IDENTIFIER.test(fn.name)) {
+            return yield* invalid(
+              served.main,
+              `"${fn.name}" cannot be a function of ${label}: the name of an export must be an identifier.`,
+            );
+          }
+          if (served.exports.findIndex((other) => other.name === fn.name) !== index) {
+            return yield* invalid(served.main, `${label} has "${fn.name}" two times.`);
+          }
+        }
+        const notActions = served.exports.filter((fn) => fn.kind !== "action");
+        if (node && notActions.length > 0) {
+          return yield* invalid(
+            served.main,
+            `${label} runs in Node.js, where Convex runs only actions. These are not actions: ${notActions.map((fn) => `${fn.name} (${fn.kind})`).join(", ")}.`,
+          );
+        }
+        const where = yield* place(
+          served,
+          label,
+          node,
+          (other) => other.kind === "functions" && pathsOf(other) === pathsOf(served),
+        );
+        modules.push({
+          module: name,
+          ...where,
+          node,
+          functions: served.exports
+            .map((fn) => ({ path: `${name}:${fn.name}`, kind: fn.kind }))
+            .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
         });
         continue;
       }

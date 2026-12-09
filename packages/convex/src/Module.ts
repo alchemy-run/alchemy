@@ -2,7 +2,7 @@ import type { RegisteredAction, RegisteredMutation, RegisteredQuery } from "conv
 import type { ConfigError } from "effect/Config";
 import type * as Context from "effect/Context";
 import type * as Layer from "effect/Layer";
-import type { FunctionDeclaration } from "./Function.ts";
+import type { FunctionDeclaration, FunctionKind } from "./Function.ts";
 import type { ModuleFile } from "./ModuleFile.ts";
 import { type DeclarationServices, serve } from "./Serve.ts";
 
@@ -60,6 +60,25 @@ export interface AnyFunctionModule extends ModuleBase {
   readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
 }
 
+/**
+ * A class of a module whose functions come from elsewhere, such as from a
+ * library on top of Convex. It knows the names of its functions and gives
+ * each one on `serve`. Alchemy builds no Layer of it at deploy. The key in
+ * `modules` is its name, and the paths of its functions start with it.
+ */
+export interface ServedModule<Name extends string = string> extends ModuleBase {
+  readonly kind: "functions";
+  readonly runtime: ModuleRuntime;
+  /** The functions of the module: the part of each path after the colon, and its kind. */
+  readonly exports: ReadonlyArray<{ readonly name: Name; readonly kind: FunctionKind }>;
+  /** The Convex function `name`. A generated module exports it under `name`. */
+  readonly serve: (name: string) => ServedFunction;
+}
+
+/** Whether a class is a {@link ServedModule}, and not made with {@link Module}. */
+export const isServedModule = (value: unknown): value is ServedModule =>
+  isModule(value) && "exports" in value;
+
 /** The class that {@link Module} makes. */
 export interface ModuleClass<Functions extends Declarations> extends AnyFunctionModule {
   new (_: never): {};
@@ -94,10 +113,12 @@ export type ModulesByName<Modules> = {
 /** What `modules` takes under `Name` for a class or a file `Module`. */
 type ModuleUnder<Name extends string, Module> = Module extends ModuleFile
   ? ModuleFile
-  : Module &
-      AnyFunctionModule & {
-        readonly functions: ReadonlyArray<{ readonly path: `${Name}:${string}` }>;
-      };
+  : Module extends ServedModule
+    ? Module
+    : Module &
+        AnyFunctionModule & {
+          readonly functions: ReadonlyArray<{ readonly path: `${Name}:${string}` }>;
+        };
 
 /**
  * The path of every function that the modules in `Modules` list. A file
@@ -111,11 +132,13 @@ export type FunctionPaths<Modules> = {
 type PathsUnder<Name extends string, Module> =
   Module extends ModuleFile<infer Functions>
     ? `${Name}:${Functions}`
-    : Module extends {
-          readonly functions: ReadonlyArray<{ readonly path: infer Path extends string }>;
-        }
-      ? Path
-      : never;
+    : Module extends ServedModule<infer Functions>
+      ? `${Name}:${Functions}`
+      : Module extends {
+            readonly functions: ReadonlyArray<{ readonly path: infer Path extends string }>;
+          }
+        ? Path
+        : never;
 
 /** What {@link serve} gives for a declaration that is known only at run time. */
 type ServedFunction =

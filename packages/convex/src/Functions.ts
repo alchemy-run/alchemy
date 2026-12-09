@@ -32,7 +32,7 @@ import type { AuthConfig } from "./AuthConfig.ts";
 import { type AnyComponent, type ComponentsByName, isLocalComponent } from "./Component.ts";
 import { fromDeployment } from "./Credentials.ts";
 import type { ConvexCronJobs, CronJob } from "./CronJob.ts";
-import type { AnyHttpModule } from "./HttpModule.ts";
+import type { ServedHttpModule } from "./HttpModule.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
@@ -56,6 +56,7 @@ import {
   type AnyFunctionModule,
   type FunctionPaths,
   isModule,
+  isServedModule,
   type ModulesByName,
 } from "./Module.ts";
 import { isModuleFile, type ModuleFile } from "./ModuleFile.ts";
@@ -494,7 +495,7 @@ export type FunctionsDeclaration<
    * `Convex.HttpModule`, or a file whose default export is Convex's
    * `HttpRouter`, made with `Convex.moduleFile`.
    */
-  http?: AnyHttpModule | ModuleFile;
+  http?: ServedHttpModule | ModuleFile;
   /**
    * `auth.config.ts` of an app without a `convex/` folder: the providers
    * whose tokens the deployment takes. A value is a text, which can be the
@@ -579,9 +580,10 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
         message: `\`modules\` holds under "${stray.name}" a value that is not made with \`Convex.Module\` or \`Convex.moduleFile\`. Pass the HTTP routes as \`http\`.`,
       });
     }
-    // A class has a Layer to build. A file made with `Convex.moduleFile` is not run at deploy.
+    // A class has a Layer to build. A file made with `Convex.moduleFile`, or a
+    // class that serves functions from elsewhere, is not run at deploy.
     const modules = entries.flatMap(({ name, module }) =>
-      isModuleFile(module) ? [] : [{ name, module }],
+      isModuleFile(module) || isServedModule(module) ? [] : [{ name, module }],
     );
     // A component that the app defines has modules of its own, with their own Layers.
     const mounted = Object.entries(components ?? {}).map(([key, component]) => ({
@@ -611,6 +613,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
     // In the order of `modules`.
     const ofApp = entries.flatMap(({ name, module }): ReadonlyArray<ModuleInput> => {
       if (isModuleFile(module)) return [{ name, file: module }];
+      if (isServedModule(module)) return [{ name, served: module }];
       const built = ofClasses.find((other) => other.name === name);
       return built === undefined ? [] : [built];
     });
