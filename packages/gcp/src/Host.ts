@@ -204,15 +204,19 @@ export const serviceAccountUniqueId = (email: string) =>
 /**
  * Let the deploying principal and the serverless robots `actAs` the host
  * service account so Cloud Run / Functions accept it as the runtime
- * identity.
+ * identity. The Cloud Functions robot exists only in projects with the
+ * Cloud Functions API enabled, and IAM rejects a grant to a missing
+ * account, so only a Cloud Function names it.
  */
-const grantActAs = (project: string, email: string) =>
+const grantActAs = (project: string, email: string, hostType: string) =>
   Effect.gen(function* () {
     const number = yield* projectNumber(project);
     const members = [
       `serviceAccount:service-${number}@serverless-robot-prod.iam.gserviceaccount.com`,
-      `serviceAccount:service-${number}@gcf-admin-robot.iam.gserviceaccount.com`,
     ];
+    if (hostType === "GCP.CloudFunctions.Function") {
+      members.push(`serviceAccount:service-${number}@gcf-admin-robot.iam.gserviceaccount.com`);
+    }
     const keyFile = yield* Config.option(Config.String("GOOGLE_APPLICATION_CREDENTIALS"));
     if (Option.isSome(keyFile)) {
       const fs = yield* FileSystem.FileSystem;
@@ -277,7 +281,7 @@ export const ensureHostServiceAccount = (options: {
         );
     }
     if (options.actAs !== false) {
-      yield* grantActAs(options.project, email);
+      yield* grantActAs(options.project, email, options.hostType);
     }
     return { email, created };
   });
