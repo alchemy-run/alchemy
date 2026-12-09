@@ -50,7 +50,7 @@ import {
 } from "./PoolConfig.ts";
 
 /** The workerd release a pool's nodes run when the pool names none. */
-export const DEFAULT_WORKERD_VERSION = "1.20261202.1";
+export const DEFAULT_WORKERD_VERSION = "1.20261207.1";
 
 /** Where a node keeps the state of its disk services. */
 export const DATA_DIR = "/data";
@@ -65,7 +65,7 @@ export interface PoolSettings {
    * The workerd release the nodes run: a tag of the `cloudflare/workerd`
    * image. Every Worker's compatibility date must be one this release
    * supports.
-   * @default "1.20261202.1"
+   * @default "1.20261207.1"
    */
   version?: string;
   /**
