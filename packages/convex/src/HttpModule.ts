@@ -100,7 +100,7 @@ export interface HttpModuleClass extends AnyHttpModule {
  * a Layer for Effect's `HttpRouter`, as a Cloudflare Worker has. A handler
  * runs as a Convex HTTP action: it calls queries and mutations with
  * `Convex.run`. Convex serves the routes on the site address of the
- * deployment. A push takes one HTTP module.
+ * deployment. `Convex.Functions` takes the class as `http`.
  *
  * **Example:** A route that reads through a query
  * ```typescript

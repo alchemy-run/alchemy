@@ -266,3 +266,22 @@ export const schema = <const Tables extends ReadonlyArray<Table<any, any, any>>>
   defineSchema(
     Object.fromEntries(tables.map((table) => [table.name, table.definition])) as TablesOf<Tables>,
   );
+
+/**
+ * Exploration: the schema of `tables` as Convex exports it: the JSON text
+ * that the backend reads from a schema module, by a call of `export` on its
+ * default export. Convex's types hide that method, so it is looked up here.
+ */
+export const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => {
+  const definition: object = schema(...tables);
+  const exported: unknown =
+    "export" in definition && typeof definition.export === "function"
+      ? definition.export()
+      : undefined;
+  if (typeof exported !== "string") {
+    throw new Error(
+      "This version of `convex` gives no exported schema: `defineSchema(...).export()` is not a function that returns text.",
+    );
+  }
+  return exported;
+};

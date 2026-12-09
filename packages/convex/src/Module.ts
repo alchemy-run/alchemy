@@ -16,11 +16,11 @@ export const ModuleTypeId = Symbol.for("@alchemy.run/convex/Module");
 
 /**
  * The file of the functions folder that a class stands for: a file of
- * functions, or one of the files to which Convex gives a meaning.
+ * functions, or `http.ts`.
  */
-export type ModuleKind = "functions" | "schema" | "crons" | "http";
+export type ModuleKind = "functions" | "http";
 
-/** What every module class has. `Convex.Functions` takes these in `modules`. */
+/** What a class with a file of its own has. */
 export interface ModuleBase {
   readonly [ModuleTypeId]: typeof ModuleTypeId;
   readonly kind: ModuleKind;
@@ -28,13 +28,20 @@ export interface ModuleBase {
   readonly main: string;
 }
 
-export interface ModuleProps<Functions extends ReadonlyArray<Declaration>> {
+/** The functions of a module: at least one. */
+type Declarations = readonly [Declaration, ...ReadonlyArray<Declaration>];
+
+export interface ModuleProps<Functions extends Declarations> {
   /**
    * The file that exports the class: `import.meta.url`. Alchemy bundles the
    * module from it.
    */
   readonly main: string;
-  /** Every function of the module. The Layer implements each of them. */
+  /**
+   * Every function of the module. The Layer implements each of them. Their
+   * paths start with the name that the module gets in `modules` of
+   * `Convex.Functions`.
+   */
   readonly functions: Functions;
   /**
    * `"node"` runs the module in Node.js. Such a module holds only actions.
@@ -46,24 +53,29 @@ export interface ModuleProps<Functions extends ReadonlyArray<Declaration>> {
 /** What `Convex.Functions` reads from a class made with {@link Module}. */
 export interface AnyFunctionModule extends ModuleBase {
   readonly kind: "functions";
-  /** The module part of its functions' paths, such as `messages`. */
-  readonly module: string;
   readonly runtime: ModuleRuntime;
   readonly functions: ReadonlyArray<Declaration>;
   readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
 }
 
-export interface ModuleClass<
-  Name extends string,
-  Functions extends ReadonlyArray<Declaration>,
-> extends AnyFunctionModule {
+export interface ModuleClass<Functions extends Declarations> extends AnyFunctionModule {
   new (_: never): {};
-  readonly module: Name;
   readonly functions: Functions;
   readonly layer: Layer.Layer<Functions[number]["Identifier"], ConfigError, DeclarationServices>;
-  /** The Convex function for `<module>:<name>`. A generated module exports it under `name`. */
+  /** The Convex function whose path ends with `:<name>`. A generated module exports it under `name`. */
   readonly serve: (name: string) => ServedFunction;
 }
+
+/**
+ * `modules` of `Convex.Functions`: each class under the name of its Convex
+ * module, such as `messages` or `stats/channels`. The types refuse a class
+ * under a name that the paths of its functions do not start with.
+ */
+export type ModulesByName<Modules> = {
+  readonly [Name in keyof Modules]: AnyFunctionModule & {
+    readonly functions: ReadonlyArray<{ readonly path: `${Name & string}:${string}` }>;
+  };
+};
 
 /** What {@link serve} gives for a declaration that is known only at run time. */
 type ServedFunction =
@@ -75,17 +87,17 @@ export const isModule = (value: unknown): value is ModuleBase =>
   typeof value === "function" && ModuleTypeId in value;
 
 /**
- * Exploration: one Convex module as a class: its name, its functions, the
- * Layer that implements them, and its runtime. It replaces a file of
- * functions in `convex/`. `Convex.Functions` takes every module of the app
- * in `modules` and pushes them together.
+ * Exploration: one file of functions of the functions folder as a class: its
+ * functions, the Layer that implements them, and its runtime.
+ * `Convex.Functions` takes every module of the app in `modules`, each under
+ * its name, and pushes them together. The class has no name of its own: the
+ * paths of its functions say it, and the key in `modules` says it again.
  *
  * `Self` is not used yet.
  *
  * **Example:** A module of the default runtime
  * ```typescript
  * export class MessagesModule extends Convex.Module<MessagesModule>()(
- *   "messages",
  *   { main: import.meta.url, functions: [AddMessage, ListMessages] },
  *   MessagesLive,
  * ) {}
@@ -94,7 +106,6 @@ export const isModule = (value: unknown): value is ModuleBase =>
  * **Example:** A module that runs in Node.js
  * ```typescript
  * export class DigestModule extends Convex.Module<DigestModule>()(
- *   "digest",
  *   { main: import.meta.url, functions: [Sha256], runtime: "node" },
  *   DigestLive,
  * ) {}
@@ -102,27 +113,25 @@ export const isModule = (value: unknown): value is ModuleBase =>
  */
 export const Module =
   <_Self>() =>
-  <
-    const Name extends string,
-    const Functions extends ReadonlyArray<Declaration & { readonly path: `${Name}:${string}` }>,
-  >(
-    name: Name,
+  <const Functions extends Declarations>(
     props: ModuleProps<Functions>,
     layer: Layer.Layer<Functions[number]["Identifier"], ConfigError, DeclarationServices>,
-  ): ModuleClass<Name, Functions> =>
+  ): ModuleClass<Functions> =>
     class {
       static readonly [ModuleTypeId]: typeof ModuleTypeId = ModuleTypeId;
       static readonly kind = "functions";
-      static readonly module = name;
       static readonly main = props.main;
       static readonly runtime = props.runtime ?? "default";
       static readonly functions = props.functions;
       static readonly layer = layer;
       static readonly serve = (exportName: string) => {
-        const path = `${name}:${exportName}`;
-        const fn = props.functions.find((declaration) => declaration.path === path);
+        const fn = props.functions.find((declaration) =>
+          declaration.path.endsWith(`:${exportName}`),
+        );
         if (fn === undefined) {
-          throw new Error(`The Convex module "${name}" does not list a function "${path}".`);
+          throw new Error(
+            `The Convex module in ${props.main} does not list a function whose path ends with ":${exportName}".`,
+          );
         }
         return serve(fn, layer);
       };

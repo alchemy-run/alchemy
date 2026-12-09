@@ -9,11 +9,10 @@
  * ```
  */
 export * from "./Action.ts";
-export * from "./CronsModule.ts";
+export * from "./CronJob.ts";
 export * from "./Function.ts";
 export * from "./HttpModule.ts";
 export * from "./Module.ts";
-export * from "./SchemaModule.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export * from "./Registry.ts";

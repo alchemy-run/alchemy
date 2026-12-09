@@ -1,12 +1,17 @@
-import { cronJobs, type Crons, makeFunctionReference } from "convex/server";
+import {
+  type CronJob as ConvexCronJob,
+  cronJobs,
+  type Crons,
+  makeFunctionReference,
+} from "convex/server";
+import type { JSONValue } from "convex/values";
 import * as Cron from "effect/Cron";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Args, FunctionDeclaration } from "./Function.ts";
-import { type ModuleBase, ModuleTypeId } from "./Module.ts";
 
-/** One entry of {@link CronsModule}: a function that Convex runs on a schedule. */
+/** One entry of `crons` of `Convex.Functions`: a function that Convex runs on a schedule. */
 export interface CronJob {
   /** The name of the job. A push takes each name one time. */
   readonly name: string;
@@ -100,62 +105,43 @@ export const convexInterval = (name: string, duration: Duration.Duration): Inter
   return { seconds };
 };
 
-export interface CronsModuleProps {
-  /** The file that exports the class: `import.meta.url`. */
-  readonly main: string;
-  /** Every scheduled job of the app, each made with {@link cronJob}. */
-  readonly jobs: ReadonlyArray<CronJob>;
-}
-
-/** What `Convex.Functions` reads from a class made with {@link CronsModule}. */
-export interface AnyCronsModule extends ModuleBase {
-  readonly kind: "crons";
-  readonly jobs: ReadonlyArray<CronJob>;
-  /** The default export of `crons.ts`. */
-  readonly serve: () => Crons;
-}
-
-export interface CronsModuleClass extends AnyCronsModule {
-  new (_: never): {};
+/**
+ * A job as plain data: what the generated `crons` module is written from. It
+ * is a part of the resource's props, so the arguments are in the state.
+ */
+export interface CronJobSpec {
+  readonly name: string;
+  /** The path of the function, such as `messages:add`. */
+  readonly path: string;
+  /** The encoded arguments, in the JSON form of Convex values. */
+  readonly args: JSONValue;
+  readonly schedule: Extract<ConvexCronJob["schedule"], { type: "interval" | "cron" }>;
 }
 
 /**
- * Exploration: `crons.ts` of the functions folder as a class. It lists the
- * scheduled jobs of the app. A job names a function by its declaration, so
- * the file needs no handler code. A push takes one crons module, and each
- * function that a job names must be in a module of the same push.
- *
- * **Example:** One job
- * ```typescript
- * export class Crons extends Convex.CronsModule<Crons>()({
- *   main: import.meta.url,
- *   jobs: [Convex.cronJob("clear old messages", Duration.hours(1), ClearMessages)],
- * }) {}
- * ```
+ * What Convex makes of `jobs`, as plain data. Throws when Convex refuses a
+ * job: a name it has already, an invalid name, arguments that the schema of
+ * the function refuses, or a schedule that it cannot run.
  */
-export const CronsModule =
-  <_Self>() =>
-  (props: CronsModuleProps): CronsModuleClass =>
-    class {
-      static readonly [ModuleTypeId]: typeof ModuleTypeId = ModuleTypeId;
-      static readonly kind = "crons";
-      static readonly main = props.main;
-      static readonly jobs = props.jobs;
-      static readonly serve = () => {
-        const crons = cronJobs();
-        for (const job of props.jobs) {
-          const reference = makeFunctionReference<"mutation" | "action">(job.function.path);
-          // oxlint-disable-next-line effecttsgo/schema-sync -- Convex reads the jobs from the value that the module exports
-          const args: Record<string, unknown> = Schema.encodeUnknownSync(job.function.args)(
-            job.args,
-          );
-          // Convex throws for a name that it has already, and for an invalid name.
-          if (Cron.isCron(job.schedule)) {
-            crons.cron(job.name, convexCronExpression(job.name, job.schedule), reference, args);
-          } else {
-            crons.interval(job.name, convexInterval(job.name, job.schedule), reference, args);
-          }
-        }
-        return crons;
-      };
-    };
+export const cronJobSpecs = (jobs: ReadonlyArray<CronJob>): ReadonlyArray<CronJobSpec> => {
+  const crons = cronJobs();
+  for (const job of jobs) {
+    const reference = makeFunctionReference<"mutation" | "action">(job.function.path);
+    // oxlint-disable-next-line effecttsgo/schema-sync -- Convex's own list of jobs is filled by plain calls
+    const args: Record<string, unknown> = Schema.encodeUnknownSync(job.function.args)(job.args);
+    if (Cron.isCron(job.schedule)) {
+      crons.cron(job.name, convexCronExpression(job.name, job.schedule), reference, args);
+    } else {
+      crons.interval(job.name, convexInterval(job.name, job.schedule), reference, args);
+    }
+  }
+  return Object.entries(crons.crons).map(([name, job]) => {
+    const { schedule } = job;
+    if (schedule.type !== "interval" && schedule.type !== "cron") {
+      throw new Error(`The cron job "${name}" has a schedule of the type ${schedule.type}.`);
+    }
+    // Convex keeps the arguments as a list of one JSON value.
+    const [args] = Array.isArray(job.args) ? job.args : [job.args];
+    return { name, path: job.name, args: args ?? {}, schedule };
+  });
+};
