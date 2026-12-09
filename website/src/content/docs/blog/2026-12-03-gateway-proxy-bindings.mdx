@@ -1,7 +1,7 @@
 ---
 title: "Gateway proxy bindings: an agent's sandbox with no secrets in it"
 date: 2026-12-03T16:00:00Z
-excerpt: An agent with a shell can read every credential in its sandbox. The usual fix is a proxy you write and keep in sync by hand. Alchemy's bindings now build that proxy from the program you already wrote, by running it a third time.
+excerpt: The best way to give your agent secrets is to not give it the secrets. Alchemy's bindings now keep every credential in a gateway beside the sandbox, built from the program you already wrote by running it a third time.
 ---
 
 import Boundaries from "../../../components/diagrams/Boundaries.astro";
@@ -9,12 +9,22 @@ import Sequence from "../../../components/diagrams/Sequence.astro";
 import Timeline from "../../../components/diagrams/Timeline.astro";
 import BarChart from "../../../components/blog/BarChart.astro";
 
-A GitHub token inside an agent's sandbox is the agent's token. The model
-has a shell there, and a shell can read anything the sandbox holds.
+The best way to give your agent secrets is to not give it the secrets.
 
-A binding puts its token exactly there. `GitHub.CreateIssue` keeps its
-credential in the environment of the program that uses it, and this
-program is a sandbox:
+An agent works in a sandbox: a machine with a shell, where the model runs
+whatever it decides to run. Anything in that sandbox, the model can read.
+So can anyone who slips a prompt injection into an issue it reads.
+
+But the agent still has work to do. It opens issues, pushes branches and
+reads buckets, and every one of those needs a credential. Gateway proxy
+bindings let it do all of that without holding one. The credential stays
+in a gateway beside the sandbox, and the sandbox gets a stand-in that
+calls it.
+
+## A binding in a sandbox is a secret in a sandbox
+
+An Alchemy binding gives a program a typed client for a resource. Here is
+a sandbox that can open issues on a repository:
 
 ```typescript
 export default class MySandbox extends E2B.Template<MySandbox>()(
@@ -32,12 +42,9 @@ export default class MySandbox extends E2B.Template<MySandbox>()(
 ) {}
 ```
 
-On a Worker that is fine: only your code runs there. In a sandbox, so
-does everything the model types.
-
-## The agent can read its own environment
-
-It takes one command:
+`GitHub.CreateIssueHttp` keeps a GitHub token in the program's
+environment. On a Worker that is fine: only your code runs there. In a
+sandbox, the model runs there too, and it takes one command:
 
 ```sh
 $ env | grep -i token
@@ -60,11 +67,11 @@ $ env | grep -i token
   caption="The token and the code we don't trust share one environment. One prompt injection and the token is in a pastebin."
 />
 
-## Keeping the token out by hand
+## The proxy you would write by hand
 
-The token has to live somewhere the agent can't reach. Without help from
-the framework, that means writing a proxy: a separate Worker that holds
-the binding and calls GitHub on the sandbox's behalf.
+The token has to live somewhere the model can't reach. Without help, that
+means a proxy: a separate Worker that holds the binding and calls GitHub
+on the sandbox's behalf.
 
 ```typescript
 // proxy.ts: a second Worker, written and deployed by hand
@@ -122,10 +129,10 @@ own deploy and its own copy of what the sandbox may do. The sandbox lost
 means a new route in one file and a new request in the other, kept in
 step by hand.
 
-We already had a program that says exactly what the sandbox needs. We
-wanted the proxy to come from it.
+We already had a program that says exactly what the sandbox needs. The
+proxy should come from it.
 
-## One line
+## The proxy Alchemy writes
 
 ```diff lang="typescript"
  Effect.gen(function* () {
