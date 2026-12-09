@@ -552,6 +552,79 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       companion,
     });
 
+    /** The `.build` file a container owns beside its own: its staged files, its spec and the rendered content. */
+    const desiredCompanion = Effect.fn("quadlet.desired.companion")(function* (
+      companionConfig: CompanionConfig,
+      props: P,
+      name: string,
+      baseMarker: string,
+      transport: Transport,
+    ) {
+      const staged = yield* withFiles(companionConfig.prepare(transport));
+      const spec = companionConfig.specOf(staged);
+      const content = renderFile(
+        spec,
+        `${baseMarker}\n# alchemy::companion-of=${name}.${config.kind}`,
+      );
+      return {
+        config: companionConfig,
+        staged,
+        spec,
+        file: yield* fileOf(transport, props, companionConfig.name, "build"),
+        content,
+        hash: yield* sha256(content),
+      };
+    });
+
+    /**
+     * Credentials the unit reads through Podman secrets. A secret that is missing, holds
+     * another value or was relabelled is `pending`: the file then differs from the one on
+     * disk, so a plan shows the update, and `reconcile` stores it before it renders again.
+     */
+    const withOwnedSecrets = Effect.fn("quadlet.desired.secrets")(function* (
+      spec: FileSpec,
+      secrets: ReadonlyArray<OwnedSecret>,
+      baseMarker: string,
+      labels: Record<string, string>,
+      transport: Transport,
+    ) {
+      if (secrets.length === 0) return { spec, marker: baseMarker };
+      const ids = yield* Effect.forEach(
+        secrets,
+        (secret) =>
+          inspectSecret(transport, secret.name).pipe(
+            Effect.map((stored) =>
+              stored !== undefined &&
+              holds(stored, secret.value) &&
+              deepEqual(stored.labels, labels)
+                ? `${secret.name}=${stored.id}`
+                : `${secret.name}=pending`,
+            ),
+          ),
+        { concurrency: QUADLET_CONCURRENCY },
+      );
+      const existing = spec.body.Secret;
+      return {
+        spec: {
+          ...spec,
+          body: {
+            ...spec.body,
+            Secret: [
+              ...(existing === undefined
+                ? []
+                : typeof existing === "string"
+                  ? [existing]
+                  : existing),
+              ...secrets.map((secret) => `${secret.name},type=env,target=${secret.env}`),
+            ],
+          },
+          // A secret's id changes whenever its value is rewritten: that is what restarts the unit.
+          inputs: yield* sha256([spec.inputs ?? "", ...ids].join("\n")),
+        } satisfies FileSpec,
+        marker: `${baseMarker}\n# alchemy::secrets=${secrets.map((secret) => secret.name).join(",")}`,
+      };
+    });
+
     /**
      * Everything a unit's files will contain: the main file, its staged files
      * and its companion. Diff and reconcile both call it, so what a plan
@@ -571,79 +644,24 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         : undefined;
 
       const companionConfig = config.companion?.(props, name);
-      let companion:
-        | {
-            readonly config: CompanionConfig;
-            readonly staged: Staged | undefined;
-            readonly spec: FileSpec;
-            readonly file: string;
-            readonly content: string;
-            readonly hash: string;
-          }
-        | undefined;
-      if (companionConfig) {
-        const companionStaged = yield* withFiles(companionConfig.prepare(transport));
-        const companionSpec = companionConfig.specOf(companionStaged);
-        const content = renderFile(
-          companionSpec,
-          `${baseMarker}\n# alchemy::companion-of=${name}.${config.kind}`,
-        );
-        companion = {
-          config: companionConfig,
-          staged: companionStaged,
-          spec: companionSpec,
-          file: yield* fileOf(transport, props, companionConfig.name, "build"),
-          content,
-          hash: yield* sha256(content),
-        };
-      }
+      const companion = companionConfig
+        ? yield* desiredCompanion(companionConfig, props, name, baseMarker, transport)
+        : undefined;
 
       const base = config.specOf(props, name, staged);
       // The container runs the image its companion builds, and restarts when that build's file changes.
-      let spec: FileSpec = companion
+      const built: FileSpec = companion
         ? { ...base, first: ["Image", `${companion.config.name}.build`], inputs: companion.hash }
         : base;
 
-      // Credentials the unit reads through Podman secrets. A secret that is missing, holds
-      // another value or was relabelled is `pending`: the file then differs from the one on
-      // disk, so a plan shows the update, and `reconcile` stores it before it renders again.
       const secrets = config.ownedSecrets?.(props, name) ?? [];
-      let marker = baseMarker;
-      if (secrets.length > 0) {
-        const labels = { ...tags, [SECRET_INSTANCE_LABEL]: instanceId };
-        const ids = yield* Effect.forEach(
-          secrets,
-          (secret) =>
-            inspectSecret(transport, secret.name).pipe(
-              Effect.map((stored) =>
-                stored !== undefined &&
-                holds(stored, secret.value) &&
-                deepEqual(stored.labels, labels)
-                  ? `${secret.name}=${stored.id}`
-                  : `${secret.name}=pending`,
-              ),
-            ),
-          { concurrency: QUADLET_CONCURRENCY },
-        );
-        const existing = spec.body.Secret;
-        spec = {
-          ...spec,
-          body: {
-            ...spec.body,
-            Secret: [
-              ...(existing === undefined
-                ? []
-                : typeof existing === "string"
-                  ? [existing]
-                  : existing),
-              ...secrets.map((secret) => `${secret.name},type=env,target=${secret.env}`),
-            ],
-          },
-          // A secret's id changes whenever its value is rewritten: that is what restarts the unit.
-          inputs: yield* sha256([spec.inputs ?? "", ...ids].join("\n")),
-        };
-        marker = `${baseMarker}\n# alchemy::secrets=${secrets.map((secret) => secret.name).join(",")}`;
-      }
+      const { spec, marker } = yield* withOwnedSecrets(
+        built,
+        secrets,
+        baseMarker,
+        { ...tags, [SECRET_INSTANCE_LABEL]: instanceId },
+        transport,
+      );
 
       const content = renderFile(spec, marker);
       return { spec, staged, content, hash: yield* sha256(content), marker, companion, secrets };
@@ -1090,6 +1108,42 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
      * and what systemd reports. `owned` also looks for what the resource keeps beside it,
      * a staged directory and a companion build, which only a resource Alchemy wrote has.
      */
+    const observeOwned = Effect.fn("quadlet.observe.owned")(function* (
+      transport: Transport,
+      props: Pick<QuadletProps, "directory" | "scope">,
+      scope: UnitScope,
+      name: string,
+      kind: Kind,
+    ) {
+      const dir = yield* stageDirOf(transport, scope, kind, name);
+      const stagePath = (yield* stagedExists(transport, dir)) ? dir : undefined;
+
+      const companionName = config.companionName?.(name);
+      if (companionName === undefined) return { stagePath, companion: undefined };
+      const companionFile = yield* fileOf(transport, props, companionName, "build");
+      const companionContent = yield* transport.readFileIfPresent(companionFile);
+      if (companionContent === undefined) return { stagePath, companion: undefined };
+
+      const companionSpec = {
+        kind: "build",
+        name: companionName,
+        body: {
+          ServiceName: keyOf(companionContent, "ServiceName") ?? [],
+          ImageTag: keyOf(companionContent, "ImageTag") ?? [],
+        },
+      } satisfies Pick<FileSpec, "kind" | "name" | "body">;
+      // The companion's stage is the container's own directory.
+      const companion: CompanionAttributes = {
+        path: companionFile,
+        unitName: unitNameOf(companionSpec),
+        objectName: objectNameOf(companionSpec),
+        contentHash: yield* sha256(companionContent),
+        stagePath,
+      };
+      // It is reported once, on the companion.
+      return { stagePath: undefined, companion };
+    });
+
     const observe = (
       transport: Transport,
       where: { directory?: string; scope: UnitScope; host: HostInput | undefined },
@@ -1114,42 +1168,9 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
         const systemctl = makeSystemctl(transport);
 
         // A staged directory sits at `<kind>-<name>` for a resource that stages its own files.
-        let stagePath: string | undefined;
-        let companion: CompanionAttributes | undefined;
-        if (owned) {
-          const dir = yield* stageDirOf(transport, where.scope, kind, name);
-          stagePath = (yield* stagedExists(transport, dir)) ? dir : undefined;
-
-          const companionName = config.companionName?.(name);
-          if (companionName !== undefined) {
-            const companionFile = yield* fileOf(transport, props, companionName, "build");
-            const companionContent = yield* transport.readFileIfPresent(companionFile);
-            if (companionContent !== undefined) {
-              const companionSpec = {
-                kind: "build",
-                name: companionName,
-                body: {
-                  ServiceName: keyOf(companionContent, "ServiceName") ?? [],
-                  ImageTag: keyOf(companionContent, "ImageTag") ?? [],
-                },
-              } satisfies Pick<FileSpec, "kind" | "name" | "body">;
-              const companionStage = yield* stageDirOf(transport, where.scope, kind, name);
-              companion = {
-                path: companionFile,
-                unitName: unitNameOf(companionSpec),
-                objectName: objectNameOf(companionSpec),
-                contentHash: yield* sha256(companionContent),
-                stagePath: (yield* stagedExists(transport, companionStage))
-                  ? companionStage
-                  : undefined,
-              };
-              // The companion's stage is the container's own: it is reported once, on the companion.
-              if (companion.stagePath !== undefined && stagePath === companion.stagePath) {
-                stagePath = undefined;
-              }
-            }
-          }
-        }
+        const { stagePath, companion } = owned
+          ? yield* observeOwned(transport, props, where.scope, name, kind)
+          : { stagePath: undefined, companion: undefined };
 
         return {
           path: file,
