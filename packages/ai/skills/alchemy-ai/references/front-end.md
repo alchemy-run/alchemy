@@ -6,7 +6,7 @@ For the model's blocks (aggregate, view, stream, projection, Api), use the `alch
 
 ## Read a session from the Worker
 
-The session's client reads it from outside its object: `status` is `{ status, queued }`, and `history({ after, take })` is the items stored after `after`. Serve both on one route, keyed like the session (the id of what it works on), and give the answer one Schema that the page decodes with.
+The session's client reads it from outside its object: `status` is `{ status, queued, live }`, and `history({ after, take })` is the items stored after `after`. Serve both on one route, keyed like the session (the id of what it works on), and give the answer one Schema that the page decodes with.
 
 ```typescript
 // src/SessionRead.ts
@@ -24,7 +24,7 @@ return yield* HttpServerResponse.json(read);
 
 The page polls it with the `seq` of the last item it has, so each answer holds only what is new. The value Schemas (`SessionState`, `SessionPage`, `SessionEntry`, `QueuedMessage`) are in `@alchemy.run/ai/Session`; a browser can bundle them. In the page, make the read a service (`Sessions`) so a test can give the session itself in place of the network.
 
-Whole items only: a session reports no token deltas. A hosted session's live `events()` stay in its object.
+`live` is the answer as far as the model has written it and the tools that are running: a snapshot a harness updates a few times a second, never stored, and absent when nothing is in flight. `events()` works from outside the object too, by asking it every second.
 
 More: [Read a session from the Worker](https://alchemy.run/ai/front-end#read-a-session-from-the-worker), [Read a session from outside](https://alchemy.run/ai/hosting#read-a-session-from-outside).
 
@@ -50,6 +50,16 @@ More: [Read it in a Foldkit app](https://alchemy.run/ai/front-end#read-it-in-a-f
 
 ## Push instead of poll
 
-To push a session's events as they happen, serve the session over your own Effect RPC group from a `Cloudflare.RpcDurableObject` that yields the process, using the same Schemas, and read it with `RpcWebSocketClient.layer`.
+`session.serve(request)` answers a WebSocket upgrade with a socket the session's object holds, which pushes every event (`status`, `item`, `live`). Read it in the page with `SessionClient.events(url, { after })`. It only reads unless `serve` is given `allow`; with `allow` and cookie auth, pass `origins`. `tail` starts a long session from its last items, `reconnect: true` on `SessionClient.connect` keeps a chat open through a lost network, and an `idle` status says how the turn ended (`stopReason`, as the Agent Client Protocol names it). Every stream reports one `live` as it starts, so a page that reconnects drops a stale draft.
 
-More: [Or serve the session over RPC](https://alchemy.run/ai/front-end#or-serve-the-session-over-rpc).
+```typescript
+// src/Worker.ts
+return yield* triage.get(number).serve(request);
+
+// web
+SessionClient.events(`/live/${number}`, { after: lastSeq });
+```
+
+For an interface of your own, serve an Effect RPC group from a `Cloudflare.RpcDurableObject` that yields the process.
+
+More: [Push a session over a socket](https://alchemy.run/ai/front-end#push-a-session-over-a-socket), [Or serve the session over RPC](https://alchemy.run/ai/front-end#or-serve-the-session-over-rpc).

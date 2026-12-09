@@ -53,6 +53,7 @@ import {
   type StreamEntry,
   type StreamMeta,
   type StreamStore,
+  type StreamWrite,
   type ViewEntry,
   type StoredViewSnapshot,
   type ViewStore,
@@ -783,6 +784,40 @@ export const make = <
 };
 
 /**
+ * A projection run's appends, held until its handler returns and then written
+ * to each stream key in one call, not one call per append.
+ */
+class HeldAppends extends Context.Service<
+  HeldAppends,
+  { readonly hold: (store: StreamStore, key: string, write: StreamWrite) => void }
+>()("alchemy/Domain/HeldAppends") {}
+
+/** Hold appends for a projection run; `flush` writes what is held, in order per key. */
+const holdAppends = () => {
+  const held = new Map<StreamStore, Map<string, Array<StreamWrite>>>();
+  const service = HeldAppends.of({
+    hold: (store, key, write) => {
+      let byKey = held.get(store);
+      if (byKey === undefined) held.set(store, (byKey = new Map()));
+      const writes = byKey.get(key);
+      if (writes === undefined) byKey.set(key, [write]);
+      else writes.push(write);
+    },
+  });
+  const flush = Effect.suspend(() => {
+    const writes = [...held].flatMap(([store, byKey]) =>
+      [...byKey].map(([key, list]) => ({ store, key, list })),
+    );
+    held.clear();
+    return Effect.forEach(writes, ({ store, key, list }) => store.append(key, list), {
+      concurrency: 6,
+      discard: true,
+    });
+  });
+  return { service, flush };
+};
+
+/**
  * Trace one projection batch. A batch merges events from many commits, so it
  * starts its own trace and links to each event's.
  */
@@ -854,14 +889,29 @@ const build = <A, E, R>(
     const validators = new Map<string, Read.AnyValidate>();
     const validatorOf = (name: string) => validators.get(name);
 
-    const deliver = (delivery: Delivery): Effect.Effect<void> =>
+    // Each target object is given its share of a batch in one call, in order.
+    const deliver = (deliveries: ReadonlyArray<Delivery>): Effect.Effect<void> =>
       Effect.suspend(() => {
-        const { kind, name } = delivery.target;
-        if (kind === "view") return viewStores.get(name)!.receive(delivery.key, [delivery]);
-        const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
-        return store
-          ? store.receive(delivery)
-          : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+        const runs = new Map<string, Array<Delivery>>();
+        for (const delivery of deliveries) {
+          const { kind, name } = delivery.target;
+          const run = kind === "view" ? `view\0${name}\0${delivery.key}` : `${kind}\0${name}`;
+          const held = runs.get(run);
+          if (held === undefined) runs.set(run, [delivery]);
+          else held.push(delivery);
+        }
+        return Effect.forEach(
+          runs.values(),
+          (run) => {
+            const { kind, name } = run[0].target;
+            if (kind === "view") return viewStores.get(name)!.receive(run[0].key, run);
+            const store = kind === "policy" ? policyStores.get(name) : projectionStores.get(name);
+            return store
+              ? store.receive(run)
+              : Effect.die(new Error(`${kind} ${name} is not hosted yet`));
+          },
+          { discard: true },
+        );
       });
 
     for (const aggregate of definitions.aggregates) {
@@ -1128,6 +1178,8 @@ const build = <A, E, R>(
         streamStores.get(stream.streamName)!,
       );
       const generation = kernel.generationOf("projection", projection.projectionName);
+      // The handler gets `size` inputs at a time, however many a platform hands a run.
+      const size = Projection.batchMillis(implementation.options)?.size ?? 1;
       projectionStores.set(
         projection.projectionName,
         yield* platform.projection(projection, {
@@ -1138,21 +1190,30 @@ const build = <A, E, R>(
           history: kernel.history,
           run: (key, batch) =>
             Effect.gen(function* () {
+              // The handler's appends are written once it returns, a call per stream key.
+              const appends = holdAppends();
               // Platforms run handlers inside their runtime (a Durable Object, or this process).
               // A rewrite's revisions go to `rewrite`, in order with the key's other inputs.
               for (const run of projectionRuns(batch)) {
                 if (run.kind === "apply") {
                   const inputs = yield* kernel.projectionInputs(projection, key, run.rows);
-                  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
-                  yield* implementation.handle(inputs) as Effect.Effect<void>;
+                  for (let at = 0; at < inputs.length; at += size) {
+                    const chunk = inputs.slice(at, at + size);
+                    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
+                    const handled = implementation.handle(chunk) as Effect.Effect<void>;
+                    yield* handled.pipe(Effect.provideService(HeldAppends, appends.service));
+                  }
                   continue;
                 }
                 const rewrite = implementation.rewrite;
                 if (rewrite === undefined) continue;
+                // A rewrite replaces what was appended: what is held is written first.
+                yield* appends.flush;
                 const inputs = yield* kernel.projectionRewrites(projection, key, run.rows);
                 // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
                 yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
               }
+              yield* appends.flush;
               // What this run handled, so stream reads `atLeast` a receipt see it.
               if (writes.length === 0) return;
               const checkpoints: Record<string, number> = {};
@@ -1844,7 +1905,18 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
     | undefined,
 ): Effect.Effect<View.Page<A>> =>
   Effect.gen(function* () {
-    const take = options?.take === undefined ? undefined : Math.max(0, options.take);
+    // Stores read whole seqs and whole counts: a take that is not a number, or
+    // infinite, is no take; a fractional one rounds down.
+    const take =
+      options?.take === undefined || Number.isNaN(options.take) || options.take === Infinity
+        ? undefined
+        : Math.max(0, Math.floor(options.take));
+    const desc = options?.order === "desc";
+    const cursor = options?.after;
+    // Past either end of the key there is nothing to read: seqs start at 1.
+    if (desc ? cursor !== undefined && cursor <= 1 : cursor === Infinity) {
+      return { entries: [], cursor: null };
+    }
     const where = options?.where;
     const limit =
       take === undefined
@@ -1854,7 +1926,14 @@ const listPage = <Row extends { readonly seq: number }, E, A extends { readonly 
           : Math.max(take + 1, LIST_BATCH);
     const page: Array<A> = [];
     let last: number | null = null;
-    let after = options?.after;
+    // A cursor that is not a number, or before the first entry, is none; a
+    // fractional one is the seq on its near side (after 1.5 is after 1).
+    let after =
+      cursor === undefined || !Number.isFinite(cursor)
+        ? undefined
+        : desc
+          ? Math.ceil(cursor)
+          : Math.max(0, Math.floor(cursor));
     for (;;) {
       const rows = yield* read({
         ...(options?.order === undefined ? {} : { order: options.order }),
@@ -1981,21 +2060,28 @@ const streamHost = (
           );
         }
         meta.appends += 1;
+        const position: readonly [number, number] = [meta.position, meta.appends];
         return Effect.forEach(events, (event) =>
           kernel.encodeEvent(event as { readonly _tag: string }),
         ).pipe(
-          Effect.flatMap((encoded) =>
-            store.append(meta.key, {
+          Effect.flatMap((encoded) => {
+            const write: StreamWrite = {
               generation: meta.generation,
-              origin: [meta.position, meta.appends],
+              origin: position,
               root: meta.root,
               source: meta.source,
               sourceSeq: meta.sourceSeq,
               at: meta.at,
               commandId: meta.commandId,
               events: encoded,
-            }),
-          ),
+            };
+            // In a projection run, held until its handler returns; otherwise written now.
+            return Effect.flatMap(Effect.serviceOption(HeldAppends), (held) =>
+              Option.isSome(held)
+                ? Effect.sync(() => held.value.hold(store, meta.key, write))
+                : store.append(meta.key, [write]),
+            );
+          }),
         );
       }),
     rewrite: (origin, ...events) =>

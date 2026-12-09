@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { expectAllMissing } from "../lookup.ts";
 import RdsBranchConnectFunctionLive, {
   RdsBranchConnectFunction,
 } from "./fixtures/branch-connect-handler.ts";
@@ -120,6 +121,57 @@ test.provider(
   { tags },
 );
 
+// Out-of-range props fail the deploy with a typed error before any RDS
+// call, rather than with whatever error Aurora returns. The cluster doesn't
+// exist, so a deploy that reached RDS would fail differently.
+test.provider(
+  "deploy rejects out-of-range props before calling RDS",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const cluster = "alchemy-nonexistent-cluster";
+      const invalid: Omit<BranchProps, "cluster">[] = [
+        { name: "1-starts-with-a-digit" },
+        { name: "has_an_underscore" },
+        { name: "ends-with-a-hyphen-" },
+        { name: "two--hyphens" },
+        { name: "a".repeat(64) },
+        { parentBranch: "staging", ttl: "1 day" },
+        { ttl: "30 minutes" },
+        { ttl: "91 days" },
+        { maxCapacity: 0.5 },
+        { maxCapacity: 2.3 },
+        { maxCapacity: 64.5 },
+        { autoPause: "1 minute" },
+        { autoPause: "25 hours" },
+      ];
+      for (const props of invalid) {
+        const error = yield* stack
+          .deploy(Branch("Invalid", { cluster, ...props }))
+          .pipe(Effect.flip);
+        expect({ props, tag: error._tag }).toEqual({ props, tag: "RDSBranchInvalidProps" });
+      }
+      yield* stack.destroy();
+    }),
+  { tags },
+);
+
+// A branch name RDS can never hold is as missing as one it doesn't hold.
+test.provider(
+  "lookup of a missing or malformed branch name fails with LookupNotFoundError",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const dbClusterIdentifier = "alchemy-nonexistent-cluster";
+      yield* expectAllMissing(stack, {
+        "missing-branch": Branch.lookup({ dbClusterIdentifier, branchName: "missing" }).branchName,
+        "malformed-branch": Branch.lookup({ dbClusterIdentifier, branchName: "1_not_a_name" })
+          .branchName,
+      });
+    }),
+  { tags },
+);
+
 // Ungated probe: the typed not-found tags the provider's read and delete
 // paths depend on.
 test.provider(
@@ -133,6 +185,13 @@ test.provider(
         }),
       );
       expect(["BranchNotFoundFault", "DBClusterNotFoundFault"]).toContain(error._tag);
+      const malformed = yield* Effect.flip(
+        rds.describeBranches({
+          DBClusterIdentifier: "alchemy-nonexistent-cluster",
+          BranchName: "1_not_a_name",
+        }),
+      );
+      expect(malformed._tag).toBe("InvalidBranchName");
     }),
   { tags },
 );

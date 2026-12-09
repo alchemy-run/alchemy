@@ -1001,6 +1001,12 @@ export interface WorkerProps<
    * plugins; `input.resolve.alias` takes precedence over Node compatibility
    * shims. The entry remains {@link main}. Ignored when {@link bundle} is
    * `false`. See {@link WorkerBuildOptions}.
+   *
+   * By default the bundle is minified and its source maps are uploaded with
+   * it, so exception stack traces in Workers Logs and tails point at the
+   * source. `output: { minify: "dce-only" }` turns compression off and keeps
+   * the dead-code removal that strips deploy-time branches;
+   * `output: { sourcemap: false }` stops generating maps.
    */
   build?: WorkerBuildOptions;
   /**

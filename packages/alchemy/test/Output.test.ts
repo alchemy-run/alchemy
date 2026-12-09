@@ -1114,3 +1114,203 @@ describe("Output.toEnvKey / toUpper", { tags: ["unit", "local"] }, () => {
     expect(Output.toEnvKey("svc", "api-key")).toBe("SVC_API_KEY");
   });
 });
+
+describe("Output.references", { tags: ["unit", "local"] }, () => {
+  const vpc = fakeResource<"Test.Vpc", { vpcId: string; tags: { name: string } }>(
+    "Test.Vpc",
+    "Vpc",
+  );
+  const queue = fakeResource<"Test.Queue", { arn: string }>("Test.Queue", "Queue");
+  const vpcOut = Output.of(vpc) as unknown as Output.ObjectExpr<{
+    vpcId: string;
+    tags: { name: string };
+  }>;
+  const queueOut = Output.of(queue) as unknown as Output.ObjectExpr<{ arn: string }>;
+  const direct = (fqn: string, ...attr: (string | number)[]) => ({ path: ["value"], fqn, attr });
+  const computed = (fqn: string, ...attr: (string | number)[]) => ({
+    ...direct(fqn, ...attr),
+    computed: true,
+  });
+  const of = (value: unknown) => Output.references({ value });
+
+  describe("a value that is an attribute", () => {
+    it("records the attribute, however deep it is read", () => {
+      expect(of(vpcOut.vpcId)).toEqual([direct("Vpc", "vpcId")]);
+      expect(of(vpcOut.tags.name)).toEqual([direct("Vpc", "tags", "name")]);
+    });
+
+    it("records a whole resource as all of its attributes", () => {
+      expect(of(vpc)).toEqual([direct("Vpc")]);
+      expect(of(vpcOut)).toEqual([direct("Vpc")]);
+    });
+
+    it("sees through a name", () => {
+      expect(of(Output.named(vpcOut.vpcId, "id"))).toEqual([direct("Vpc", "vpcId")]);
+    });
+
+    it("records a ref by the resource it is bound to", () => {
+      const bound = Output.of(makeRef<ResourceLike>("Vpc")) as any;
+      Output.bindRef(bound, vpc);
+      expect(of(bound)).toEqual([direct("Vpc")]);
+      expect(of(bound.vpcId)).toEqual([direct("Vpc", "vpcId")]);
+    });
+
+    it("records where it sits in nested objects and arrays", () => {
+      expect(
+        Output.references({
+          vpcId: vpcOut.vpcId,
+          nested: [{ name: vpcOut.tags.name }, "plain", queueOut.arn],
+        }),
+      ).toEqual([
+        { path: ["vpcId"], fqn: "Vpc", attr: ["vpcId"] },
+        { path: ["nested", 0, "name"], fqn: "Vpc", attr: ["tags", "name"] },
+        { path: ["nested", 2], fqn: "Queue", attr: ["arn"] },
+      ]);
+    });
+
+    it("records the same object at each place it sits", () => {
+      const shared = { id: vpcOut.vpcId };
+      expect(Output.references({ a: shared, b: shared })).toEqual([
+        { path: ["a", "id"], fqn: "Vpc", attr: ["vpcId"] },
+        { path: ["b", "id"], fqn: "Vpc", attr: ["vpcId"] },
+      ]);
+    });
+
+    it("records an index read as a step of the attribute", () => {
+      const list = Output.of(vpc) as any;
+      expect(of(list.subnets[0].id)).toEqual([direct("Vpc", "subnets", "0", "id")]);
+    });
+
+    it("names a resource by its FQN, not its logical id", () => {
+      const nested = fakeResource<"Test.Vpc", { vpcId: string }>("Test.Vpc", "Network/Vpc", "Vpc");
+      expect(of((Output.of(nested) as any).vpcId)).toEqual([direct("Network/Vpc", "vpcId")]);
+    });
+
+    // What a repair relies on: reading `attr` from the resource's attributes
+    // gives the value evaluation puts at `path`.
+    it.effect("points at the value evaluation resolves it to", () =>
+      provideState(
+        Effect.gen(function* () {
+          const read = (value: unknown, path: ReadonlyArray<string | number>) =>
+            path.reduce<any>((current, key) => current?.[key], value);
+          const props = {
+            vpcId: vpcOut.vpcId,
+            whole: vpc,
+            nested: [{ name: vpcOut.tags.name }, queueOut.arn],
+            first: (vpcOut as any).subnets[0].id,
+          };
+          const attributes = {
+            Vpc: { vpcId: "vpc-1", tags: { name: "main" }, subnets: [{ id: "subnet-1" }] },
+            Queue: { arn: "arn:queue" },
+          };
+          const resolved = yield* Output.evaluate(props, attributes);
+          const refs = Output.references(props);
+          expect(refs).toHaveLength(5);
+          for (const ref of refs) {
+            expect(read(resolved, ref.path)).toEqual(
+              read(attributes[ref.fqn as keyof typeof attributes], ref.attr),
+            );
+          }
+        }),
+      ),
+    );
+
+    it("starts paths at the one given", () => {
+      expect(Output.references(vpcOut.vpcId, ["props", "vpcId"])).toEqual([
+        { path: ["props", "vpcId"], fqn: "Vpc", attr: ["vpcId"] },
+      ]);
+    });
+  });
+
+  describe("a computed value", () => {
+    it("is marked, for map, mapEffect and flatMap", () => {
+      const id = vpcOut.vpcId;
+      expect(of(id.pipe(Output.map((id) => id.length)))).toEqual([computed("Vpc", "vpcId")]);
+      expect(of(id.pipe(Output.mapEffect((id) => Effect.succeed(id))))).toEqual([
+        computed("Vpc", "vpcId"),
+      ]);
+      expect(of(id.pipe(Output.flatMap((id) => Output.literal(id))))).toEqual([
+        computed("Vpc", "vpcId"),
+      ]);
+    });
+
+    it("names each attribute it reads", () => {
+      expect(
+        of(Output.all(vpcOut.vpcId, queueOut.arn).pipe(Output.map(([id, arn]) => id + arn))),
+      ).toEqual([computed("Vpc", "vpcId"), computed("Queue", "arn")]);
+      expect(of(Output.interpolate`${queueOut.arn}/${vpcOut.tags.name}`)).toEqual([
+        computed("Queue", "arn"),
+        computed("Vpc", "tags", "name"),
+      ]);
+    });
+
+    it("names an attribute once, however often it reads it", () => {
+      expect(of(Output.interpolate`${vpcOut.vpcId}-${vpcOut.vpcId}-${vpcOut.tags.name}`)).toEqual([
+        computed("Vpc", "vpcId"),
+        computed("Vpc", "tags", "name"),
+      ]);
+    });
+
+    it("stays computed when a property is read from it or it is computed again", () => {
+      const mapped = vpcOut.pipe(Output.map((vpc) => ({ id: vpc.vpcId }))) as any;
+      expect(of(mapped.id)).toEqual([computed("Vpc")]);
+      expect(of(mapped.pipe(Output.map((value: unknown) => String(value))))).toEqual([
+        computed("Vpc"),
+      ]);
+      expect(of(Output.all(vpcOut.vpcId))).toEqual([computed("Vpc", "vpcId")]);
+    });
+
+    it("records where it sits in nested objects and arrays", () => {
+      expect(
+        Output.references({ env: [{ url: vpcOut.vpcId.pipe(Output.map((id) => `x://${id}`)) }] }),
+      ).toEqual([{ path: ["env", 0, "url"], fqn: "Vpc", attr: ["vpcId"], computed: true }]);
+    });
+
+    // What a `flatMap` reads is known only once a plan has run its function
+    // on the resolved source; until then, only the source is.
+    it("sees what a flatMap returns once a plan has run it", () => {
+      const read = vpcOut.vpcId.pipe(Output.flatMap(() => queueOut.arn)) as any;
+      expect(of(read)).toEqual([computed("Vpc", "vpcId")]);
+      expect(Object.keys(Output.upstreamAny({ value: read }))).toEqual(["Vpc"]);
+
+      Output.expandFlatMap(read, queueOut.arn);
+      expect(of(read)).toEqual([computed("Vpc", "vpcId"), direct("Queue", "arn")]);
+      expect(Object.keys(Output.upstreamAny({ value: read }))).toEqual(["Vpc", "Queue"]);
+      expect(Output.flatMapsIn({ a: [read] })).toEqual([read]);
+    });
+
+    it("names the attributes a lookup is given", () => {
+      const found = LookupTarget.lookup({ name: vpcOut.tags.name as any });
+      expect(of(found)).toEqual([computed("Vpc", "tags", "name")]);
+      expect(of(found.value)).toEqual([computed("Vpc", "tags", "name")]);
+    });
+  });
+
+  describe("a value that reads no resource of this stack", () => {
+    it("finds nothing in plain data and class instances", () => {
+      expect(
+        Output.references({ a: 1, b: ["x", { c: null, d: undefined }], e: new Date(0) }),
+      ).toEqual([]);
+      class Holder {
+        readonly id = vpcOut.vpcId;
+      }
+      expect(of(new Holder())).toEqual([]);
+      expect(of(Redacted.make("secret"))).toEqual([]);
+    });
+
+    it("finds nothing in a literal, a stack ref or a ref bound to nothing", () => {
+      expect(of(Output.literal("10.0.0.0/16"))).toEqual([]);
+      expect(of(new Output.StackRefExpr("other", undefined))).toEqual([]);
+      const unbound = Output.of(makeRef<ResourceLike>("Elsewhere", { stage: "prod" })) as any;
+      expect(of(unbound)).toEqual([]);
+      expect(of(unbound.vpcId)).toEqual([]);
+      expect(of(Output.literal(1).pipe(Output.map((n: number) => n + 1)))).toEqual([]);
+    });
+
+    it("stops at an object that contains itself", () => {
+      const cyclic: Record<string, unknown> = { id: vpcOut.vpcId };
+      cyclic.self = cyclic;
+      expect(Output.references(cyclic)).toEqual([{ path: ["id"], fqn: "Vpc", attr: ["vpcId"] }]);
+    });
+  });
+});

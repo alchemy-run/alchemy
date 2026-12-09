@@ -12,6 +12,7 @@ const DESTROY_FIXTURE = fileURLToPath(
   new URL("./fixtures/destroy-skips-program.ts", import.meta.url),
 );
 const DRIFT_FIXTURE = fileURLToPath(new URL("./fixtures/drift-exit-codes.ts", import.meta.url));
+const READ_ONLY_FIXTURE = fileURLToPath(new URL("./fixtures/read-only-store.ts", import.meta.url));
 
 /**
  * Run the CLI with no TTY on any stdio and return its exit code. Each
@@ -43,7 +44,11 @@ const exitCodeOf = (
   }).pipe(Effect.scoped, Effect.provide(PlatformServices));
 
 /** Like {@link exitCodeOf}, but from an empty project directory with output captured. */
-const runInEmptyProject = (args: ReadonlyArray<string>, runtime = "bun") =>
+const runInEmptyProject = (
+  args: ReadonlyArray<string>,
+  runtime = "bun",
+  env: Record<string, string> = {},
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({
@@ -54,7 +59,7 @@ const runInEmptyProject = (args: ReadonlyArray<string>, runtime = "bun") =>
     });
     const handle = yield* ChildProcess.make(runtime, [CLI, ...args], {
       cwd: project,
-      env: { ALCHEMY_HOME: home },
+      env: { ALCHEMY_HOME: home, ...env },
       extendEnv: true,
       stdin: "ignore",
       stdout: "pipe",
@@ -277,5 +282,48 @@ describe("CLI exit codes", { tags: ["unit", "local"] }, () => {
           stderr: exitCode === 0 ? "" : stderr,
         }).toEqual({ exitCode: 0, stderr: "" });
       }).pipe(Effect.scoped, Effect.provide(PlatformServices)),
+  );
+});
+
+// A command that only reads never provisions its stack's state store: it
+// fails naming the bootstrap command. A deploy still provisions it.
+describe("commands that only read a missing state store", { tags: ["unit", "local"] }, () => {
+  const run = (args: ReadonlyArray<string>) =>
+    runInEmptyProject(
+      [
+        ...args,
+        "--config",
+        READ_ONLY_FIXTURE,
+        // `state` commands open the store for no stage.
+        ...(args[0] === "state" ? [] : ["--stage", "cli_read_only"]),
+      ],
+      "bun",
+      { CI: "false" },
+    );
+
+  for (const args of [
+    ["plan"],
+    ["deploy", "--dry-run"],
+    ["drift"],
+    ["logs"],
+    ["state", "ls"],
+    ["state", "read"],
+  ]) {
+    it.live(`${args.join(" ")} refuses to provision it`, () =>
+      Effect.gen(function* () {
+        const { stdout, stderr, exitCode } = yield* run(args);
+        expect(stdout + stderr).not.toContain("FIXTURE_STORE_DEPLOYED");
+        expect(stdout + stderr).toContain("this run is read-only");
+        expect(exitCode).toBe(1);
+      }),
+    );
+  }
+
+  it.live("deploy provisions it", () =>
+    Effect.gen(function* () {
+      const { stdout, stderr, exitCode } = yield* run(["deploy", "--yes"]);
+      expect(stdout + stderr).toContain("FIXTURE_STORE_DEPLOYED");
+      expect(exitCode).toBe(0);
+    }),
   );
 });

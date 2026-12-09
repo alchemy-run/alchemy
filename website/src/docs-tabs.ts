@@ -80,6 +80,9 @@ export const DOCS_TABS: DocsTab[] = [
   ]),
   hub("AWS", "aws", "Clouds", "lambda · ECS · S3 · DynamoDB", ["/providers/aws"]),
   hub("GCP", "gcp", "Clouds", "cloud run · storage · pub/sub", ["/providers/gcp"]),
+  hub("Azure", "azure", "Clouds", "functions · container apps · storage · front door", [
+    "/providers/azure",
+  ]),
   hub("Hetzner", "hetzner", "Clouds", "servers · networks · volumes", ["/providers/hetzner"]),
   hub("Fly", "fly", "Clouds", "apps · machines · volumes", ["/providers/fly"]),
   hub("Railway", "railway", "Clouds", "services · environments · volumes", ["/providers/railway"]),
@@ -137,6 +140,7 @@ export const DOCS_TABS: DocsTab[] = [
   },
 
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
+  hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),
   hub("Effect Cluster", "cluster", "Actors", "entities · workflows · pools", [
     "/providers/cluster",
   ]),

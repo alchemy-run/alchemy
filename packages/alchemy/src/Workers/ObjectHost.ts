@@ -14,6 +14,7 @@ import type * as Scope from "effect/Scope";
  * @module
  */
 import type { Callbacks } from "../Callback.ts";
+import type { HttpEffect } from "../HttpEffect.ts";
 import type { RuntimeContext } from "../RuntimeContext.ts";
 
 /** Options for {@link ObjectStorage.list}. Keys come back in order. */
@@ -86,6 +87,53 @@ export class ObjectState extends Context.Service<ObjectState, ObjectStateShape>(
   "alchemy/Workers/ObjectState",
 ) {}
 
+/**
+ * A lease on one piece of an instance's work, which keeps it to one run at
+ * a time.
+ */
+export interface WorkLease {
+  /** `undefined` once taken, or when the lease another run holds ends. */
+  readonly acquire: Effect.Effect<number | undefined>;
+  /** Keep it longer. Call in the transaction of the work it covers. */
+  readonly renew: Effect.Effect<void>;
+  readonly release: Effect.Effect<void>;
+  /** Whether a run holds it now. */
+  readonly held: Effect.Effect<boolean>;
+}
+
+/**
+ * How an instance keeps a piece of its work to one run at a time. Without
+ * it, work that must run alone takes a lease in the instance's storage,
+ * which a run that dies leaves behind until it ends.
+ */
+export class WorkLeases extends Context.Service<
+  WorkLeases,
+  { readonly lease: (name: string) => WorkLease }
+>()("alchemy/Workers/WorkLeases") {}
+
+/**
+ * Leases held in the instance's memory, for a host where only callbacks run
+ * work that must run alone, one at a time, and whose storage refuses what an
+ * out-of-date copy of the instance writes. A run that dies leaves nothing to
+ * wait out.
+ */
+export const instanceWorkLeases: WorkLeases["Service"] = {
+  lease: () => {
+    let held = false;
+    return {
+      acquire: Effect.sync(() => {
+        held = true;
+        return undefined;
+      }),
+      renew: Effect.void,
+      release: Effect.sync(() => {
+        held = false;
+      }),
+      held: Effect.sync(() => held),
+    };
+  },
+};
+
 /** One object: every method is a call that returns an Effect. */
 export interface Stub {
   readonly [method: string]: (...args: ReadonlyArray<any>) => Effect.Effect<unknown, unknown>;
@@ -140,6 +188,14 @@ export class ObjectHost extends Context.Service<
      */
     readonly lookup?: (name: string) => Namespace | undefined;
     /**
+     * Forward the current request's WebSocket upgrade to the object `key` of
+     * `namespace`, which accepts it in its `fetch` with `ObjectState.sockets`.
+     * `attachment` reaches that `fetch` under {@link ATTACHMENT_HEADER},
+     * overwriting any a client sent, so the object can trust it. Absent
+     * where objects hold no sockets.
+     */
+    readonly connect?: (namespace: Namespace, key: string, attachment: string) => HttpEffect;
+    /**
      * What the host is called, where every class it holds shares one
      * deployable of that name (a Rivet class, a cluster entity).
      */
@@ -148,9 +204,9 @@ export class ObjectHost extends Context.Service<
 >()("alchemy/Workers/ObjectHost") {}
 
 /**
- * The header an object's `fetch` reads a live read's attachment from. A host
- * that builds the upgrade request itself sets it. The value is Domain's,
- * from before the contract moved here.
+ * The header an object's `fetch` reads a socket's attachment from: what
+ * `ObjectHost`'s `connect` was given. A host that builds the upgrade request
+ * itself sets it. The value is Domain's, from before the contract moved here.
  */
 export const ATTACHMENT_HEADER = "x-domain-subscription";
 

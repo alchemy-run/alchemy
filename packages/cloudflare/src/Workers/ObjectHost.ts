@@ -4,23 +4,28 @@
  *
  * @module
  */
-import { RuntimeContext } from "alchemy/RuntimeContext";
+import type { HttpEffect } from "alchemy/HttpEffect";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import {
+  ATTACHMENT_HEADER,
   type DeclareOptions,
   type Namespace,
   type ObjectImpl,
   ObjectHost,
-  ObjectState,
   type ObjectStateShape,
   type Stub,
+  TRANSIT_RETRY,
 } from "alchemy/Workers/ObjectHost";
+import { makeWorkerdObjectHost } from "alchemy/Workers/Workerd/ObjectHost";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type { HttpServerRequest } from "effect/http/HttpServerRequest";
-import type * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Headers from "effect/http/Headers";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
-import { DurableObjectCallbacks, outsideAlarmPass } from "./AlarmCallback.ts";
+import { DurableObjectCallbacks } from "./AlarmCallback.ts";
 import {
   DurableObject,
   type DurableObjectGetDurableObjectOptions,
@@ -31,7 +36,6 @@ import {
 } from "./DurableObject.ts";
 import { DurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub } from "./Rpc.ts";
-import { upgrade } from "./WebSocket.ts";
 import type { Worker } from "./Worker.ts";
 import { WorkerEnvironment } from "./WorkerRuntime.ts";
 
@@ -68,46 +72,19 @@ export const declareHostClass = DurableObject as unknown as (
   hosting?: DurableObjectHosting,
 ) => Effect.Effect<DurableObjectHostNamespace, never, Worker>;
 
-/** An object's state over a Cloudflare Durable Object's. */
-export const hostObjectState = (
-  state: DurableObjectState["Service"],
-  runtime: RuntimeContext["Service"],
-): ObjectStateShape => ({
-  storage: state.storage as unknown as ObjectStateShape["storage"],
-  // Durable Objects run each event in its own I/O context, so in-memory
-  // coordination across events is unsafe; the platform's gate is not.
-  exclusive: (effect) =>
-    Effect.flatMap(
-      state.blockConcurrencyWhile(() => Effect.exit(effect)),
-      (exit) => exit,
-    ).pipe(Effect.provideService(RuntimeContext, runtime)),
-  // Background work outside the alarm pass, so a callback's alarm isn't held open by it.
-  waitUntil: (effect) =>
-    state.waitUntil(outsideAlarmPass(effect)).pipe(Effect.provideService(RuntimeContext, runtime)),
-  sockets: {
-    accept: () =>
-      Effect.provideService(upgrade(), DurableObjectState, state) as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["accept"]
-      >,
-    all: () =>
-      state.getWebSockets() as unknown as ReturnType<
-        NonNullable<ObjectStateShape["sockets"]>["all"]
-      >,
-  },
+const host = makeWorkerdObjectHost({
+  state: DurableObjectState,
+  callbacks: DurableObjectCallbacks,
 });
 
-/** Run an object on a Cloudflare Durable Object class. */
-export const onDurableObject = (impl: ObjectImpl): DurableObjectHostImpl =>
-  Effect.succeed(
-    Effect.gen(function* () {
-      const state = yield* DurableObjectState;
-      const runtime = yield* RuntimeContext;
-      return yield* impl.pipe(
-        Effect.provideService(ObjectState, hostObjectState(state, runtime)),
-        Effect.provide(DurableObjectCallbacks),
-      );
-    }),
-  );
+/** The object state a host hands an instance, over its Durable Object state. */
+export const hostObjectState: (
+  state: DurableObjectState["Service"],
+  runtime: RuntimeContext["Service"],
+) => ObjectStateShape = host.hostObjectState;
+
+/** Run a host object's implementation on one Durable Object instance. */
+export const onDurableObject: (impl: ObjectImpl) => DurableObjectHostImpl = host.onDurableObject;
 
 /** Where Cloudflare keeps a host's Durable Objects. */
 export interface ObjectPlacement {
@@ -169,6 +146,55 @@ export const namespaceFromBinding = (
   return placeObjects(wrap(native), placement);
 };
 
+/** An object did not accept a WebSocket upgrade forwarded to it. */
+export class ObjectUpgradeFailed extends Data.TaggedError("ObjectUpgradeFailed")<{
+  readonly message: string;
+}> {}
+
+/**
+ * Forward a WebSocket upgrade (the current request) to the Durable Object
+ * `key` of `namespace`, carrying `attachment`. The header is set here,
+ * overwriting any a client sent, so the object can trust it.
+ */
+export const connectObject = (namespace: Namespace, key: string, attachment: string): HttpEffect =>
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest;
+    const forwarded = request.modify({
+      headers: Headers.set(request.headers, ATTACHMENT_HEADER, attachment),
+    });
+    // Like every other call, ride out a deploy's rollout: an instance still
+    // running the previous script cannot upgrade, so retry until one does.
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a stub's `fetch` fails with whatever the object threw; it becomes `ObjectUpgradeFailed` below
+    const response = yield* (namespace as DurableObjectHostNamespace)
+      .getByName(key)
+      .fetch(forwarded)
+      .pipe(
+        Effect.mapError((cause) => new ObjectUpgradeFailed({ message: String(cause) })),
+        Effect.filterOrFail(
+          (response) => response.status === 101,
+          (response) =>
+            new ObjectUpgradeFailed({
+              message: `The WebSocket upgrade answered ${response.status}`,
+            }),
+        ),
+        Effect.retry(TRANSIT_RETRY),
+        Effect.orDie,
+      );
+    // A fetched Response's headers are immutable; re-wrap the socket so
+    // middleware (CORS, cookies) can still add headers to the upgrade.
+    const body = response.body;
+    if (body._tag === "Raw" && body.body instanceof Response) {
+      const webSocket = (body.body as unknown as { readonly webSocket: unknown }).webSocket;
+      if (webSocket) {
+        return HttpServerResponse.raw(
+          new Response(null, { status: 101, webSocket } as ResponseInit),
+          { status: 101 },
+        );
+      }
+    }
+    return response;
+  });
+
 /** Options for {@link layerObjectHost}. */
 export interface ObjectHostOptions extends ObjectPlacement {}
 
@@ -214,6 +240,7 @@ export const layerObjectHost = (
             ? namespaceFromBinding(namespace, options)
             : undefined;
         },
+        connect: connectObject,
       });
     }),
   );

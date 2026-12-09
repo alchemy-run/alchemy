@@ -21,6 +21,22 @@ state again before applying the repair.
 A repair doesn't recompute the stack's outputs, because `drift` never runs
 the stack program. Run `alchemy deploy` afterwards to refresh them.
 
+A recreated resource can come back with a new identity, such as a VPC's id.
+Resources repaired in the same run that take one of its attributes as a prop
+(`vpcId: vpc.vpcId`) are repaired with the new value:
+
+```sh
+[Vpc] created              # vpc-0d62f82c, was vpc-584600fd
+[InternetGateway] created  # attached to vpc-0d62f82c
+```
+
+A prop computed from an attribute that changed
+(`vpc.vpcId.pipe(Output.map(...))`) needs the program to compute it again.
+That resource fails the repair with a message naming the prop, and
+`alchemy deploy` repairs it. Resources deployed by a version of
+Alchemy from before this was recorded are repaired with the old value until
+they are deployed again.
+
 ## Exit codes
 
 | Code | Meaning                                                    |
