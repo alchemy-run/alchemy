@@ -7,11 +7,18 @@ import { ConvexPackageNotFound, EsbuildNotFound, UnsupportedConvexVersion } from
 import { type Esbuild, isEsbuild } from "./esbuild.ts";
 
 /**
- * The `convex` versions whose CLI builds the same push request as this
- * builder, byte for byte. The bundle rules change between versions, so a new
- * version goes in this list only after the comparison with its CLI passes.
+ * The `convex` versions that this builder takes: 1.48.0, the oldest version
+ * whose CLI request was compared with the builder's, and every later 1.x.
+ * The bundle is made with the app's own esbuild, and a test compares the
+ * request with the CLI's for the version that this repository installs.
  */
-export const SUPPORTED_CONVEX_VERSIONS: ReadonlyArray<string> = ["1.48.0", "1.49.0"];
+export const SUPPORTED_CONVEX_VERSIONS = ">=1.48.0 <2.0.0";
+const MIN_MINOR = 48;
+
+const isSupported = (version: string) => {
+  const match = /^1\.(\d+)\.\d+/.exec(version);
+  return match !== null && Number(match[1]) >= MIN_MINOR;
+};
 
 /** The app's own `convex` package and the esbuild that its CLI runs. */
 export interface Toolchain {
@@ -48,7 +55,7 @@ const readPackageJson = Effect.fn(function* (packageDir: string) {
   return yield* Schema.decodeEffect(PackageJson)(text);
 });
 
-/** The installed `convex` version that code in `appDir` imports. Fails for a version outside the supported list. */
+/** The installed `convex` version that code in `appDir` imports. Fails for a version outside the supported range. */
 export const resolveConvexPackage = Effect.fn(function* (appDir: string) {
   const convexDir = yield* findPackage("convex", appDir);
   if (convexDir === undefined) {
@@ -66,11 +73,11 @@ export const resolveConvexPackage = Effect.fn(function* (appDir: string) {
         }),
     ),
   );
-  if (!SUPPORTED_CONVEX_VERSIONS.includes(version)) {
+  if (!isSupported(version)) {
     return yield* new UnsupportedConvexVersion({
       version,
       supported: SUPPORTED_CONVEX_VERSIONS,
-      message: `convex ${version} is installed in ${appDir}, but the push request builder supports only ${SUPPORTED_CONVEX_VERSIONS.join(", ")}.`,
+      message: `convex ${version} is installed in ${appDir}, but the push needs convex 1.48.0 or a later 1.x version (${SUPPORTED_CONVEX_VERSIONS}). Change the convex version of that project.`,
     });
   }
   return { convexDir, version };

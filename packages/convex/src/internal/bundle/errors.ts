@@ -6,11 +6,12 @@ export class ConvexPackageNotFound extends Data.TaggedError("ConvexPackageNotFou
   readonly appDir: string;
 }> {}
 
-/** The app's `convex` version has bundle rules that this builder was not checked against. */
+/** The app's `convex` version is older than the oldest one this builder was checked against, or is not 1.x. */
 export class UnsupportedConvexVersion extends Data.TaggedError("UnsupportedConvexVersion")<{
   readonly message: string;
   readonly version: string;
-  readonly supported: ReadonlyArray<string>;
+  /** The supported versions, as a semver range. */
+  readonly supported: string;
 }> {}
 
 /** The esbuild that the app's `convex` package depends on is missing or cannot load. */
