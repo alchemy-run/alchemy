@@ -11,18 +11,51 @@ export interface StoredSecret {
   /** The stored value: how drift is seen without hashing it. Redacted so it never reaches a log or a span. */
   readonly data: Redacted.Redacted<string>;
   readonly labels: Record<string, string>;
+  /** The driver that holds it, with every option Podman filled in. */
+  readonly driver: { readonly name: string; readonly options: Record<string, string> };
 }
+
+/**
+ * The driver a secret is asked for. A `name` left out accepts whichever driver
+ * the machine's `containers.conf` defaults to, and `options` are only the ones
+ * the user set: Podman adds its own, such as the `file` driver's `path`.
+ */
+export interface SecretDriver {
+  readonly name: string | undefined;
+  readonly options: Record<string, string>;
+}
+
+export const DEFAULT_DRIVER: SecretDriver = { name: undefined, options: {} };
+
+/** Whether a stored secret lives in the driver asked for, with the options asked for. */
+export const driverMatches = (stored: StoredSecret, driver: SecretDriver) =>
+  (driver.name === undefined || stored.driver.name === driver.name) &&
+  Object.entries(driver.options).every(([key, value]) => stored.driver.options[key] === value);
 
 /** Whether a stored secret holds `value`: the one place both sides are unwrapped. */
 export const holds = (stored: StoredSecret, value: Redacted.Redacted<string>) =>
   Redacted.value(stored.data) === Redacted.value(value);
 
-/** Whether a secret must be (re)written: it is missing, holds another value, or was relabelled. */
+/** Whether a secret must be (re)written: it is missing, holds another value, was relabelled, or is in another driver. */
 export const drifted = (
   stored: StoredSecret | undefined,
   value: Redacted.Redacted<string>,
   labels: Record<string, string>,
-) => stored === undefined || !holds(stored, value) || !deepEqual(stored.labels, labels);
+  driver: SecretDriver = DEFAULT_DRIVER,
+) =>
+  stored === undefined ||
+  !holds(stored, value) ||
+  !deepEqual(stored.labels, labels) ||
+  !driverMatches(stored, driver);
+
+/**
+ * `--driver-opts` is a comma-separated list read as CSV, so an option whose
+ * value holds a comma or a quote is quoted whole.
+ */
+const driverOption = (key: string, value: string) => {
+  const pair = `${key}=${value}`;
+  return /[",]/.test(pair) ? `"${pair.replaceAll('"', '""')}"` : pair;
+};
 
 /** The label that names the Alchemy instance that wrote a secret, so an old generation never removes a new one's. */
 export const SECRET_INSTANCE_LABEL = "alchemy::instance";
@@ -37,6 +70,12 @@ const InspectOutput = Schema.Array(
     Spec: Schema.optional(
       Schema.Struct({
         Labels: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+        Driver: Schema.optional(
+          Schema.Struct({
+            Name: Schema.String,
+            Options: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
+          }),
+        ),
       }),
     ),
   }),
@@ -73,6 +112,10 @@ export const inspectSecret = Effect.fn("quadlet.secret.inspect")(function* (
         id: entry.ID,
         data: Redacted.make(entry.SecretData ?? ""),
         labels: entry.Spec?.Labels ?? {},
+        driver: {
+          name: entry.Spec?.Driver?.Name ?? "file",
+          options: entry.Spec?.Driver?.Options ?? {},
+        },
       } satisfies StoredSecret);
 });
 
@@ -105,6 +148,7 @@ export const storeSecret = Effect.fn("quadlet.secret.store")(function* (
   name: string,
   value: Redacted.Redacted<string>,
   labels: Record<string, string>,
+  driver: SecretDriver = DEFAULT_DRIVER,
 ) {
   yield* Effect.annotateCurrentSpan({ secret: name });
   const argv = [
@@ -112,6 +156,11 @@ export const storeSecret = Effect.fn("quadlet.secret.store")(function* (
     "secret",
     "create",
     "--replace",
+    ...(driver.name === undefined ? [] : ["--driver", driver.name]),
+    ...Object.entries(driver.options).flatMap(([key, option]) => [
+      "--driver-opts",
+      driverOption(key, option),
+    ]),
     ...Object.entries(labels).flatMap(([key, label]) => ["--label", `${key}=${label}`]),
     name,
     "-",

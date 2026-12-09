@@ -183,7 +183,13 @@ const InspectedSecret = Schema.Array(
   Schema.Struct({
     ID: Schema.String,
     SecretData: Schema.String,
-    Spec: Schema.Struct({ Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)) }),
+    Spec: Schema.Struct({
+      Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      Driver: Schema.Struct({
+        Name: Schema.String,
+        Options: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      }),
+    }),
   }),
 );
 
@@ -199,7 +205,13 @@ export const podmanSecret = (name: string) =>
             Effect.map(([entry]) =>
               entry === undefined
                 ? undefined
-                : { id: entry.ID, data: entry.SecretData, labels: entry.Spec.Labels ?? {} },
+                : {
+                    id: entry.ID,
+                    data: entry.SecretData,
+                    labels: entry.Spec.Labels ?? {},
+                    driver: entry.Spec.Driver.Name,
+                    driverOptions: entry.Spec.Driver.Options ?? {},
+                  },
             ),
           ),
     ),

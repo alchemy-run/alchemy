@@ -1,5 +1,5 @@
 import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
@@ -14,6 +14,7 @@ import {
 } from "./internal/host.ts";
 import { physicalNameOf } from "./internal/quadlet.ts";
 import {
+  driverMatches,
   drifted,
   holds,
   inspectSecret,
@@ -21,6 +22,7 @@ import {
   removeSecret,
   SECRET_INSTANCE_LABEL,
   storeSecret,
+  type SecretDriver,
   type StoredSecret,
 } from "./internal/secret.ts";
 import { QuadletOutputError } from "./internal/systemctl.ts";
@@ -53,6 +55,21 @@ export interface SecretProps {
    * for Alchemy's ownership metadata.
    */
   labels?: Record<string, string>;
+  /**
+   * The Podman secret driver that stores the value. `file` keeps it in Podman's
+   * own store, `pass` in the `pass` password manager (it needs `gpg`, which is
+   * not exercised by Alchemy's tests) and `shell` in whatever the scripts named
+   * in `driverOptions` do with it. Changing it replaces the secret, since a
+   * secret cannot move between drivers.
+   * @default the driver of the machine's `containers.conf`, `file` unless set
+   */
+  driver?: "file" | "pass" | "shell";
+  /**
+   * Options for the driver, passed as `--driver-opts`: `path` for `file`,
+   * `store`, `gpg_id` and `key` for `pass`, and the `list`, `lookup`, `store`
+   * and `delete` scripts for `shell`. Changing them replaces the secret.
+   */
+  driverOptions?: Record<string, string>;
 }
 
 /** Props for `Secret.lookup`: find a Podman secret this stack does not manage. */
@@ -122,6 +139,11 @@ export interface Secret extends Resource<
  * @product Secret
  */
 export const Secret = Resource<Secret>("Quadlet.Secret");
+
+const driverOf = (props: SecretProps): SecretDriver => ({
+  name: props.driver,
+  options: props.driverOptions ?? {},
+});
 
 const attributesOf = (
   name: string,
@@ -199,7 +221,12 @@ export const SecretProvider = () =>
           const name = yield* physicalNameOf(id, news, instanceId);
           if (olds) {
             const oldName = yield* physicalNameOf(id, olds, instanceId);
-            if (oldName !== name || hostIdentity(olds.host) !== hostIdentity(news.host)) {
+            if (
+              oldName !== name ||
+              hostIdentity(olds.host) !== hostIdentity(news.host) ||
+              olds.driver !== news.driver ||
+              !deepEqual(olds.driverOptions ?? {}, news.driverOptions ?? {})
+            ) {
               return { action: "replace", deleteFirst: true } as const;
             }
           }
@@ -209,7 +236,11 @@ export const SecretProvider = () =>
           return yield* transports.use(news.host, (transport) =>
             Effect.gen(function* () {
               const stored = yield* inspectSecret(transport, name);
-              if (stored === undefined || !holds(stored, news.value)) {
+              if (
+                stored === undefined ||
+                !holds(stored, news.value) ||
+                !driverMatches(stored, driverOf(news))
+              ) {
                 return { action: "update" } as const;
               }
               return undefined;
@@ -231,8 +262,8 @@ export const SecretProvider = () =>
               // Observe, then write only the delta: a rewrite gives the secret a new id,
               // which restarts every container that reads it.
               const observed = yield* inspectSecret(transport, name);
-              if (drifted(observed, value, labels)) {
-                yield* storeSecret(transport, name, value, labels);
+              if (drifted(observed, value, labels, driverOf(news))) {
+                yield* storeSecret(transport, name, value, labels, driverOf(news));
                 yield* session.note(`Stored secret ${name}`);
               }
               const stored = yield* inspectSecret(transport, name);

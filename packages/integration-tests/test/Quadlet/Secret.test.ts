@@ -5,6 +5,7 @@ import * as Output from "alchemy/Output";
 import { inMemoryState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { expectFound } from "./lookup.ts";
 import { activeState, LONG_RUNNING, podmanSecret, run, tags } from "./systemd.ts";
@@ -80,6 +81,72 @@ test.provider(
       expect(yield* podmanSecret(secretName)).toBeUndefined();
     }),
   { tags: tags("secret"), timeout: 180_000 },
+);
+
+test.provider(
+  "stores a secret through the shell driver and replaces it when the driver changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-quadlet-driver-" });
+      const data = path.join(dir, "data");
+      yield* fs.makeDirectory(data);
+
+      // A driver that keeps each secret in a file named after its id, one script per operation.
+      const script = (name: string, body: string) =>
+        Effect.gen(function* () {
+          const file = path.join(dir, name);
+          yield* fs.writeFileString(file, `#!/bin/sh\n${body}\n`);
+          yield* fs.chmod(file, 0o755);
+          return file;
+        });
+      const driverOptions = {
+        list: yield* script("list", `ls "${data}"`),
+        lookup: yield* script("lookup", `cat "${data}/$SECRET_ID"`),
+        store: yield* script("store", `cat > "${data}/$SECRET_ID"`),
+        delete: yield* script("delete", `rm -f "${data}/$SECRET_ID"`),
+      };
+
+      const name = `alchemy-test-quadlet-driver-${stack.stage}`.toLowerCase();
+      const declare = (props: { driver?: "shell"; value: string }) =>
+        Quadlet.Secret("sh", {
+          name,
+          value: Redacted.make(props.value),
+          ...(props.driver === undefined ? {} : { driver: props.driver, driverOptions }),
+        });
+
+      yield* stack.destroy();
+
+      const shell = yield* stack.deploy(declare({ driver: "shell", value: "from-shell" }));
+      const stored = yield* podmanSecret(name);
+      expect(stored?.driver).toBe("shell");
+      expect(stored?.driverOptions).toEqual(driverOptions);
+      expect(stored?.data).toBe("from-shell");
+      // The value lives in the driver's store, not in Podman's own.
+      expect(yield* fs.readFileString(path.join(data, shell.secretId))).toBe("from-shell");
+      expect(
+        (yield* stack.plan(declare({ driver: "shell", value: "from-shell" }))).resources.sh?.action,
+      ).toBe("noop");
+
+      // Rotating the value stays in place: the driver is the same.
+      yield* stack.deploy(declare({ driver: "shell", value: "rotated" }));
+      expect((yield* podmanSecret(name))?.data).toBe("rotated");
+
+      // A secret cannot move between drivers, so asking for the default one replaces it.
+      expect((yield* stack.plan(declare({ value: "rotated" }))).resources.sh?.action).toBe(
+        "replace",
+      );
+      yield* stack.deploy(declare({ value: "rotated" }));
+      const moved = yield* podmanSecret(name);
+      expect(moved?.driver).toBe("file");
+      expect(moved?.data).toBe("rotated");
+      expect(yield* fs.exists(path.join(data, shell.secretId))).toBe(false);
+
+      yield* stack.destroy();
+      expect(yield* podmanSecret(name)).toBeUndefined();
+    }),
+  { tags: tags("secret"), timeout: 90_000 },
 );
 
 test.provider(
