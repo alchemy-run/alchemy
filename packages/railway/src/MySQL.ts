@@ -259,8 +259,6 @@ export type MySQL = Resource<
     publicConnectionUri: string;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
-    /** Latest deployment status (`SUCCESS`, `DEPLOYING`, …). */
-    deploymentStatus: string | undefined;
   },
   never,
   Providers,
@@ -626,7 +624,6 @@ const toAttrs = (input: {
           })
         : "",
     deploymentId: input.instance?.latestDeployment?.id,
-    deploymentStatus: input.instance?.latestDeployment?.status,
   };
 };
 
