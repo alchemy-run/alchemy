@@ -83,7 +83,11 @@ export interface ImageProps {
   run?: string[];
   /** CPU architecture: `"amd64"` or `"arm64"`. Omit for the region default. */
   cpuArch?: string;
-  /** Region to build the image in. Omit for the project/org default region. */
+  /**
+   * Region to build the image in. Omit for the project/org default region.
+   * Daytona refuses a group such as `earth` for an image; name a narrower
+   * region, such as `us` or `eu`.
+   */
   regionId?: string;
 }
 
