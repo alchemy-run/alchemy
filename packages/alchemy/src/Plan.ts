@@ -39,6 +39,8 @@ import { parseFqn } from "./FQN.ts";
 import { generateInstanceId } from "./InstanceId.ts";
 import * as Output from "./Output.ts";
 import {
+  refuseRetiredState,
+  type RetiredStateFound,
   tryFindProviderRegistrationByType,
   missingProviderError,
   Provider,
@@ -382,7 +384,7 @@ type FullPlanCall = [options?: MakePlanOptions];
 export function make<A, Call extends [options?: FilteredPlanOptions] = FullPlanCall>(
   stack: StackSpec<A>,
   ...call: Call
-): Effect.Effect<Plan<SelectionOutput<A, Call[0]>>, never, State>;
+): Effect.Effect<Plan<SelectionOutput<A, Call[0]>>, RetiredStateFound, State>;
 export function make<A>(stack: StackSpec<A>, options: FilteredPlanOptions = {}) {
   return makePlan(stack, options);
 }
@@ -508,7 +510,7 @@ const pathWithin = (
 const makePlan = <A>(
   stack: StackSpec<A>,
   options: FilteredPlanOptions = {},
-): Effect.Effect<Plan<A | undefined>, never, State> =>
+): Effect.Effect<Plan<A | undefined>, RetiredStateFound, State> =>
   // @ts-expect-error
   Effect.gen(function* () {
     // Per-resource plan progress and phase markers are reported through
@@ -631,6 +633,11 @@ const makePlan = <A>(
     // plan against a remote state store. Plan is read-only, so the
     // snapshot cannot go stale within this run.
     const persistedRows = new Map(resourceFqns.map((fqn, i) => [fqn, oldResources[i]]));
+
+    // Rows whose type belongs to a `retired` provider (a type its package
+    // replaced) stop the whole plan here, before any provider call, input
+    // resolution, Action or orphan handling can read or change them.
+    yield* refuseRetiredState(persistedRows);
 
     // Updating snapshots also retain prior bindings and downstream metadata.
     type DependencySnapshot = {
@@ -2844,7 +2851,7 @@ export const destroy = (stack: {
   stage: string;
   include?: never;
   exclude?: never;
-}): Effect.Effect<Plan<undefined>, never, State> =>
+}): Effect.Effect<Plan<undefined>, RetiredStateFound, State> =>
   stack.include !== undefined || stack.exclude !== undefined
     ? Effect.die(
         new InvalidResourceSelection({

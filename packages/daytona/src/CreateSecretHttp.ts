@@ -1,56 +1,93 @@
-import * as secrets from "@distilled.cloud/daytona/secret";
+import * as secrets from "@distilled.cloud/daytona/v2/secrets";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { CreateSecret, type CreateSecretClient } from "./CreateSecret.ts";
-import { makeAccess, makeOwnerLabels, ownerDescription } from "./DaytonaBindings.ts";
-import { ensureSecret, findSecretByName, toSecretAttributes } from "./Secret.ts";
+import { CreateSecret, type CreateSecretClient, type CreateSecretOptions } from "./CreateSecret.ts";
+import { NameOutsidePrefix } from "./CreateVolume.ts";
+import { Bind, withCredentials } from "./DaytonaBindings.ts";
+import { ensureSecret, getSecretByName, toSecretAttributes } from "./internal/Secrets.ts";
 
-/** {@link CreateSecret} over Daytona's HTTP API; works on any host. */
+/**
+ * {@link CreateSecret} over Daytona's HTTP API; works on any host.
+ *
+ * Binds a key with `read:secrets`, `write:secrets` and `delete:secrets`.
+ * Daytona keys hold project permissions only, so the key reaches every
+ * secret in the project; `prefix` narrows the client, not the key.
+ */
 export const CreateSecretHttp = Layer.effect(
   CreateSecret,
   Effect.gen(function* () {
-    const access = yield* makeAccess;
-    return Effect.fn(function* () {
-      const { authorize } = yield* access("Secrets", ["manage:secrets"]);
-      // Secrets have no labels, so the owner goes in the description.
-      const marker = Effect.map(yield* makeOwnerLabels, ownerDescription);
+    const bind = yield* Bind;
+    return Effect.fn(function* (options?: CreateSecretOptions) {
+      const prefix = options?.prefix;
+      const key = yield* bind`Secrets`({
+        permissions: ["read:secrets", "write:secrets", "delete:secrets"],
+      });
+      const authorize = withCredentials(key);
+
+      const checkPrefix = (name: string) =>
+        prefix !== undefined && !name.startsWith(prefix)
+          ? Effect.fail(new NameOutsidePrefix({ objectName: name, prefix }))
+          : Effect.void;
+
+      const matchesPrefix = (name: string) => prefix === undefined || name.startsWith(prefix);
+
       const client: CreateSecretClient = {
-        put: (input) =>
-          authorize(
-            Effect.gen(function* () {
-              const mark = yield* marker;
-              return yield* ensureSecret({
+        set: (input) =>
+          Effect.gen(function* () {
+            yield* checkPrefix(input.name);
+            return yield* authorize(
+              ensureSecret({
                 name: input.name,
                 value: input.value,
-                description: input.description ? `${input.description} (${mark})` : mark,
-                hosts: input.hosts,
-              });
-            }),
-          ),
+                allowedDomains: input.allowedDomains,
+                description: input.description,
+              }),
+            );
+          }),
         get: (name) =>
-          authorize(
-            findSecretByName(name).pipe(
-              Effect.map((s) => (s ? toSecretAttributes(s, "") : undefined)),
-            ),
-          ),
+          !matchesPrefix(name)
+            ? Effect.succeed(undefined)
+            : authorize(getSecretByName(name)).pipe(
+                Effect.map((s) => (s ? toSecretAttributes(s, "") : undefined)),
+              ),
         list: () =>
           authorize(
-            secrets.listSecretsPaginated.items({}).pipe(
+            // `GET /secrets` is retired (410 Gone); search narrows by the prefix server-side.
+            secrets.searchSecrets.items(prefix === undefined ? {} : { name_prefix: prefix }).pipe(
               Stream.runCollect,
-              Effect.map((all) => Array.from(all, (s) => toSecretAttributes(s, ""))),
+              Effect.map((all) =>
+                Array.from(all)
+                  .filter((s) => matchesPrefix(s.name))
+                  .map((s) => toSecretAttributes(s, "")),
+              ),
             ),
           ),
+        search: (input) =>
+          Effect.gen(function* () {
+            if (prefix !== undefined && input?.name_prefix !== undefined) {
+              yield* checkPrefix(input.name_prefix);
+            }
+            const page = yield* authorize(
+              secrets.searchSecrets({
+                ...input,
+                name_prefix: input?.name_prefix ?? prefix,
+              }),
+            );
+            return prefix === undefined
+              ? page
+              : { ...page, secrets: page.secrets.filter((s) => matchesPrefix(s.name)) };
+          }),
         delete: (name) =>
-          authorize(
-            Effect.gen(function* () {
-              const found = yield* findSecretByName(name);
-              if (found === undefined) return;
-              yield* secrets
-                .deleteSecret({ secretId: found.id })
-                .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
-            }),
-          ),
+          Effect.gen(function* () {
+            yield* checkPrefix(name);
+            yield* authorize(
+              secrets.deleteSecret({ name }).pipe(
+                Effect.asVoid,
+                Effect.catchTag("NotFound", () => Effect.void),
+              ),
+            );
+          }),
       };
       return client;
     });

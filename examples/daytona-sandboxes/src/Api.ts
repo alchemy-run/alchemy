@@ -9,9 +9,9 @@ import { Warm } from "./Images.ts";
 const REPO = "/home/daytona/repo";
 
 /**
- * Starts sandboxes from the Warm snapshot while it runs: a fresh one per
- * `/run`, deleted when the request ends, and one per user that stops when
- * they're idle and starts again with their changes.
+ * Starts sandboxes from the Warm image at request time: a fresh one per
+ * `/run`, deleted when the request ends, and one per user that stops after
+ * 15 idle minutes and starts again, with their changes, on the next request.
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
@@ -21,25 +21,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** Runs a command in the repository, in a fresh sandbox deleted when the request ends. */
     const run = Effect.fn("run")(function* (command: string) {
-      const sandbox = yield* Effect.acquireRelease(sandboxes.create(), (s) =>
-        sandboxes.delete(s.sandboxId).pipe(Effect.ignore),
+      const sandbox = yield* Effect.acquireRelease(
+        sandboxes.create({ lifecyclePolicy: { timeout: "10 minutes", onTimeout: "delete" } }),
+        (s) => sandboxes.delete(s.sandboxId).pipe(Effect.ignore),
       );
       return yield* sandbox.exec(command, { cwd: REPO });
     });
 
-    /** The user's sandbox: found by name and started, or created from Warm. */
-    const userSandbox = Effect.fn("userSandbox")(function* (user: string) {
-      const existing = yield* sandboxes.get(`dev-${user}`);
-      if (existing === undefined) {
-        return yield* sandboxes.create({
-          name: `dev-${user}`,
-          labels: { user },
-          autoStopInterval: 15,
-        });
-      }
-      yield* existing.startSandbox();
-      return existing;
-    });
+    /** The user's sandbox `dev-{user}`: started again if it stopped, else created from Warm. */
+    const userSandbox = (user: string) =>
+      sandboxes.getOrCreate(`dev-${user}`, {
+        persistent: true,
+        labels: { user },
+        lifecyclePolicy: {
+          idleExpiry: "15 minutes",
+          onIdleTimeout: "stop",
+          timeout: "8 hours",
+          onTimeout: "stop",
+        },
+      });
 
     return {
       fetch: Effect.gen(function* () {
@@ -47,12 +47,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const url = new URL(request.url, "http://api");
 
         if (request.method === "POST" && url.pathname === "/run") {
-          return yield* HttpServerResponse.json(yield* run(yield* request.text));
+          const command = yield* request.text;
+          const result = yield* run(command);
+          return yield* HttpServerResponse.json(result);
         }
 
         const user = /^\/users\/([a-z0-9-]+)$/.exec(url.pathname)?.[1];
         if (request.method === "DELETE" && user !== undefined) {
-          yield* sandboxes.delete(`dev-${user}`);
+          const page = yield* sandboxes.search({ labels: { name: `dev-${user}` } });
+          yield* Effect.forEach(page.sandboxes, (s) => sandboxes.delete(s.id));
           return HttpServerResponse.empty({ status: 204 });
         }
 
@@ -61,7 +64,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const [, owner, file] = match as unknown as [string, string, string];
           const sandbox = yield* userSandbox(owner);
           if (request.method === "PUT") {
-            yield* sandbox.files.write(`${REPO}/${file}`, yield* request.text);
+            const body = yield* request.text;
+            yield* sandbox.files.write(`${REPO}/${file}`, body);
           }
           const content = yield* sandbox.files.readText(`${REPO}/${file}`);
           return yield* HttpServerResponse.json({ sandboxId: sandbox.sandboxId, content });

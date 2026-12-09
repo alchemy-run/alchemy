@@ -19,7 +19,12 @@ import { deepEqual } from "./Diff.ts";
 import { captureEmit, emit, failureMessage } from "./Events.ts";
 import type { Reference } from "./Output.ts";
 import type { Apply, Plan } from "./Plan.ts";
-import { findProviderByType, Provider } from "./Provider.ts";
+import {
+  findProviderByType,
+  Provider,
+  refuseRetiredState,
+  type RetiredStateFound,
+} from "./Provider.ts";
 import { stampedMode } from "./ProviderMode.ts";
 import { resourceSession } from "./Report.ts";
 import type { ResourceLike } from "./Resource.ts";
@@ -28,6 +33,7 @@ import {
   isActionState,
   State,
   type CreatedResourceState,
+  type PersistedState,
   type StateStoreError,
   type ResourceState,
   type UpdatedResourceState,
@@ -238,7 +244,7 @@ const runDrift = (
     /** Check and repair only these resources; the rest of the stage is untouched. */
     readonly only?: ReadonlyArray<string>;
   },
-): Effect.Effect<DriftResult, StateStoreError, State> =>
+): Effect.Effect<DriftResult, StateStoreError | RetiredStateFound, State> =>
   Effect.gen(function* () {
     // Phase markers and per-resource progress are emitted as events so
     // renderers can show the drift check as it runs.
@@ -249,8 +255,12 @@ const runDrift = (
     const stage = stack.stage;
     const dryRun = options.dryRun;
 
+    // Every row, read once: the retired-type check below and each resource's
+    // drift both use it.
+    const rows = new Map<string, PersistedState | undefined>();
+
     const driftResource = Effect.fn("drift.resource")(function* (fqn: string) {
-      const persisted = yield* state.get({ stack: stackName, stage, fqn });
+      const persisted = rows.get(fqn);
       // Action rows have no cloud state to drift.
       if (!persisted || isActionState(persisted)) {
         return undefined;
@@ -504,6 +514,15 @@ const runDrift = (
     });
 
     const listed = yield* state.list({ stack: stackName, stage });
+    yield* Effect.forEach(
+      listed,
+      (fqn) =>
+        state.get({ stack: stackName, stage, fqn }).pipe(Effect.map((row) => rows.set(fqn, row))),
+      { concurrency: "unbounded", discard: true },
+    );
+    // A row of a `retired` type stops the whole check, as it stops a plan:
+    // nothing is observed or repaired while the stage holds one.
+    yield* refuseRetiredState(rows);
     const fqns =
       options.only === undefined ? listed : listed.filter((fqn) => options.only!.includes(fqn));
     yield* emit({ type: "plan.phase", phase: "computing-plan" });
@@ -760,7 +779,7 @@ export interface DriftPlan {
 export const plan = (stack: {
   name: string;
   stage: string;
-}): Effect.Effect<DriftPlan, StateStoreError, State> =>
+}): Effect.Effect<DriftPlan, StateStoreError | RetiredStateFound, State> =>
   Effect.gen(function* () {
     const result = yield* detect(stack);
     const state = yield* yield* State;

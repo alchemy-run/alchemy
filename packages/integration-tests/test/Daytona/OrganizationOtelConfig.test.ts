@@ -1,52 +1,52 @@
 import * as Daytona from "@alchemy.run/daytona";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as organizations from "@distilled.cloud/daytona/organizations";
+import * as organizations from "@distilled.cloud/daytona/v2/organizations";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: Daytona.providers() });
 
-// Daytona resolves the endpoint's hostname, so these must be real hosts. It
-// stores them normalized, with a trailing slash.
-const HONEYCOMB = "https://api.honeycomb.io/";
-const NEW_RELIC = "https://otlp.nr-data.net/";
+// Control-plane resources need a user session: sign the profile in with
+// `alchemy profile edit --profile testing --add Daytona`.
+// A custom OTel exporter is a plan entitlement (`custom_otel_config`). Set
+// DAYTONA_TEST_CUSTOM_OTEL=1 on an entitled plan to run the lifecycle; otherwise
+// the probe pins the typed rejection.
+const customOtel = !!process.env.DAYTONA_TEST_CUSTOM_OTEL;
 
-const otelConfig = (organizationId: string) =>
-  Effect.map(organizations.getOrganization({ organizationId }), (o) => o.otelConfig);
+const otel = (endpoint: string) =>
+  Daytona.OrganizationOtelConfig("Otel", {
+    endpoint,
+    headers: { authorization: "Bearer alchemy-test" },
+  });
 
-test.provider(
-  "export telemetry to an OTLP endpoint, change it, stop it",
+test.provider.skipIf(!customOtel)(
+  "set the organization OTel exporter, update its endpoint in place, clear it on destroy",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const deploy = (endpoint?: string) =>
-        stack.deploy(
-          Effect.gen(function* () {
-            const organization = yield* Daytona.Organization("Team", { defaultRegionId: "us" });
-            const telemetry = endpoint
-              ? yield* Daytona.OrganizationOtelConfig("Telemetry", {
-                  organization,
-                  endpoint,
-                  headers: { "x-honeycomb-team": Redacted.make("not-a-key") },
-                })
-              : undefined;
-            return { organization, telemetry };
-          }),
-        );
+      const set = yield* stack.deploy(otel("https://otel.example.com/v1/traces"));
+      expect(set.endpoint).toBe("https://otel.example.com/v1/traces");
+      const updated = yield* stack.deploy(otel("https://otel.example.com/v2/traces"));
+      expect(updated.endpoint).toBe("https://otel.example.com/v2/traces");
+      yield* stack.destroy();
+      const observed = yield* Daytona.withControlPlaneAuth("Daytona.Otel.test")(
+        organizations.getOtelConfig({ org_id: set.orgId }),
+      );
+      expect(observed.endpoint ?? undefined).toBeUndefined();
+    }),
+  { tags: ["provider:daytona", "live"], timeout: 120_000 },
+);
 
-      const first = yield* deploy(HONEYCOMB);
-      expect(first.telemetry?.headerNames).toEqual(["x-honeycomb-team"]);
-      const organizationId = first.organization.organizationId;
-      expect((yield* otelConfig(organizationId))?.endpoint).toEqual(HONEYCOMB);
-
-      yield* deploy(NEW_RELIC);
-      expect((yield* otelConfig(organizationId))?.endpoint).toEqual(NEW_RELIC);
-
-      // Removing the resource stops the export.
-      yield* deploy();
-      expect((yield* otelConfig(organizationId))?.endpoint).toBeUndefined();
-
+test.provider.skipIf(customOtel)(
+  "a plan without custom OTel rejects the exporter with EntitlementRequired",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const refused = yield* stack
+        .deploy(otel("https://otel.example.com/v1/traces"))
+        .pipe(Effect.flip);
+      expect(refused).toBeInstanceOf(organizations.EntitlementRequired);
+      expect(refused).toMatchObject({ entitlement: "custom_otel_config" });
       yield* stack.destroy();
     }),
   { tags: ["provider:daytona", "live"], timeout: 120_000 },

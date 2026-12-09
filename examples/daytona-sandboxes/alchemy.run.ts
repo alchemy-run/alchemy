@@ -16,6 +16,6 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const warm = yield* Warm;
     const api = yield* Api;
-    return { url: api.url.as<string>(), snapshot: warm.name };
+    return { url: api.url.as<string>(), image: warm.name };
   }),
 );

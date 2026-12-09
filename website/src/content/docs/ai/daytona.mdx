@@ -1,66 +1,54 @@
 ---
 title: Daytona
-description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each started from a Daytona snapshot, named by its key and stopped with its disk kept.
+description: Run a harness's sandboxes on Daytona with AIDaytona.Sandboxes, each booted from a Daytona image, found by its key and stopped with its disk kept.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
 
-Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox starts from a Daytona snapshot, and stopping one keeps its disk.
+Run a harness's [sandboxes](/ai/sandboxes) on [Daytona](/daytona). Each sandbox boots from a Daytona image, and stopping one keeps its disk.
 
 ## Install
 
 <PackageManagers add="@alchemy.run/daytona" />
 
-`@alchemy.run/daytona` is an optional peer of `@alchemy.run/ai`. Add `Daytona.providers()` to your Stack and sign in to Daytona with your profile, as [Setup](/daytona/setup) shows.
+`@alchemy.run/daytona` is an optional peer of `@alchemy.run/ai`. Add `Daytona.providers()` to your Stack and sign in to Daytona with your profile, as [Sign in](/daytona#sign-in) shows.
 
-## Start sandboxes from a snapshot
+## Start sandboxes from an image
 
-`AIDaytona.Sandboxes` takes the snapshot every sandbox starts from. The snapshot sets each sandbox's size:
+`AIDaytona.Sandboxes` takes the image every sandbox boots from:
 
 ```typescript title="src/Sandbox.ts"
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Daytona from "@alchemy.run/daytona";
 
-const Base = Daytona.Snapshot("Base", {
-  image: "node:22-bookworm",
-  cpu: 1,
-  memory: 1,
-  disk: 3,
-});
+const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 
 export const Sandbox = AIDaytona.Sandboxes(Base);
 ```
 
-The deploy builds the snapshot. See [Snapshots](/daytona/sandboxes/snapshots).
+The deploy builds the image. See [Images and sandboxes](/daytona/sandboxes).
 
-## Auto-stop and auto-delete
+## Idle timeout and timeout
 
-Daytona stops a sandbox idle for `autoStopInterval` minutes, 15 by default, and deletes one that has been stopped for `autoDeleteInterval` minutes, a day by default:
+Daytona stops a sandbox that has been idle for `idleTimeout`, 15 minutes by default, and one that has run for `timeout` since it last started, 8 hours by default. Daytona can't turn the timeout off. Either way the sandbox stops and keeps its disk:
 
 ```diff lang="typescript" title="src/Sandbox.ts"
 import * as AIDaytona from "@alchemy.run/ai/Daytona";
 import * as Daytona from "@alchemy.run/daytona";
 
-const Base = Daytona.Snapshot("Base", {
-  image: "node:22-bookworm",
-  cpu: 1,
-  memory: 1,
-  disk: 3,
-});
+const Base = Daytona.Image("Base", { image: "node:22-bookworm" });
 
 -export const Sandbox = AIDaytona.Sandboxes(Base);
 +export const Sandbox = AIDaytona.Sandboxes(Base, {
-+  autoStopInterval: 30,
-+  autoDeleteInterval: 7 * 24 * 60,
++  idleTimeout: "30 minutes",
++  timeout: "24 hours",
 +});
 ```
 
 ## Keys and suspending
 
-Daytona names a sandbox by its key. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `autoStopInterval`. A sandbox Daytona deleted after `autoDeleteInterval` is gone, and the next `open` creates an empty one.
-
-A removed sandbox keeps its name until Daytona has destroyed it, so an `open` right after a `remove` waits for the name to be free.
+Each sandbox carries its key as a `name` label, which is how it's found again. `open` creates the sandbox, or starts a stopped one. `suspend` stops it and keeps its disk, and so does Daytona after `idleTimeout` or `timeout`. A stopped sandbox stays in your project until `remove` deletes it, and the next `open` creates an empty one.
 
 ## The image
 
-The snapshot's image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).
+The image needs the commands Pi installs its daemon with and OpenCode's coding tools run. `node:22-bookworm` has them all. See [What the image needs](/ai/sandboxes#what-the-image-needs).

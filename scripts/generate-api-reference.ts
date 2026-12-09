@@ -37,6 +37,8 @@ interface SourceRoot {
   providerPrefix: string;
   /** Display prefix for the page's `Source:` line. */
   sourceDisplayPrefix: string;
+  /** Subdirectories of `srcRoot` documented by another root (e.g. `v2`). */
+  skip?: readonly string[];
 }
 
 /** Source roots, relative to the repo root (resolved in `main`). */
@@ -252,6 +254,7 @@ const discoverFiles = Effect.fn(function* (repoRoot: string, root: SourceRoot) {
     const files = yield* fs.readDirectory(srcRoot, { recursive: true });
     for (const file of files) {
       if (!isSourceFile(path.basename(file))) continue;
+      if (root.skip?.some((dir) => normalizeSlashes(file).startsWith(`${dir}/`))) continue;
       entries.push({
         relativePath: path.join(root.providerPrefix, file),
         absolutePath: path.join(srcRoot, file),
