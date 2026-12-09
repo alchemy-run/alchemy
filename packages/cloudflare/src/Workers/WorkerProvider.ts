@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import * as dns from "@distilled.cloud/cloudflare/dns";
 import * as durableObjectsApi from "@distilled.cloud/cloudflare/durable-objects";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as workers from "@distilled.cloud/cloudflare/workers";
@@ -241,6 +242,18 @@ export const resolveVersionParentName = (version: WorkerProps["version"]): strin
   const workerName = (parent as { workerName?: unknown }).workerName;
   return typeof workerName === "string" ? workerName : undefined;
 };
+
+/**
+ * A Worker's custom domain is a hostname that already has A, AAAA or CNAME
+ * records, such as ones pointing at a previous host. Cloudflare refuses to
+ * attach a custom domain over them, and Alchemy won't delete DNS records it
+ * doesn't manage: delete the listed records, then deploy again.
+ */
+export class WorkerDomainHasDnsRecords extends Data.TaggedError("WorkerDomainHasDnsRecords")<{
+  message: string;
+  hostname: string;
+  records: { type: string; content: string }[];
+}> {}
 
 /**
  * A Worker's `preview` configuration is invalid — combined with
@@ -1622,7 +1635,7 @@ export const LiveWorkerProvider = () =>
             // PUT /accounts/.../workers/domains right after `putScript`
             // can return `WorkerNotFound` until Cloudflare's script
             // registry has propagated. Retry on that specific tag.
-            const attach = workers
+            const putAttachment = workers
               .putDomain({
                 accountId,
                 hostname,
@@ -1644,6 +1657,46 @@ export const LiveWorkerProvider = () =>
                   schedule: workerDomainConflictSchedule,
                 }),
               );
+            // A hostname with A/AAAA/CNAME records (e.g. left by a
+            // previous host) can't be attached: Cloudflare refuses with
+            // `HostnameHasExternalDnsRecords`, and no API option replaces
+            // them. Name the records so the user can delete them.
+            const attach = putAttachment.pipe(
+              Effect.catchTag(
+                "HostnameHasExternalDnsRecords",
+                Effect.fnUntraced(function* () {
+                  const records = yield* dns.listRecords
+                    .items({ zoneId, name: { exact: hostname } })
+                    .pipe(
+                      Stream.filter(
+                        (record) =>
+                          record.name === hostname &&
+                          (record.type === "A" ||
+                            record.type === "AAAA" ||
+                            record.type === "CNAME"),
+                      ),
+                      Stream.map((record) => ({
+                        type: record.type as string,
+                        content: record.content ?? "",
+                      })),
+                      Stream.runCollect,
+                      Effect.map((chunk) => Array.from(chunk)),
+                    );
+                  const listed = records
+                    .map((record) => `${record.type} ${record.content}`)
+                    .join(", ");
+                  return yield* new WorkerDomainHasDnsRecords({
+                    hostname,
+                    records,
+                    message:
+                      `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
+                      `Cloudflare won't serve a custom domain over existing DNS records, ` +
+                      `and Alchemy doesn't delete records it doesn't manage. ` +
+                      `Delete the records at '${hostname}' (${listed}), then deploy again.`,
+                  });
+                }),
+              ),
+            );
             const res = yield* Effect.andThen(detachPrevious, attach).pipe(
               Effect.onError(() => restorePrevious),
             );
