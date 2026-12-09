@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import * as Http from "alchemy/Http";
+import { base64ToBytes } from "alchemy/Util/base64";
 import type {
   ALBEvent,
   ALBResult,
@@ -166,9 +167,7 @@ const functionUrlEventToWebRequest = (event: LambdaFunctionURLEvent): Request =>
 
   let body: string | ArrayBuffer | undefined;
   if (event.body !== undefined) {
-    body = event.isBase64Encoded
-      ? Uint8Array.from(atob(event.body), (c) => c.charCodeAt(0)).buffer
-      : event.body;
+    body = event.isBase64Encoded ? base64ToBytes(event.body).buffer : event.body;
   }
 
   return new Request(url, {
@@ -225,9 +224,7 @@ const albEventToWebRequest = (event: ALBEvent): Request => {
 
   let body: string | ArrayBuffer | undefined;
   if (event.body !== null && event.body !== undefined) {
-    body = event.isBase64Encoded
-      ? Uint8Array.from(atob(event.body), (c) => c.charCodeAt(0)).buffer
-      : event.body;
+    body = event.isBase64Encoded ? base64ToBytes(event.body).buffer : event.body;
   }
 
   return new Request(url, {
@@ -286,9 +283,7 @@ const apiGatewayProxyEventToWebRequest = (event: APIGatewayProxyEvent): Request 
 
   let body: string | ArrayBuffer | undefined;
   if (event.body !== null && event.body !== undefined) {
-    body = event.isBase64Encoded
-      ? Uint8Array.from(atob(event.body), (c) => c.charCodeAt(0)).buffer
-      : event.body;
+    body = event.isBase64Encoded ? base64ToBytes(event.body).buffer : event.body;
   }
 
   // Reference `stage` so static analysis sees it as used; the variable is

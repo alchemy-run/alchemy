@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bytesToBase64 as uint8ArrayToBase64 } from "alchemy/Util/base64";
 import {
   AiError,
   LanguageModel as AiLanguageModel,
@@ -183,21 +184,6 @@ interface WorkersAiInputs {
 // ---------------------------------------------------------------------------
 // Prompt → Workers AI messages (pure, no .push mutation)
 // ---------------------------------------------------------------------------
-
-const uint8ArrayToBase64 = (bytes: Uint8Array): string => {
-  // Keep older Workers and no_nodejs_compat deployments working without a
-  // Node import. The native web API encodes only this view's byte range.
-  const toBase64 = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof toBase64 === "function") return toBase64.call(bytes);
-
-  let binary = "";
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-    binary += String.fromCharCode(...chunk);
-  }
-  return btoa(binary);
-};
 
 const fileToImageUrl = (data: string | Uint8Array | URL, mediaType: string): string => {
   if (data instanceof URL) return data.toString();

@@ -1,4 +1,5 @@
 import type * as firestore from "@distilled.cloud/gcp/firestore_v1";
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "alchemy/Util/base64";
 
 /**
  * Codec between plain JavaScript values and Firestore REST `Value`s.
@@ -12,21 +13,6 @@ import type * as firestore from "@distilled.cloud/gcp/firestore_v1";
  * integer range decode to `bigint`, `geoPointValue` to
  * `{ latitude, longitude }`, and `referenceValue` to its resource name.
  */
-
-const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (value: string): Uint8Array => {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-};
 
 export const encodeValue = (value: unknown): firestore.Value => {
   if (value === null || value === undefined) return { nullValue: "NULL_VALUE" };

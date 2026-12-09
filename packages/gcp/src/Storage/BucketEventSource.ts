@@ -1,5 +1,6 @@
 import type * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Binding from "alchemy/Binding";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { TopicEventSourceProps, TopicMessage } from "../PubSub/TopicEventSource.ts";
@@ -147,14 +148,7 @@ export function consumeBucketEvents<Req = never, ResourceReq = never>(
   );
 }
 
-const decodeBase64Utf8 = (data: string) => {
-  const binary = atob(data);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new TextDecoder().decode(bytes);
-};
+const decodeBase64Utf8 = (data: string) => new TextDecoder().decode(base64ToBytes(data));
 
 /**
  * Parse a Cloud Storage Pub/Sub notification into a {@link BucketEvent}.

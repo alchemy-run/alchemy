@@ -1,5 +1,6 @@
 import type * as bedrock from "@distilled.cloud/aws/bedrock-runtime";
 import * as Binding from "alchemy/Binding";
+import { base64ToBytes as base64ToUint8Array } from "alchemy/Util/base64";
 import {
   AiError,
   LanguageModel as AiLanguageModel,
@@ -301,13 +302,6 @@ const IMAGE_FORMATS: Record<string, bedrock.ImageFormat> = {
   "image/jpeg": "jpeg",
   "image/gif": "gif",
   "image/webp": "webp",
-};
-
-const base64ToUint8Array = (data: string): Uint8Array => {
-  const binary = atob(data);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
 };
 
 const fileToImageBlock = (

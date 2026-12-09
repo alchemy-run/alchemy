@@ -4,6 +4,7 @@ import * as Sandbox from "alchemy/Sandbox";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -132,11 +133,7 @@ const timeoutMillis = (timeout: Duration.Input | undefined) =>
 const decoder = new TextDecoder();
 
 /** Base64url without padding, as the gateway reads `rvt-input`. */
-const base64Url = (bytes: Uint8Array) => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-};
+const base64Url = (bytes: Uint8Array) => Base64Url.encode(bytes);
 
 interface OutputPage {
   readonly events: ReadonlyArray<{

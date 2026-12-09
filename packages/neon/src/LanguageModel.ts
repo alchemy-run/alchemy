@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { bytesToBase64 } from "alchemy/Util/base64";
 import { AiError, LanguageModel, Response, Tool } from "effect/ai";
 import { toCodecOpenAI } from "effect/ai/OpenAiStructuredOutput";
 import * as Duration from "effect/Duration";
@@ -367,9 +368,7 @@ const requestBody = (
             const url = yield* Effect.sync(() => {
               if (part.data instanceof URL) return part.data.toString();
               if (part.data instanceof Uint8Array) {
-                let binary = "";
-                for (const byte of part.data) binary += String.fromCharCode(byte);
-                return `data:${part.mediaType};base64,${btoa(binary)}`;
+                return `data:${part.mediaType};base64,${bytesToBase64(part.data)}`;
               }
               return /^(data:|https?:)/.test(part.data)
                 ? part.data

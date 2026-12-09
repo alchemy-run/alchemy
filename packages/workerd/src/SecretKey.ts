@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
@@ -75,7 +76,7 @@ const importKey = (payload: Payload) =>
       )
     : crypto.subtle.importKey(
         payload.format,
-        Uint8Array.from(atob(payload.keyBase64 ?? ""), (char) => char.charCodeAt(0)),
+        base64ToBytes(payload.keyBase64 ?? ""),
         payload.algorithm as never,
         false,
         payload.usages as never,

@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type * as Sandbox from "./Sandbox.ts";
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "./Util/base64.ts";
 
 /**
  * The client half of the sandbox agent: the wire protocol a runtime speaks to
@@ -148,23 +149,6 @@ export const reviveSandboxError = (error: unknown): SandboxError => {
 // ---------------------------------------------------------------------------
 // Wire protocol
 // ---------------------------------------------------------------------------
-
-/** Encodes bytes for a JSON argument or result. */
-export const toBase64 = (bytes: Uint8Array): string => {
-  const encode = (bytes as Uint8Array & { toBase64?: () => string }).toBase64;
-  if (typeof encode === "function") return encode.call(bytes);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-/** Decodes bytes from a JSON argument or result. */
-export const fromBase64 = (b64: string): Uint8Array => {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-};
 
 const encoder = new TextEncoder();
 
@@ -326,3 +310,6 @@ export const makeSandboxAgentClient = (stub: SandboxAgentRpc): SandboxAgentClien
     },
   };
 };
+
+/** Bytes as base64 for a JSON argument or result, and back. */
+export { fromBase64, toBase64 };

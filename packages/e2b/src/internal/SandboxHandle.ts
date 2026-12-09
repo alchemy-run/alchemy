@@ -1,9 +1,3 @@
-/**
- * Builds sandbox handles over E2B's control plane (lifecycle) and envd
- * (processes, files, terminals). envd calls address the sandbox with its
- * own access token; the host's team key is used only for control-plane
- * calls.
- */
 import { sandboxConnection } from "@distilled.cloud/e2b";
 import * as envd from "@distilled.cloud/e2b/envd";
 import * as filesystem from "@distilled.cloud/e2b/filesystem";
@@ -11,6 +5,13 @@ import * as process from "@distilled.cloud/e2b/process";
 import * as sandboxes from "@distilled.cloud/e2b/sandboxes";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
+/**
+ * Builds sandbox handles over E2B's control plane (lifecycle) and envd
+ * (processes, files, terminals). envd calls address the sandbox with its
+ * own access token; the host's team key is used only for control-plane
+ * calls.
+ */
+import { bytesToBase64 } from "alchemy/Util/base64";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -42,12 +43,8 @@ import type {
 
 const encoder = new TextEncoder();
 
-const toBase64 = (data: string | Uint8Array) => {
-  const bytes = typeof data === "string" ? encoder.encode(data) : data;
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
+const toBase64 = (data: string | Uint8Array) =>
+  bytesToBase64(typeof data === "string" ? encoder.encode(data) : data);
 
 const seconds = (duration: Duration.Input) =>
   Math.max(1, Math.round(Duration.toMillis(Duration.fromInputUnsafe(duration)) / 1000));

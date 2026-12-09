@@ -3,6 +3,7 @@ import { DeleteDocument } from "@alchemy.run/gcp/Firestore/DeleteDocument";
 import { GetDocument } from "@alchemy.run/gcp/Firestore/GetDocument";
 import { PatchDocument } from "@alchemy.run/gcp/Firestore/PatchDocument";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { KeyStore } from "../KeyStore.ts";
@@ -18,11 +19,7 @@ export interface FirestoreKeyStoreOptions {
 }
 
 /** A document id for any subject: ids take no `/`. */
-const documentId = (subject: string) => {
-  let text = "";
-  for (const byte of new TextEncoder().encode(subject)) text += String.fromCharCode(byte);
-  return `s${btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
-};
+const documentId = (subject: string) => `s${Base64Url.encode(subject)}`;
 
 /**
  * A Vault's keys in a Firestore database, one document per subject. Leave

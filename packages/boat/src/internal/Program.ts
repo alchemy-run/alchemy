@@ -2,6 +2,7 @@ import * as boat from "@distilled.cloud/boat-dev/boat";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { envString } from "alchemy/RuntimeContext";
+import { bytesToBase64 as toBase64 } from "alchemy/Util/base64";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -124,12 +125,6 @@ export const isProgramRunning = (sandboxId: string, state: ProgramState) =>
     Effect.map((status) => status.running),
     Effect.orElseSucceed(() => false),
   );
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
 
 /** Write one file into the sandbox, through a signed URL when it is too large for one call. */
 const upload = Effect.fn(function* (sandboxId: string, path: string, content: Uint8Array) {

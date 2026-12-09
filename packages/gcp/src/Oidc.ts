@@ -1,3 +1,4 @@
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -60,12 +61,7 @@ const decodeSegment = (segment: string): unknown => {
 
 const base64UrlBytes = (segment: string): Uint8Array<ArrayBuffer> => {
   const base64 = segment.replaceAll("-", "+").replaceAll("_", "/");
-  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
+  return base64ToBytes(base64 + "=".repeat((4 - (base64.length % 4)) % 4));
 };
 
 const loadKeys = (http: HttpClient.HttpClient, force: boolean) =>

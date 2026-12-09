@@ -2,6 +2,7 @@ import type { CryptoKey } from "@alchemy.run/gcp/KMS/CryptoKey";
 import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
@@ -37,11 +38,7 @@ export interface KmsKeyWrapOptions {
 const INTERMEDIATE_PURPOSE = "alchemy-domain-vault-intermediate-key";
 
 // KMS takes its additional authenticated data as base64.
-const aad = (text: string) => {
-  let binary = "";
-  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
+const aad = (text: string) => Base64.encode(text);
 
 /**
  * Wrap each subject's key under a Cloud KMS key. KMS encrypts and decrypts

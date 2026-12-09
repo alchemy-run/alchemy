@@ -1,3 +1,5 @@
+import type { SandboxHandle as DaemonSandbox } from "@alchemy.run/ai/Sandbox";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 /**
  * Runs the pi-env daemon in a sandbox and carries its byte stream over the
  * two calls every sandbox platform has: a command run to completion, and a
@@ -11,8 +13,7 @@
  *
  * @internal
  */
-import type { SandboxHandle as DaemonSandbox } from "@alchemy.run/ai/Sandbox";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "alchemy/Util/base64";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,16 +45,6 @@ const STOP = `[ -f "$0.pid" ] && kill "$(cat "$0.pid")" 2>/dev/null; true`;
 
 /** Bytes per `SEND`: its base64 stays far below the 128 KiB Linux allows one argument. */
 const SEND_BYTES = 30 * 1024;
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
 const concat = (chunks: ReadonlyArray<Uint8Array>) => {
   const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));

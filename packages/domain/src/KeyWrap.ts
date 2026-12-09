@@ -1,4 +1,5 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "alchemy/Util/base64";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -34,19 +35,7 @@ export class KeyWrap extends Context.Service<
 >()("alchemy/Domain/KeyWrap") {}
 
 /** @internal */
-export const toBase64 = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) text += String.fromCharCode(byte);
-  return btoa(text);
-};
-
-/** @internal */
-export const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => {
-  const raw = atob(text);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return bytes;
-};
+export { fromBase64, toBase64 };
 
 const encoder = new TextEncoder();
 

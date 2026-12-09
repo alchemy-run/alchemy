@@ -1,10 +1,11 @@
+import * as boat from "@distilled.cloud/boat-dev/boat";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Sandbox from "alchemy/Sandbox";
 /**
  * Builds sandbox handles over Boat's REST API: commands, files, ports and
  * lifecycle all go through `/api/v1` with the binding's key.
  */
-import * as boat from "@distilled.cloud/boat-dev/boat";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Sandbox from "alchemy/Sandbox";
+import { base64ToBytes as fromBase64, bytesToBase64 } from "alchemy/Util/base64";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -33,14 +34,8 @@ import { awaitSaved, whileSaving } from "./SavedSnapshot.ts";
 
 const encoder = new TextEncoder();
 
-const toBase64 = (data: string | Uint8Array) => {
-  const bytes = typeof data === "string" ? encoder.encode(data) : data;
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-};
-
-const fromBase64 = (data: string) => Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+const toBase64 = (data: string | Uint8Array) =>
+  bytesToBase64(typeof data === "string" ? encoder.encode(data) : data);
 
 /** POSIX single quotes: the value verbatim. */
 const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;

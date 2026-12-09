@@ -1,8 +1,3 @@
-/**
- * `AI.Sandboxes` on Cloudflare Containers.
- *
- * @module
- */
 import type { Container } from "@alchemy.run/cloudflare/Containers/Container";
 import type {
   ContainerClient,
@@ -23,6 +18,12 @@ import { sandboxGatewayRoute } from "@alchemy.run/cloudflare/Workers/SandboxGate
 import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as SandboxApi from "alchemy/Sandbox";
+/**
+ * `AI.Sandboxes` on Cloudflare Containers.
+ *
+ * @module
+ */
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "alchemy/Util/base64";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -129,16 +130,6 @@ const TRUST_INTERCEPT_CA = {
   NODE_EXTRA_CA_CERTS: INTERCEPT_CA,
   REQUESTS_CA_BUNDLE: INTERCEPT_CA,
 };
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 
 /** A shell line runs with the image's shell; an argument vector runs as it is. */
 const argv = (command: SandboxApi.Command): string[] =>

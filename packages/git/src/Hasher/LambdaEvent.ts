@@ -7,6 +7,7 @@
  * itself from its retained bytes) and by omitting non-blob content (the
  * receiver inflates it).
  */
+import { base64ToBytes, bytesToBase64 } from "alchemy/Util/base64";
 import * as Effect from "effect/Effect";
 import { scanPart, type ScanResult, type UnresolvedDelta } from "../Protocol/PartialScan.ts";
 import { decodeScanResult, encodeScanResult, HashError, type HashPartOptions } from "./Hasher.ts";
@@ -45,15 +46,9 @@ export const encodeHashEvent = (payload: Uint8Array, options: HashPartOptions): 
   payload: toBase64(payload),
 });
 
-const toBase64 = (bytes: Uint8Array): string =>
-  typeof Buffer !== "undefined"
-    ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
-    : btoa(String.fromCharCode(...bytes));
+const toBase64 = bytesToBase64;
 
-export const fromBase64 = (text: string): Uint8Array =>
-  typeof Buffer !== "undefined"
-    ? new Uint8Array(Buffer.from(text, "base64"))
-    : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+export const fromBase64 = (text: string): Uint8Array => base64ToBytes(text);
 
 /**
  * Bounds a scan to `budget` raw bytes: strips non-blob content, then

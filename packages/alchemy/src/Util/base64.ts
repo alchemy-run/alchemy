@@ -10,9 +10,11 @@ export const bytesToBase64 = (bytes: Uint8Array): string => {
   return btoa(binary);
 };
 
-export const base64ToBytes = (b64: string): Uint8Array => {
+export const base64ToBytes = (b64: string): Uint8Array<ArrayBuffer> => {
   const decode = (
-    Uint8Array as Uint8ArrayConstructor & { fromBase64?: (value: string) => Uint8Array }
+    Uint8Array as Uint8ArrayConstructor & {
+      fromBase64?: (value: string) => Uint8Array<ArrayBuffer>;
+    }
   ).fromBase64;
   if (typeof decode === "function") return decode.call(Uint8Array, b64);
   const binary = atob(b64);

@@ -1,3 +1,6 @@
+import { base64ToBytes as fromBase64, bytesToBase64 as toBase64 } from "alchemy/Util/base64";
+
+export { fromBase64, toBase64 };
 import type * as k2 from "@distilled.cloud/cloudflare/k2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -30,24 +33,6 @@ export const toBytes = (content: Uint8Array | ArrayBuffer | string): Uint8Array 
       : new Uint8Array(content);
 
 /** Standard (padded) base64, chunked so large payloads don't overflow `apply`. */
-export const toBase64 = (bytes: Uint8Array): string => {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-};
-
-export const fromBase64 = (base64: string): Uint8Array => {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-};
-
 /** Encode untyped records: content to bytes, headers passed through. */
 export const encodeRecords = (records: ReadonlyArray<K2Record>): ReadonlyArray<EncodedRecord> =>
   records.map((record) => ({

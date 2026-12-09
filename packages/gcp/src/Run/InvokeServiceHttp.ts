@@ -1,4 +1,5 @@
 import { makeFetchRpcStub } from "alchemy/Rpc";
+import { base64ToBytes } from "alchemy/Util/base64";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -40,7 +41,9 @@ const jwtExpiry = (token: string): number | undefined => {
   try {
     const payload = token.split(".")[1];
     if (payload === undefined) return undefined;
-    const json = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as {
+    const json = JSON.parse(
+      new TextDecoder().decode(base64ToBytes(payload.replace(/-/g, "+").replace(/_/g, "/"))),
+    ) as {
       exp?: unknown;
     };
     return typeof json.exp === "number" ? json.exp * 1000 : undefined;

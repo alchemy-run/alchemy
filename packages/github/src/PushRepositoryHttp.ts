@@ -3,6 +3,7 @@ import { SandboxGrantTypeId } from "alchemy/Sandbox";
 import { Self } from "alchemy/Self";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { PersonalAccessToken } from "./PersonalAccessToken.ts";
@@ -111,7 +112,7 @@ export const PushRepositoryHttp = Layer.effect(
           url: url.replace(/\/+$/, ""),
           headers: {
             // GitHub's git endpoints take a token as a basic-auth password.
-            authorization: `Basic ${btoa(`x-access-token:${Redacted.value(secret)}`)}`,
+            authorization: `Basic ${Base64.encode(`x-access-token:${Redacted.value(secret)}`)}`,
           },
         })),
       );
