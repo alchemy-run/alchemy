@@ -10,8 +10,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type { Providers } from "./Providers.ts";
 import { makeSystemctl, type UnitScope, type UnitState } from "./internal/systemctl.ts";
+import type { Providers } from "./Providers.ts";
 
 /** A Quadlet key's value. An array renders the key once per entry, as `Environment=` and `PublishPort=` allow. */
 export type QuadletValue = string | ReadonlyArray<string>;
@@ -143,7 +143,9 @@ const renderMarker = (tags: Record<string, string>, instanceId: string) =>
 const renderUnit = (props: UnitProps, marker: string) => {
   const scope = props.scope ?? "system";
   const sections = [
-    ...(props.unit && Object.keys(props.unit).length > 0 ? [renderSection("Unit", props.unit)] : []),
+    ...(props.unit && Object.keys(props.unit).length > 0
+      ? [renderSection("Unit", props.unit)]
+      : []),
     renderSection("Container", props.container ?? {}, ["Image", props.image]),
     ...(props.service && Object.keys(props.service).length > 0
       ? [renderSection("Service", props.service)]

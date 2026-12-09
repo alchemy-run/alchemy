@@ -68,13 +68,11 @@ export const makeSystemctl = Effect.gen(function* () {
             }),
         ),
         Effect.scoped,
-        Effect.map(
-          (result): SystemctlResult => ({
-            exitCode: Number(result.exitCode),
-            stdout: result.stdout.trim(),
-            stderr: result.stderr.trim(),
-          }),
-        ),
+        Effect.map((result): SystemctlResult => ({
+          exitCode: Number(result.exitCode),
+          stdout: result.stdout.trim(),
+          stderr: result.stderr.trim(),
+        })),
       );
   };
 
