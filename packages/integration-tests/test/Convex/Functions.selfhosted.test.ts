@@ -22,7 +22,13 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
-import { addExternalPackage, convexCli, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
+import {
+  addExternalPackage,
+  convexCli,
+  EFFECT_FIXTURE_DIR,
+  PUSH_REQUEST_FIXTURE_DIR,
+  scratchApp,
+} from "./support.ts";
 
 // A self-hosted backend in Docker, so the push path runs on this machine with
 // no cloud account: the push requests, variable ordering, rollback and ownership.
@@ -223,6 +229,28 @@ test.provider(
       yield* stack.deploy(app("push", backend, { rootDir, env: { MODE: "one" } }));
       expect(yield* hello(backend)).toBe("hello from the fixture");
       expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "functions declared with Effect Schema and served from Layers are pushed and answer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-effect", EFFECT_FIXTURE_DIR);
+      yield* startBackend(stack, "effect", backend);
+      yield* stack.deploy(app("effect", backend, { rootDir, env: { MESSAGE_PREFIX: "> " } }));
+      const client = new ConvexHttpClient(backend.url);
+      const id: unknown = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.messages!.add!, { channel: "general", body: "hello" }),
+      );
+      const listed: unknown = yield* Effect.tryPromise(() =>
+        client.query(anyApi.messages!.list!, { channel: "general" }),
+      );
+      expect(listed).toMatchObject([{ _id: id, channel: "general", body: "> hello" }]);
       yield* stack.destroy();
     }),
   options,
