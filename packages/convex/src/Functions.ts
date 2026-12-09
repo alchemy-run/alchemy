@@ -557,6 +557,11 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       });
     }
     const via = rest.via ?? (needsFolder.length > 0 ? "folder" : "rolldown");
+    if (rest.via === undefined && via === "folder") {
+      yield* Effect.logWarning(
+        `${id}: ${needsFolder.join(" and ")} need Convex's bundler, so this push goes through a generated folder and not through Alchemy's bundler.`,
+      );
+    }
     return {
       ...built.props,
       rootDir,
