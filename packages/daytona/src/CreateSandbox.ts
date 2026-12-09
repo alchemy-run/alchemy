@@ -2,6 +2,7 @@ import type * as events from "@distilled.cloud/daytona/v2/Events";
 import type * as sandboxes from "@distilled.cloud/daytona/v2/sandboxes";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -193,10 +194,27 @@ export interface AcceptedSandbox {
   readonly createTimeoutAt: string | undefined;
 }
 
+/**
+ * The client's bound image or snapshot has no name in the host's environment,
+ * so `create` would boot Daytona's default image instead. Nothing is sent.
+ * Redeploy the host so `envKey` is set, or pass `image` or `snapshot`.
+ */
+export class BootSourceNameMissing extends Data.TaggedError("Daytona.BootSourceNameMissing")<{
+  /** The bound `Daytona.Image` or `Daytona.Snapshot`. */
+  readonly resource: string;
+  /** The host environment key its name is read from. */
+  readonly envKey: string;
+}> {
+  override get message() {
+    return `The name of ${this.resource}, which this CreateSandbox client boots from, is missing from the host's environment (${this.envKey}). Redeploy the host, or pass image or snapshot.`;
+  }
+}
+
 /** Errors `create` can fail with before Daytona accepts the create. */
 export type CreateSandboxAcceptError =
   | sandboxes.CreateSandboxError
   | sandboxes.CreateSandboxFromSnapshotError
+  | BootSourceNameMissing
   | NameOutsidePrefix
   | SnapshotRestoreUnsupportedProps
   | StateTimeout;

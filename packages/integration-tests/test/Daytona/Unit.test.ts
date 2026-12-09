@@ -16,6 +16,10 @@ import { OAUTH_CLIENT_ID } from "@alchemy.run/daytona/internal/OAuthClient";
 import { tar } from "@alchemy.run/daytona/internal/Tar";
 import { describe, expect, it } from "@alchemy.run/test";
 import { AuthProvidersLive, getAuthProvider } from "alchemy/Auth/AuthProvider";
+import * as Output from "alchemy/Output";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
+import { Stage } from "alchemy/Stage";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -240,6 +244,81 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
         expect(yield* classify(timeout)).toBe("slow starting");
         expect(yield* classify(failed)).toBe("failed failed");
       }),
+    );
+  });
+
+  describe("CreateSandbox", () => {
+    // A bound image whose name never reached the host must not create a
+    // sandbox: Daytona would boot its default image instead.
+    it.live(
+      "fails with BootSourceNameMissing, sending nothing, when the bound image's name is missing",
+      () => {
+        const env: Record<string, Output.Output> = {};
+        const imageName = Output.asOutput("base-image");
+        const runtime = {
+          Type: "Test.Host",
+          id: "Host",
+          env,
+          set: (id: string, output: Output.Output) =>
+            Effect.sync(() => {
+              const key = id.replaceAll(/[^a-zA-Z0-9]/g, "_");
+              // The host deployed without the image's name.
+              if (output !== imageName) env[key] = output;
+              return key;
+            }),
+          get: <T>(key: string): Effect.Effect<T> =>
+            env[key] === undefined
+              ? Effect.succeed(undefined as T)
+              : (Output.evaluate(env[key], {}) as Effect.Effect<T>),
+        };
+        const base = {
+          Type: "Daytona.Images.Image",
+          LogicalId: "Base",
+          FQN: "Base",
+          name: imageName,
+        } as unknown as Daytona.Image;
+        let requests = 0;
+        const fetch: typeof globalThis.fetch = Object.assign(
+          async () => {
+            requests++;
+            return Response.json({}, { status: 500 });
+          },
+          { preconnect: globalThis.fetch.preconnect },
+        );
+        const wasRuntime = globalThis.__ALCHEMY_RUNTIME__;
+        globalThis.__ALCHEMY_RUNTIME__ = true;
+        return Effect.gen(function* () {
+          const sandboxes = yield* Daytona.CreateSandbox(base, {
+            apiKey: Redacted.make("dtn_test_key"),
+          });
+          const created = yield* Effect.flip(sandboxes.create({ wait: false }));
+          expect(created).toBeInstanceOf(Daytona.BootSourceNameMissing);
+          expect(String(created)).toContain("Base_name");
+          const found = yield* Effect.flip(sandboxes.getOrCreate("dev-sam"));
+          expect(found._tag).toBe("Daytona.BootSourceNameMissing");
+          expect(requests).toBe(0);
+        }).pipe(
+          Effect.provide(Daytona.CreateSandboxHttp),
+          Effect.provide(Layer.succeed(RuntimeContext, runtime as never)),
+          // The owner labels name the stack and stage.
+          Effect.provideService(Stack, {
+            name: "DaytonaUnit",
+            stage: "unit",
+            resources: {},
+            bindings: {},
+            actions: {},
+          }),
+          Effect.provideService(Stage, "unit"),
+          Effect.provideService(FetchHttpClient.Fetch, fetch),
+          Effect.provide(PlatformServices),
+          Effect.ensuring(
+            Effect.sync(() => {
+              globalThis.__ALCHEMY_RUNTIME__ = wasRuntime;
+            }),
+          ),
+        );
+      },
+      { exclusive: true },
     );
   });
 

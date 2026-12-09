@@ -1,6 +1,6 @@
 import * as events from "@distilled.cloud/daytona/v2/Events";
 import * as sandboxes from "@distilled.cloud/daytona/v2/sandboxes";
-import { type BaseRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
+import { type BaseRuntimeContext, RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as Duration from "effect/Duration";
@@ -12,6 +12,7 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import {
   type AcceptedSandbox,
+  BootSourceNameMissing,
   CreateSandbox,
   type CreateSandboxAcceptError,
   type CreateSandboxClient,
@@ -99,6 +100,24 @@ const isBaseResource = (
   (value.Type === "Daytona.Images.Image" || value.Type === "Daytona.Snapshots.Snapshot");
 
 /**
+ * Bind a boot source's name to the host. At runtime it fails when the host's
+ * environment lacks it, rather than letting a create boot Daytona's default.
+ */
+const bindBootSourceName = (base: Image | Snapshot) =>
+  Effect.gen(function* () {
+    const name = yield* base.name;
+    // Hosts store a bound value under its sanitized id, `<LogicalId>.name` here.
+    const envKey = sanitizeKey(`${base.LogicalId}.name`);
+    return name.pipe(
+      Effect.flatMap((value) =>
+        value
+          ? Effect.succeed(value)
+          : Effect.fail(new BootSourceNameMissing({ resource: base.LogicalId, envKey })),
+      ),
+    );
+  });
+
+/**
  * {@link CreateSandbox} over Daytona's HTTP API; works on any host.
  *
  * Binds a key with `read:sandboxes`, `write:sandboxes`, `delete:sandboxes`,
@@ -143,7 +162,7 @@ export const CreateSandboxHttp = Layer.effect(
       const authorize = withCredentials(key);
       const ownerLabels = yield* makeOwnerLabels;
       const isSnapshot = base?.Type === "Daytona.Snapshots.Snapshot";
-      const baseName = base ? yield* base.name : undefined;
+      const baseName = base ? yield* bindBootSourceName(base) : undefined;
 
       const enforceCreateName = (name: string | null | undefined) => {
         if (prefix === undefined) return Effect.succeed(name);
@@ -564,6 +583,14 @@ export const CreateSandboxHttp = Layer.effect(
           ),
         getOrCreate: (name, input) =>
           Effect.gen(function* () {
+            // A bound boot source without a name fails before any request.
+            if (
+              baseName !== undefined &&
+              input?.image === undefined &&
+              input?.snapshot === undefined
+            ) {
+              yield* baseName;
+            }
             const existing = yield* findLive(name, input?.regionId);
             if (existing !== undefined && existing.status === "running") {
               return wrapSandbox(existing);
