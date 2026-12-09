@@ -4,7 +4,6 @@ import type * as Context from "effect/Context";
 import type * as Layer from "effect/Layer";
 import type { FunctionDeclaration } from "./Function.ts";
 import { type DeclarationServices, serve } from "./Serve.ts";
-import type { Table } from "./Table.ts";
 
 /** A declaration class: the tag a Layer provides, with what it says about the function. */
 type Declaration = FunctionDeclaration & Context.Key<any, any>;
@@ -12,7 +11,22 @@ type Declaration = FunctionDeclaration & Context.Key<any, any>;
 /** Where a module runs: Convex's default runtime, or Node.js. */
 export type ModuleRuntime = "default" | "node";
 
-const TypeId = Symbol.for("@alchemy.run/convex/Module");
+/** @internal */
+export const ModuleTypeId = Symbol.for("@alchemy.run/convex/Module");
+
+/**
+ * The file of the functions folder that a class stands for: a file of
+ * functions, or one of the files to which Convex gives a meaning.
+ */
+export type ModuleKind = "functions" | "schema" | "crons" | "http";
+
+/** What every module class has. `Convex.Functions` takes these in `modules`. */
+export interface ModuleBase {
+  readonly [ModuleTypeId]: typeof ModuleTypeId;
+  readonly kind: ModuleKind;
+  /** The file that exports the class. */
+  readonly main: string;
+}
 
 export interface ModuleProps<Functions extends ReadonlyArray<Declaration>> {
   /**
@@ -27,29 +41,22 @@ export interface ModuleProps<Functions extends ReadonlyArray<Declaration>> {
    * @default "default"
    */
   readonly runtime?: ModuleRuntime;
-  /**
-   * Tables that this module adds to the schema of the app. A table is listed
-   * by one module, of the default runtime.
-   */
-  readonly tables?: ReadonlyArray<Table<any, any, any>>;
 }
 
-/** What `Convex.Functions` reads from a module class. */
-export interface AnyModule {
-  readonly [TypeId]: typeof TypeId;
+/** What `Convex.Functions` reads from a class made with {@link Module}. */
+export interface AnyFunctionModule extends ModuleBase {
+  readonly kind: "functions";
   /** The module part of its functions' paths, such as `messages`. */
   readonly module: string;
-  readonly main: string;
   readonly runtime: ModuleRuntime;
   readonly functions: ReadonlyArray<Declaration>;
-  readonly tables: ReadonlyArray<Table<any, any, any>>;
   readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
 }
 
 export interface ModuleClass<
   Name extends string,
   Functions extends ReadonlyArray<Declaration>,
-> extends AnyModule {
+> extends AnyFunctionModule {
   new (_: never): {};
   readonly module: Name;
   readonly functions: Functions;
@@ -64,14 +71,14 @@ type ServedFunction =
   | RegisteredMutation<"public" | "internal", any, Promise<any>>
   | RegisteredAction<"public" | "internal", any, Promise<any>>;
 
-export const isModule = (value: unknown): value is AnyModule =>
-  typeof value === "function" && TypeId in value;
+export const isModule = (value: unknown): value is ModuleBase =>
+  typeof value === "function" && ModuleTypeId in value;
 
 /**
  * Exploration: one Convex module as a class: its name, its functions, the
- * Layer that implements them, and its runtime. It replaces a file in
- * `convex/`. `Convex.Functions` takes every module of the app in `modules`
- * and pushes them together.
+ * Layer that implements them, and its runtime. It replaces a file of
+ * functions in `convex/`. `Convex.Functions` takes every module of the app
+ * in `modules` and pushes them together.
  *
  * `Self` is not used yet.
  *
@@ -79,7 +86,7 @@ export const isModule = (value: unknown): value is AnyModule =>
  * ```typescript
  * export class MessagesModule extends Convex.Module<MessagesModule>()(
  *   "messages",
- *   { main: import.meta.url, functions: [AddMessage, ListMessages], tables: [Messages] },
+ *   { main: import.meta.url, functions: [AddMessage, ListMessages] },
  *   MessagesLive,
  * ) {}
  * ```
@@ -104,12 +111,12 @@ export const Module =
     layer: Layer.Layer<Functions[number]["Identifier"], ConfigError, DeclarationServices>,
   ): ModuleClass<Name, Functions> =>
     class {
-      static readonly [TypeId]: typeof TypeId = TypeId;
+      static readonly [ModuleTypeId]: typeof ModuleTypeId = ModuleTypeId;
+      static readonly kind = "functions";
       static readonly module = name;
       static readonly main = props.main;
       static readonly runtime = props.runtime ?? "default";
       static readonly functions = props.functions;
-      static readonly tables = props.tables ?? [];
       static readonly layer = layer;
       static readonly serve = (exportName: string) => {
         const path = `${name}:${exportName}`;

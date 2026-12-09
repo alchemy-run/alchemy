@@ -36,11 +36,10 @@ import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
 import { discover, implementedPaths, layerOf, type Lookup } from "./internal/layers/entry.ts";
 import { filesPushRequest, folderPushRequest } from "./internal/layers/folder.ts";
-import { type AppSpec, describeModules } from "./internal/layers/modules.ts";
+import { type AnyModule, type AppSpec, describeModules } from "./internal/layers/modules.ts";
 import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
-import type { AnyModule } from "./Module.ts";
 import type { Providers } from "./Providers.ts";
 import type { DeclarationServices } from "./Serve.ts";
 
@@ -366,13 +365,17 @@ export type FunctionsDeclaration = Omit<InputProps<FunctionsProps>, "rootDir" | 
   tables?: ReadonlyArray<{ readonly name: string }>;
   /**
    * Exploration: every module of an app without a `convex/` folder, each a
-   * class made with `Convex.Module`. One push takes them all, because a push
-   * replaces every module of the deployment. Alchemy builds the Layer of each
-   * module at deploy, as it does for `functions`, and bundles each module
-   * from the file of its class, for the runtime that the class names.
+   * class: `Convex.Module` for a file of functions, and at most one of
+   * `Convex.SchemaModule`, `Convex.CronsModule` and `Convex.HttpModule`. One
+   * push takes them all, because a push replaces every module of the
+   * deployment. Alchemy builds the Layer of each module of functions at
+   * deploy, as it does for `functions`, and bundles each module from the
+   * file of its class, for the runtime that the class names.
    */
   modules?: ReadonlyArray<AnyModule>;
 };
+
+export type { AnyModule };
 
 /** Exploration: the entry module as a real path, and the folder of the nearest `package.json` above it. */
 const locate = (main: string) =>
@@ -429,18 +432,23 @@ const fromModules = (
         message: `\`modules\` cannot be used with ${others.join(", ")}: each module names its own file, functions, tables and Layer.`,
       });
     }
+    // Only a module of functions has a Layer whose constructors bind resources.
+    const withLayer = modules.flatMap((module) => (module.kind === "functions" ? [module] : []));
     const built = yield* constructed(
       id,
       rest,
-      modules.map((module) => module.layer),
+      withLayer.map((module) => module.layer),
     );
     const entry = yield* describeModules(
-      modules.map((module, index) => ({
+      modules.map((module) => ({
         module,
-        implemented: implementedPaths(built.keys[index] ?? []),
+        implemented:
+          module.kind === "functions"
+            ? implementedPaths(built.keys[withLayer.indexOf(module)] ?? [])
+            : [],
       })),
     );
-    const first = entry.modules[0];
+    const first = modules[0];
     const rootDir =
       rest.rootDir ?? (first === undefined ? "." : (yield* locate(first.main)).packageDir);
     return { ...built.props, rootDir, via: rest.via ?? "rolldown", entry };
