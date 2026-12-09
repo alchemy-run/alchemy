@@ -9,11 +9,9 @@ import type { Stack } from "alchemy/Stack";
 import { StackContext } from "alchemy/StackContext";
 import { Stage } from "alchemy/Stage";
 import type { GenericActionCtx, GenericMutationCtx, GenericQueryCtx } from "convex/server";
-import type * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -55,32 +53,6 @@ export const isolateScope = Scope.makeUnsafe();
  * timers. A fiber that yields resumes on a microtask instead of a timer.
  */
 export const deterministic = new EffectScheduler.MixedScheduler("sync");
-
-/**
- * Convex stops caching a query that reads the time, and Effect's logging and
- * spans read it through the `Clock`'s unsafe accessors. A query runs with a
- * `Clock` whose unsafe accessors return 0, so logging keeps it cached. The
- * effectful ones (`Clock.currentTimeMillis`) read the real time, which is how
- * a query opts out of the cache on purpose.
- */
-export const queryClock: Clock.Clock = {
-  currentTimeMillisUnsafe: () => 0,
-  currentTimeNanosUnsafe: () => 0n,
-  monotonicTimeNanosUnsafe: () => 0n,
-  // oxlint-disable-next-line effecttsgo/global-date-in-effect -- reading the time is what opts a query out of Convex's cache
-  currentTimeMillis: Effect.sync(() => Date.now()),
-  // oxlint-disable-next-line effecttsgo/global-date-in-effect -- as above
-  currentTimeNanos: Effect.sync(() => BigInt(Date.now()) * 1_000_000n),
-  // oxlint-disable-next-line effecttsgo/global-date-in-effect -- as above
-  monotonicTimeNanos: Effect.sync(() => BigInt(Date.now()) * 1_000_000n),
-  // Effect.sleep resolves the ambient Clock, so it would recurse into this.
-  sleep: (duration) =>
-    Effect.callback<void>((resume) => {
-      // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- Effect.sleep would resolve this Clock and recurse
-      const handle = setTimeout(() => resume(Effect.void), Duration.toMillis(duration));
-      return Effect.sync(() => clearTimeout(handle));
-    }),
-};
 
 /**
  * Effect's default logger writes every level with `console.log`. Convex shows

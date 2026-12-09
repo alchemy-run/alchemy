@@ -92,7 +92,7 @@ const LoggedLive = Layer.succeed(
   Logged,
   Effect.fn(function* () {
     yield* Effect.log("reading");
-    return Math.random();
+    return String(yield* Convex.Meta.snapshotTimestamp);
   }),
 );
 

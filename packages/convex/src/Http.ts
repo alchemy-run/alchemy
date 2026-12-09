@@ -104,20 +104,19 @@ const patchRuntime = () => {
  */
 export const http = (routes: HttpRoutes): ConvexHttpRouter => {
   patchRuntime();
-  const app =
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- providers are type-only at runtime: a declaration never calls one
-    (
-      routes as Layer.Layer<
-        never,
-        never,
-        Exclude<Layer.Services<HttpRoutes>, ProviderCollectionLike>
-      >
-    ).pipe(
-      Layer.provideMerge(Layer.succeed(Logger.CurrentLoggers, new Set([convexLogger]))),
-      Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, deploymentVariables)),
-      Layer.provide(runtimeServices()),
-      Layer.provide(HttpServer.layerServices),
-    );
+  type Routes = Layer.Layer<
+    never,
+    never,
+    Exclude<Layer.Services<HttpRoutes>, ProviderCollectionLike>
+  >;
+  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- providers are type-only at runtime: a declaration never calls one
+  const routesAtRuntime = routes as Routes;
+  const app = routesAtRuntime.pipe(
+    Layer.provideMerge(Layer.succeed(Logger.CurrentLoggers, new Set([convexLogger]))),
+    Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, deploymentVariables)),
+    Layer.provide(runtimeServices()),
+    Layer.provide(HttpServer.layerServices),
+  );
   // Built on the first request, once per isolate: the routes' constructors
   // read the deployment's variables.
   const makeWeb = () => HttpRouter.toWebHandler(app, { disableLogger: true });

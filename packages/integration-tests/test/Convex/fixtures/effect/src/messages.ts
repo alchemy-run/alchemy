@@ -53,10 +53,13 @@ export class WhoAmI extends Convex.Query<WhoAmI>()("messages:whoami", {
   returns: Schema.NullOr(Schema.String),
 }) {}
 
-/** Logs, then returns a number that only repeats when Convex serves it from its cache. */
+/**
+ * Logs, then returns the snapshot it read: after any later write, the same
+ * snapshot comes back only from Convex's cache.
+ */
 export class Logged extends Convex.Query<Logged>()("messages:logged", {
   args: Schema.Struct({}),
-  returns: Schema.Number,
+  returns: Schema.String,
 }) {}
 
 /** Returns its own path, which middleware gave it. */

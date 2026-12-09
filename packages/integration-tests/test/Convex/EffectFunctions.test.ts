@@ -151,6 +151,11 @@ test(
     const client = new ConvexHttpClient(convexUrl);
     const read = Effect.tryPromise(() => client.query(anyApi.messages!.logged!, {}));
     const first = yield* read;
+    // A write the query doesn't read moves the snapshot on, but leaves the
+    // cached result valid: only a re-run would see the newer snapshot.
+    yield* Effect.tryPromise(() =>
+      client.mutation(anyApi.extras!.addNote!, { text: "unrelated", embedding: [0, 1] }),
+    );
     const second = yield* read;
     // Logging reads the clock. A query that reads Date.now() is never cached.
     expect(second).toBe(first);

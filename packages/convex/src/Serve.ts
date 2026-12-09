@@ -17,7 +17,6 @@ import {
 } from "convex/server";
 import { ConvexError, type Value } from "convex/values";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -43,7 +42,6 @@ import {
   deterministic,
   isolateScope,
   memoMap,
-  queryClock,
   runtimeServices,
   servicesOf,
 } from "./internal/runtime.ts";
@@ -163,12 +161,7 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
     const exit = await Effect.runPromiseExit(
       fn.kind === "action"
         ? configured
-        : fn.kind === "query"
-          ? configured.pipe(
-              Effect.provideService(EffectScheduler.Scheduler, deterministic),
-              Effect.provideService(Clock.Clock, queryClock),
-            )
-          : configured.pipe(Effect.provideService(EffectScheduler.Scheduler, deterministic)),
+        : configured.pipe(Effect.provideService(EffectScheduler.Scheduler, deterministic)),
     );
     if (Exit.isSuccess(exit)) return exit.value;
     // Convex learns of a failure only by a throw: this is the boundary.
