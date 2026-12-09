@@ -97,6 +97,8 @@ export interface FunctionDeclaration<
   readonly error: Error;
   /** An internal function can only be called by other functions. */
   readonly internal: Internal;
+  /** Exploration: the module that Alchemy generates for it runs in Node.js. */
+  readonly node: boolean;
 }
 
 export interface FunctionSpec<
@@ -116,6 +118,13 @@ export interface FunctionSpec<
    * @default false
    */
   readonly internal?: Internal;
+  /**
+   * Exploration: run the action in Node.js. It only has an effect on a
+   * module that Alchemy generates: there it stands for the `"use node"`
+   * line of a hand-written file in `convex/`.
+   * @default false
+   */
+  readonly node?: boolean;
 }
 
 /** The value a function returns. */

@@ -31,6 +31,7 @@ export * from "./LogStream.ts";
 export * from "./PreviewDeployKey.ts";
 export * from "./Project.ts";
 export * from "./Providers.ts";
+export * from "./Registry.ts";
 export * from "./RunAction.ts";
 export * from "./RunMutation.ts";
 export * from "./RunQuery.ts";
