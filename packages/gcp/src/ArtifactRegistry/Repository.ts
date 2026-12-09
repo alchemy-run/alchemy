@@ -134,12 +134,8 @@ export type Repository = Resource<
     immutableTags: boolean;
     /** Whether cleanup policies run in dry-run mode. */
     cleanupPolicyDryRun: boolean;
-    /** Server-reported size of stored artifacts, in bytes. */
-    sizeBytes: string | undefined;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -294,9 +290,10 @@ const toAttrs = (repo: artifactregistry.Repository, project: string, region: str
     kmsKeyName: repo.kmsKeyName,
     immutableTags: repo.dockerConfig?.immutableTags === true,
     cleanupPolicyDryRun: repo.cleanupPolicyDryRun === true,
-    sizeBytes: repo.sizeBytes,
+    // `sizeBytes` and `updateTime` are left out on purpose: both change with
+    // every push, and an attribute that moves on its own reads as drift on an
+    // untouched repository.
     createTime: repo.createTime,
-    updateTime: repo.updateTime,
   };
 };
 

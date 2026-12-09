@@ -19,12 +19,18 @@ import {
   WebFunctionPermission,
   type WebFunctionEndpointRef,
 } from "../Lambda/WebFunctionPermission.ts";
+import { cloudFrontHostedZoneId, partitionOfArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   MANAGED_ALL_VIEWER_EXCEPT_HOST_HEADER_POLICY_ID,
   MANAGED_CACHING_DISABLED_POLICY_ID,
 } from "./ManagedPolicies.ts";
 import { OriginAccessControl } from "./OriginAccessControl.ts";
+
+export class AdoptedDistributionNotFound extends Data.TaggedError("AdoptedDistributionNotFound")<{
+  readonly message: string;
+  readonly distributionId: string;
+}> {}
 
 export class DistributionConflict extends Data.TaggedError("DistributionConflict")<{
   readonly message: string;
@@ -37,8 +43,6 @@ export class DistributionUnexpectedResponse extends Data.TaggedError(
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const CLOUDFRONT_HOSTED_ZONE_ID = "Z2FDTNDATAQYW2" as const;
 
 class DistributionFunctionAssociationPending extends Data.TaggedError(
   "DistributionFunctionAssociationPending",
@@ -355,6 +359,17 @@ const isFunctionAssociationPending = (error: cloudfront.InvalidArgument) => {
 
 export interface DistributionProps {
   /**
+   * ID of an existing distribution to adopt, e.g. one created by Terraform
+   * or in the console. The first deploy takes over this distribution, keeping
+   * its ID and `*.cloudfront.net` domain, instead of creating one, and
+   * destroying the stack deletes it. An ID that does not exist fails with
+   * `AdoptedDistributionNotFound` rather than creating a new distribution.
+   * Pointing at a different distribution later replaces with that one. A
+   * change that replaces the distribution (`staging`) creates a new one as
+   * usual.
+   */
+  distributionId?: string;
+  /**
    * Alternate domain names routed to this distribution.
    */
   aliases?: string[];
@@ -511,7 +526,14 @@ export interface Distribution extends Resource<
      */
     url: string;
     /**
-     * Route 53 hosted zone ID for CloudFront aliases.
+     * Route 53 hosted zone ID for alias records that target this
+     * distribution. It depends on the partition:
+     * [`Z2FDTNDATAQYW2`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html)
+     * in `aws`,
+     * [`Z3RFFRIM2A3IF5`](https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html)
+     * in `aws-cn` and
+     * [`Z02010231DDS20FNRTLEC`](https://docs.aws.eu/esc/latest/userguide/route53.html)
+     * in `aws-eusc`.
      */
     hostedZoneId: string;
     /**
@@ -803,6 +825,25 @@ const withWebFunctionOrigins = (
  * To purge at runtime from a Lambda Function, bind
  * `CloudFront.CreateInvalidation(distribution)` instead.
  *
+ * ### Adopting an existing distribution
+ * Pass `distributionId` to manage a distribution another tool created. The
+ * first deploy takes it over, so clients pinned to its ID or
+ * `*.cloudfront.net` domain keep working, and from then on its config is
+ * whatever the props declare.
+ *
+ * **Example:** Adopt a distribution created by Terraform
+ * ```typescript
+ * const cdn = yield* AWS.CloudFront.Distribution("Cdn", {
+ *   distributionId: "E2ABCDEF123456",
+ *   aliases: ["cdn.example.com"],
+ *   origins: [{ id: "origin", domainName: "origin.example.com" }],
+ *   defaultCacheBehavior: {
+ *     targetOriginId: "origin",
+ *     viewerProtocolPolicy: "redirect-to-https",
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing distribution
  * `Distribution.lookup` references a distribution Alchemy doesn't manage (created in the
  * console or by another stack), found by `distributionId`. It is read during
@@ -1010,9 +1051,18 @@ export const DistributionProvider = () =>
         // `Staging` is create-only at the CloudFront API level; toggling it
         // requires a fresh distribution. Everything else updates in place via
         // the whole-config `updateDistribution` PUT.
-        diff: Effect.fn(function* ({ olds, news: _news }) {
+        diff: Effect.fn(function* ({ olds, news: _news, output }) {
           if (!isResolved(_news)) return undefined;
           const news = _news as DistributionProps;
+          // Pointing `distributionId` at a distribution this resource doesn't
+          // track adopts it as a replacement.
+          if (
+            news.distributionId !== undefined &&
+            news.distributionId !== olds?.distributionId &&
+            news.distributionId !== output?.distributionId
+          ) {
+            return { action: "replace" } as const;
+          }
           if ((olds?.staging ?? false) !== (news.staging ?? false)) {
             return { action: "replace" } as const;
           }
@@ -1027,17 +1077,33 @@ export const DistributionProvider = () =>
             yield* resolveUrl(current.distribution),
           );
         }),
-        read: Effect.fn(function* ({ instanceId, output }) {
+        read: Effect.fn(function* ({ instanceId, olds, output, previous }) {
           // Without cached attributes, fall back to the deterministic
           // caller reference (= instanceId). A create interrupted during
           // its multi-minute deployment wait leaves a `creating` row with
           // no attributes; the engine asks `read` to recover it before
           // deleting, so returning `undefined` here would drop the row and
           // orphan the (already created) distribution.
+          //
+          // A distribution named by `distributionId` is adopted on purpose:
+          // the ID is the consent. A replacement whose pin is the generation
+          // being replaced creates a new distribution instead.
+          const adopting =
+            output === undefined &&
+            olds?.distributionId !== undefined &&
+            olds.distributionId !== previous?.distributionId;
           const current = output?.distributionId
             ? yield* getCurrent(output.distributionId)
-            : yield* getByCallerReference(instanceId);
+            : adopting
+              ? yield* getCurrent(olds.distributionId!)
+              : yield* getByCallerReference(instanceId);
           if (!current) {
+            if (adopting) {
+              return yield* new AdoptedDistributionNotFound({
+                message: `CloudFront distribution '${olds.distributionId}' does not exist.`,
+                distributionId: olds.distributionId!,
+              });
+            }
             return undefined;
           }
 
@@ -1855,7 +1921,7 @@ const toAttrs = (
   distributionArn: distribution.ARN,
   domainName: distribution.DomainName,
   url,
-  hostedZoneId: CLOUDFRONT_HOSTED_ZONE_ID,
+  hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
   comment:

@@ -27,7 +27,6 @@ import {
   makeCapabilityGraph,
   observeLayerBuilds,
   observeLookups,
-  own,
   policyOf,
   reach,
   recordAcquisition,
@@ -83,6 +82,25 @@ const SendLive = Layer.succeed(
   Send,
   Effect.fn(function* (_name: string) {
     return (value: string) => Effect.succeed(`sent ${value}`);
+  }),
+);
+/** A binding whose client is an Effect with members, as `Cloudflare.SecretsStore.ReadSecret`'s is. */
+interface Secret extends Binding.Service<
+  Secret,
+  "Test.Secret",
+  (name: string) => Effect.Effect<
+    Effect.Effect<string> & {
+      readonly get: () => Effect.Effect<string>;
+      readonly raw: Effect.Effect<string>;
+    }
+  >
+> {}
+const Secret = Binding.Service<Secret>("Test.Secret");
+const SecretLive = Layer.succeed(
+  Secret,
+  Effect.fn(function* (_name: string) {
+    const value = Effect.succeed("value");
+    return Object.assign(value, { get: () => value, raw: Effect.succeed("raw") });
   }),
 );
 const Store = Binding.Service<Store>("Test.Store");
@@ -270,7 +288,7 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
         term: "peek",
         binding: "Test.Store",
         message:
-          "Tool peek used Test.Store, which the plan does not list under it. Bind it where the tool is built.",
+          "Tool peek used Test.Store, which it does not bind where it is built. Bind it where the tool is built.",
       });
       // A tool the plan never saw is held to nothing, and so are forked fibers of a tool.
       expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "new")(store.count)))).toBe(true);
@@ -328,6 +346,18 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
       expect(yield* calling("Tool", "audit")(handler("a"))).toBe("put a");
       expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "other")(handler("b"))))).toBe(true);
     }),
+  );
+
+  it.effect("a client that is an Effect keeps its members when held to a policy", () =>
+    Effect.gen(function* () {
+      const policy = policyOf([]);
+      const secret = yield* Secret("root").pipe(Effect.provideService(CurrentPolicy, policy));
+      expect(yield* secret).toBe("value");
+      expect(yield* secret.get()).toBe("value");
+      expect(yield* secret.raw).toBe("raw");
+      // Members are held too: a term the plan never saw can't use them.
+      expect(Exit.isFailure(yield* Effect.exit(calling("Tool", "peek")(secret.get())))).toBe(true);
+    }).pipe(Effect.provide(SecretLive)),
   );
 
   it.effect("each tool gets the Layer it was given, when two Layers provide one service", () =>
@@ -412,26 +442,6 @@ describe("CapabilityGraph", { tags: ["unit"] }, () => {
       const holder = { run: (value: string) => store.put(value) };
       expect(yield* denied(holder.run("b"))).toBe(true);
     }).pipe(Effect.provide(Layer.mergeAll(StoreLive, SendLive))),
-  );
-
-  it.effect("a term owns the bindings recorded as its resources", () =>
-    Effect.gen(function* () {
-      const graph = makeCapabilityGraph();
-      yield* Effect.all([
-        own("Model", "Board", "Board.IssueView"),
-        own("Model", "Board", "Board.IssueAggregate"),
-      ]).pipe(Effect.provideService(CapabilityGraph, graph));
-      expect(graph.describe()).toEqual([
-        {
-          id: "Model:Board",
-          kind: "Model",
-          name: "Board",
-          bindings: [],
-          references: [],
-          resources: ["Board.IssueAggregate", "Board.IssueView"],
-        },
-      ]);
-    }),
   );
 
   it.effect("a term said to be hosted, and the terms built inside it, are hosted there", () =>
@@ -567,32 +577,10 @@ const program = Effect.gen(function* () {
 }).pipe(Effect.provide([GraphWidgetLive as Layer.Layer<never>]));
 
 test.provider(
-  "a plan lists a runtime's processes, their tools and what each binds",
+  "a runtime stores what its processes and tools may bind, as the limit at runtime",
   (stack) =>
     Effect.gen(function* () {
-      const plan = yield* stack.plan(program);
-      const widget = Object.values(plan.resources).find(
-        (node) => node.resource.Type === "Test.GraphWidget",
-      )!;
-      expect(widget.capabilities).toEqual([
-        {
-          id: "Process:Prober",
-          kind: "Process",
-          name: "Prober",
-          bindings: [],
-          references: [{ relation: "uses", to: "Tool:probe" }],
-        },
-        {
-          id: "Tool:probe",
-          kind: "Tool",
-          name: "probe",
-          bindings: [
-            { binding: "Test.ProbeBinding", targets: ["Test.ModalResource(probed)"], via: [] },
-          ],
-          references: [],
-        },
-      ]);
-      // The same list is stored on the runtime, where it is the limit.
+      yield* stack.plan(program);
       expect(JSON.parse(stored.ALCHEMY_CAPABILITIES as string)).toEqual({
         bindings: ["Test.ProbeBinding|Test.ModalResource(probed)"],
         terms: { "Process:Prober": [], "Tool:probe": [0] },

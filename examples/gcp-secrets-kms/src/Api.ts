@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import { ApiKey, DataKey } from "./resources.ts";
 
 /** Constant-time comparison so response timing does not leak the key. */
@@ -125,7 +126,9 @@ export default class Api extends GCP.Function<Api>()(
           return yield* error(400, "ciphertext could not be decrypted");
         }
         return yield* HttpServerResponse.json({
-          plaintext: yield* fromBase64(decrypted ?? ""),
+          plaintext: yield* fromBase64(
+            Redacted.isRedacted(decrypted) ? Redacted.value(decrypted) : (decrypted ?? ""),
+          ),
         });
       }),
     };

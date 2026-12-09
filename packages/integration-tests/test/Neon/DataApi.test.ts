@@ -292,7 +292,7 @@ test.provider(
       const denied = yield* http.get(first.api.url, {
         headers: { authorization: "Bearer invalid-user-token" },
       });
-      expect(denied.status).toBe(400);
+      expect(denied.status).toBe(401);
       expect(yield* denied.json).toMatchObject({
         message: "Provided authentication token is not a valid JWT encoding",
       });

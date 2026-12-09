@@ -134,6 +134,61 @@ test.provider(
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
 );
 
+test.provider(
+  "a redeploy does not patch a template that uses omitted protobuf defaults",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Cloud Run omits `false` / `0` from its responses, and returns object
+      // keys in its own order. Reordering `env` reaches reconcile without
+      // changing anything Cloud Run sees, so no PATCH should be sent.
+      const deploy = (env: { name: string; value: string }[]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* GCP.Run.Service("Defaults", {
+              location: "us-central1",
+              template: {
+                scaling: { minInstanceCount: 0, maxInstanceCount: 2 },
+                volumes: [{ emptyDir: { sizeLimit: "64Mi", medium: "MEMORY" }, name: "scratch" }],
+                containers: [
+                  {
+                    image: HELLO_IMAGE,
+                    env,
+                    resources: {
+                      limits: { cpu: "1", memory: "512Mi" },
+                      cpuIdle: false,
+                      startupCpuBoost: false,
+                    },
+                  },
+                ],
+              },
+            });
+          }),
+        );
+
+      const created = yield* deploy([
+        { name: "A", value: "1" },
+        { name: "B", value: "2" },
+      ]);
+      const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(first.generation).toEqual(expect.any(String));
+
+      yield* deploy([
+        { name: "B", value: "2" },
+        { name: "A", value: "1" },
+      ]);
+      const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(second.generation).toEqual(first.generation);
+      expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
 class ServiceNotReady extends Data.TaggedError("ServiceNotReady")<{
   status: number;
 }> {}

@@ -1,11 +1,6 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { describe, expect, it } from "@alchemy.run/test";
-import { Command, Component, Query, Route, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlServer } from "@effect/ui/html";
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -21,6 +16,11 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { Command, Component, Query, Route, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlServer } from "effect/ui/html";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import {
   Client,
   Counter as CounterAggregate,
@@ -159,6 +159,20 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
         commandId: "page:1",
         rejection: new Limit({ amount: 11 }),
       });
+    }).pipe(Effect.provide(Client)),
+  );
+
+  it.live("reports an id sent again with another input as Reused, a final failure", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 1 }, commandId: "page:r" })
+          .effect,
+      );
+      const failure = yield* run(
+        Counter.Increment.make({ input: { counterId: target, amount: 5 }, commandId: "page:r" })
+          .effect,
+      ).pipe(Effect.flip);
+      expect(failure).toEqual({ _tag: "Reused", commandId: "page:r" });
     }).pipe(Effect.provide(Client)),
   );
 
@@ -1078,7 +1092,8 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           ),
           Effect.forkScoped,
         );
-        yield* Effect.sleep("20 millis");
+        // The first result is the shipped entry, given without opening a stream.
+        while (seen.length === 0) yield* Effect.sleep("5 millis");
         expect([seen, opened]).toEqual([["2@1"], 1]);
         // Once the window closes the stream opens, and a later write arrives live.
         cache.closeWindow();

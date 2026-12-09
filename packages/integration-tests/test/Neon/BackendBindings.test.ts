@@ -55,7 +55,7 @@ test.provider(
       const unauthorized = yield* http
         .get(`${deployed.effect.url}/data-invalid-token`)
         .pipe(Effect.flatMap((response) => response.text));
-      expect(unauthorized).toBe("400");
+      expect(unauthorized).toBe("401");
       yield* stack.destroy();
       expect(
         yield* SDK.getProjectBranch({

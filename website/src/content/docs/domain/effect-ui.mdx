@@ -1,15 +1,15 @@
 ---
-title: Integrate with Effect UI
+title: Effect UI
 description: Derive Effect UI Command and Query services from an Api, read Views as stream query entries, and follow event feeds with Subscriptions.
 ---
 
 :::caution[Experimental]
-`@alchemy.run/domain/EffectUI` is experimental, and its API can change in any release. `@effect/ui` is not on npm yet. Until it is, install it from a pkg.pr.new snapshot: the workspace pins `https://pkg.pr.new/Effect-TS/ui/@effect/ui@9d672ab`.
+`@alchemy.run/domain/EffectUI` is experimental, and its API can change in any release. Effect UI ships with Effect 4.2.
 :::
 
-[Effect UI](https://ui.effect.website) [continues the work of Foldkit 0.x](https://ui.effect.website/article.md). A component changes its Model through Messages, runs side effects as Commands, loads and follows data through queries, and receives feeds with Subscriptions. The `@alchemy.run/domain/EffectUI` adapter connects each of these to a Domain Api. It follows the [Foldkit adapter](/domain/foldkit): the failures and read rules are the same.
+[Effect UI](https://ui.effect.website) [continues the work of Foldkit 0.x](https://ui.effect.website/article.md), and is the recommended [frontend](/domain/frontends) for a Domain model. A component changes its Model through Messages, runs side effects as Commands, loads and follows data through queries, and receives feeds with Subscriptions. The `@alchemy.run/domain/EffectUI` adapter connects each of these to a Domain Api. It follows the [Foldkit adapter](/domain/foldkit): the failures and read rules are the same.
 
-Install `@effect/ui` in the web package. Domain's root entry does not import it. The examples below use the [bank example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-domain)'s `CustomerApi`.
+Install `effect@~4.2.0` in the web package. The examples below use the [bank example](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-domain)'s `CustomerApi`.
 
 ## Derive the services
 
@@ -24,12 +24,12 @@ export const Bank = DomainEffectUI.make(CustomerApi);
 
 ## Send a command
 
-Each Command takes `{ input, commandId?, headers? }`. It succeeds with `{ commandId, reply, receipt, commits }`, and fails with `Rejected`, `Denied`, or `Unknown`, each with its `commandId`. Map both channels where the component issues the Command:
+Each Command takes `{ input, commandId?, headers? }`. It succeeds with `{ commandId, reply, receipt, commits }`, and fails with `Rejected`, `Denied`, `Reused`, or `Unknown`, each with its `commandId`. `Reused` means the `commandId` was sent before with another input and nothing was applied: send the command again with a new id. Map both channels where the component issues the Command:
 
 ```typescript title="src/Deposit.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
 
@@ -139,8 +139,8 @@ A query is a `Query.Service`, so the Effect UI cache shares and refreshes its re
 
 ```typescript title="src/Address.ts"
 import { CustomerId } from "@bank/domain/Customer/Customer.id";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
@@ -176,8 +176,8 @@ A paged query is a `Query.InfiniteService`. `take` sets the page size and `key` 
 
 ```typescript title="src/Ledger.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
@@ -220,8 +220,8 @@ A View is a stream query keyed by its read key. Its args are `{ key }`, and its 
 
 ```typescript title="src/Summary.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -269,8 +269,8 @@ Each optimistic run still opens the stream again, which costs one more subscript
 ```typescript title="src/Statement.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { StatementLine } from "@bank/domain/Account/Statement.view";
-import { UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
@@ -338,9 +338,11 @@ When the session ends, the server ends each live read with the middleware error 
 ```typescript title="src/SignIn.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { CustomerId } from "@bank/domain/Customer/Customer.id";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
@@ -349,34 +351,61 @@ import { Bank } from "./Bank.ts";
 export const SessionMessage = UiSchema.TaggedEnum({
   ClickedSignIn: {},
   SignedIn: {},
+  FailedSignIn: { reason: Schema.String },
 });
 
 // Sign in again, then reopen every AccountSummary entry the page shows.
-export const SignIn = Command.make("bank/SignIn", { args: { customerId: CustomerId } }, ({ customerId }) =>
-  Effect.promise(() =>
-    fetch("/api/session", { method: "POST", body: JSON.stringify({ customerId }) }),
-  ).pipe(Effect.andThen(Bank.AccountSummary.invalidate()), Effect.as(SessionMessage.SignedIn())),
+export class SignIn extends Command.Service<SignIn>()("bank/SignIn", {
+  args: { customerId: CustomerId },
+  success: SessionMessage,
+}) {}
+
+export const SignInLive = SignIn.toLayer(
+  Effect.gen(function* () {
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+    return ({ customerId }) =>
+      client
+        .execute(
+          HttpClientRequest.post("/api/session").pipe(
+            HttpClientRequest.bodyJsonUnsafe({ customerId }),
+          ),
+        )
+        .pipe(
+          Effect.andThen(Bank.AccountSummary.invalidate()),
+          Effect.match({
+            onSuccess: () => SessionMessage.SignedIn(),
+            onFailure: (error) => SessionMessage.FailedSignIn({ reason: error._tag }),
+          }),
+        );
+  }),
 );
 
-export const Session = Html.component({
+export const SessionNoDeps = Html.component({
   name: "Session",
   props: Schema.Struct({ customerId: CustomerId, accountId: AccountId }),
-  model: Schema.Struct({}),
+  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
   message: SessionMessage,
   queries: {
     summary: { query: Bank.AccountSummary, args: ({ props }) => ({ key: props.accountId }) },
   },
 }).make({
-  init: () => ({}),
+  init: () => ({ error: null }),
   update: {
     ClickedSignIn: ($) => $.run(SignIn.make({ customerId: $.props.customerId })),
-    SignedIn: ($) => $.model,
+    SignedIn: ($) => $.evolve({ error: null }),
+    FailedSignIn: ($, { reason }) => $.evolve({ error: reason }),
   },
-  view: (h) =>
+  view: (h, model) =>
     h.queries.summary._tag === "Failure" && Option.isNone(AsyncResult.value(h.queries.summary))
-      ? h.button.on("click", SessionMessage.ClickedSignIn()).children("Sign in again")
+      ? h.div(
+          h.button.on("click", SessionMessage.ClickedSignIn()).children("Sign in again"),
+          model.error !== null && h.p.attr("role", "alert").children(model.error),
+        )
       : h.p("Signed in"),
 });
+
+// The host provides the HttpClient and the Bank's client.
+export const Session = SessionNoDeps.pipe(Component.provide(SignInLive));
 ```
 
 A Subscription calls `onFailure` and stops. Change its `restartKey` after the new sign-in to start it again. A query that failed with `Denied` keeps its failure until it fetches again: invalidate it too, or name it in the `invalidates` of a command that signs in.
@@ -394,9 +423,9 @@ Mount the component with `HtmlPlay`, and build the adapter and the Api client in
 ```typescript title="test/Deposit.test.ts"
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Component } from "@effect/ui";
-import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
-import { TestHost } from "@effect/ui/testing";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -434,8 +463,8 @@ import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { AccountId } from "@bank/domain/Account/Account.id";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Component } from "@effect/ui";
-import { BrowserHost } from "@effect/ui/html";
+import { Component } from "effect/ui";
+import { BrowserHost } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -471,8 +500,8 @@ A secret that the user types, such as an MFA code, goes in the Command's `header
 
 ```typescript title="src/Withdraw.ts"
 import { AccountId } from "@bank/domain/Account/Account.id";
-import { Command, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Bank } from "./Bank.ts";
@@ -527,18 +556,18 @@ export const Withdraw = Html.component({
 `HtmlServerHttp.layerHttp` renders each request with its own query cache. A fetch runs in the request, so `CommandHeaders.get` can read the request's cookie:
 
 ```typescript title="src/entry.server.ts"
-/// <reference types="@effect/ui/html/HtmlServerViteDocument" />
+/// <reference types="effect/ui/html/HtmlServerViteDocument" />
 import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { Query } from "@effect/ui";
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp";
+import { Query } from "effect/ui";
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { document } from "virtual:@effect/ui/document";
+import { document } from "virtual:effect/ui/document";
 import { App } from "./App.ts";
 import { Bank } from "./Bank.ts";
 import { AppRoute } from "./routes.ts";

@@ -50,6 +50,23 @@ export const windows = (retention: Retention = {}) => ({
   messages: retentionMillis(retention.messages, "7 days"),
 });
 
+/**
+ * The rows a sweep deletes, by the prefix of their keys, and how old: what
+ * the host's instances are told, as they keep their rows in memory.
+ */
+export const sweptRows = (retention: Retention = {}) => {
+  const window = windows(retention);
+  return [
+    { prefix: "receipt:", afterMillis: window.receipts },
+    // A decision's receipt, on the instance that was its primary.
+    { prefix: "decided:", afterMillis: window.receipts },
+    { prefix: "seen:", afterMillis: window.deliveries },
+    { prefix: "scheduled:", afterMillis: window.cancelled },
+  ].flatMap(({ prefix, afterMillis }) =>
+    afterMillis === undefined ? [] : [{ prefix, afterMillis }],
+  );
+};
+
 /** The value of `scheduled:<name>` once that command is cancelled, as stored. */
 const CANCELLED = encode("cancelled");
 
@@ -63,15 +80,8 @@ export const sweep = (sql: SqlClient, entity: string, retention: Retention = {})
     const now = yield* Clock.currentTimeMillis;
     const objects = `${entity}/`;
     const table = sql(TABLE);
-    const kinds = [
-      { prefix: "receipt:", window: window.receipts, only: sql`` },
-      // A decision's receipt, on the instance that was its primary.
-      { prefix: "decided:", window: window.receipts, only: sql`` },
-      { prefix: "seen:", window: window.deliveries, only: sql`` },
-      { prefix: "scheduled:", window: window.cancelled, only: sql`AND value = ${CANCELLED}` },
-    ];
-    for (const { prefix, window: kept, only } of kinds) {
-      if (kept === undefined) continue;
+    for (const { prefix, afterMillis: kept } of sweptRows(retention)) {
+      const only = prefix === "scheduled:" ? sql`AND value = ${CANCELLED}` : sql``;
       // Rows written before the host kept times start their window now.
       yield* sql`UPDATE ${table} SET at = ${now}
         WHERE at IS NULL AND starts_with(object, ${objects}) AND starts_with(key, ${prefix}) ${only}`;

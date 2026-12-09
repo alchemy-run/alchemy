@@ -9,10 +9,11 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import type { ModelClass } from "../Model.ts";
+import type { List } from "../Middleware.ts";
+import type { ModelClass, ModelOptions as HarnessOptions } from "../Model.ts";
 
 /** Which of OpenAI's models answers, and with what key and parameters. */
-export interface ModelOptions {
+export interface ModelOptions extends HarnessOptions {
   /** The model's id at OpenAI, e.g. `"gpt-5.4-mini"`. */
   readonly model: (string & {}) | OpenAiLanguageModel.Model;
   /**
@@ -65,9 +66,15 @@ export interface ModelOptions {
  * @provides AI.Model
  * @peer @effect/ai-openai
  */
-export const Model = <Self>(
-  model: ModelClass<Self, string>,
-  { model: id, apiKey = Config.Redacted("OPENAI_API_KEY"), apiUrl, parameters }: ModelOptions,
+export const Model = <Self, const Ms extends List = List>(
+  model: ModelClass<Self, string, Ms>,
+  {
+    model: id,
+    apiKey = Config.Redacted("OPENAI_API_KEY"),
+    apiUrl,
+    parameters,
+    ...harness
+  }: ModelOptions,
 ): Layer.Layer<Self, Config.ConfigError> =>
   Layer.unwrap(
     Effect.gen(function* () {
@@ -78,6 +85,7 @@ export const Model = <Self>(
           Layer.provide(OpenAiClient.layer({ apiKey: key, apiUrl })),
           Layer.provide(FetchHttpClient.layer),
         ),
+        harness,
       );
     }),
   );

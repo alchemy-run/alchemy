@@ -33,6 +33,27 @@ describe("formatPlanLines", { tags: ["unit", "local"] }, () => {
     ).toEqual(["Plan: 1 to update, 1 to replace", "[First] update", "[Second] replace"]);
   });
 
+  test("names what an update deletes under its row, one line each", () => {
+    expect(
+      formatPlanLines(
+        planWith([
+          {
+            ...updateNode({ classes: ["Space", "Files", "Rooms"] }, { classes: ["Files"] }, "App"),
+            deletes: [
+              { name: "table app_Space", type: "Test.Table" },
+              { name: "table app_Rooms", type: "Test.Table" },
+            ],
+          },
+        ]),
+      ),
+    ).toEqual([
+      "Plan: 1 to update",
+      "[App] update",
+      "  - table app_Space (Test.Table)",
+      "  - table app_Rooms (Test.Table)",
+    ]);
+  });
+
   test("renders detailed creates and updates as YAML", () => {
     const output = formatPlanLines(
       planWith([
@@ -86,6 +107,27 @@ it.effect(
       expect(output.lines).toContainEqual("{ api: 'http://localhost:1337/' }");
       yield* session.setOutput!({ a: { b: { c: { d: "deep" } } } });
       expect(output.lines.join("\n")).toContain("d: 'deep'");
+    }).pipe(Effect.provide(Layer.provide(LoggingCli, PlatformServices)), output.provide);
+  },
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "prints long strings and arrays in full",
+  () => {
+    const output = capturePresented();
+    return Effect.gen(function* () {
+      const cli = yield* Cli;
+      const session = yield* cli.startApplySession(planWith([]), { dev: true });
+      yield* session.setOutput!({
+        items: [...Array.from({ length: 100 }, (_, index) => index), "last array item"],
+        text: `${"x".repeat(10_000)}last string characters`,
+      });
+      const rendered = output.lines.join("\n");
+      expect({
+        arrayTail: rendered.includes("last array item"),
+        stringTail: rendered.includes("last string characters"),
+      }).toEqual({ arrayTail: true, stringTail: true });
     }).pipe(Effect.provide(Layer.provide(LoggingCli, PlatformServices)), output.provide);
   },
   { tags: ["unit", "local"] },

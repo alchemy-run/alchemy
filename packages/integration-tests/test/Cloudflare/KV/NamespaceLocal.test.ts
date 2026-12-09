@@ -63,13 +63,15 @@ test.provider(
 
                 yield* kv.delete("greeting");
 
+                // The read above caches the key at the edge for up to 60s,
+                // so a delete can take that long to show.
                 const afterDelete = yield* kv.get("greeting").pipe(
                   Effect.flatMap((v) =>
                     v === null ? Effect.succeed(v) : Effect.fail("not yet deleted" as const),
                   ),
                   Effect.retry({
-                    schedule: Schedule.spaced("1 second"),
-                    times: 10,
+                    schedule: Schedule.spaced("2 seconds"),
+                    times: 33,
                   }),
                   Effect.orElseSucceed(() => "still present" as string | null),
                 );
@@ -97,6 +99,6 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:kv", "live"],
-    timeout: 120_000,
+    timeout: 180_000,
   },
 );

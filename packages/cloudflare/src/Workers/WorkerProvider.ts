@@ -6,7 +6,13 @@ import * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
 import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import { Artifacts } from "alchemy/Artifacts";
-import { havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import {
+  type DeletedItem,
+  type Diff,
+  havePropsChanged,
+  isResolved,
+  stripEffects,
+} from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
@@ -48,9 +54,11 @@ import { isDurableObjectExport } from "./DurableObject.ts";
 import {
   DurableObjectRetirement,
   MissingDurableObjectRetirement,
+  retiringBindings,
   type RetiringClass,
 } from "./DurableObjectRetirement.ts";
 import { LocalWorkerProvider } from "./LocalWorkerProvider.ts";
+import { contentTypeForModule } from "./ModuleContentType.ts";
 import { placeholderResetReason } from "./Placeholder.ts";
 import { routePatternUrl } from "./RoutePattern.ts";
 import { isAssetsOnly, makeSourceContext, resolveSource } from "./Source.ts";
@@ -59,6 +67,7 @@ import {
   Worker,
   type WorkerProps,
   type WorkerRouteConfig,
+  type WorkerUploadMetadata,
   type WorkerVersionAffinity,
 } from "./Worker.ts";
 import { getCacheBinding, getCronBindings, resolveObservability } from "./WorkerAsyncBindings.ts";
@@ -986,6 +995,39 @@ export const putWorkerScript = (params: {
   });
 
 /**
+ * The shape a dispatch-namespace Worker's upload records as its
+ * `uploadMetadata` attribute: the metadata it was uploaded with, without what
+ * belongs to this one script rather than its shape. Tags carry Alchemy's
+ * ownership, secret values must not land in state or in a Worker that reads
+ * the attribute, and assets need their own upload session.
+ *
+ * @internal
+ */
+const namespacedUploadMetadata = (
+  metadata: workers.PutScriptRequest["metadata"],
+): WorkerUploadMetadata => {
+  const {
+    tags: _tags,
+    annotations: _annotations,
+    assets: _assets,
+    keepAssets: _keepAssets,
+    keepBindings: _keepBindings,
+    bodyPart: _bodyPart,
+    usageModel: _usageModel,
+    ...shape
+  } = metadata;
+  return {
+    ...shape,
+    bindings: metadata.bindings?.filter(
+      (binding) =>
+        binding.type !== "secret_text" &&
+        binding.type !== "secret_key" &&
+        binding.type !== "assets",
+    ),
+  };
+};
+
+/**
  * Delete a Worker script, routing to the dispatch-namespace endpoint when
  * `dispatchNamespace` is set.
  *
@@ -1460,6 +1502,7 @@ export const LiveWorkerProvider = () =>
         });
 
       const reconcileDomains = (
+        logicalId: string,
         scriptName: string,
         desired: string[],
         zone?: ZoneReference,
@@ -1515,7 +1558,8 @@ export const LiveWorkerProvider = () =>
           // the hostname is already attached to *this* Worker — that's a
           // no-op for Cloudflare and avoids the "already in use" 409.
           // If it's attached to a *different* Worker, refuse with a
-          // clear message rather than silently re-routing traffic.
+          // clear message rather than silently re-routing traffic, unless
+          // that Worker is this resource's previous generation.
           const attachDomain = Effect.fn(function* (hostname: string) {
             const live = liveByHostname.get(hostname);
             const desiredZoneId =
@@ -1548,7 +1592,33 @@ export const LiveWorkerProvider = () =>
               ),
               Effect.orElseSucceed(() => undefined),
             );
-            if (otherOwner?.id) {
+            // A replacement (e.g. a `name` change) creates the new Worker
+            // before deleting the old one, which still holds the hostname.
+            // The old one carries this resource's ownership tags: move the
+            // hostname over instead of failing.
+            const owner =
+              otherOwner?.id && otherOwner.service
+                ? {
+                    domainId: otherOwner.id,
+                    service: otherOwner.service,
+                    zoneId: otherOwner.zoneId ?? undefined,
+                    previewsEnabled: otherOwner.previewsEnabled === true,
+                  }
+                : undefined;
+            const previousGeneration = owner
+              ? yield* workers
+                  .getScriptScriptAndVersionSetting({ accountId, scriptName: owner.service })
+                  .pipe(
+                    Effect.map((settings) =>
+                      hasAlchemyWorkerTags(logicalId, settings.tags ?? []) ? owner : undefined,
+                    ),
+                    Effect.catchTags({
+                      WorkerNotFound: () => Effect.undefined,
+                      WorkerHasNoVersions: () => Effect.undefined,
+                    }),
+                  )
+              : undefined;
+            if (otherOwner?.id && previousGeneration === undefined) {
               return yield* Effect.die(
                 new Error(
                   `Cannot attach hostname '${hostname}' to Worker '${scriptName}': ` +
@@ -1559,11 +1629,41 @@ export const LiveWorkerProvider = () =>
             }
 
             const zoneId = desiredZoneId ?? (yield* inferZoneIdForHostname(hostname, zoneCache));
+            // Detach from the previous generation only once everything the
+            // attach needs is resolved, so the hostname is unattached as
+            // briefly as possible.
+            const detachPrevious = previousGeneration
+              ? workers
+                  .deleteDomain({ accountId, domainId: previousGeneration.domainId })
+                  .pipe(Effect.catchTag("DomainNotFound", () => Effect.void))
+              : Effect.void;
+            // If the new Worker doesn't get the hostname (a failure, or an
+            // interruption such as a sibling hostname failing), give it back
+            // to the previous generation, which still serves.
+            const restorePrevious = previousGeneration
+              ? workers
+                  .putDomain({
+                    accountId,
+                    hostname,
+                    service: previousGeneration.service,
+                    zoneId: previousGeneration.zoneId ?? zoneId,
+                    ...(previousGeneration.previewsEnabled ? { previewsEnabled: true } : {}),
+                  })
+                  .pipe(
+                    // Cloudflare can still report the just-detached hostname
+                    // as in use for a few seconds.
+                    Effect.retry({
+                      while: (error) => error._tag === "HostnameAlreadyInUse",
+                      schedule: workerDomainConflictSchedule,
+                    }),
+                    Effect.ignore,
+                  )
+              : Effect.void;
             // Same eventual-consistency window as `setWorkerSubdomain`:
             // PUT /accounts/.../workers/domains right after `putScript`
             // can return `WorkerNotFound` until Cloudflare's script
             // registry has propagated. Retry on that specific tag.
-            const res = yield* workers
+            const attach = workers
               .putDomain({
                 accountId,
                 hostname,
@@ -1585,6 +1685,9 @@ export const LiveWorkerProvider = () =>
                   schedule: workerDomainConflictSchedule,
                 }),
               );
+            const res = yield* Effect.andThen(detachPrevious, attach).pipe(
+              Effect.onError(() => restorePrevious),
+            );
             return { hostname, id: res.id ?? "", zoneId: res.zoneId ?? zoneId };
           });
 
@@ -3408,6 +3511,13 @@ export const LiveWorkerProvider = () =>
          * classes a retirement emptied first, so deleting them loses nothing.
          */
         protection?: { readonly except: ReadonlySet<string> },
+        /**
+         * The bindings as declared, when `bindings` is a version of them this
+         * upload changed (retiring classes left out or bound). The stored
+         * metadata hash covers these, as `diff` hashes what is declared: an
+         * unchanged Worker then plans no update.
+         */
+        declared: ResourceBinding<Worker["Binding"]>[] = bindings,
       ) {
         news = newsWithBoundEnv(news, bindings).news;
         const { accountId } = yield* yield* CloudflareEnvironment;
@@ -3462,7 +3572,7 @@ export const LiveWorkerProvider = () =>
         // build-input hash and will never match it on the next pass.
         const metadataHash = yield* resolveWorkerMetadataHash({
           props: news,
-          bindings,
+          bindings: declared,
           accountId,
           stack: { name: stack.name, stage: stack.stage },
           selfUrl,
@@ -3535,99 +3645,23 @@ export const LiveWorkerProvider = () =>
         const oldTags = Array.from(new Set(oldSettings?.tags ?? []));
         const oldBindings = oldSettings?.bindings ?? [];
 
-        // Parse the DO logical-id→class mapping from script tags (packed
-        // `alchemy:dos:` and legacy per-DO `alchemy:do:` formats)
-        const oldDoClassNameByLogicalId = getDurableObjectTagMap(oldTags);
         const currentDoBindings = getDurableObjectBindings(bindings, name);
 
-        // `renamedFrom`: a class that takes over a class this script still
-        // hosts under its old name. Map the old class to the new binding's
-        // logical id, so the rename below carries its objects over instead of
-        // deleting them. Inert when the script doesn't host the old class, or
-        // already hosts the new one.
-        const hostedBefore = new Set([
-          ...Object.values(oldDoClassNameByLogicalId),
-          ...oldBindings.flatMap((old) =>
-            old.type === "durable_object_namespace" &&
-            "className" in old &&
-            old.className &&
-            (!("scriptName" in old) || old.scriptName === undefined || old.scriptName === name)
-              ? [old.className]
-              : [],
-          ),
-        ]);
-        const hostedNow = new Set(currentDoBindings.map((binding) => binding.className));
-        const renamesFrom = new Map<string, Array<{ logicalId: string; className: string }>>();
-        for (const binding of currentDoBindings) {
-          const from = binding.renamedFrom;
-          if (
-            from === undefined ||
-            from === binding.className ||
-            !hostedBefore.has(from) ||
-            hostedBefore.has(binding.className) ||
-            hostedNow.has(from)
-          )
-            continue;
-          renamesFrom.set(from, [
-            ...(renamesFrom.get(from) ?? []),
-            { logicalId: binding.logicalId, className: binding.className },
-          ]);
-        }
-        for (const [from, claims] of renamesFrom) {
-          const classNames = [...new Set(claims.map((claim) => claim.className))];
-          if (classNames.length > 1) {
-            return yield* new DurableObjectRenameConflict({
-              scriptName: name,
-              renamedFrom: from,
-              classNames,
-            });
-          }
-          for (const [logicalId, className] of Object.entries(oldDoClassNameByLogicalId)) {
-            if (className === from) delete oldDoClassNameByLogicalId[logicalId];
-          }
-          for (const { logicalId } of claims) oldDoClassNameByLogicalId[logicalId] = from;
-        }
-        const currentDoClassNameByLogicalId = Object.fromEntries(
-          currentDoBindings.map((binding) => [binding.logicalId, binding.className]),
-        );
-
-        // Compute delete-class candidates. Candidates are validated against
-        // observed namespace ownership below — a class may already have been
-        // transferred to another script by its new host's deploy.
-        // Several bindings may name one class (e.g. two Containers sharing a
-        // Durable Object class): a class stays while any binding hosts it.
-        const currentDoClasses = new Set(currentDoBindings.map((binding) => binding.className));
-        const deletedClassCandidates: string[] = [];
-        for (const [logicalId, className] of Object.entries(oldDoClassNameByLogicalId)) {
-          if (
-            !currentDoClassNameByLogicalId[logicalId] &&
-            !currentDoClasses.has(className) &&
-            !deletedClassCandidates.includes(className)
-          ) {
-            deletedClassCandidates.push(className);
-          }
-        }
-
-        // Backward compatibility for old workers that have DO bindings but no
-        // alchemy:do tags yet. Cross-script bindings (`scriptName` set to
-        // anything other than this worker) are NEVER candidates for
-        // delete-class migrations — the class lives on the foreign script
-        // and we don't own its lifecycle.
-        if (Object.keys(oldDoClassNameByLogicalId).length === 0) {
-          for (const oldBinding of oldBindings) {
-            const ownedLocally = !("scriptName" in oldBinding) || oldBinding.scriptName === name;
-            if (
-              oldBinding.type === "durable_object_namespace" &&
-              "className" in oldBinding &&
-              oldBinding.className &&
-              ownedLocally &&
-              !currentDoBindings.some((binding) => binding.bindingName === oldBinding.name) &&
-              !currentDoClasses.has(oldBinding.className) &&
-              !deletedClassCandidates.includes(oldBinding.className)
-            ) {
-              deletedClassCandidates.push(oldBinding.className);
-            }
-          }
+        const {
+          oldDoClassNameByLogicalId,
+          currentDoClassNameByLogicalId,
+          currentDoClasses,
+          renameConflicts,
+          deletedClassCandidates,
+        } = durableObjectClassChanges(name, oldTags, oldBindings, currentDoBindings);
+        // Two classes can't both take over one hosted class's objects.
+        const [renameConflict] = renameConflicts;
+        if (renameConflict) {
+          return yield* new DurableObjectRenameConflict({
+            scriptName: name,
+            renamedFrom: renameConflict.renamedFrom,
+            classNames: renameConflict.classNames,
+          });
         }
 
         // Class names the current deploy references *cross-script* (mapped to
@@ -3652,8 +3686,9 @@ export const LiveWorkerProvider = () =>
         // this script owns (with its storage backend), the destination of a
         // transfer checks the source still hosts the class, and the former
         // host checks whether a to-be-deleted class was already transferred
-        // away. Dispatch-namespace user workers keep the legacy `migrations`
-        // flow — their namespaces don't surface on the account-level list.
+        // away. A dispatch-namespace user Worker's namespaces are on the same
+        // list, marked with their dispatch namespace, which
+        // `listDurableObjectNamespaces` filters by.
         const mayTransferIn = currentDoBindings.some(
           (binding) =>
             !oldDoClassNameByLogicalId[binding.logicalId] && binding.transferredFrom !== undefined,
@@ -4081,6 +4116,8 @@ export const LiveWorkerProvider = () =>
           logpush?: boolean | null;
           /** The immutable script id (Cloudflare's script "tag"). */
           tag?: string | null;
+          /** Cloudflare's hash of the uploaded code. */
+          etag?: string | null;
         };
         // A gradual rollout (`version.traffic` < 100) deploys through the
         // versions API instead of the full-cutover script PUT. That's only
@@ -4251,11 +4288,44 @@ export const LiveWorkerProvider = () =>
           expectedDurableObjectClassNames,
           dispatchNamespace,
         );
+        // Cloudflare keeps a secret binding that a script upload omits, even
+        // with an empty `keep_bindings`, so a secret dropped from `env` would
+        // stay bound. Delete the secrets an earlier deploy uploaded and this
+        // one did not; secrets set outside Alchemy (`wrangler secret put`,
+        // the dashboard) are left alone. State written before `secretNames`
+        // existed falls back to the previous `env`. Deletes run only after a
+        // full upload: each one deploys a new version at 100%, which would
+        // end a gradual rollout, so a rollout keeps owning the removed names.
+        const uploadedSecretNames = getSecretNames(metadata.bindings);
+        const previousSecretNames =
+          output?.secretNames ??
+          Object.entries(olds?.env ?? {}).flatMap(([key, value]) =>
+            secretTextFromEnvValue(value) === undefined ? [] : [key],
+          );
+        const removedSecretNames = previousSecretNames.filter(
+          (secretName) => !uploadedSecretNames.includes(secretName),
+        );
         // Workers for Platforms user workers are invoked via dynamic dispatch,
         // never routed directly — they have no workers.dev subdomain, custom
         // domains, zone routes, or cron triggers. Skip all of that
         // reconciliation.
         if (dispatchNamespace) {
+          // The same holds for a dispatch-namespace upload: delete the
+          // secrets an earlier deploy uploaded and this one did not, through
+          // the namespace's own secret endpoint.
+          const liveSecretNames = getSecretNames(settings.bindings);
+          for (const secretName of removedSecretNames) {
+            if (!liveSecretNames.includes(secretName)) continue;
+            yield* session.note(`Deleting removed secret ${secretName} ...`, { kind: "status" });
+            yield* wfp
+              .deleteDispatchNamespaceScriptSecret({
+                accountId,
+                dispatchNamespace,
+                scriptName: name,
+                secretName,
+              })
+              .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
+          }
           return {
             workerId:
               worker.tag ??
@@ -4280,26 +4350,14 @@ export const LiveWorkerProvider = () =>
             // The settings read endpoint doesn't expose
             // `streaming_tail_consumers`; record what this deploy uploaded.
             streamingTailConsumers,
+            secretNames: uploadedSecretNames,
+            // Settings drop service-binding props and the Durable Object
+            // declarations; record the shape this deploy uploaded.
+            uploadMetadata: namespacedUploadMetadata(metadata),
+            etag: worker.etag ?? undefined,
             hash,
           } satisfies Worker["Attributes"];
         }
-        // Cloudflare keeps a secret binding that a script upload omits, even
-        // with an empty `keep_bindings`, so a secret dropped from `env` would
-        // stay bound. Delete the secrets an earlier deploy uploaded and this
-        // one did not; secrets set outside Alchemy (`wrangler secret put`,
-        // the dashboard) are left alone. State written before `secretNames`
-        // existed falls back to the previous `env`. Deletes run only after a
-        // full upload: each one deploys a new version at 100%, which would
-        // end a gradual rollout, so a rollout keeps owning the removed names.
-        const uploadedSecretNames = getSecretNames(metadata.bindings);
-        const previousSecretNames =
-          output?.secretNames ??
-          Object.entries(olds?.env ?? {}).flatMap(([key, value]) =>
-            secretTextFromEnvValue(value) === undefined ? [] : [key],
-          );
-        const removedSecretNames = previousSecretNames.filter(
-          (secretName) => !uploadedSecretNames.includes(secretName),
-        );
         if (versionId === undefined) {
           const liveSecretNames = getSecretNames(settings.bindings);
           for (const secretName of removedSecretNames) {
@@ -4465,6 +4523,7 @@ export const LiveWorkerProvider = () =>
             Effect.orElseSucceed(() => []),
           );
           const reconciled = yield* reconcileDomains(
+            id,
             name,
             desiredHostnames,
             domainConfig?.zone,
@@ -4712,6 +4771,15 @@ export const LiveWorkerProvider = () =>
             return true;
           }
         }
+        // A dispatch-namespace Worker deployed before Alchemy recorded
+        // `uploadMetadata` and `etag` lacks them, and an unchanged Worker
+        // would never record them: update once.
+        if (
+          output.namespace !== undefined &&
+          (output.uploadMetadata === undefined || output.etag === undefined)
+        ) {
+          return true;
+        }
         // Assets-only Worker — there is no bundle to hash. A stored bundle
         // hash means the Worker previously had a script and is being
         // converted to assets-only, which must deploy.
@@ -4836,10 +4904,20 @@ export const LiveWorkerProvider = () =>
           // form against the stripped stored props and re-plans an update
           // forever (#874).
           const news = stripEffects(desired);
-          if (!isResolved(news)) return undefined;
           if ((output?.accountId ?? accountId) !== accountId) {
             return { action: "replace" };
           }
+          // Each replace-forcing field is checked on its own: an unresolved
+          // binding (e.g. a resource created in the same deploy) must not
+          // hide an explicit rename (#4040).
+          const newName = "name" in news ? news.name : undefined;
+          if (newName !== undefined && isResolved(newName)) {
+            const oldWorkerName = output?.workerName ?? (yield* createWorkerName(id, olds?.name));
+            if (newName !== oldWorkerName) {
+              return { action: "replace" };
+            }
+          }
+          if (!isResolved(news)) return withClassDeletions(undefined, output, newBindings);
           // An account-level script and a dispatch-namespace ("user worker")
           // script are distinct cloud resources; moving a Worker into, out of,
           // or between namespaces requires a replacement.
@@ -4988,9 +5066,17 @@ export const LiveWorkerProvider = () =>
           // their classes' container applications never attached. Plan one
           // update so reconcile records them.
           const previewNamespacesMissing = newIsPreview && !doNamespacesStable;
+          // A retiring class the Worker still has: its objects haven't all
+          // moved out yet, and the next deploy carries the move on.
+          const retirementPending =
+            Array.isArray(newBindings) &&
+            (newBindings as ResourceBinding<Worker["Binding"]>[])
+              .flatMap((binding) => binding.data.retiringClasses ?? [])
+              .some(({ className }) => className in (output.durableObjectNamespaces ?? {}));
           if (
             legacyWorkerId ||
             previewNamespacesMissing ||
+            retirementPending ||
             domainsChanged ||
             routesChanged ||
             cronsChanged ||
@@ -5024,7 +5110,11 @@ export const LiveWorkerProvider = () =>
             if (doNamespacesStable) {
               stables.push("durableObjectNamespaces");
             }
-            return { action: "update", stables: stables.length > 0 ? stables : undefined };
+            return withClassDeletions(
+              { action: "update", stables: stables.length > 0 ? stables : undefined },
+              output,
+              newBindings,
+            );
           }
           // Machine-local source paths and resource-backed `env` values have
           // already been compared by their content hashes and canonical
@@ -5472,6 +5562,14 @@ export const LiveWorkerProvider = () =>
                 // `streaming_tail_consumers` field. Carry the last deployed
                 // value forward like other provider-managed caches.
                 streamingTailConsumers: output?.streamingTailConsumers,
+                // Which secrets Alchemy uploaded is provider-managed state: the
+                // live list also holds secrets set outside Alchemy.
+                secretNames: output?.secretNames,
+                // Not observable either: settings drop service-binding props
+                // and the Durable Object declarations.
+                uploadMetadata: output?.uploadMetadata,
+                // Observed: code changed outside Alchemy changes it.
+                etag: script.script?.etag ?? undefined,
                 // The bundle hash is computed locally during deployment and
                 // cannot be reconstructed from Cloudflare's read APIs.
                 hash: output?.hash,
@@ -5783,21 +5881,27 @@ export const LiveWorkerProvider = () =>
           /** The classes the script has, as its settings read before any upload. */
           const had = hostedClasses(existingSettings?.bindings, [], name);
           /** Upload the Worker without the Durable Object classes in `dropped`. */
+          // The retiring classes this deploy keeps, bound so the uploaded code reaches them.
+          let withRetiring: ResourceBinding<Worker["Binding"]>[] = bindings;
           const upload = (dropped: ReadonlySet<string>, settings: typeof existingSettings) =>
             Effect.gen(function* () {
               // The build planned with every class: build again without the ones this upload
               // deletes, which Cloudflare refuses while the code still exports them. A class
               // the Worker never had stays in the build as an export nothing binds, so a
-              // Worker with nothing left to retire builds once.
-              if ([...dropped].some((className) => had.has(className))) {
+              // Worker with nothing left to retire builds once, and builds what the plan
+              // hashes: leaving those exports out too would store another bundle hash
+              // on a first deploy (which plans no build to reuse), and the next deploy
+              // would update a Worker nothing changed.
+              const deleted = new Set([...dropped].filter((className) => had.has(className)));
+              if (deleted.size > 0) {
                 const artifacts = yield* Effect.serviceOption(Artifacts);
                 if (Option.isSome(artifacts)) yield* artifacts.value.delete("build");
               }
               return yield* putWorker(
                 id,
                 fqn,
-                withoutExports(news, dropped),
-                withoutClasses(bindings, name, dropped),
+                withoutExports(news, deleted),
+                withoutClasses(withRetiring, name, dropped),
                 olds,
                 output,
                 session,
@@ -5812,6 +5916,7 @@ export const LiveWorkerProvider = () =>
                 // delete. An "unknown" class is one the settings don't show, which
                 // doesn't prove its namespace is gone.
                 protection(new Set([...dropped].filter((className) => !unknown.has(className)))),
+                bindings,
               );
             });
           // Retiring classes: their objects move out between two uploads (see `DurableObjectRetirement`).
@@ -5843,12 +5948,22 @@ export const LiveWorkerProvider = () =>
           );
           const live = retiring.filter(({ className }) => deployedClasses.has(className));
           if (live.length === 0) return yield* upload(unknown, observed);
+          const declaredBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          // One row per class, under the binding's name: the Worker's classes
+          // are tracked by row, as they were when each was a binding of its own.
+          withRetiring = [
+            ...bindings,
+            ...retiringBindings(live, declaredBindings).map((binding) => ({
+              sid: binding.name,
+              data: { bindings: [binding] },
+            })),
+          ];
           const retirement = yield* Effect.serviceOption(DurableObjectRetirement);
           if (Option.isNone(retirement))
             return yield* new MissingDurableObjectRetirement({
               message: `Worker '${name}' retires the Durable Object classes ${live.map(({ className }) => `'${className}'`).join(", ")}, and nothing in the Stack's providers moves their objects. Register the providers of the package that hosts them.`,
             });
-          const workerBindings = bindings.flatMap((binding) => binding.data.bindings ?? []);
+          const workerBindings = withRetiring.flatMap((binding) => binding.data.bindings ?? []);
           const groups = groupRetiring(live);
           const request = (
             group: string,
@@ -6070,49 +6185,6 @@ export const LiveWorkerProvider = () =>
       });
     }),
   );
-
-/** @internal Upload content type of a bundled module, by its rule's type or path. */
-export const contentTypeForModule = (filePath: string, type?: string) => {
-  if (type === "Text") return "text/plain";
-  if (type === "Data") return "application/octet-stream";
-  if (type === "CompiledWasm") return "application/wasm";
-  // Vendored Python packages upload as opaque data, mirroring Wrangler's
-  // vendored-module rules — with one exception: the `workers-runtime-sdk`
-  // JS shims under `python_modules/workers/` must be ES modules so the
-  // runtime can resolve them via `import_from_javascript()`.
-  if (filePath.startsWith("python_modules/")) {
-    return filePath.startsWith("python_modules/workers/") && /\.m?js$/.test(filePath)
-      ? "application/javascript+module"
-      : "application/octet-stream";
-  }
-  const dot = filePath.lastIndexOf(".");
-  return contentTypeFromExtension(dot === -1 ? "" : filePath.slice(dot));
-};
-
-const contentTypeFromExtension = (extension: string) => {
-  switch (extension) {
-    case ".wasm":
-      return "application/wasm";
-    case ".txt":
-    case ".html":
-    case ".sql":
-    case ".custom":
-      return "text/plain";
-    case ".bin":
-      return "application/octet-stream";
-    case ".mjs":
-    case ".js":
-      return "application/javascript+module";
-    case ".cjs":
-      return "application/javascript";
-    case ".py":
-      return "text/x-python";
-    case ".map":
-      return "application/source-map";
-    default:
-      return "application/octet-stream";
-  }
-};
 
 /**
  * Cloudflare returns the namespace listing's pages in an unstable order, so a
@@ -6611,6 +6683,203 @@ function mergeDurableObjectClasses(
     ).values(),
   );
 }
+
+/**
+ * How a deploy of `scriptName` changes the Durable Object classes it hosts,
+ * shared by the deploy and the plan so the two never disagree.
+ *
+ * A class the previous deploy hosted (its `alchemy:dos:` tags, or for a Worker
+ * deployed before those tags, its live local bindings) is a deletion candidate
+ * when both its logical id and its class name are gone from the new bindings.
+ * `renamedFrom` hands a hosted class to a class under a new binding instead:
+ * its objects carry over, so it is no candidate. Two classes renamed from one
+ * class are a conflict, which the deploy refuses.
+ *
+ * The deploy then checks each candidate against the account's namespaces,
+ * since a class may already have moved to another Worker.
+ *
+ * @internal
+ */
+const durableObjectClassChanges = (
+  scriptName: string,
+  oldTags: ReadonlyArray<string>,
+  oldBindings: NonNullable<workers.GetScriptScriptAndVersionSettingResponse["bindings"]>,
+  currentDoBindings: ReturnType<typeof getDurableObjectBindings>,
+) => {
+  // Parse the DO logical-id→class mapping from script tags (packed
+  // `alchemy:dos:` and legacy per-DO `alchemy:do:` formats)
+  const oldDoClassNameByLogicalId = getDurableObjectTagMap(oldTags);
+  // `renamedFrom`: a class that takes over a class this script still
+  // hosts under its old name. Map the old class to the new binding's
+  // logical id, so the rename below carries its objects over instead of
+  // deleting them. Inert when the script doesn't host the old class, or
+  // already hosts the new one.
+  const hostedBefore = new Set([
+    ...Object.values(oldDoClassNameByLogicalId),
+    ...oldBindings.flatMap((old) =>
+      old.type === "durable_object_namespace" &&
+      "className" in old &&
+      old.className &&
+      (!("scriptName" in old) || old.scriptName === undefined || old.scriptName === scriptName)
+        ? [old.className]
+        : [],
+    ),
+  ]);
+  const hostedNow = new Set(currentDoBindings.map((binding) => binding.className));
+  const renamesFrom = new Map<string, Array<{ logicalId: string; className: string }>>();
+  for (const binding of currentDoBindings) {
+    const from = binding.renamedFrom;
+    if (
+      from === undefined ||
+      from === binding.className ||
+      !hostedBefore.has(from) ||
+      hostedBefore.has(binding.className) ||
+      hostedNow.has(from)
+    )
+      continue;
+    renamesFrom.set(from, [
+      ...(renamesFrom.get(from) ?? []),
+      { logicalId: binding.logicalId, className: binding.className },
+    ]);
+  }
+  const renameConflicts: Array<{ renamedFrom: string; classNames: string[] }> = [];
+  for (const [from, claims] of renamesFrom) {
+    const classNames = [...new Set(claims.map((claim) => claim.className))];
+    if (classNames.length > 1) {
+      renameConflicts.push({ renamedFrom: from, classNames });
+      continue;
+    }
+    for (const [logicalId, className] of Object.entries(oldDoClassNameByLogicalId)) {
+      if (className === from) delete oldDoClassNameByLogicalId[logicalId];
+    }
+    for (const { logicalId } of claims) oldDoClassNameByLogicalId[logicalId] = from;
+  }
+  const currentDoClassNameByLogicalId = Object.fromEntries(
+    currentDoBindings.map((binding) => [binding.logicalId, binding.className]),
+  );
+
+  // Compute delete-class candidates. The deploy validates them against
+  // observed namespace ownership: a class may already have been transferred
+  // to another script by its new host's deploy.
+  // Several bindings may name one class (e.g. two Containers sharing a
+  // Durable Object class): a class stays while any binding hosts it.
+  const currentDoClasses = new Set(currentDoBindings.map((binding) => binding.className));
+  const deletedClassCandidates: string[] = [];
+  for (const [logicalId, className] of Object.entries(oldDoClassNameByLogicalId)) {
+    if (
+      !currentDoClassNameByLogicalId[logicalId] &&
+      !currentDoClasses.has(className) &&
+      !deletedClassCandidates.includes(className)
+    ) {
+      deletedClassCandidates.push(className);
+    }
+  }
+
+  // Backward compatibility for old workers that have DO bindings but no
+  // alchemy:do tags yet. Cross-script bindings (`scriptName` set to
+  // anything other than this worker) are NEVER candidates for
+  // delete-class migrations — the class lives on the foreign script
+  // and we don't own its lifecycle.
+  if (Object.keys(oldDoClassNameByLogicalId).length === 0) {
+    for (const oldBinding of oldBindings) {
+      const ownedLocally = !("scriptName" in oldBinding) || oldBinding.scriptName === scriptName;
+      if (
+        oldBinding.type === "durable_object_namespace" &&
+        "className" in oldBinding &&
+        oldBinding.className &&
+        ownedLocally &&
+        !currentDoBindings.some((binding) => binding.bindingName === oldBinding.name) &&
+        !currentDoClasses.has(oldBinding.className) &&
+        !deletedClassCandidates.includes(oldBinding.className)
+      ) {
+        deletedClassCandidates.push(oldBinding.className);
+      }
+    }
+  }
+  return {
+    oldDoClassNameByLogicalId,
+    currentDoClassNameByLogicalId,
+    currentDoClasses,
+    renameConflicts,
+    deletedClassCandidates,
+  };
+};
+
+/**
+ * The Durable Object namespaces a deploy of a Worker will delete, named for
+ * the plan: {@link durableObjectClassChanges}' candidates, less any class the
+ * new bindings reach in another script (a move, which the deploy never
+ * deletes). A version or preview Worker uploads to its parent's script and
+ * deletes none.
+ *
+ * The plan reads only the Worker's tags, not its live bindings or the
+ * account's namespaces, so it can name a class that another Worker's
+ * `transferredFrom` has already taken, and a retiring class whose objects
+ * move before it is deleted. A Worker deployed before the `alchemy:dos:`
+ * tags lists nothing, though its deploy can still delete a class through its
+ * live bindings.
+ *
+ * @internal
+ */
+const plannedClassDeletions = (
+  output: Worker["Attributes"] | undefined,
+  newBindings: unknown,
+): DeletedItem[] => {
+  if (output === undefined || output.versionOf || output.previewOf) return [];
+  if (!Array.isArray(newBindings)) return [];
+  const resourceBindings = newBindings as ResourceBinding<Worker["Binding"]>[];
+  const doItems = resourceBindings.flatMap((binding) =>
+    (binding.data.bindings ?? []).filter((item) => item.type === "durable_object_namespace"),
+  );
+  // A class the new bindings reach in another script has moved there, which
+  // the deploy never deletes. A class bound to a script whose name isn't
+  // known yet (one this deploy creates) may be such a move, so it is never
+  // listed either.
+  const notHere = new Set(
+    doItems.flatMap((item) =>
+      "className" in item &&
+      typeof item.className === "string" &&
+      item.scriptName !== undefined &&
+      (!isResolved(item.scriptName) || item.scriptName !== output.workerName)
+        ? [item.className]
+        : [],
+    ),
+  );
+  // Class names resolve at plan time even while another binding (a resource
+  // this deploy creates) doesn't, so an item whose class name is unresolved
+  // only drops out of the comparison; the rest still count.
+  const { deletedClassCandidates } = durableObjectClassChanges(
+    output.workerName,
+    output.tags ?? [],
+    [],
+    getDurableObjectBindings(resourceBindings, output.workerName).filter((binding) =>
+      isResolved(binding.className),
+    ),
+  );
+  return deletedClassCandidates
+    .filter((className) => !notHere.has(className))
+    .map((className) => ({
+      name: `${output.workerName}_${className}`,
+      type: "Cloudflare.DurableObject",
+    }));
+};
+
+/**
+ * A Worker diff with what its deploy deletes ({@link plannedClassDeletions}).
+ * A replacement deletes the whole Worker already.
+ *
+ * @internal
+ */
+const withClassDeletions = (
+  result: Diff | undefined,
+  output: Worker["Attributes"] | undefined,
+  newBindings: unknown,
+): Diff | undefined => {
+  if (result?.action === "replace") return result;
+  const deletes = plannedClassDeletions(output, newBindings);
+  if (deletes.length === 0) return result;
+  return { ...(result?.action === "update" ? result : {}), action: "update", deletes };
+};
 
 function getDurableObjectBindings(bindings: ReadonlyArray<ResourceBinding>, workerName: string) {
   // Resource authors (and the `make`/`yield* Tag`/plan-vs-apply machinery)

@@ -4,7 +4,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { ApiAccess, runtimeName, runtimePrefix } from "./ArchilBindings.ts";
+import { ApiAccess, MAX_DISK_NAME, runtimeName, runtimePrefix } from "./ArchilBindings.ts";
 import { makeDiskHandle, type DiskHandle } from "./Clients.ts";
 import { deleteDisk, ensureDisk, type DiskStorage } from "./Disk.ts";
 import type { ArchilFailed, ArchilNotReady } from "./internal/archil.ts";
@@ -118,7 +118,7 @@ export const CreateDiskHttp = Layer.effect(
       const authorize = yield* access();
       const { prefix: owner } = yield* runtimePrefix("Disks");
       const prefix = Effect.succeed(owner);
-      const fullName = (name: string) => Effect.succeed(runtimeName(owner, name));
+      const fullName = (name: string) => Effect.succeed(runtimeName(owner, name, MAX_DISK_NAME));
       const handle = (disk: { id: string; name: string }) =>
         makeDiskHandle({ diskId: disk.id, name: disk.name }, authorize);
       return {

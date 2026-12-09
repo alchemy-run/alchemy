@@ -35,6 +35,7 @@ function providersSidebarEntry() {
     items: [
       { label: "AWS", link: "/aws" },
       { label: "GCP", link: "/gcp" },
+      { label: "Azure", link: "/azure" },
       { label: "Cloudflare", link: "/cloudflare" },
       { label: "Hetzner", link: "/hetzner" },
       { label: "Fly", link: "/fly" },
@@ -55,9 +56,11 @@ function providersSidebarEntry() {
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
       { label: "Stripe", link: "/stripe" },
+      { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
       { label: "Kubernetes", link: "/kubernetes" },
       { label: "Rivet", link: "/rivet" },
+      { label: "workerd", link: "/workerd" },
       { label: "Effect Cluster", link: "/cluster" },
       { label: "SQL", link: "/sql" },
       { label: "Command", link: "/command" },
@@ -257,6 +260,7 @@ function markdownContentOverride(): StarlightPlugin {
 export default defineConfig({
   site: "https://alchemy.run",
   redirects: {
+    "/infrastructure-as-effects/sandbox-gateway": "/ai/sandbox-gateway",
     "/infrastructure-as-effects": "/what-is-alchemy",
     "/cli/login": "/cli/profile",
     "/drizzle": "/sql",
@@ -571,6 +575,10 @@ export default defineConfig({
               link: "/cloudflare/local-development",
             },
             {
+              label: "Migrating from Wrangler",
+              link: "/cloudflare/migrating-from-wrangler",
+            },
+            {
               label: "Tutorial",
               items: [{ autogenerate: { directory: "cloudflare/tutorial" } }],
             },
@@ -874,6 +882,7 @@ export default defineConfig({
               label: "Networking & edge",
               items: [
                 { label: "VPC & networking", link: "/aws/networking" },
+                { label: "EC2 at the edge", link: "/aws/networking/edge" },
                 {
                   label: "Custom domains",
                   link: "/aws/networking/custom-domains",
@@ -882,7 +891,20 @@ export default defineConfig({
             },
             {
               label: "Observability",
-              items: [{ label: "CloudWatch", link: "/aws/observability/cloudwatch" }],
+              items: [
+                { label: "Overview", link: "/aws/observability/overview" },
+                { label: "CloudWatch", link: "/aws/observability/cloudwatch" },
+                { label: "Logs", link: "/aws/observability/logs" },
+                { label: "OpenTelemetry", link: "/aws/observability/opentelemetry" },
+                { label: "Traces", link: "/aws/observability/traces" },
+                { label: "SLOs", link: "/aws/observability/slos" },
+                { label: "CloudWatch Omni", link: "/aws/observability/omni" },
+                {
+                  label: "Canaries & real-user monitoring",
+                  link: "/aws/observability/canaries-and-rum",
+                },
+                { label: "Prometheus & Grafana", link: "/aws/observability/prometheus-grafana" },
+              ],
             },
             {
               label: "Frontend",
@@ -1979,6 +2001,71 @@ export default defineConfig({
           ],
         },
         {
+          label: "Polar",
+          items: [
+            { label: "Overview", link: "/polar" },
+            { label: "What is Polar?", link: "/polar/what-is-polar" },
+            { label: "Setup", link: "/polar/setup" },
+            {
+              label: "Tutorial",
+              items: [
+                { label: "Part 1: Track usage", link: "/polar/tutorial/part-1" },
+                { label: "Part 2: Set up the catalog", link: "/polar/tutorial/part-2" },
+                { label: "Part 3: Checkout and customers", link: "/polar/tutorial/part-3" },
+                { label: "Part 4: Sync customer state", link: "/polar/tutorial/part-4" },
+                { label: "Part 5: Go live", link: "/polar/tutorial/part-5" },
+              ],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                { label: "Organizations and tokens", link: "/polar/organizations-and-tokens" },
+              ],
+            },
+            {
+              label: "Usage",
+              items: [
+                { label: "Events", link: "/polar/usage/events" },
+                { label: "Meters", link: "/polar/usage/meters" },
+                { label: "Credits", link: "/polar/usage/credits" },
+              ],
+            },
+            {
+              label: "Catalog",
+              items: [
+                { label: "Products and pricing", link: "/polar/catalog/products" },
+                { label: "Benefits", link: "/polar/catalog/benefits" },
+                { label: "License keys", link: "/polar/catalog/license-keys" },
+                { label: "Discounts", link: "/polar/catalog/discounts" },
+                { label: "Pricing as Code and Alchemy", link: "/polar/catalog/pricing-as-code" },
+              ],
+            },
+            {
+              label: "Checkout & customers",
+              items: [
+                { label: "Checkout", link: "/polar/customers/checkout" },
+                { label: "Customers and customer state", link: "/polar/customers/customers" },
+                { label: "Customer portal", link: "/polar/customers/customer-portal" },
+                { label: "Seats and teams", link: "/polar/customers/seats" },
+              ],
+            },
+            {
+              label: "Billing",
+              items: [
+                { label: "Subscriptions", link: "/polar/billing/subscriptions" },
+                {
+                  label: "Orders, refunds and disputes",
+                  link: "/polar/billing/orders-refunds-disputes",
+                },
+                { label: "Money flow", link: "/polar/billing/money-flow" },
+              ],
+            },
+            { label: "Webhooks", link: "/polar/webhooks" },
+            { label: "Metrics", link: "/polar/metrics" },
+            providerResourcesEntry("Polar"),
+          ],
+        },
+        {
           label: "Better Auth",
           items: [
             { label: "Overview", link: "/better-auth" },
@@ -2062,9 +2149,10 @@ export default defineConfig({
               label: "Platforms",
               items: [
                 { label: "Cloudflare", link: "/domain/cloudflare" },
-                { label: "Rivet", link: "/domain/rivet" },
                 { label: "Effect Cluster", link: "/domain/effect-cluster" },
                 { label: "In memory", link: "/domain/in-memory" },
+                { label: "Rivet", link: "/domain/rivet" },
+                { label: "workerd", link: "/domain/workerd" },
               ],
             },
             {
@@ -2088,8 +2176,9 @@ export default defineConfig({
             {
               label: "Frontends",
               items: [
-                { label: "Integrate with foldkit", link: "/domain/foldkit" },
-                { label: "Integrate with Effect UI", link: "/domain/effect-ui" },
+                { label: "Frontends", link: "/domain/frontends" },
+                { label: "Effect UI", link: "/domain/effect-ui" },
+                { label: "Foldkit", link: "/domain/foldkit" },
                 { label: "Optimistic updates", link: "/domain/optimistic-updates" },
                 { label: "Offline and local first", link: "/domain/local-first" },
               ],
@@ -2121,6 +2210,143 @@ export default defineConfig({
               ],
             },
             { ...providerResourcesEntry("Domain"), label: "Reference" },
+          ],
+        },
+        {
+          label: "Azure",
+          items: [
+            { label: "Overview", link: "/azure" },
+            { label: "What is Azure?", link: "/azure/what-is-azure" },
+            { label: "Setup", link: "/azure/setup" },
+            { label: "Local development", link: "/azure/local-development" },
+            {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "azure/tutorial" } }],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                {
+                  label: "Subscriptions and resource groups",
+                  link: "/azure/subscriptions-and-resource-groups",
+                },
+                { label: "Managed identity & bindings", link: "/azure/security/identity" },
+                { label: "Key Vault", link: "/azure/security/key-vault" },
+                { label: "App Configuration", link: "/azure/security/app-configuration" },
+              ],
+            },
+            {
+              label: "Compute",
+              items: [
+                { label: "Choosing a runtime", link: "/azure/compute/choosing-a-runtime" },
+                { label: "Azure Functions", link: "/azure/compute/functions" },
+                { label: "App Service", link: "/azure/compute/app-service" },
+                { label: "Container Apps", link: "/azure/compute/container-apps" },
+                { label: "Container Instances", link: "/azure/compute/container-instances" },
+                { label: "AKS", link: "/azure/compute/aks" },
+                { label: "Virtual machines", link: "/azure/compute/vms" },
+                { label: "Batch", link: "/azure/compute/batch" },
+                { label: "Container Registry", link: "/azure/compute/container-registry" },
+                { label: "Effect workflows", link: "/azure/compute/effect-workflows" },
+              ],
+            },
+            {
+              label: "Frontend",
+              items: sortFrontendItems([
+                { label: "Overview", link: "/azure/frontend/websites" },
+                { label: "Astro", link: "/azure/frontend/astro" },
+                { label: "Foldkit", link: "/azure/frontend/foldkit" },
+                { label: "SolidStart", link: "/azure/frontend/solidstart" },
+                { label: "SvelteKit", link: "/azure/frontend/sveltekit" },
+                { label: "Vite", link: "/azure/frontend/vite" },
+                { label: "Static sites", link: "/azure/frontend/static-site" },
+                { label: "Octane", link: "/azure/frontend/octane" },
+                { label: "React Router", link: "/azure/frontend/react-router" },
+                { label: "Vocs", link: "/azure/frontend/vocs" },
+                { label: "Waku", link: "/azure/frontend/waku" },
+                { label: "Next.js", link: "/azure/frontend/nextjs" },
+                { label: "Nuxt", link: "/azure/frontend/nuxt" },
+                { label: "TanStack Start", link: "/azure/frontend/tanstack-start" },
+                { label: "Vinext", link: "/azure/frontend/vinext" },
+              ]),
+            },
+            {
+              label: "Storage & databases",
+              items: [
+                { label: "Storage", link: "/azure/data/storage" },
+                { label: "Cosmos DB", link: "/azure/data/cosmos-db" },
+                { label: "PostgreSQL", link: "/azure/data/postgres" },
+                { label: "MySQL", link: "/azure/data/mysql" },
+                { label: "SQL Database", link: "/azure/data/sql" },
+                { label: "Redis", link: "/azure/data/redis" },
+              ],
+            },
+            {
+              label: "Messaging & events",
+              items: [
+                { label: "Storage queues", link: "/azure/messaging/storage-queues" },
+                { label: "Service Bus", link: "/azure/messaging/service-bus" },
+                { label: "Event Hubs", link: "/azure/messaging/event-hubs" },
+                { label: "Event Grid", link: "/azure/messaging/event-grid" },
+                { label: "IoT Hub", link: "/azure/messaging/iot-hub" },
+              ],
+            },
+            {
+              label: "APIs & realtime",
+              items: [
+                { label: "API Management", link: "/azure/apis/api-management" },
+                { label: "Web PubSub & SignalR", link: "/azure/apis/web-pubsub" },
+              ],
+            },
+            {
+              label: "AI",
+              items: [
+                { label: "Azure OpenAI", link: "/azure/ai/openai" },
+                { label: "Agents", link: "/azure/ai/agents" },
+                { label: "AI Search", link: "/azure/ai/search" },
+                { label: "Document Intelligence", link: "/azure/ai/document-intelligence" },
+                { label: "Content Safety", link: "/azure/ai/content-safety" },
+                { label: "Language, speech & vision", link: "/azure/ai/language-speech-vision" },
+                { label: "Machine Learning", link: "/azure/ai/machine-learning" },
+              ],
+            },
+            {
+              label: "Email & SMS",
+              items: [
+                { label: "Sending email", link: "/azure/email/email" },
+                { label: "SMS", link: "/azure/email/sms" },
+              ],
+            },
+            {
+              label: "Networking & edge",
+              items: [
+                { label: "Virtual networks", link: "/azure/networking" },
+                { label: "Private access", link: "/azure/networking/private-access" },
+                { label: "DNS & custom domains", link: "/azure/networking/dns" },
+                { label: "Front Door & CDN", link: "/azure/networking/front-door" },
+              ],
+            },
+            {
+              label: "Observability",
+              items: [
+                { label: "Logs & queries", link: "/azure/observability/monitor" },
+                {
+                  label: "Application Insights",
+                  link: "/azure/observability/application-insights",
+                },
+                { label: "Alerts", link: "/azure/observability/alerts" },
+                { label: "Prometheus & Grafana", link: "/azure/observability/prometheus-grafana" },
+              ],
+            },
+            {
+              label: "Analytics",
+              items: [
+                { label: "Data Explorer", link: "/azure/analytics/data-explorer" },
+                { label: "Synapse & Data Factory", link: "/azure/analytics/synapse" },
+                { label: "Stream Analytics", link: "/azure/analytics/stream-analytics" },
+              ],
+            },
+            providerResourcesEntry("Azure"),
           ],
         },
         {
@@ -2429,6 +2655,81 @@ export default defineConfig({
           ],
         },
         {
+          label: "workerd",
+          items: [
+            { label: "Overview", link: "/workerd" },
+            { label: "What is workerd?", link: "/workerd/what-is-workerd" },
+            { label: "Setup", link: "/workerd/setup" },
+            {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "workerd/tutorial" } }],
+            },
+            {
+              label: "Clusters & access",
+              items: [
+                { label: "Buckets and keys", link: "/workerd/buckets-and-keys" },
+                { label: "Networks", link: "/workerd/networks" },
+                { label: "Secrets", link: "/workerd/secrets" },
+              ],
+            },
+            {
+              label: "Compute",
+              items: [
+                { label: "Workers", link: "/workerd/workers" },
+                { label: "Durable Objects", link: "/workerd/durable-objects" },
+                { label: "Calling a Worker", link: "/workerd/calling" },
+                { label: "Workflows", link: "/workerd/native-workflows" },
+                { label: "Effect Workflows", link: "/workerd/workflows" },
+                { label: "Dynamic Workers", link: "/workerd/dynamic-workers" },
+                { label: "Rate limiting", link: "/workerd/rate-limiting" },
+                { label: "Secret keys and caches", link: "/workerd/secret-keys" },
+                { label: "Tail Workers", link: "/workerd/tail-workers" },
+              ],
+            },
+            {
+              label: "Storage & databases",
+              items: [
+                { label: "D1", link: "/workerd/d1" },
+                { label: "R2", link: "/workerd/r2" },
+                { label: "KV", link: "/workerd/kv" },
+                { label: "Databases and analytics", link: "/workerd/databases" },
+              ],
+            },
+            {
+              label: "Messaging & events",
+              items: [
+                { label: "Queues", link: "/workerd/queues" },
+                { label: "Cron", link: "/workerd/cron" },
+              ],
+            },
+            {
+              label: "Running a cluster",
+              items: [
+                { label: "Pools", link: "/workerd/pools" },
+                { label: "Leaders and durability", link: "/workerd/leaders-and-durability" },
+                { label: "Rollouts", link: "/workerd/rollouts" },
+                {
+                  label: "Differences from Cloudflare",
+                  link: "/workerd/differences-from-cloudflare",
+                },
+              ],
+            },
+            {
+              label: "Platforms",
+              items: [
+                { label: "Docker", link: "/workerd/docker" },
+                { label: "Kubernetes", link: "/workerd/kubernetes" },
+                { label: "AWS", link: "/workerd/aws" },
+                { label: "GCP", link: "/workerd/gcp" },
+                { label: "Fly", link: "/workerd/fly" },
+                { label: "Hetzner", link: "/workerd/hetzner" },
+                { label: "Railway", link: "/workerd/railway" },
+              ],
+            },
+            providerApiReferenceEntry("Workerd"),
+          ],
+        },
+        {
           label: "Effect Cluster",
           items: [
             { label: "Overview", link: "/cluster" },
@@ -2466,7 +2767,9 @@ export default defineConfig({
                 { label: "Kubernetes", link: "/cluster/kubernetes" },
                 { label: "Fly", link: "/cluster/fly" },
                 { label: "Hetzner", link: "/cluster/hetzner" },
+                { label: "Railway", link: "/cluster/railway" },
                 { label: "Cloudflare", link: "/cluster/cloudflare" },
+                { label: "workerd", link: "/cluster/workerd" },
               ],
             },
             providerApiReferenceEntry("Cluster"),
@@ -2530,6 +2833,7 @@ export default defineConfig({
                 { label: "Process graph", link: "/ai/process-graphs" },
                 { label: "Model", link: "/ai/models" },
                 { label: "Tool", link: "/ai/tools" },
+                { label: "Delegation", link: "/ai/delegation" },
                 { label: "Coding tools", link: "/ai/coding-tools" },
                 { label: "MCP server", link: "/ai/mcp-servers" },
                 { label: "Code mode", link: "/ai/code-mode" },
@@ -2557,7 +2861,13 @@ export default defineConfig({
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandbox platforms", link: "/ai/sandbox-platforms" },
+                { label: "Boat", link: "/ai/boat" },
+                { label: "E2B", link: "/ai/e2b" },
+                { label: "Daytona", link: "/ai/daytona" },
+                { label: "Modal", link: "/ai/modal" },
+                { label: "Archil", link: "/ai/archil" },
+                { label: "Cloudflare Containers", link: "/ai/cloudflare-containers" },
+                { label: "Sandbox gateway", link: "/ai/sandbox-gateway" },
                 { label: "Build your own sandbox", link: "/ai/custom-sandboxes" },
               ],
             },

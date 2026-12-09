@@ -1218,9 +1218,9 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-eu-local-uploads-${stack.stage}`
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, "-");
+      // A bucket's name is at most 63 characters, which a worktree's stage alone
+      // nearly fills: the stage's hash keeps it short.
+      const name = testName("alchemy-eu-local-uploads");
       const refused = yield* stack
         .deploy(
           Effect.gen(function* () {

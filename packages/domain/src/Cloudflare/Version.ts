@@ -26,6 +26,31 @@ export const DeployVersion = Context.Reference<number | undefined>("alchemy/Doma
 export const MIGRATION_WORKFLOW = "AlchemyDomainMigration";
 
 /**
+ * The migration Workflow of the models kept in `jurisdiction`: a Worker has
+ * one per jurisdiction its models are in (`AlchemyDomainMigrationEu`), since
+ * a run's params carry object ids. Models with no jurisdiction share
+ * `AlchemyDomainMigration`.
+ */
+export const migrationWorkflowClass = (jurisdiction: string | undefined) =>
+  jurisdiction === undefined
+    ? MIGRATION_WORKFLOW
+    : `${MIGRATION_WORKFLOW}${jurisdiction
+        .split(/[^A-Za-z0-9]+/)
+        .map((word) => word.slice(0, 1).toUpperCase() + word.slice(1))
+        .join("")}`;
+
+/**
+ * Where a Workflow runs for Durable Objects kept in `jurisdiction`. Workflows
+ * have no `"fedramp-high"`: `"fedramp"` is the closest they offer.
+ */
+export const workflowJurisdictionOf = (jurisdiction: string | undefined) =>
+  jurisdiction === undefined
+    ? undefined
+    : jurisdiction === "fedramp-high"
+      ? "fedramp"
+      : (jurisdiction as "eu" | "us" | "fedramp");
+
+/**
  * How far apart two passes over an old class must be before it may be
  * deleted. Cloudflare lists a Durable Object a few minutes after it is first
  * written: until then, a pass over an old class's listed objects may miss some.

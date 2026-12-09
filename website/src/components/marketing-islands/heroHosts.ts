@@ -1,13 +1,13 @@
 /**
  * The hero's provider reel: one program, declared and proved once, served
  * from seven providers. It holds all three parts: the infrastructure, an AI
- * process, and the model's rules. The bank is the model the rest of the
+ * process, and the model. The bank is the model the rest of the
  * page uses.
  *
  * The terminal sits over the card's right side from the line after the
  * process's opening, and hangs below the card. So the card is kept to 22
- * lines, and every line under that opening to 43 columns: the process's
- * declaration and the aggregate's handler are folded to their names.
+ * lines, and every line under that opening to 48 columns: the process's
+ * declaration is folded to its name.
  *
  * Props are plain objects: a prop accepts the resource's Effect directly
  * (`cluster: Cluster`), so nothing has to be yielded first.
@@ -16,12 +16,8 @@
  * Layer that keeps the ledger in that provider's database.
  */
 export const HOST_TEMPLATE = `export default ⟨0⟩(
-  "Api",
-  { main: import.meta.url⟨1⟩ },
-  Effect.gen(function* () {
-    const bank = yield* CustomerApi;
-    return { fetch: bank.fetch };
-  }).pipe(Effect.provide(⟨2⟩)),
+  "Api", { main: import.meta.url⟨1⟩ },
+  CustomerApi.pipe(Effect.provide(⟨2⟩)),
 );
 
 export class FraudReview extends AI.Process("FraudReview")\`
@@ -29,14 +25,10 @@ export class FraudReview extends AI.Process("FraudReview")\`
   stolen, send \${Bank.FreezeAccount}.
 \` {}
 
-export class Account extends
-  Domain.Aggregate("Account", {
-    decide: { WithdrawMoney },
-    invariants: {
-      NeverOverdrawn: ({ balance }) =>
-        balance >= 0,
-    },
-  }) {}`;
+export class Bank extends Domain.Model("Bank", {
+  aggregates: [Account, Customer],
+  views: [AccountSummary],
+}) {}`;
 
 export interface HostResource {
   id: string;
@@ -124,8 +116,7 @@ export const hostSource = (values: readonly string[]) =>
 
 /**
  * The same program for narrow screens: the props sit one per line, and the
- * process's declaration and the aggregate's handlers are folded to their
- * names, so no line passes ~42 columns and the card stays short. Slot ⟨1⟩ holds the host's extra props on a line of their own.
+ * process's declaration is folded to its name, so no line passes ~42 columns and the card stays short. Slot ⟨1⟩ holds the host's extra props on a line of their own.
  */
 export const HOST_TEMPLATE_COMPACT = `export default ⟨0⟩(
   "Api",
@@ -133,10 +124,7 @@ export const HOST_TEMPLATE_COMPACT = `export default ⟨0⟩(
     main: import.meta.url,
     ⟨1⟩
   },
-  Effect.gen(function* () {
-    const bank = yield* CustomerApi;
-    return { fetch: bank.fetch };
-  }).pipe(Effect.provide(⟨2⟩)),
+  CustomerApi.pipe(Effect.provide(⟨2⟩)),
 );
 
 export class FraudReview extends
@@ -145,10 +133,10 @@ export class FraudReview extends
   stolen, send \${Bank.FreezeAccount}.
 \` {}
 
-export class Account extends
-  Domain.Aggregate("Account", {
-    decide: { WithdrawMoney },
-    invariants: { NeverOverdrawn },
+export class Bank extends
+  Domain.Model("Bank", {
+    aggregates: [Account, Customer],
+    views: [AccountSummary],
   }) {}`;
 
 /** A host's values for the compact template. */

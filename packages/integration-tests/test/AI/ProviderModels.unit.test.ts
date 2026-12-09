@@ -98,6 +98,47 @@ describe("AI models on Anthropic and OpenAI", { tags }, () => {
     }),
   );
 
+  test.effect("what the LLM can take is said on the Layer, and the harness reads it there", () =>
+    Effect.gen(function* () {
+      const optionsOf = <Self>(
+        model: AI.ModelClass<Self, string>,
+        live: Layer.Layer<Self, unknown>,
+      ) =>
+        Effect.service(model as Context.Key<Self, ModelService>).pipe(
+          Effect.map((service) => service.options),
+          Effect.provide(live),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({}))),
+        );
+      const never = Layer.succeed(LanguageModel.LanguageModel, undefined as never);
+
+      expect(
+        yield* optionsOf(
+          Smart,
+          AIAnthropic.Model(Smart, {
+            model: "claude-opus-5-5",
+            apiKey: Redacted.make("sk-ant-test"),
+            contextWindow: 200_000,
+            images: true,
+          }),
+        ),
+      ).toEqual({ contextWindow: 200_000, images: true });
+      expect(
+        yield* optionsOf(
+          Fast,
+          AIOpenAI.Model(Fast, {
+            model: "gpt-5.4-mini",
+            apiKey: Redacted.make("sk-test"),
+            maxTokens: 4096,
+          }),
+        ),
+      ).toEqual({ maxTokens: 4096 });
+      expect(yield* optionsOf(Fast, Fast.layer(never, { contextWindow: 32_000 }))).toEqual({
+        contextWindow: 32_000,
+      });
+      expect(yield* optionsOf(Fast, Fast.layer(never))).toEqual({});
+    }),
+  );
+
   test.effect("a missing key fails where the Layer is built", () =>
     Effect.gen(function* () {
       const exit = yield* ask(
