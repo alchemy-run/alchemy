@@ -617,6 +617,10 @@ export default defineConfig({
                   label: "Workers for Platforms",
                   link: "/cloudflare/compute/workers-for-platforms",
                 },
+                {
+                  label: "A Worker per tenant",
+                  link: "/cloudflare/compute/workers-for-platforms-multi-tenant",
+                },
               ],
             },
             {
