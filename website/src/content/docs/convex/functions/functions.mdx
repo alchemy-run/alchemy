@@ -34,7 +34,14 @@ yield* Convex.Functions("Functions", {
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
 
-The push doesn't generate code or check types. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
+## How it differs from `convex deploy`
+
+- No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
+- No typecheck.
+- No WorkOS AuthKit setup: `authKit` in `convex.json` is ignored.
+- All modules go in one plain JSON request.
+
+Your project needs `convex` 1.48.0 or a later 1.x version. Another version fails with `UnsupportedConvexVersion`.
 
 ## The key it pushes with
 
@@ -63,9 +70,27 @@ Convex makes the new code live in one last request. A failure before that reques
 - `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
 - `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
-- `ConcurrentPush`: another push kept changing the schema during this one.
+- `ConcurrentPush`: another push, or a change of a variable, ran at the same time. Deploy again.
 
 If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
+
+## Checks before the push
+
+Like `convex deploy` without a terminal, the deploy stops before the push when the push would:
+
+- drop an index of a table with 100,000 documents or more (`LargeIndexDeletion`),
+- add an index that isn't staged to such a table, because the deploy would wait for its backfill (`LargeIndexBackfill`),
+- discard the validation of a staged validator (`StagedValidatorDeletion`).
+
+Each error lists the indexes or tables. Allow the first two with `skipLargeIndexesCheck`, and the third with `allowUnstagingSchema`:
+
+```typescript
+yield* Convex.Functions("Functions", {
+  deployment,
+  rootDir: ".",
+  skipLargeIndexesCheck: true,
+});
+```
 
 ## Bind resources from your functions
 
