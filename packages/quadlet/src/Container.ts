@@ -1,3 +1,5 @@
+import type { ContainerRuntime } from "@alchemy.run/docker/ContainerRuntime";
+import type * as Bundle from "alchemy/Bundle/Bundle";
 import * as Output from "alchemy/Output";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -5,10 +7,12 @@ import type { LookupMethod, Resource } from "alchemy/Resource";
 import { createContainerRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
 import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { envString, packEnvValueKeepRedacted } from "alchemy/RuntimeContext";
+import { Stack } from "alchemy/Stack";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { PullPolicy } from "./Image.ts";
 import { buildSpecOf, prepareBuild, type BuildLikeProps } from "./internal/build.ts";
+import { prepareMain } from "./internal/main.ts";
 import {
   makeLifecycle,
   QuadletImageSourceError,
@@ -78,6 +82,33 @@ export interface ContainerProps
    * is first pulled, so pin a digest (`image@sha256:…`) to control what runs.
    */
   image?: string | ImageReference;
+  /**
+   * Bundle an Effect program into the image: its entry, usually `import.meta.url`.
+   * Alchemy bundles it with rolldown, wraps it in a Dockerfile and builds that on
+   * the host. A string `image` beside it is the base the program runs on, and
+   * `context` / `dockerfile` build that base from your own Dockerfile.
+   *
+   * The program rebuilds, and the container restarts, when the bundle changes.
+   */
+  main?: string;
+  /**
+   * The runtime a bundled `main` runs on, with the version of the base image's tag.
+   * `"node24"` runs on `node:24-slim`, `"bun1.3.13"` on `oven/bun:1.3.13`.
+   * @default "node"
+   */
+  runtime?: ContainerRuntime;
+  /**
+   * The port a bundled `main` listens on, written to the image's `ENV PORT` and
+   * `EXPOSE`. Publish it with `publishPort`.
+   */
+  port?: number;
+  /**
+   * The named export to load from `main`.
+   * @default "default"
+   */
+  handler?: string;
+  /** Bundler configuration for `main`: tree-shaking purity, externals and so on. */
+  bundle?: Bundle.BundleConfig;
   /**
    * Options for the build that `context` or `dockerfile` asks for. Setting
    * them beside `image` is an error: nothing builds that image.
@@ -298,13 +329,14 @@ const ownedSecretsOf = (props: ContainerProps, name: string): OwnedSecret[] =>
   );
 
 /** The props with every plain `env` entry folded into `environment`; a secret of the same name wins. */
-const withPlainEnv = (props: ContainerProps): ContainerProps => {
+const withPlainEnv = (props: ContainerProps, base: Record<string, string>): ContainerProps => {
   const entries = Object.entries(props.env ?? {});
-  if (entries.length === 0) return props;
+  if (entries.length === 0 && Object.keys(base).length === 0) return props;
   const secrets = new Set(
     entries.filter(([, value]) => Redacted.isRedacted(value)).map(([k]) => k),
   );
-  const environment: Record<string, string> = {};
+  // What the platform sets comes first: `environment` and `env` override it.
+  const environment: Record<string, string> = { ...base };
   for (const [key, value] of Object.entries(props.environment ?? {})) {
     if (!secrets.has(key)) environment[key] = value;
   }
@@ -319,9 +351,43 @@ const withPlainEnv = (props: ContainerProps): ContainerProps => {
 const validateSource = (props: ContainerProps, name: string) => {
   const fail = (message: string) => new QuadletImageSourceError({ resource: name, message });
   const builds = props.context !== undefined || props.dockerfile !== undefined;
+  if (props.main !== undefined) {
+    // The bundle's layer is a `FROM <base>`: a `.build` file is not a reference it can take.
+    if (typeof props.image === "object") {
+      return fail(
+        `Container '${name}' sets 'main' and an image resource: 'main' needs a registry reference as its base, because a Dockerfile 'FROM' cannot name a Quadlet image.`,
+      );
+    }
+    if (props.image !== undefined && builds) {
+      return fail(
+        `Container '${name}' sets 'main' with both 'image' and 'context' / 'dockerfile': the base is one or the other.`,
+      );
+    }
+    if (typeof props.dockerfile === "object" && props.context !== undefined) {
+      return fail(
+        `Container '${name}' sets an inline 'dockerfile' and 'context': inline content builds in an empty context, so drop 'context' or pass a Dockerfile path.`,
+      );
+    }
+    if (props.build !== undefined) {
+      return fail(
+        `Container '${name}' sets 'build' beside 'main': use 'bundle' for the bundler, and set arguments in the 'dockerfile'.`,
+      );
+    }
+    return undefined;
+  }
+  if (
+    props.runtime !== undefined ||
+    props.port !== undefined ||
+    props.handler !== undefined ||
+    props.bundle !== undefined
+  ) {
+    return fail(
+      `Container '${name}' sets 'runtime', 'port', 'handler' or 'bundle' without 'main': they describe a bundled program.`,
+    );
+  }
   if (props.image === undefined && !builds) {
     return fail(
-      `Container '${name}' has no image source: set 'image', or 'context' and/or 'dockerfile' to build one.`,
+      `Container '${name}' has no image source: set 'image', 'context' and/or 'dockerfile' to build one, or 'main' to bundle a program.`,
     );
   }
   if (props.image !== undefined && builds) {
@@ -346,16 +412,32 @@ export const ContainerProvider = () =>
   Provider.effect(
     Container,
     Effect.gen(function* () {
+      const stack = yield* Stack;
+      // The bundled program's bootstrap reads these to rebuild the Stack when the container starts.
+      const programEnv = (props: ContainerProps): Record<string, string> => ({
+        ALCHEMY_STACK_NAME: stack.name,
+        ALCHEMY_STAGE: stack.stage,
+        ALCHEMY_PHASE: "runtime",
+        ...(props.port === undefined ? {} : { PORT: String(props.port) }),
+      });
+
       const lifecycle = yield* makeLifecycle<ContainerProps>({
         kind: "container",
         validate: (props, name) => validateSource(props, name),
         // A container that builds its image owns a `.build` file; the lifecycle points `Image=` at it.
         companion: (props, name) => {
-          if (props.context === undefined && props.dockerfile === undefined) return undefined;
+          if (
+            props.main === undefined &&
+            props.context === undefined &&
+            props.dockerfile === undefined
+          ) {
+            return undefined;
+          }
           const companionName = `${name}-container`;
           const build: BuildLikeProps = {
-            context: props.context,
-            dockerfile: props.dockerfile,
+            // A bundled program reads its own context; its environment's is read by the bundler's plan.
+            context: props.main === undefined ? props.context : undefined,
+            dockerfile: props.main === undefined ? props.dockerfile : undefined,
             buildArgs: props.build?.args,
             target: props.build?.target,
             pull: props.build?.pull,
@@ -370,7 +452,26 @@ export const ContainerProvider = () =>
           };
           return {
             name: companionName,
-            prepare: (transport) => prepareBuild(build, "container", name, transport),
+            prepare: (transport) =>
+              props.main === undefined
+                ? prepareBuild(build, "container", name, transport)
+                : prepareMain(
+                    build,
+                    {
+                      main: props.main,
+                      runtime: props.runtime,
+                      port: props.port,
+                      handler: props.handler,
+                      bundle: props.bundle,
+                      image: typeof props.image === "string" ? props.image : undefined,
+                      dockerfile: props.dockerfile,
+                      context: props.context,
+                      isExternal: props.isExternal,
+                    },
+                    "container",
+                    name,
+                    transport,
+                  ),
             specOf: (staged) => buildSpecOf(build, companionName, staged),
           };
         },
@@ -378,7 +479,10 @@ export const ContainerProvider = () =>
         specOf: (props, name) => ({
           kind: "container",
           name,
-          body: mergeSections(renderContainer(withPlainEnv(props)), props.container),
+          body: mergeSections(
+            renderContainer(withPlainEnv(props, props.main === undefined ? {} : programEnv(props))),
+            props.container,
+          ),
           first:
             props.image === undefined
               ? undefined

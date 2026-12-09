@@ -53,6 +53,9 @@
     "build": "pnpm -r --filter \"{.}...\" run build:package",
     "build:package": "node scripts/build.ts"
   },
+  "dependencies": {
+    "@alchemy.run/docker": "workspace:*"
+  },
   "devDependencies": {
     "@types/bun": "catalog:",
     "@types/node": "catalog:",

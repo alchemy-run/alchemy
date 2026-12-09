@@ -11,8 +11,11 @@ export type SecretRef = string | { readonly secretName: string; readonly secretI
 
 /** A published port, shaped like `Docker.Container`'s port mapping. */
 export interface PortMapping {
-  /** Port on the host. */
-  external: number | string;
+  /**
+   * Port on the host. Leave it out and Podman picks a free one: read it back
+   * with `podman port <container> <internal>`.
+   */
+  external?: number | string;
   /** Port inside the container. */
   internal: number | string;
   /** @default "tcp" */
@@ -156,10 +159,15 @@ const put = (
   section[key] = value;
 };
 
-const portOf = (port: PortMapping) =>
-  `${port.hostIp ? `${port.hostIp}:` : ""}${port.external}:${port.internal}${
-    port.protocol && port.protocol !== "tcp" ? `/${port.protocol}` : ""
-  }`;
+const portOf = (port: PortMapping) => {
+  const protocol = port.protocol && port.protocol !== "tcp" ? `/${port.protocol}` : "";
+  const host = port.hostIp ? `${port.hostIp}:` : "";
+  // `ip::container` and a bare `container` both leave the host port to Podman.
+  if (port.external === undefined || port.external === "") {
+    return `${host}${port.hostIp ? ":" : ""}${port.internal}${protocol}`;
+  }
+  return `${host}${port.external}:${port.internal}${protocol}`;
+};
 
 const volumeOf = (mount: VolumeMount) => {
   const flags = [...(mount.readOnly ? ["ro"] : []), ...(mount.options ?? [])];

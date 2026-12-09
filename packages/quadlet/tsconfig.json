@@ -13,6 +13,9 @@
   },
   "references": [
     {
+      "path": "../docker/tsconfig.json"
+    },
+    {
       "path": "../alchemy/tsconfig.json"
     }
   ]

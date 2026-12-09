@@ -9,6 +9,7 @@ import {
   readBuildSource,
   stageDirOf,
   type BuildSource,
+  type ReadBuildSource,
   type RegistryAuth,
   type StageFile,
 } from "./stage.ts";
@@ -43,7 +44,18 @@ export const prepareBuild = (
   transport: Transport,
 ) =>
   Effect.gen(function* () {
-    const source = yield* readBuildSource(props);
+    return yield* stageBuild(props, stageKind, name, transport, yield* readBuildSource(props));
+  });
+
+/** Describe the staged directory for a build source that is already read: a context, or a bundled program. */
+export const stageBuild = (
+  props: BuildLikeProps,
+  stageKind: string,
+  name: string,
+  transport: Transport,
+  source: ReadBuildSource,
+) =>
+  Effect.gen(function* () {
     const dir = yield* stageDirOf(transport, props.scope ?? "system", stageKind, name);
     const files: StageFile[] = [
       { path: "context", mode: 0o755, bytes: undefined },

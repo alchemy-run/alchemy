@@ -13453,6 +13453,10 @@ importers:
         version: 8.22.2
 
   packages/quadlet:
+    dependencies:
+      '@alchemy.run/docker':
+        specifier: workspace:*
+        version: link:../docker
     devDependencies:
       '@types/bun':
         specifier: 'catalog:'
