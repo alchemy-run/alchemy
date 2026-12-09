@@ -1,6 +1,7 @@
 import * as Provider from "alchemy/Provider";
 import * as Layer from "effect/Layer";
 import { Container, ContainerProvider } from "./Container.ts";
+import { Image, ImageProvider } from "./Image.ts";
 import { Network, NetworkProvider } from "./Network.ts";
 import { Pod, PodProvider } from "./Pod.ts";
 import { Secret, SecretProvider } from "./Secret.ts";
@@ -21,7 +22,10 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
  * ```
  */
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([Container, Pod, Network, Volume, Secret])).pipe(
+  Layer.effect(
+    Providers,
+    Provider.collection([Container, Pod, Network, Volume, Secret, Image]),
+  ).pipe(
     Layer.provide(
       Layer.mergeAll(
         ContainerProvider(),
@@ -29,6 +33,7 @@ export const providers = () =>
         NetworkProvider(),
         VolumeProvider(),
         SecretProvider(),
+        ImageProvider(),
       ),
     ),
   );

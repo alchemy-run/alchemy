@@ -58,8 +58,10 @@ export const loadState = (unit: string) => property(unit, "LoadState");
 export const activeState = (unit: string) => property(unit, "ActiveState");
 
 /** Whether `podman <kind> exists <name>` finds the object. */
-export const podmanExists = (kind: "container" | "volume" | "network" | "pod", name: string) =>
-  run(["podman", kind, "exists", name]).pipe(Effect.map((result) => result.exitCode === 0));
+export const podmanExists = (
+  kind: "container" | "volume" | "network" | "pod" | "image",
+  name: string,
+) => run(["podman", kind, "exists", name]).pipe(Effect.map((result) => result.exitCode === 0));
 
 /** A container as `podman inspect` reports it: the settings the engine actually applied. */
 export interface InspectedContainer {

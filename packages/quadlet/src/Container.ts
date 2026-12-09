@@ -80,6 +80,10 @@ export interface Container extends Resource<
  * sections take any other Quadlet key, and win over a typed prop that sets the
  * same one.
  *
+ * `TimeoutStartSec` defaults to 900 seconds: a container that pulls its image
+ * when it starts would otherwise be killed by systemd's 90 second default. A
+ * `Quadlet.Image` pulls ahead of the container instead.
+ *
  * ### Declaring a container
  * **Example:** A web server
  * ```typescript
@@ -203,7 +207,11 @@ export const ContainerProvider = () =>
           body: mergeSections(renderContainer(props), props.container),
           first: ["Image", props.image],
           unit: props.unit,
-          service: mergeSections(props.restart ? { Restart: props.restart } : {}, props.service),
+          // A container that pulls its image inside its own start would hit systemd's 90s default.
+          service: mergeSections(
+            { TimeoutStartSec: "900", ...(props.restart ? { Restart: props.restart } : {}) },
+            props.service,
+          ),
           install: props.enabled !== false,
           scope: props.scope ?? "system",
         }),

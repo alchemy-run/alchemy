@@ -85,6 +85,80 @@ test.provider(
 );
 
 test.provider(
+  "renders only keys the Quadlet generator accepts, for every typed prop",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+
+      const deploy = () =>
+        Effect.gen(function* () {
+          const pod = yield* Quadlet.Pod("pod", {
+            ports: [{ external: 18080, internal: 80, hostIp: "127.0.0.1", protocol: "udp" }],
+            networks: ["host"],
+            volumes: [{ source: "/tmp", target: "/pod-tmp", readOnly: true, options: ["z"] }],
+            labels: { "acme.tier": "web tier" },
+            hostname: "podhost",
+            dns: ["9.9.9.9"],
+            scope: "user",
+            running: false,
+          });
+          const secret = yield* Quadlet.Secret("secret", { value: Redacted.make("v") });
+          const app = yield* Quadlet.Container("app", {
+            image: "docker.io/library/alpine:3",
+            exec: ["echo", "it's 100%", "$HOME"],
+            entrypoint: ["/bin/sh", "-c"],
+            environment: { A: "1" },
+            environmentFiles: ["/etc/hostname"],
+            secrets: [
+              secret,
+              { secret, type: "mount", target: "token", mode: "0400", uid: "0", gid: "0" },
+            ],
+            pod,
+            user: "1000",
+            group: "1000",
+            workdir: "/tmp",
+            tmpfs: [{ path: "/scratch", size: "8m", mode: "1777" }],
+            readOnly: true,
+            devices: ["/dev/null"],
+            capabilities: { add: ["NET_RAW"], drop: ["MKNOD"] },
+            memory: "128m",
+            autoUpdate: "registry",
+            healthCheck: {
+              command: "true",
+              interval: "10s",
+              timeout: "3s",
+              retries: 2,
+              startPeriod: "1s",
+              onFailure: "kill",
+            },
+            hostname: "apphost",
+            dns: ["9.9.9.9"],
+            labels: { "acme.owner": "team a" },
+            restart: "always",
+            scope: "user",
+            running: false,
+          });
+          return { pod, app };
+        });
+
+      yield* stack.destroy();
+      const { app, pod } = yield* stack.deploy(deploy());
+
+      // The generator turned both files into units: it drops a file with a key it rejects.
+      expect(app.unitState?.loadState).toBe("loaded");
+      expect(pod.unitState?.loadState).toBe("loaded");
+      const file = yield* fs.readFileString(app.path);
+      expect(file).toContain('Exec=echo "it\'s 100%%" $$HOME');
+      expect(file).toContain(`Pod=${pod.ref}`);
+      expect(file).toContain("Secret=");
+      expect(file).toContain("type=mount,target=token,mode=0400,uid=0,gid=0");
+
+      yield* stack.destroy();
+    }),
+  { tags: tags("container"), timeout: 120_000 },
+);
+
+test.provider(
   "restarts a container that reads a secret when the secret is rotated",
   (stack) =>
     Effect.gen(function* () {

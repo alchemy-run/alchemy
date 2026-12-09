@@ -1,4 +1,5 @@
 export * from "./Container.ts";
+export * from "./Image.ts";
 export type { HostInput, QuadletHost } from "./internal/host.ts";
 export {
   QuadletUnitError,

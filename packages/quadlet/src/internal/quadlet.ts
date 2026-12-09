@@ -117,17 +117,97 @@ export class QuadletVolumeChangeError extends Data.TaggedError("QuadletVolumeCha
   readonly message: string;
 }> {}
 
-export type Kind = "container" | "pod" | "network" | "volume";
+export type Kind =
+  | "container"
+  | "pod"
+  | "network"
+  | "volume"
+  | "image"
+  | "build"
+  | "kube"
+  | "artifact";
+
+interface KindInfo {
+  /** The section the file's own keys live in. */
+  readonly section: string;
+  /** What `<name>` becomes in the generated unit: `<name><suffix>.service`. */
+  readonly suffix: string;
+  /** The key that names the Podman object the unit creates, if one key does. */
+  readonly object: string | undefined;
+  /** What the object is called when the file does not say: `systemd-<name>`. Without it the key is required. */
+  readonly defaultObject: boolean;
+  /** The `podman` subcommand that finds the object. `undefined` when the unit is not an object. */
+  readonly podman: PodmanKind | undefined;
+  /** Whether deleting the resource removes the object. A cached image or artifact is left for the next user. */
+  readonly removesObject: boolean;
+}
 
 const KINDS = {
-  container: { section: "Container", suffix: "", object: "ContainerName", podman: undefined },
-  pod: { section: "Pod", suffix: "-pod", object: "PodName", podman: "pod" },
-  network: { section: "Network", suffix: "-network", object: "NetworkName", podman: "network" },
-  volume: { section: "Volume", suffix: "-volume", object: "VolumeName", podman: "volume" },
-} as const satisfies Record<
-  Kind,
-  { section: string; suffix: string; object: string; podman: PodmanKind | undefined }
->;
+  container: {
+    section: "Container",
+    suffix: "",
+    object: "ContainerName",
+    defaultObject: true,
+    podman: undefined,
+    removesObject: false,
+  },
+  pod: {
+    section: "Pod",
+    suffix: "-pod",
+    object: "PodName",
+    defaultObject: true,
+    podman: "pod",
+    removesObject: true,
+  },
+  network: {
+    section: "Network",
+    suffix: "-network",
+    object: "NetworkName",
+    defaultObject: true,
+    podman: "network",
+    removesObject: true,
+  },
+  volume: {
+    section: "Volume",
+    suffix: "-volume",
+    object: "VolumeName",
+    defaultObject: true,
+    podman: "volume",
+    removesObject: true,
+  },
+  image: {
+    section: "Image",
+    suffix: "-image",
+    object: "Image",
+    defaultObject: false,
+    podman: "image",
+    removesObject: false,
+  },
+  build: {
+    section: "Build",
+    suffix: "-build",
+    object: "ImageTag",
+    defaultObject: false,
+    podman: "image",
+    removesObject: false,
+  },
+  kube: {
+    section: "Kube",
+    suffix: "",
+    object: undefined,
+    defaultObject: false,
+    podman: undefined,
+    removesObject: false,
+  },
+  artifact: {
+    section: "Artifact",
+    suffix: "-artifact",
+    object: "Artifact",
+    defaultObject: false,
+    podman: "artifact",
+    removesObject: false,
+  },
+} as const satisfies Record<Kind, KindInfo>;
 
 /** What a resource contributes to the file: its own section, and whether systemd starts it at boot. */
 export interface FileSpec {
@@ -207,9 +287,19 @@ export const parseMarker = (content: string): Record<string, string> =>
 export const unitNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
   `${lastOf(spec.body.ServiceName) ?? `${spec.name}${KINDS[spec.kind].suffix}`}.service`;
 
-/** The Podman object the unit creates. */
-export const objectNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
-  lastOf(spec.body[KINDS[spec.kind].object]) ?? `systemd-${spec.name}`;
+/**
+ * The Podman object the unit creates: the file's own key (`VolumeName=`,
+ * `ImageTag=`, `Image=`), else `systemd-<name>`. A kube file creates several
+ * objects, so it reports its name.
+ */
+export const objectNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body" | "first">) => {
+  const info: KindInfo = KINDS[spec.kind];
+  if (info.object === undefined) return spec.name;
+  const own =
+    lastOf(spec.body[info.object]) ??
+    (spec.first?.[0] === info.object ? lastOf(spec.first[1]) : undefined);
+  return own ?? (info.defaultObject ? `systemd-${spec.name}` : spec.name);
+};
 
 /** The name a resource's file is given: the `name` prop, else one generated from the stack, stage and logical id. */
 export const physicalNameOf = (
@@ -242,7 +332,10 @@ export interface LifecycleConfig<P extends QuadletProps> {
   readonly mode: "service" | "object";
   /** Whether the unit should be running, in `service` mode. `undefined` means yes. */
   readonly running: (props: P) => boolean | undefined;
-  /** Restart a running unit when its file changes, in `service` mode. */
+  /**
+   * Run the unit again when its file changes: restart a running service, or
+   * rerun the oneshot of an `object` unit (a rebuild).
+   */
   readonly restartOnChange: boolean;
   /**
    * What a change to the kind's own section means for the object that exists.
@@ -446,8 +539,11 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           const active = before.activeState === "active";
           if (config.mode === "object" && podmanKind !== undefined) {
             // Restart, not start: a network's service stays active after its object was removed.
+            // A changed file runs the unit again too: a rebuilt image is a new image.
             const exists = yield* makePodman(transport).exists(podmanKind, objectNameOf(spec));
-            if (!exists) yield* systemctl.restart(spec.scope, unitName);
+            if (!exists || (changed && config.restartOnChange)) {
+              yield* systemctl.restart(spec.scope, unitName);
+            }
           } else if (config.running(news) === false) {
             if (active) yield* systemctl.stop(spec.scope, unitName);
           } else if (!active) {
@@ -489,7 +585,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           yield* systemctl.daemonReload(output.scope);
 
           // The generated unit only creates the object, and stopping it keeps it.
-          if (podmanKind !== undefined) {
+          if (podmanKind !== undefined && KINDS[config.kind].removesObject) {
             yield* makePodman(transport).remove(podmanKind, output.objectName);
           }
         }),
@@ -505,9 +601,10 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           const content = yield* transport.readFileIfPresent(file);
           if (content === undefined) return undefined;
 
-          const body = {
+          const objectKey: string | undefined = KINDS[config.kind].object;
+          const body: Record<string, QuadletValue> = {
             ServiceName: keyOf(content, "ServiceName") ?? [],
-            [KINDS[config.kind].object]: keyOf(content, KINDS[config.kind].object) ?? [],
+            ...(objectKey ? { [objectKey]: keyOf(content, objectKey) ?? [] } : {}),
           };
           const named = { kind: config.kind, name: input.name, body } satisfies Pick<
             FileSpec,

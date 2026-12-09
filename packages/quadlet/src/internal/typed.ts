@@ -122,7 +122,8 @@ const refOf = (value: QuadletRef) => (typeof value === "string" ? value : value.
 const secretNameOf = (value: SecretRef) => (typeof value === "string" ? value : value.secretName);
 
 /** Neutralize what systemd expands in a unit value: `%` specifiers and `$` variables. */
-const literal = (value: string) => value.replaceAll("%", "%%").replaceAll("$", "$$");
+// A function replacer: in a replacement string `$$` means one `$`, which would escape nothing.
+const literal = (value: string) => value.replaceAll("%", () => "%%").replaceAll("$", () => "$$");
 
 /** A word systemd splits on whitespace: quote it when it would split or unquote. */
 const word = (value: string) =>

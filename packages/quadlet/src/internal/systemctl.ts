@@ -93,15 +93,15 @@ export const makeSystemctl = (transport: Transport) => {
 export type Systemctl = ReturnType<typeof makeSystemctl>;
 
 /** The `podman` object kinds a Quadlet file creates. */
-export type PodmanKind = "volume" | "network" | "pod";
+export type PodmanKind = "volume" | "network" | "pod" | "image" | "artifact";
 
-/** `podman <kind> exists`, for the object a Quadlet unit created. */
+/** `podman <kind> exists`, for the object a Quadlet unit created. An artifact has no `exists`: `inspect` fails when it is missing. */
 export const makePodman = (transport: Transport) => {
   const argv = (...args: ReadonlyArray<string>) => ["podman", ...args];
   return {
     exists: (kind: PodmanKind, name: string) =>
       transport
-        .exec(argv(kind, "exists", name))
+        .exec(argv(kind, kind === "artifact" ? "inspect" : "exists", name))
         .pipe(Effect.map((result) => result.exitCode === 0)),
     /** Remove an object. Never forced: that would remove the containers using it. A missing object is not an error. */
     remove: (kind: PodmanKind, name: string) =>
