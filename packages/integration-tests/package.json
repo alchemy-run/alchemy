@@ -133,6 +133,7 @@
     "astro": "catalog:",
     "aws4fetch": "catalog:",
     "convex": "1.49.0",
+    "convex-test": "^0.0.76",
     "cross-fetch": "catalog:",
     "debug": "catalog:",
     "drizzle-kit": "catalog:",

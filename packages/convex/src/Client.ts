@@ -10,15 +10,12 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ConvexFunctionError } from "./Errors.ts";
+import type { ConvexFunctionError } from "./Errors.ts";
 import {
   type Args,
-  convexErrorData,
-  decodeFailure,
   decodeSuccess,
   encodeArgs,
   type Failure,
@@ -26,6 +23,7 @@ import {
   type FunctionKind,
   type Success,
 } from "./Function.ts";
+import { call, rejected, type Send } from "./internal/call.ts";
 
 /** A public function a client may call. */
 export type Callable<Kind extends FunctionKind> = FunctionDeclaration<
@@ -79,48 +77,56 @@ export class Subscriptions extends Context.Service<Subscriptions, SubscriptionsS
   "Convex.Subscriptions",
 ) {}
 
-type Send = (reference: FunctionReference<any>, args: Record<string, unknown>) => Promise<unknown>;
-
-/** A thrown error as the call's typed failure, or a `ConvexFunctionError`. */
-const rejected = (fn: FunctionDeclaration, cause: unknown) =>
-  Option.match(convexErrorData(cause), {
-    onNone: () =>
-      Effect.fail(
-        new ConvexFunctionError({
-          path: fn.path,
-          message: String((cause as Error)?.message ?? cause),
-        }),
-      ),
-    onSome: (data) =>
-      decodeFailure(fn, data, cause).pipe(
-        Effect.catchDefect(() =>
-          Effect.fail(
-            new ConvexFunctionError({ path: fn.path, message: "undeclared failure", data }),
-          ),
-        ),
-      ),
-  });
-
-const call = (send: Send) =>
-  Effect.fn(function* (fn: FunctionDeclaration, args: unknown) {
-    const encoded = yield* encodeArgs(fn, args);
-    // Settle here: what a rejection means depends on the declaration.
-    const settled = yield* Effect.promise(() =>
-      send(makeFunctionReference(fn.path), encoded).then(
-        (value) => ({ _tag: "Resolved" as const, value }),
-        (cause: unknown) => ({ _tag: "Rejected" as const, cause }),
-      ),
-    );
-    if (settled._tag === "Rejected") return yield* rejected(fn, settled.cause);
-    return yield* decodeSuccess(fn, settled.value);
-  });
-
 const makeClient = (send: { query: Send; mutation: Send; action: Send }): ClientShape =>
   ({
     query: call(send.query),
     mutation: call(send.mutation),
     action: call(send.action),
   }) as ClientShape;
+
+/** What a {@link ClientTest} calls: `convex-test`'s `convexTest(...)`, or `t.withIdentity(...)`. */
+export interface TestBackend {
+  query(reference: FunctionReference<"query">, args: Record<string, unknown>): Promise<unknown>;
+  mutation(
+    reference: FunctionReference<"mutation">,
+    args: Record<string, unknown>,
+  ): Promise<unknown>;
+  action(reference: FunctionReference<"action">, args: Record<string, unknown>): Promise<unknown>;
+}
+
+/**
+ * A {@link Client} over `convex-test`'s in-memory backend, so a test calls
+ * functions by their declarations with no deployment.
+ *
+ * ### Testing Functions
+ * **Example:** Call a mutation, then a query, in memory
+ * ```typescript
+ * import { convexTest } from "convex-test";
+ * import schema from "../convex/schema.ts";
+ *
+ * const t = convexTest(schema, import.meta.glob("../convex/**\/*.ts"));
+ * const program = Effect.gen(function* () {
+ *   const convex = yield* Convex.Client;
+ *   yield* convex.mutation(AddMessage, { channel: "general", body: "hi" });
+ *   return yield* convex.query(ListMessages, { channel: "general" });
+ * });
+ * program.pipe(Effect.provide(Convex.ClientTest(t)));
+ * ```
+ *
+ * @layer
+ * @provides Convex.Client
+ * @peer convex-test
+ * @product Functions
+ */
+export const ClientTest = (backend: TestBackend) =>
+  Layer.succeed(
+    Client,
+    makeClient({
+      query: (reference, args) => backend.query(reference, args),
+      mutation: (reference, args) => backend.mutation(reference, args),
+      action: (reference, args) => backend.action(reference, args),
+    }),
+  );
 
 /**
  * A {@link Client} over HTTP: one request per call, no subscriptions.
