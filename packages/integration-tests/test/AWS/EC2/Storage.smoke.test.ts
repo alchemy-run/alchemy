@@ -17,6 +17,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { driftActions } from "../drift.ts";
 import * as Test from "./VpcTest.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -66,6 +67,7 @@ test.provider(
             availabilityZone: AZ,
             size: 1,
             volumeType: "gp3",
+            tags: { backup: "daily" },
           });
           const volumeAttachment = yield* VolumeAttachment("StorageVolumeAttachment", {
             volumeId: volume.volumeId,
@@ -106,6 +108,22 @@ test.provider(
       );
       expect(attachment?.State).toBe("attached");
       expect(attachment?.Device).toBe("/dev/sdf");
+
+      // #4088: attaching the volume is not drift on the volume, and the
+      // attachment itself is observed.
+      expect(yield* driftActions(stack)).toMatchObject({
+        StorageVolume: "unchanged",
+        StorageVolumeAttachment: "unchanged",
+      });
+
+      // A tag removed outside the stack (e.g. one a backup policy selects
+      // on) is drift on the volume.
+      yield* EC2.deleteTags({
+        Resources: [volume.volumeId],
+        Tags: [{ Key: "backup" }],
+        DryRun: false,
+      });
+      expect((yield* driftActions(stack)).StorageVolume).toBe("drifted");
 
       // ENI attachment reached 'attached' on device index 1.
       expect(eniAttachment.status).toBe("attached");

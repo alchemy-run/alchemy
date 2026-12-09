@@ -34,7 +34,7 @@ const Stack = Alchemy.Stack(
   }).pipe(Effect.provide(MountContainerLive)),
 );
 
-const stack = beforeAll(deploy(Stack));
+const stack = beforeAll(deploy(Stack), { timeout: 300_000 });
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 
 const call = (path: string, init?: { method?: "PUT"; body?: string }) =>
@@ -479,6 +479,26 @@ describe("MountDisk", () => {
         Effect.catchTag("MountRouteFailed", (e) => Effect.succeed(e.text)),
       );
       expect(body).toBe("through fuse");
+    }),
+    { tags: [...tags, "provider:cloudflare:container"], timeout: 300_000 },
+  );
+
+  test(
+    "an exclusive mount holds the disk: a second client can't write",
+    Effect.gen(function* () {
+      const { url } = yield* stack;
+      const client = yield* HttpClient.HttpClient;
+      const body = yield* client.get(`${url}/mount-exclusive`).pipe(
+        Effect.flatMap((res) =>
+          Effect.flatMap(res.text, (text) =>
+            res.status === 200 ? Effect.succeed(text) : Effect.fail(new MountRouteFailed({ text })),
+          ),
+        ),
+        Effect.timeout("30 seconds"),
+        Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 7 }),
+        Effect.catchTag("MountRouteFailed", (e) => Effect.succeed(e.text)),
+      );
+      expect(body).toBe("second client can't write");
     }),
     { tags: [...tags, "provider:cloudflare:container"], timeout: 300_000 },
   );

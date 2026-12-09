@@ -65,6 +65,14 @@ export type ClusterNetwork =
       readonly tag: string;
     }
   | {
+      /** A Railway project's private network; runners run as a Service in it. */
+      readonly kind: "railway";
+      /** The Railway Project (a `Railway.Project`). */
+      readonly project: unknown;
+      /** Its environment (a `Railway.Environment`), when not the primary one. */
+      readonly environment?: unknown;
+    }
+  | {
       /** A Kubernetes cluster; runners run as a Deployment in its namespace. */
       readonly kind: "kubernetes";
       /** The cluster, as `@alchemy.run/kubernetes` takes it. */
@@ -127,7 +135,7 @@ export const fromUrl = (
   );
 
 /**
- * The variable a runner reads the size of its database pools from: a pool's
+ * The variable a runner reads the size of its database pool from: a pool's
  * `databaseConnections`, set on every runner it starts.
  *
  * @internal
@@ -135,10 +143,10 @@ export const fromUrl = (
 export const DATABASE_MAX_CONNECTIONS = "CLUSTER_DATABASE_MAX_CONNECTIONS";
 
 /**
- * At most how many connections each of a runner's pools to the cluster's
- * database holds (`DATABASE_MAX_CONNECTIONS`), or `undefined` for the
- * client's default. A runner holds two such pools: the cluster's own (its
- * shards and messages) and, when it hosts a Domain model, the models' storage.
+ * At most how many connections a runner's pool to the cluster's database
+ * holds (`DATABASE_MAX_CONNECTIONS`), or `undefined` for the client's
+ * default. The cluster's own work (its shards and messages) and the storage
+ * of the objects the runner hosts share that pool.
  *
  * @internal
  */

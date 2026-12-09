@@ -45,6 +45,7 @@ import { maybeQueueShim } from "../Queues/QueueShim.ts";
 import { isBucket } from "../R2/Bucket.ts";
 import { bindS3Credentials, isS3Credentials, resolveBucket } from "../R2/S3CredentialsBinding.ts";
 import { isSecret } from "../SecretsStore/Secret.ts";
+import { isMedia } from "../Stream/Media.ts";
 import { isStream } from "../Stream/Stream.ts";
 import { isIndex } from "../Vectorize/VectorizeIndex.ts";
 import { isVpcService } from "../VpcService/VpcService.ts";
@@ -60,7 +61,7 @@ import {
   WorkflowResource,
   type WorkflowBinding,
 } from "../Workflows/Workflow.ts";
-import { asScriptNameOutput, makeWorkflowName } from "../Workflows/WorkflowName.ts";
+import { asNameOutput } from "../Workflows/WorkflowName.ts";
 import { isAI } from "./AI.ts";
 import { isAssets } from "./Assets.ts";
 import { isBinding as isWorkerOnlyBinding } from "./Binding.ts";
@@ -262,47 +263,42 @@ export const bindWorkerAsyncBindings = Effect.fn(function* (
         if (isWorkflowLike(binding)) {
           const className = binding.className ?? binding.name;
           const scriptName = binding.scriptName ?? resource.workerName;
-          const workflowName = binding.workflowName ?? makeWorkflowName(scriptName, className);
-          resolvedBindingMeta = {
-            ...resolvedBindingMeta,
-            workflowName,
-          };
 
           // A locally-hosted Workflow (no `scriptName`) must be registered
           // with Cloudflare via `putWorkflow` once the host Worker exists.
-          // Cross-script references are binding-only; both sides use the
-          // explicit physical name when supplied, or derive the same default
-          // from the host script and class.
+          // Cross-script references are binding-only, by the name the host gave.
           const workflow = binding.scriptName
             ? undefined
             : yield* WorkflowResource(binding.name, {
-                workflowName: binding.workflowName,
+                workflowName: binding.workflowName as string | undefined,
                 className,
                 scriptName: binding.workflowName === undefined ? resource.workerName : undefined,
                 limits: binding.limits,
                 schedules: binding.schedules,
                 jurisdiction: binding.jurisdiction,
               });
-          if (workflow) {
-            // Host linkage must not block the named identity's adoption probe.
-            if (binding.workflowName !== undefined) {
-              yield* workflow.bind`${resource}`({
-                scriptName: resource.workerName,
-              });
-            }
-            resolvedBindingMeta = {
-              ...resolvedBindingMeta,
-              workflowName: binding.workflowName ?? workflow.workflowName,
-            };
+          // Host linkage must not block the named identity's adoption probe.
+          if (workflow && binding.workflowName !== undefined) {
+            yield* workflow.bind`${resource}`({
+              scriptName: resource.workerName,
+            });
           }
+          // Another script's Workflow has a generated name only its host knows.
+          const workflowName = binding.workflowName ?? workflow?.workflowName;
+          if (workflowName === undefined) {
+            return yield* Effect.die(
+              `Workflow "${binding.name}" is hosted by another script: pass its workflowName (the host's env.<NAME>.workflowName)`,
+            );
+          }
+          resolvedBindingMeta = { ...resolvedBindingMeta, workflowName };
 
           // Local outputs depend on registration and preserve deployed identity.
           env[bindingName] = {
             kind: binding.kind,
             name: binding.name,
             className,
-            workflowName: workflow ? workflow.workflowName : Output.asOutput(workflowName),
-            scriptName: workflow ? workflow.scriptName : asScriptNameOutput(scriptName),
+            workflowName: workflow ? workflow.workflowName : asNameOutput(workflowName),
+            scriptName: workflow ? workflow.scriptName : asNameOutput(scriptName),
           } satisfies WorkflowBinding;
         }
 
@@ -621,6 +617,11 @@ const toBinding = (
   } else if (isStream(binding)) {
     return {
       type: "stream",
+      name: bindingName,
+    };
+  } else if (isMedia(binding)) {
+    return {
+      type: "media",
       name: bindingName,
     };
   } else if (isApp(binding)) {

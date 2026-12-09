@@ -1,0 +1,109 @@
+---
+title: "Part 4: Sync customer state"
+description: Gate usage on a customer's token balance, and keep each user's plan up to date with Polar's customer.state_changed webhook.
+sidebar:
+  order: 4
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The API still serves everyone. Check each user's balance before spending tokens, and let Polar tell the Worker when a user's plan changes.
+
+## Read the customer's state
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const customerState = yield* Polar.GetCustomerStateByExternalId();
++  const meterId = yield* aiTokens.id;
+  return { fetch };
+})
+```
+
+A customer's state is everything they have now: active subscriptions, granted benefits, and a balance on each meter.
+
+## Refuse usage when tokens run out
+
+```diff lang="typescript"
+if (url.pathname === "/generate" && request.method === "POST") {
++  const state = yield* customerState({ external_id: user });
++  const id = yield* meterId;
++  const meter = state.active_meters.find((m) => m.meter_id === id);
++  if (meter === undefined || meter.balance <= 0) {
++    return yield* HttpServerResponse.json({ error: "no tokens left" }, { status: 402 });
++  }
+  const result = yield* ingest({ … });
+}
+```
+
+A user without a subscription has no tokens and gets a 402. Polar never blocks usage itself, so this check is where your app decides; drop it to let the metered price bill overage instead.
+
+## Store each user's plan
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const plans = yield* Cloudflare.KV.Namespace("Plans");
++  const kv = yield* Cloudflare.KV.ReadWriteNamespace(plans);
+  return { fetch };
+})
+```
+
+A KV namespace keeps each user's plan, so pages that only need the plan don't call Polar.
+
+## Provide the KV and webhook Layers
+
+```diff lang="typescript"
+Effect.gen(function* () {
+  return { fetch };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(
++      Cloudflare.KV.ReadWriteNamespaceBinding,
++      Polar.ConsumeEventsLive,
+      Polar.IngestEventsHttp,
+    ),
+  ),
+)
+```
+
+`ConsumeEventsLive` receives Polar's webhooks on the Worker, and the KV Layer backs the namespace binding.
+
+## Receive customer.state_changed
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  yield* Polar.consumeEvents(
++    { events: ["customer.state_changed"] },
++    Effect.fn(function* (event) {
++      const state = event.data as { external_id: string | null; active_subscriptions: unknown[] };
++      if (state.external_id === null) return;
++      const plan = state.active_subscriptions.length > 0 ? "pro" : "free";
++      yield* kv.put(`plan:${state.external_id}`, plan).pipe(Effect.orDie);
++    }),
++  );
+  return { fetch };
+})
+```
+
+`consumeEvents` creates a webhook endpoint at the Worker's URL and checks each delivery's signature. Polar sends `customer.state_changed` whenever a user subscribes, renews, cancels or fails a payment, with the whole state.
+
+## Read the plan
+
+```diff lang="typescript"
+fetch: Effect.gen(function* () {
++  if (url.pathname === "/plan") {
++    const plan = yield* kv.get(`plan:${user}`).pipe(Effect.orDie);
++    return yield* HttpServerResponse.json({ plan: plan ?? "free" });
++  }
+})
+```
+
+`GET /plan` answers from KV, without calling Polar.
+
+## Deploy and check
+
+<PackageManagers script={`{run} alchemy deploy
+curl "$URL/plan?user=user-42"`} />
+
+`user-42` reads `pro`. Cancel the subscription in the portal and Polar's webhook changes it to `free`.
+
+**Next:** [Part 5: Go live](/polar/tutorial/part-5).

@@ -1,0 +1,96 @@
+---
+title: Subscriptions and resource groups
+description: How Azure tenants, subscriptions and resource groups hold your resources, how a profile signs in with a service principal, and how stages and profiles choose where each Alchemy deploy goes.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Every Azure resource lives in one resource group, in one subscription, in one tenant. Before you deploy anything, you decide which subscription it goes to.
+
+## A subscription holds everything
+
+A **subscription** holds resources and the bill for them. It belongs to one Microsoft Entra **tenant**, your organization's directory of users and applications. Most teams give production its own subscription, so a mistake in development can't touch it and costs are easy to separate.
+
+**Management groups** arrange subscriptions into a tree under the tenant. A policy or role assignment on a management group applies to every subscription beneath it.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "contoso.onmicrosoft.com", type: "Entra tenant", icon: "brand:azure", areas: ["mg"] },
+    { id: "mg", label: "Workloads", type: "management group", parent: "tenant", icon: "folder", areas: ["prod dev"], colGap: 3 },
+    { id: "prod", label: "Production", type: "subscription", parent: "mg", icon: "folder", areas: ["prodrg"] },
+    { id: "prodrg", label: "MyApp-prod", type: "resource group", parent: "prod", dashed: true, icon: "map-pin" },
+    { id: "dev", label: "Development", type: "subscription", parent: "mg", icon: "folder", areas: ["devrg samrg"], colGap: 2 },
+    { id: "devrg", label: "MyApp-dev", type: "resource group", parent: "dev", dashed: true, icon: "map-pin" },
+    { id: "samrg", label: "MyApp-pr-42", type: "resource group", parent: "dev", dashed: true, icon: "map-pin" },
+  ]}
+  caption="Policies on the Workloads management group apply to both subscriptions. Production holds one stage's resource group; Development holds a group per stage."
+/>
+
+## Sign in with a profile
+
+Alchemy signs in to Azure as a **service principal**: an application identity in your tenant with a client secret. [Setup](/azure/setup) creates one with the Azure CLI and gives it **Owner** on the subscription, which bindings need to create role assignments.
+
+Add it to your profile with the tenant ID, client ID, client secret, subscription ID and an optional default location:
+
+```sh
+alchemy profile edit --add Azure
+```
+
+The profile signs in to one subscription and sets the default location for new resources. Alchemy exchanges the client secret for short-lived tokens; the secret never reaches your runtimes.
+
+## One profile per subscription
+
+The stage decides what is deployed; the profile decides which subscription it goes to. Give production its own profile, pointing at its own subscription:
+
+```sh
+alchemy profile create prod
+alchemy profile edit --profile prod --add Azure
+alchemy deploy --stage prod --profile prod
+```
+
+## Resource groups
+
+By default a Stack creates one resource group per stage, named `<stack>-<stage>`, and puts every resource in it. `alchemy destroy` deletes the group after its resources, when it's empty and carries the Stack's tags.
+
+To deploy into a group someone else manages, name it on the providers. Alchemy uses it and never creates or deletes it:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Azure.providers().pipe(Layer.provideMerge(Azure.resourceGroup("rg-myapp-prod"))),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    return {};
+  }),
+);
+```
+
+A resource that belongs elsewhere, such as a shared network, takes its own `resourceGroup`. Moving a resource to another group replaces it, because the group is part of its resource ID.
+
+## Access narrower than yours
+
+Your service principal can do anything in the subscription. Your runtimes can't. A Function, Container App or VM runs as its own **managed identity**, and each binding in its code assigns that identity one role on one resource. `Azure.Storage.BlobContainerReadWrite(Files)` assigns Storage Blob Data Contributor on `Files`, and nothing more.
+
+A host outside Azure, such as a Cloudflare Worker, has no managed identity. A binding there creates a Microsoft Entra application for that host and gives it the same narrow role. Creating applications needs the Microsoft Graph permission `Application.ReadWrite.OwnedBy` on your service principal; [Setup](/azure/setup#allow-it-to-create-entra-applications) shows how to grant it.
+
+See [Identity and bindings](/azure/security/identity).
+
+## In CI
+
+With `CI=true`, Alchemy skips profiles and reads the standard Azure SDK variables:
+
+```sh
+AZURE_TENANT_ID=…
+AZURE_CLIENT_ID=…
+AZURE_CLIENT_SECRET=…
+AZURE_SUBSCRIPTION_ID=…
+```
+
+See [CI](/environments/ci). For values your runtimes read, such as API keys, see [Key Vault](/azure/security/key-vault).

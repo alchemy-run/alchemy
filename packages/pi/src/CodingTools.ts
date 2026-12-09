@@ -21,7 +21,7 @@ const native = <Self>(tag: ToolTagClass<Self, string>): Layer.Layer<Self, never,
     }
     return tag.native(ENGINE, { registration, sandboxes } satisfies NativeTool);
   }).pipe(
-    // Under the tool's frame: a plan lists the sandbox as what it reaches.
+    // Under the tool's frame: the sandbox is recorded as what it reaches.
     framed("Tool", tag.toolName),
     Layer.unwrap,
   );
