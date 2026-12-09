@@ -190,7 +190,7 @@ export const slides: Slide[] = [
     id: "title",
     heading: "The Effectful Constructor",
     notes:
-      "Hi, I'm Sam, I build Alchemy. This talk is about one pattern you already use, the effectful constructor. I'll show how we use it to declare a whole system as a graph, what you can do with that graph, and by the end, how you can verify it.",
+      "Hi, I'm Sam, I build Alchemy. This talk is about my favourite pattern in Effect, the effectful constructor, and how we use that one pattern in Alchemy to build a whole service: its infrastructure, its business domain, and its AI.",
     body: () => (
       <div style={{ textAlign: "center" }}>
         <div style={{ fontFamily: serif, fontSize: 140, fontWeight: 600, lineHeight: 1.05 }}>
@@ -199,7 +199,7 @@ export const slides: Slide[] = [
           Constructor
         </div>
         <div style={{ fontSize: 38, color: brand.fgMuted, marginTop: 48 }}>
-          declare the graph · verify it · project it anywhere
+          one pattern for infrastructure, domain and AI
         </div>
         <div style={{ fontFamily: mono, fontSize: 26, color: brand.fgDim, marginTop: 72 }}>
           Sam Goodwin · Alchemy · Effect Days 2026
