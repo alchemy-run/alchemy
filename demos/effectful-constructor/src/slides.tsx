@@ -907,25 +907,25 @@ export const slides: Slide[] = [
     title: "A saga is an Effect workflow",
     heading: "A saga is an Effect workflow",
     notes:
-      "And a saga is a process that takes several steps, like moving money between two accounts: debit one, credit the other, and undo the debit if the credit fails. It runs as an Effect workflow, so each step is durable: if the process restarts, finished steps aren't run again. The declaration says what it takes. The Layer yields the accounts and returns the workflow. So across the whole domain model the rule holds: if it's pure, it's a declaration. If it touches anything, it's a declaration and an effectful constructor.",
+      "And a saga is a process that takes several steps, like moving money between two accounts. It's declared like the others, and its Layer is an effectful constructor: it yields the accounts, once, and returns the process. The process is an Effect workflow. Each step is an Activity, so it's durable: if the process restarts, a finished step isn't run again. And a step can carry a compensation. The debit's compensation is a refund. If the credit is refused, the workflow fails and the refund runs, so money is never lost in between. So across the whole domain model the rule holds: if it's pure, it's in the declaration. If it touches anything, it's in an effectful constructor.",
     body: () => (
       <Code
         code={K.SAGA}
-        size={24}
+        size={20}
         labelWidth={420}
         tints={[
-          { lines: [1, 4], t: "good" },
-          { lines: [8, 8], t: "construct" },
-          { lines: [10, 13], t: "runtime" },
+          { lines: [3, 3], t: "construct" },
+          { lines: [5, 22], t: "runtime" },
         ]}
         marks={[
-          { find: "Domain.Saga(", t: "good", label: "the declaration: what it takes" },
           { find: "yield* Account", t: "construct", label: "takes the accounts, once" },
+          { find: "Activity.make({", t: "runtime", label: "a step: durable, never run twice" },
           {
-            find: "Effect.fn(function* ({ key, from, to, amount })",
-            t: "runtime",
-            label: "the steps: an Effect workflow",
+            find: "ExecuteTransfer.withCompensation(",
+            t: "bad",
+            label: "its undo, if a later step fails",
           },
+          { find: 'name: "credit"', t: "runtime", label: "if this is refused, the refund runs" },
         ]}
       />
     ),

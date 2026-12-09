@@ -595,19 +595,31 @@ export const AccountSummaryLive = AccountSummary.toLayer(
   }),
 );`;
 
-/** Trimmed from examples/cloudflare-domain: the real steps are Activities with compensations. */
-export const SAGA = `export class ExecuteTransfer extends Domain.Saga("ExecuteTransfer", {
-  key: TransferId,
-  input: { from: AccountId, to: AccountId, amount: Cents },
-}) {}
-
-export const ExecuteTransferLive = ExecuteTransfer.toLayer(
+/**
+ * The Layer of examples/cloudflare-domain's ExecuteTransfer saga, trimmed: the
+ * approval wait, the failure finalizer and each Activity's `error` are left out.
+ */
+export const SAGA = `export const ExecuteTransferLive = ExecuteTransfer.toLayer(
   Effect.gen(function* () {
     const accounts = yield* Account;
 
     return Effect.fn(function* ({ key, from, to, amount }) {
-      yield* debit(accounts, from, amount);
-      yield* credit(accounts, to, amount);
+      yield* Activity.make({
+        name: "debit",
+        execute: accounts.send(new DebitTransfer({ accountId: from, transferId: key, amount })),
+      }).pipe(
+        ExecuteTransfer.withCompensation(() =>
+          Activity.make({
+            name: "refund",
+            execute: accounts.send(new RefundTransfer({ accountId: from, transferId: key, amount })),
+          }),
+        ),
+      );
+
+      yield* Activity.make({
+        name: "credit",
+        execute: accounts.send(new CreditTransfer({ accountId: to, transferId: key, amount })),
+      });
     });
   }),
 );`;
