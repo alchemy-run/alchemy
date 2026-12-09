@@ -1201,7 +1201,9 @@ export const ServiceProvider = () =>
             ...(hostedMain !== undefined ? hosted.alchemyEnv : {}),
             ...(port !== undefined ? { PORT: String(port) } : {}),
             ...toEnvRecord(props.env),
-            [RPC_TOKEN_ENV]: rpcToken,
+            // Only a hosted program has a token. Setting an empty one would
+            // add a variable, and a redeploy, to a service that ignores it.
+            ...(rpcToken.length > 0 ? { [RPC_TOKEN_ENV]: rpcToken } : {}),
           };
 
           let sourceImage: string | undefined;
