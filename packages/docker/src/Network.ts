@@ -429,7 +429,7 @@ const waitForOverlayAllocation = Effect.fn(function* (
     Effect.repeat({
       until: (info) => !overlayAllocationPending(info),
       schedule: Schedule.spaced("250 millis"),
-      times: 7,
+      times: 20,
     }),
   );
   if (overlayAllocationPending(info)) {

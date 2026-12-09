@@ -3,12 +3,9 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
-import { noopSession } from "alchemy/Report";
 import { inMemoryState, isResourceState, State } from "alchemy/State";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { ExitCode } from "effect/process/ChildProcessSpawner";
 import { expectFound } from "./lookup.ts";
 import { ensureDockerSwarm } from "./Runtime.ts";
 
@@ -290,73 +287,19 @@ describe(
         }),
     );
 
-    const readyOverlay: Docker.Docker.Network = {
-      Name: "allocated-overlay",
-      Id: "created-id",
-      Created: "2026-01-01T00:00:00Z",
-      Scope: "swarm",
-      Driver: "overlay",
-      EnableIPv6: false,
-      IPAM: { Driver: "default" },
-      Labels: null,
-    };
-    const pendingOverlay = { ...readyOverlay, Driver: "", IPAM: { Driver: "" } };
-
-    const reconcileOverlay = (inspect: Docker.Docker["Service"]["network"]["inspect"]) =>
+    // Swarm returns an overlay's ID before it allocates the driver and IPAM;
+    // inspecting straight after create reports both as "". Recording that
+    // made the next deploy plan a replacement (#3679).
+    test.provider("records an allocated overlay driver and IPAM on create", (stack) =>
       Effect.gen(function* () {
-        const docker = yield* Docker.Docker;
-        const provider = Docker.NetworkProvider().pipe(
-          Layer.provide(
-            Layer.succeed(Docker.Docker, {
-              ...docker,
-              network: {
-                ...docker.network,
-                create: () =>
-                  Effect.succeed({ stdout: readyOverlay.Id, stderr: "", exitCode: ExitCode(0) }),
-                inspect,
-              },
-            }),
-          ),
-        );
-        return yield* Effect.gen(function* () {
-          const network = yield* Docker.Network.Provider;
-          return yield* network.reconcile({
-            id: "allocated-overlay",
-            fqn: "allocated-overlay",
-            instanceId: "instance",
-            news: { driver: "overlay", context: "swarm-lab" },
-            olds: undefined,
-            output: undefined,
-            session: noopSession,
-            bindings: [],
-          });
-        }).pipe(Effect.provide(provider));
-      });
-
-    test.provider("waits for an overlay driver and IPAM before recording attributes", () =>
-      Effect.gen(function* () {
-        const responses = [pendingOverlay, { ...readyOverlay, IPAM: { Driver: "" } }, readyOverlay];
-        const network = yield* reconcileOverlay((id, context) =>
-          Effect.sync(() => {
-            expect(id).toBe(readyOverlay.Id);
-            expect(context).toBe("swarm-lab");
-            const response = responses.shift();
-            if (!response) throw new Error("Unexpected extra network inspection");
-            return response;
-          }),
-        );
+        yield* ensureDockerSwarm;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Docker.Network("allocated-overlay", { driver: "overlay" });
+        const network = yield* stack.deploy(resource);
         expect(network.driver).toBe("overlay");
         expect(network.ipam.driver).toBe("default");
-      }),
-    );
-
-    test.provider("fails rather than recording an overlay that never allocates", () =>
-      Effect.gen(function* () {
-        const error = yield* reconcileOverlay(() => Effect.succeed(pendingOverlay)).pipe(
-          Effect.flip,
-        );
-        expect(error).toMatchObject({ _tag: "OverlayNetworkNotReady" });
-        expect(error.message).toContain(readyOverlay.Id);
+        expect((yield* stack.plan(resource)).resources["allocated-overlay"]?.action).toBe("noop");
       }),
     );
 
