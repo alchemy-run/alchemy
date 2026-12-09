@@ -215,6 +215,15 @@ export type JobProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
+   * Base image the bundled `main` program is layered on, in place of the
+   * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`). Use it for system
+   * packages or native modules the bundle can't carry (ffmpeg, sharp). It
+   * needs the runtime's binary (`node` or `bun`) on its `PATH`. Only used
+   * with `main`.
+   * @default the runtime's base image
+   */
+  baseImage?: string;
+  /**
    * Additional environment variables for the Effect-native container.
    * A `Redacted` value (here, or bound by a capability) is kept out of the
    * job: it goes into a Secret Manager secret of the job's own, which the
@@ -896,6 +905,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.baseImage,
             handler: news.handler,
             build: news.build,
           },
@@ -985,6 +995,7 @@ const makeJobProvider = () =>
           source: {
             main: news.main,
             runtime: news.runtime,
+            image: news.baseImage,
             handler: news.handler ?? "default",
             build: news.build,
           },

@@ -77,6 +77,15 @@ export type ContainerProps = PlatformProps &
      */
     runtime?: ContainerRuntime;
     /**
+     * Base image the bundled `main` program is layered on, in place of the
+     * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`). Use it for system
+     * packages or native modules the bundle can't carry (ffmpeg, sharp). It
+     * needs the runtime's binary (`node` or `bun`) on its `PATH`. Only used
+     * with `main`.
+     * @default the runtime's base image
+     */
+    baseImage?: string;
+    /**
      * Environment variables. Merged after binding-injected `env`. A
      * `Redacted` value is kept out of the revision of the host that runs
      * the container: it goes into a Secret Manager secret of that host's
@@ -234,6 +243,7 @@ const withPort = (probe: Probe | undefined, port: number | undefined): Probe | u
 const sourceOf = (news: ContainerProps, main: string) => ({
   main,
   runtime: news.runtime,
+  image: news.baseImage,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,

@@ -361,6 +361,15 @@ export type ServiceProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
+   * Base image the bundled `main` program is layered on, in place of the
+   * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`). Use it for system
+   * packages or native modules the bundle can't carry (ffmpeg, sharp). It
+   * needs the runtime's binary (`node` or `bun`) on its `PATH`. Only used
+   * with `main`.
+   * @default the runtime's base image
+   */
+  baseImage?: string;
+  /**
    * HTTP port the Effect-native program listens on (Cloud Run injects
    * `PORT`). Only used with `main`.
    * @default 8080
@@ -621,6 +630,24 @@ export type ServiceShape = Main<ServiceServices>;
  * A listed Container brings its bindings' roles and the sidecars it binds.
  * `worker.name` is an Output that resolves to the container's name in the
  * revision, so the proxy starts after it.
+ *
+ * **Example:** Run `main` on a base image with system packages
+ * ```typescript
+ * export class Transcoder extends GCP.Run.Service<Transcoder>()(
+ *   "Transcoder",
+ *   {
+ *     main: import.meta.url,
+ *     runtime: "bun",
+ *     // an image with ffmpeg and bun installed
+ *     baseImage: "us-docker.pkg.dev/my-project/images/bun-ffmpeg:1",
+ *   },
+ *   Effect.gen(function* () {
+ *     return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+ *   }),
+ * ) {}
+ * ```
+ * Alchemy layers the bundle onto `baseImage` in place of the runtime's
+ * default image; changing it rolls a new revision.
  *
  * ### Effect-native Function with bindings
  * **Example:** Publish tweets to Pub/Sub, cache in Memorystore
@@ -1191,6 +1218,7 @@ const toAttrs = (
 const sourceOf = (news: ServiceProps, main: string) => ({
   main,
   runtime: news.runtime,
+  image: news.baseImage,
   handler: news.handler ?? "default",
   build: news.build,
   extraFiles: news.extraFiles,

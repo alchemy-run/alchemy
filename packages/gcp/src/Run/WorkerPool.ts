@@ -247,6 +247,15 @@ export type WorkerPoolProps = PlatformProps & {
    */
   runtime?: ContainerRuntime;
   /**
+   * Base image the bundled `main` program is layered on, in place of the
+   * {@link runtime}'s own (`node:26-slim`, `oven/bun:1`). Use it for system
+   * packages or native modules the bundle can't carry (ffmpeg, sharp). It
+   * needs the runtime's binary (`node` or `bun`) on its `PATH`. Only used
+   * with `main`, and not with {@link dockerfile}.
+   * @default the runtime's base image
+   */
+  baseImage?: string;
+  /**
    * Additional environment variables for the Effect-native container.
    * A `Redacted` value (here, or bound by a capability) is kept out of the
    * revision: it goes into a Secret Manager secret of the worker pool's own,
@@ -279,6 +288,7 @@ const imageSourceOf = (props: WorkerPoolProps, handler = props.handler) =>
     ? {
         main: props.main,
         runtime: props.runtime,
+        image: props.baseImage,
         handler,
         build: props.build,
         dockerfile: props.dockerfile,
