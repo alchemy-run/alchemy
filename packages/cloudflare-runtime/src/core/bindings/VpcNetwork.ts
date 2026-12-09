@@ -1,21 +1,23 @@
 import { makeRemoteBinding } from "../remote-bindings/RemoteBindings.ts";
 
-export interface RemoteVpcNetworkProps {
-  readonly binding: string;
-  readonly tunnelId?: string;
-  readonly networkId?: string;
-}
-
-export const remote = (props: RemoteVpcNetworkProps) =>
+/**
+ * A `vpc_network` binding in dev: a private network has nothing to emulate
+ * locally, so the dev worker proxies to the real network through the remote
+ * binding bridge.
+ */
+export const remote = (
+  binding: string,
+  target: { tunnelId?: string | undefined; networkId?: string | undefined },
+) =>
   makeRemoteBinding(
     {
-      name: props.binding,
+      name: binding,
       type: "vpc_network",
-      tunnelId: props.tunnelId,
-      networkId: props.networkId,
+      ...(target.tunnelId ? { tunnelId: target.tunnelId } : {}),
+      ...(target.networkId ? { networkId: target.networkId } : {}),
     },
     (service) => ({
-      name: props.binding,
+      name: binding,
       service,
     }),
   );

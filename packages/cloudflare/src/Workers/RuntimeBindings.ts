@@ -29,6 +29,7 @@ import {
   Text,
   Vectorize,
   VersionMetadata,
+  VpcNetwork,
   VpcService,
   WasmModule,
   WorkerLoader,
@@ -266,6 +267,11 @@ export const toRuntimeBinding = Effect.fn(function* (
       return Vectorize.remote(b.name, b.indexName);
     case "version_metadata":
       return VersionMetadata.local(b.name);
+    case "vpc_network":
+      // A private network is reachable only through Cloudflare, so the dev
+      // worker always proxies to the real network through the remote-binding
+      // bridge, like a VPC service.
+      return VpcNetwork.remote(b.name, { tunnelId: b.tunnelId, networkId: b.networkId });
     case "vpc_service":
       // A VPC service tunnels into a private network — nothing to emulate
       // locally, so the dev worker always proxies to the real service

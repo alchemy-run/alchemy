@@ -47,6 +47,7 @@ import { bindS3Credentials, isS3Credentials, resolveBucket } from "../R2/S3Crede
 import { isSecret } from "../SecretsStore/Secret.ts";
 import { isMedia } from "../Stream/Media.ts";
 import { isStream } from "../Stream/Stream.ts";
+import { isNetworkTarget, vpcNetworkBinding } from "../Tunnel/Network.ts";
 import { isIndex } from "../Vectorize/VectorizeIndex.ts";
 import { isVpcService } from "../VpcService/VpcService.ts";
 import { isDispatchNamespace } from "../WorkersForPlatforms/DispatchNamespace.ts";
@@ -691,6 +692,10 @@ const toBinding = (
       className: binding.className ?? binding.name,
       scriptName: binding.scriptName,
     };
+  } else if (isNetworkTarget(binding)) {
+    // `env.NAME` reaches the tunnel's (or virtual network's) private
+    // network: `fetch` for HTTP, `connect` for TCP.
+    return vpcNetworkBinding(bindingName, binding);
   } else if (isVpcService(binding)) {
     return {
       type: "vpc_service",

@@ -31,6 +31,8 @@ import type * as PipelinesNs from "../Pipelines/index.ts";
 import type * as Queues from "../Queues/index.ts";
 import type * as R2 from "../R2/index.ts";
 import type * as StreamNs from "../Stream/index.ts";
+import type { Tunnel } from "../Tunnel/Tunnel.ts";
+import type { VirtualNetwork } from "../Tunnel/VirtualNetwork.ts";
 import type { VpcService } from "../VpcService/VpcService.ts";
 import type { DispatchNamespace as DispatchNamespaceResource } from "../WorkersForPlatforms/DispatchNamespace.ts";
 import type { DispatchBinding, DispatchNamespaceFor } from "../WorkersForPlatforms/Get.ts";
@@ -168,6 +170,8 @@ type GetResourceBindingType<T> =
                                                                       >
                                                                     : T extends
                                                                           | VpcService
+                                                                          | Tunnel
+                                                                          | VirtualNetwork
                                                                           | MtlsCertificate
                                                                       ? Fetcher
                                                                       : T extends
