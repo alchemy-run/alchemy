@@ -31,6 +31,7 @@ import {
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
   id: service.id,
@@ -1061,16 +1062,19 @@ export const MongoProvider = () =>
       const startChanged =
         normalizeStart(instance?.startCommand) !== normalizeStart(MONGO_START_COMMAND);
       if (imageChanged || regionChanged || sleepOn || startChanged) {
-        yield* serviceInstanceUpdate({
+        yield* withEnvironmentConfigLock(
           environmentId,
-          serviceId: current.id,
-          input: {
-            ...(imageChanged ? { source: { image: sourceImage } } : {}),
-            ...(regionChanged ? { region: props.region } : {}),
-            ...(sleepOn ? { sleepApplication: false } : {}),
-            ...(startChanged ? { startCommand: MONGO_START_COMMAND } : {}),
-          },
-        });
+          serviceInstanceUpdate({
+            environmentId,
+            serviceId: current.id,
+            input: {
+              ...(imageChanged ? { source: { image: sourceImage } } : {}),
+              ...(regionChanged ? { region: props.region } : {}),
+              ...(sleepOn ? { sleepApplication: false } : {}),
+              ...(startChanged ? { startCommand: MONGO_START_COMMAND } : {}),
+            },
+          }),
+        );
         needsDeploy = true;
         instance = (yield* getInstance(environmentId, current.id)) ?? instance;
       }
