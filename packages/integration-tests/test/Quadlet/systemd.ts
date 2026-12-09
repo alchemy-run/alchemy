@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 /** Run a command on this machine and return its exit code and output, read out of band of the provider. */
@@ -64,36 +65,64 @@ export const podmanExists = (
 ) => run(["podman", kind, "exists", name]).pipe(Effect.map((result) => result.exitCode === 0));
 
 /** A container as `podman inspect` reports it: the settings the engine actually applied. */
-export interface InspectedContainer {
-  Id: string;
-  Config: {
-    Env: string[];
-    Labels: Record<string, string>;
-    WorkingDir: string;
-    User: string;
-    Healthcheck?: { Test: string[] };
-  };
-  Mounts: Array<{ Type: string; Name?: string; Destination: string; RW: boolean }>;
-  HostConfig: { Tmpfs?: Record<string, string>; RestartPolicy?: { Name: string } };
-}
+const InspectedContainer = Schema.Struct({
+  Id: Schema.String,
+  Config: Schema.Struct({
+    Env: Schema.Array(Schema.String),
+    Labels: Schema.Record(Schema.String, Schema.String),
+    WorkingDir: Schema.String,
+    User: Schema.String,
+    Healthcheck: Schema.optional(Schema.Struct({ Test: Schema.Array(Schema.String) })),
+  }),
+  Mounts: Schema.Array(
+    Schema.Struct({
+      Type: Schema.String,
+      Name: Schema.optional(Schema.String),
+      Destination: Schema.String,
+      RW: Schema.Boolean,
+    }),
+  ),
+  HostConfig: Schema.Struct({
+    Tmpfs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    RestartPolicy: Schema.optional(Schema.Struct({ Name: Schema.String })),
+  }),
+});
+export type InspectedContainer = typeof InspectedContainer.Type;
+
+const decodeContainers = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.NonEmptyArray(InspectedContainer)),
+);
 
 export const podmanInspect = (name: string) =>
   run(["podman", "inspect", name]).pipe(
-    Effect.map((result) => (JSON.parse(result.stdout) as InspectedContainer[])[0]!),
+    Effect.flatMap((result) => decodeContainers(result.stdout)),
+    Effect.map(([container]) => container),
   );
+
+const InspectedSecret = Schema.Array(
+  Schema.Struct({
+    ID: Schema.String,
+    SecretData: Schema.String,
+    Spec: Schema.Struct({ Labels: Schema.optional(Schema.Record(Schema.String, Schema.String)) }),
+  }),
+);
+
+const decodeSecrets = Schema.decodeUnknownEffect(Schema.fromJsonString(InspectedSecret));
 
 /** A Podman secret as podman itself reports it: `undefined` when there is none. */
 export const podmanSecret = (name: string) =>
   run(["podman", "secret", "inspect", "--showsecret", name]).pipe(
-    Effect.map((result) => {
-      if (result.exitCode !== 0) return undefined;
-      const [entry] = JSON.parse(result.stdout) as Array<{
-        ID: string;
-        SecretData: string;
-        Spec: { Labels?: Record<string, string> };
-      }>;
-      return { id: entry!.ID, data: entry!.SecretData, labels: entry!.Spec.Labels ?? {} };
-    }),
+    Effect.flatMap((result) =>
+      result.exitCode !== 0
+        ? Effect.succeed(undefined)
+        : decodeSecrets(result.stdout).pipe(
+            Effect.map(([entry]) =>
+              entry === undefined
+                ? undefined
+                : { id: entry.ID, data: entry.SecretData, labels: entry.Spec.Labels ?? {} },
+            ),
+          ),
+    ),
   );
 
 /** The tags `pnpm lint:tests` requires: the provider, the resource kind, and that the test runs on this machine. */
