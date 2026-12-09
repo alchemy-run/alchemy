@@ -32,7 +32,7 @@ import {
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
-import { withEnvironmentConfigLock } from "./transient.ts";
+import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 /**
  * A resource-valued prop: the resource itself, or an Effect that produces
@@ -594,10 +594,11 @@ const serviceInstanceUpdate = Query.fn(
     Railway.serviceInstanceUpdate({ environmentId, serviceId, input }),
 );
 
-const volumeCreate = Query.fn((input: VolumeCreateInput) => {
+const createVolume = Query.fn((input: VolumeCreateInput) => {
   const volume = Railway.volumeCreate({ input });
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (input: VolumeCreateInput) => waitOutVolumeCreateThrottle(createVolume(input));
 
 const volumeInstanceUpdate = Query.fn(
   (volumeId: string, environmentId: string, input: VolumeInstanceUpdateInput) =>
@@ -811,8 +812,8 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.PostgresVolumePending",
-      times: 10,
-      // Volume attachment can lag creation beyond 30 seconds.
+      times: 18,
+      // Volume attachment lags creation in a new environment.
       // Keep the wait bounded and retain the volume ID/state on exhaustion.
       schedule: Schedule.spaced("5 seconds"),
     }),

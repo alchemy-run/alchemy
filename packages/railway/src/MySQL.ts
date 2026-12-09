@@ -31,7 +31,7 @@ import {
 import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
-import { withEnvironmentConfigLock } from "./transient.ts";
+import { waitOutVolumeCreateThrottle, withEnvironmentConfigLock } from "./transient.ts";
 
 const serviceFields = <E>(service: Query<Service, E>) => ({
   id: service.id,
@@ -108,10 +108,12 @@ const serviceInstanceDeployV2 = Query.fn((args: { environmentId: string; service
 );
 const deploymentCancel = Query.fn((args: { id: string }) => Railway.deploymentCancel(args));
 const serviceDelete = Query.fn((args: { id: string }) => Railway.serviceDelete(args));
-const volumeCreate = Query.fn((args: { input: VolumeCreateInput }) => {
+const createVolume = Query.fn((args: { input: VolumeCreateInput }) => {
   const volume = Railway.volumeCreate(args);
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (args: { input: VolumeCreateInput }) =>
+  waitOutVolumeCreateThrottle(createVolume(args));
 const volumeUpdate = Query.fn((volumeId: string, name: string) => ({
   id: Railway.volumeUpdate({ volumeId, input: { name } }).id,
 }));
@@ -806,8 +808,9 @@ const waitForVolume = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.MySQLVolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.MySQLVolumePending", () => observe),
   );
