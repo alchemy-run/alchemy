@@ -906,11 +906,11 @@ Neon backend resources: Postgres branches, Functions, private object storage, ma
 
 Convex projects, deployments, keys and functions as Stack resources, with bindings that call functions from any host.
 
-- [Convex](https://alchemy.run/convex) — Build on Convex with Alchemy. Declare projects and deployments in TypeScript, write queries, mutations and actions with Effect, and call them typed from your Workers and Lambdas.
+- [Convex](https://alchemy.run/convex) — Build on Convex with Alchemy. Declare projects and deployments in TypeScript, push functions written with Confect, bind other clouds from them, and call them typed from your Workers and Lambdas.
 - [What is Convex?](https://alchemy.run/convex/what-is-convex) — The concepts behind Convex — teams, projects, deployments, tables, queries, mutations and actions, and self-hosting — and how @alchemy.run/convex models each of them.
 - [Setup](https://alchemy.run/convex/setup) — Install @alchemy.run/convex, create a Convex team access token, and connect it with a profile or CI environment variables.
-- [Part 1: Your First Stack](https://alchemy.run/convex/tutorial/part-1) — Declare a Convex table, a query and a mutation with Effect, create a project and a deployment, and push your functions.
-- [Part 2: Add a Worker](https://alchemy.run/convex/tutorial/part-2) — Call your Convex functions from a Cloudflare Worker with the RunQuery and RunMutation bindings.
+- [Part 1: Your First Stack](https://alchemy.run/convex/tutorial/part-1) — Write a Convex table, a query and a mutation with Confect, create a project and a deployment, and push your functions.
+- [Part 2: Add a Worker](https://alchemy.run/convex/tutorial/part-2) — Call your Convex functions from a Cloudflare Worker with the ConfectClient binding, typed by Confect's refs.
 - [Part 3: Testing](https://alchemy.run/convex/tutorial/part-3) — Deploy your Stack in a test, send it a request, and tear it down.
 - [Part 4: Stages](https://alchemy.run/convex/tutorial/part-4) — Give every developer and pull request their own Convex deployment.
 - [Part 5: CI/CD](https://alchemy.run/convex/tutorial/part-5) — Deploy from GitHub Actions with a Convex access token.
@@ -921,11 +921,11 @@ Convex projects, deployments, keys and functions as Stack resources, with bindin
 - [Custom domains](https://alchemy.run/convex/deployments/custom-domains) — Serve a Convex deployment from your own domain.
 - [Canonical URLs](https://alchemy.run/convex/deployments/canonical-urls) — Set the URL a Convex deployment reports as its own.
 - [Usage limits](https://alchemy.run/convex/deployments/usage-limits) — Get warned, or pause a deployment, when it uses too much.
-- [Tables](https://alchemy.run/convex/functions/tables) — Declare Convex tables with Effect Schema, index them with Convex's own builder, and read and write documents from your functions.
-- [Queries, mutations and actions](https://alchemy.run/convex/functions/queries-mutations-actions) — Declare Convex queries, mutations and actions with Effect Schema, implement them as Layers, schedule work after a mutation commits, and bind other clouds from an action.
+- [Tables](https://alchemy.run/convex/functions/tables) — Declare Convex tables with Confect's Effect Schema tables, index them, and read and write documents from your functions.
+- [Queries, mutations and actions](https://alchemy.run/convex/functions/queries-mutations-actions) — Write Convex queries, mutations and actions with Confect, read deploy-time Config in their dependency layers, and bind other clouds from an action.
 - [Push functions](https://alchemy.run/convex/functions/functions) — Push your Convex functions and schema on every deploy, with a key that only lives for the push.
 - [Environment variables](https://alchemy.run/convex/functions/environment-variables) — Set a deployment's variables from your Stack, take over ones set by hand, set project defaults, and read secrets from a secrets manager.
-- [Calling functions](https://alchemy.run/convex/functions/calling-functions) — Call Convex queries, mutations and actions from a Worker or Lambda, typed by their declarations, and read usage, audit logs and data.
+- [Calling functions](https://alchemy.run/convex/functions/calling-functions) — Call Convex queries, mutations and actions from a Worker or Lambda, typed by Confect refs, and read usage, audit logs and data.
 - [Connect](https://alchemy.run/convex/functions/connect) — Give a Worker or Lambda your deployment's URLs for the convex client.
 - [Log streams](https://alchemy.run/convex/observability/log-streams) — Send a Convex deployment's logs to a webhook or another service.
 - [Backend](https://alchemy.run/convex/self-hosted/backend) — Run one self-hosted Convex backend on AWS, with its own network, buckets and TLS.
@@ -1542,4 +1542,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~325 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~347 KB) — only fetch it when you need to locate a specific resource's reference page.

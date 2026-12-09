@@ -15,27 +15,31 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import * as Clock from "effect/Clock";
-import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
-import type * as Scope from "effect/Scope";
 import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
+import { confectDir, confectLayers, runConfectCodegen } from "./internal/confect.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
 import { type PushTarget, runConvexDeploy } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import type { Providers } from "./Providers.ts";
-import type { DeclarationServices } from "./Serve.ts";
 
 export { CodePushFailed, PushTargetMismatch } from "./internal/push.ts";
 export { ConvexCliNotFound } from "./internal/cli.ts";
+export {
+  ConfectCliNotFound,
+  ConfectCodegenFailed,
+  ConfectModuleFailed,
+} from "./internal/confect.ts";
 
 /** How long the key minted for one push works. Long enough for a slow push with index backfills. */
 export const PUSH_KEY_LIFETIME_MS = 2 * 60 * 60 * 1000;
@@ -183,6 +187,24 @@ export type Functions = Resource<
  * });
  * ```
  *
+ * ### Confect Apps
+ * When `rootDir` holds a `confect/` folder, the app is written with
+ * [Confect](https://confect.dev). Alchemy runs its `confect codegen` before
+ * the push, then builds the app's dependency layers on the deploying machine.
+ * A binding in one creates what it needs, and `Config` read there is set on
+ * the deployment as a variable of the same name.
+ *
+ * **Example:** A Node action that sends to an SQS queue
+ * ```typescript
+ * // confect/dependencies.nodeAction.ts
+ * import { ConfectRuntime } from "@alchemy.run/convex/ConfectRuntime";
+ *
+ * export default OutboxLive.pipe(Layer.provideMerge(ConfectRuntime));
+ *
+ * // alchemy.run.ts
+ * yield* Convex.Functions("Functions", { deployment, rootDir: "." });
+ * ```
+ *
  * ### Project Layout
  * `rootDir` holds the `convex/` folder and a `package.json` that lists `convex`.
  * In a monorepo, point it at the package.
@@ -200,30 +222,21 @@ export type Functions = Resource<
  */
 const FunctionsResource = Resource<Functions>("Convex.Functions");
 
-/** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
-export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
-
-export type FunctionsDeclaration = InputProps<FunctionsProps> & {
-  /**
-   * The Layer that implements the app's declared functions, when their
-   * constructors bind other resources, such as an action that sends to an
-   * SQS queue. Alchemy runs the constructors at deploy, creates what each
-   * binding needs, and sets the variables the binding reads on the
-   * deployment. `Config` a constructor reads is set there too.
-   *
-   * Pass the same Layer the app serves. Constructors that bind nothing
-   * don't need it.
-   */
-  functions?: FunctionsLayer;
-};
-
 /**
- * Run the constructors of `functions` with this resource as their host, and
- * return the props with every variable they bound added to `env`.
+ * Load the Confect app's dependency layers and build them with this resource
+ * as their host, and return the props with every variable they bound added
+ * to `env`. Props for an app without `confect/` come back unchanged.
  */
-const constructed = (id: string, props: FunctionsDeclaration) =>
+const withConfectBindings = (id: string, props: InputProps<FunctionsProps>) =>
   Effect.gen(function* () {
-    const { functions, ...rest } = props;
+    // A rootDir that is still an Output can't be read yet: nothing to discover.
+    if (typeof props.rootDir !== "string") return props;
+    const dir = yield* confectDir(props.rootDir);
+    if (Option.isNone(dir)) return props;
+    // Dependency modules import the generated code.
+    yield* runConfectCodegen(props.rootDir);
+    const { roots, groups } = yield* confectLayers(dir.value);
+
     const env: Record<string, unknown> = {};
     const runtime: BaseRuntimeContext = {
       Type: "Convex.Functions",
@@ -237,51 +250,56 @@ const constructed = (id: string, props: FunctionsDeclaration) =>
         }),
     };
     const ambient = yield* ConfigProvider.ConfigProvider;
-    // A constructor's `Config` reads the deploying machine's value, which
-    // the deployment then gets as a variable of the same name.
+    // A layer's `Config` reads the deploying machine's value, which the
+    // deployment then gets as a plain variable of the same name: Confect's
+    // own provider reads it there.
     const capturing = ConfigProvider.make((path) =>
-      ambient
-        .load(path)
-        .pipe(
-          Effect.tap((node) =>
-            node?._tag === "Value"
-              ? runtime.set(sanitizeKey(path.join("_")), Output.literal(Redacted.make(node.value)))
-              : Effect.void,
-          ),
+      ambient.load(path).pipe(
+        Effect.tap((node) =>
+          Effect.sync(() => {
+            if (node?._tag === "Value") {
+              env[sanitizeKey(path.join("_"))] = Redacted.make(node.value);
+            }
+          }),
         ),
+      ),
     );
-    // Resources a constructor declares resolve against this stack at runtime.
+    // Resources a layer declares resolve against this stack at runtime.
     const stack = yield* Stack;
     yield* runtime.set("ALCHEMY_STACK_NAME", Output.literal(stack.name));
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
-    yield* (Layer.build(functions!) as Effect.Effect<unknown, ConfigError, Scope.Scope>).pipe(
-      Effect.scoped,
+
+    // As Confect builds them: each layer feeds the ones after it. Shared root
+    // layers build once.
+    const chain = (layers: ReadonlyArray<Layer.Layer<never>>) =>
+      layers.reduce(
+        (built, layer) => Layer.provideMerge(layer, built),
+        Layer.empty as Layer.Layer<never>,
+      );
+    const memoMap = yield* Layer.makeMemoMap;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        for (const group of groups.length === 0 ? [[]] : groups) {
+          yield* Layer.buildWithMemoMap(chain([...roots, ...group]), memoMap, scope);
+        }
+      }),
+    ).pipe(
       Effect.provideService(RuntimeContext, runtime),
       Effect.provideService(ConfigProvider.ConfigProvider, capturing),
-      Effect.orDie,
     );
     return {
-      ...rest,
-      env: Object.assign({}, rest.env as Record<string, unknown> | undefined, env),
+      ...props,
+      env: Object.assign({}, props.env as Record<string, unknown> | undefined, env),
     } as InputProps<FunctionsProps>;
-  });
+  }).pipe(Effect.orDie);
 
 export const Functions = Object.assign(
-  (id: string, props: FunctionsDeclaration) =>
-    FunctionsResource(
-      id,
-      // A declaration's Layer never reaches state: only its bound variables do.
-      (props.functions === undefined
-        ? props
-        : constructed(id, props)) as InputProps<FunctionsProps>,
-    ),
+  (id: string, props: InputProps<FunctionsProps>) =>
+    // The layers never reach state: only the variables they bound do.
+    FunctionsResource(id, withConfectBindings(id, props) as unknown as InputProps<FunctionsProps>),
   FunctionsResource,
-) as typeof FunctionsResource &
-  (<const Id extends string>(
-    id: Id,
-    props: FunctionsDeclaration,
-  ) => ReturnType<typeof FunctionsResource>);
+) as typeof FunctionsResource;
 
 const plain = (env: FunctionsProps["env"]) =>
   Object.fromEntries(

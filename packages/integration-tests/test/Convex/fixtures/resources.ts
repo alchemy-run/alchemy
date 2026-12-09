@@ -9,9 +9,9 @@ export const BindingDeployment = Effect.gen(function* () {
   return yield* Convex.Deployment("BindingDeployment", { project, type: "preview" });
 });
 
-export const EffectProject = Convex.Project("EffectProject").pipe(RemovalPolicy.destroy());
+export const ConfectProject = Convex.Project("ConfectProject").pipe(RemovalPolicy.destroy());
 
-export const EffectDeployment = Effect.gen(function* () {
-  const project = yield* EffectProject;
-  return yield* Convex.Deployment("EffectDeployment", { project, type: "preview" });
+export const ConfectDeployment = Effect.gen(function* () {
+  const project = yield* ConfectProject;
+  return yield* Convex.Deployment("ConfectDeployment", { project, type: "preview" });
 });

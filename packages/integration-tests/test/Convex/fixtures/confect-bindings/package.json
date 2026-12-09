@@ -1,0 +1,12 @@
+{
+  "name": "convex-confect-bindings-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@alchemy.run/aws": "*",
+    "@alchemy.run/convex": "*",
+    "@confect/core": "*",
+    "@confect/server": "*",
+    "convex": "1.49.0"
+  }
+}

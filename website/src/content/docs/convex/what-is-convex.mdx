@@ -66,12 +66,10 @@ See [Deployments](/convex/deployments/deployments).
 
 A deployment's data is **documents** in **tables**. A document is a JSON-like object with an `_id` and a `_creationTime` that Convex adds. A **schema** says what each table holds, and Convex checks every write against it. An **index** lists the fields a query can look documents up by quickly.
 
-```typescript
-export const Messages = Convex.Table(
-  "messages",
+```typescript title="confect/tables/messages.ts"
+export default Table.make(() =>
   Schema.Struct({ channel: Schema.String, body: Schema.String }),
-  (table) => table.index("by_channel", ["channel"]),
-);
+).index("by_channel", ["channel"]);
 ```
 
 See [Tables](/convex/functions/tables).
@@ -82,11 +80,14 @@ Code reaches the database only through **functions**, and there are three kinds.
 
 A mutation can't call out, so it **schedules** an action instead. The schedule commits with the mutation's writes.
 
-```typescript
-export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-  args: Schema.Struct({ channel: Schema.String }),
-  returns: Schema.Array(Messages.Document),
-}) {}
+```typescript title="confect/messages.spec.ts"
+export default GroupSpec.make().addFunction(
+  FunctionSpec.publicQuery({
+    name: "list",
+    args: () => ({ channel: Schema.String }),
+    returns: () => Schema.Array(messagesTable.Doc),
+  }),
+);
 ```
 
 A function is **public** or **internal**. Anyone with the deployment's URL can call a public one. Only other functions can call an internal one.
@@ -95,7 +96,7 @@ See [Queries, mutations and actions](/convex/functions/queries-mutations-actions
 
 ## Pushing code
 
-Your functions live in a `convex/` folder. Convex's CLI bundles the folder and **pushes** it to a deployment, along with its schema. Convex checks the existing documents against a new schema before accepting it.
+Your functions live in a `convex/` folder, which [Confect](https://confect.dev) generates from your `confect/` folder. Convex's CLI bundles it and **pushes** it to a deployment, along with its schema. Convex checks the existing documents against a new schema before accepting it.
 
 ```typescript
 yield* Convex.Functions("Functions", { deployment, rootDir: "." });
@@ -119,8 +120,8 @@ See [Self-hosted backend](/convex/self-hosted/backend).
 
 ## How @alchemy.run/convex models these concepts
 
-`Convex.Project`, `Convex.Deployment` and the resources beside them (`DeployKey`, `CustomDomain`, `CanonicalUrl`, `UsageLimit`, `LogStream`, `DefaultEnvironmentVariables`) create the team's projects and deployments. `Convex.Functions` pushes your `convex/` folder and sets a deployment's variables. `Convex.Table`, `Convex.Query`, `Convex.Mutation` and `Convex.Action` declare your data and functions with Effect Schema, and `Convex.serve` registers their Layers with Convex. `Convex.RunQuery` and its siblings call functions from a Worker or Lambda. `@alchemy.run/convex/aws` runs self-hosted backends. Your [profile](/environments/profiles) holds the team access token.
+`Convex.Project`, `Convex.Deployment` and the resources beside them (`DeployKey`, `CustomDomain`, `CanonicalUrl`, `UsageLimit`, `LogStream`, `DefaultEnvironmentVariables`) create the team's projects and deployments. Your tables and functions are written with [Confect](https://confect.dev), which writes Convex code with Effect. `Convex.Functions` runs Confect's codegen, pushes your `convex/` folder and sets a deployment's variables, including what the Confect app's bindings need. `ConfectClient` calls functions from a Worker or Lambda, typed by Confect's refs, and `Convex.RunQuery` and its siblings call any function by path. `@alchemy.run/convex/aws` runs self-hosted backends. Your [profile](/environments/profiles) holds the team access token.
 
-Some of Convex has no resource. Personal tokens, team members, invites, custom roles and the team audit log are managed in the Convex dashboard. Local deployments aren't used: in `alchemy dev`, Convex resources are real. Convex's components, crons and HTTP actions are part of your `convex/` folder, so they ship with the push.
+Some of Convex has no resource. Personal tokens, team members, invites, custom roles and the team audit log are managed in the Convex dashboard. Local deployments aren't used: in `alchemy dev`, Convex resources are real. Convex's components, crons and HTTP actions are part of your Confect app, in `confect/`, so they ship with the push.
 
 **Next:** follow [Setup](/convex/setup), then the [tutorial](/convex/tutorial/part-1).

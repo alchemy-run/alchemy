@@ -1,6 +1,6 @@
 ---
 title: Tables
-description: Declare Convex tables with Effect Schema, index them with Convex's own builder, and read and write documents from your functions.
+description: Declare Convex tables with Confect's Effect Schema tables, index them, and read and write documents from your functions.
 ---
 
 import Records from "../../../../components/diagrams/Records.astro";
@@ -20,95 +20,54 @@ A table has a **schema**, which Convex checks every write against, and **indexes
     ["random", "1764000000150", "j57c…", "lunch?"],
     ["support", "1764000000300", "j57d…", "help"],
   ]}
-  query={{ label: 'withIndex("by_channel", (r) => r.eq("channel", "general"))', rows: [0, 1] }}
+  query={{ label: 'index("by_channel", (q) => q.eq("channel", "general"))', rows: [0, 1] }}
   caption="The by_channel index sorts messages by channel, then by creation time. A query for one channel reads one run of the index, oldest first."
 />
 
+Alchemy pushes tables and functions written with [Confect](https://confect.dev), which writes them with Effect. Its docs cover the full API: [schema](https://confect.dev/server/database/schema), [reading](https://confect.dev/server/database/reading) and [writing](https://confect.dev/server/database/writing).
+
 ## Declare a table
 
-Describe the documents with an Effect Schema, and the indexes with Convex's own builder:
+Each file in `confect/tables/` declares one table, named after the file. An Effect Schema describes its documents:
 
-```typescript title="src/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+```typescript title="confect/tables/messages.ts"
+import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 
-export const Messages = Convex.Table(
-  "messages",
+export default Table.make(() =>
   Schema.Struct({
     channel: Schema.String,
-    body: Schema.NonEmptyString,
-    sentAt: Schema.DateFromMillis,
+    body: Schema.String,
   }),
-  (table) => table.index("by_channel", ["channel"]),
-);
+).index("by_channel", ["channel"]);
 ```
 
-`table` is Convex's `defineTable` result, so search indexes, vector indexes and staged indexes work the same way.
-
-Code that Convex bundles imports `@alchemy.run/convex/Server`, which leaves out everything that only runs at deploy.
-
-## Put it in the schema
-
-`convex/schema.ts` exports the schema Convex pushes:
-
-```typescript title="convex/schema.ts"
-import * as Convex from "@alchemy.run/convex/Server";
-import { Messages } from "../src/messages.ts";
-
-export default Convex.schema(Messages);
-```
-
-To mix in a table defined with Convex's `v` validators, call `defineSchema` yourself and pass `Messages.definition` for this one.
-
-## Stored values and decoded values
-
-Convex stores a schema's **encoded** form, and your code sees the **decoded** one. `sentAt` above is a number in the database and a `Date` in your functions. Checks such as `NonEmptyString` aren't part of what Convex validates. They run when a document is written, and again when it's read.
-
-A field that points at another document uses `Convex.Id`:
-
-```typescript
-const Reply = Schema.Struct({
-  message: Convex.Id("messages"),
-  body: Schema.String,
-});
-```
-
-`Convex.Bytes` stores binary data, and `Convex.Int64` a `bigint`.
+`confect codegen` builds the schema Convex pushes from every file there, and a handle per table in `confect/_generated/tables/`. `Convex.Functions` runs it before each push.
 
 ## Read documents
 
-A table's methods run on the database of the function that calls them. Get one document by its ID:
+A query reads through `DatabaseReader`, with the table's generated handle. An index name the table doesn't have doesn't type-check:
 
 ```typescript
-const message = yield* Messages.get(id);
+const reader = yield* DatabaseReader;
+const general = yield* reader
+  .table(messagesTable)
+  .index("by_channel", (q) => q.eq("channel", "general"))
+  .collect();
 ```
-
-It is an `Option`: `None` when no document has that ID.
-
-Query with Convex's query builder, typed by the table's indexes, and finish with `collect`, `first`, `unique`, `take` or `paginate`:
-
-```typescript
-const recent = yield* Messages.query((q) =>
-  q.withIndex("by_channel", (r) => r.eq("channel", channel)).order("desc"),
-).take(10);
-```
-
-An index name the table doesn't have doesn't type-check.
 
 ## Write documents
 
-```typescript
-const id = yield* Messages.insert({ channel, body, sentAt: new Date() });
-yield* Messages.patch(id, { body: "edited" });
-yield* Messages.delete(id);
-```
+A mutation writes through `DatabaseWriter`. A value that fails the table's schema fails the call, and nothing is written:
 
-`patch` changes some fields, and `replace` the whole document. A value that fails the schema's checks fails with `SchemaError`, and nothing is written. Writing needs a mutation: in a query, `insert` doesn't type-check.
+```typescript
+const writer = yield* DatabaseWriter;
+const id = yield* writer.table(messagesTable).insert({ channel, body });
+yield* writer.table(messagesTable).patch(id, { body: "edited" });
+```
 
 See [Queries, mutations and actions](/convex/functions/queries-mutations-actions).
 
-## Limits
-
-A schema must encode to Convex values. Tuples, recursive schemas, and classes with no encoding fail with `UnsupportedSchema` when the module loads. Field names must be strings.
+## Change a schema
 
 When you push a new schema, Convex checks the documents already in the table against it, and refuses the push if any don't match. Add a field as optional first, fill it in, then make it required.

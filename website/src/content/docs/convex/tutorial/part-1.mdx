@@ -1,6 +1,6 @@
 ---
 title: "Part 1: Your First Stack"
-description: Declare a Convex table, a query and a mutation with Effect, create a project and a deployment, and push your functions.
+description: Write a Convex table, a query and a mutation with Confect, create a project and a deployment, and push your functions.
 sidebar:
   order: 1
 ---
@@ -15,125 +15,160 @@ The finished code is in [`examples/cloudflare-convex-worker`](https://github.com
 
 Finish [Convex setup](/convex/setup) and [Cloudflare setup](/cloudflare/setup). Convex's free plan is enough.
 
-## Install Convex
+## Install Convex and Confect
 
-<PackageManagers add="convex" />
+<PackageManagers add="convex @confect/core @confect/server @confect/cli @confect/js" />
 
-`Convex.Functions` pushes with your project's own `convex` CLI.
+You write the functions with [Confect](https://confect.dev), which writes Convex code with Effect. `Convex.Functions` runs your project's own `confect` and `convex` CLIs.
 
 ## Declare a table
 
-```typescript title="src/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
+```typescript title="confect/tables/messages.ts"
+import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 
-export const Messages = Convex.Table("messages", Schema.Struct({ body: Schema.String }));
+export default Table.make(() => Schema.Struct({ body: Schema.String }));
 ```
 
-A table is an Effect Schema for its documents. Code that Convex bundles imports `@alchemy.run/convex/Server`.
+A table is an Effect Schema for its documents, named after its file.
 
-## Put it in the schema
+## Generate the table's handle
 
-```typescript title="convex/schema.ts"
-import * as Convex from "@alchemy.run/convex/Server";
-import { Messages } from "../src/messages.ts";
+<PackageManagers run="confect codegen" />
 
-export default Convex.schema(Messages);
-```
-
-Convex pushes this schema with your functions, and checks every write against it.
+`confect codegen` writes `confect/_generated/`, which the next steps import. It needs a `convex/` folder: create an empty one first. Every deploy runs it again.
 
 ## Declare a query
 
-```diff lang="typescript"
-// src/messages.ts
-import * as Convex from "@alchemy.run/convex/Server";
+```typescript title="confect/messages.spec.ts"
+import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
+import messagesTable from "./_generated/tables/messages";
 
-export const Messages = Convex.Table("messages", Schema.Struct({ body: Schema.String }));
-+
-+export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-+  args: Schema.Struct({}),
-+  returns: Schema.Array(Messages.Document),
-+}) {}
+export default GroupSpec.make().addFunction(
+  FunctionSpec.publicQuery({
+    name: "list",
+    returns: () => Schema.Array(messagesTable.Doc),
+  }),
+);
 ```
 
-A declaration holds the function's path and schemas, and no code. The Worker in part 2 imports it to call the query.
+A spec holds each function's name and schemas, and no code. The Worker in part 2 calls the query through it.
 
 ## Declare a mutation
 
 ```diff lang="typescript"
-// src/messages.ts
-export class ListMessages extends Convex.Query<ListMessages>()("messages:list", {
-  args: Schema.Struct({}),
-  returns: Schema.Array(Messages.Document),
-}) {}
-+
-+export class AddMessage extends Convex.Mutation<AddMessage>()("messages:add", {
-+  args: Schema.Struct({ body: Schema.String }),
-+  returns: Messages.Id,
-+}) {}
+// confect/messages.spec.ts
+import { FunctionSpec, GroupSpec } from "@confect/core";
+import * as Schema from "effect/Schema";
++import { Id } from "./_generated/id";
+import messagesTable from "./_generated/tables/messages";
+
+-export default GroupSpec.make().addFunction(
+-  FunctionSpec.publicQuery({
+-    name: "list",
+-    returns: () => Schema.Array(messagesTable.Doc),
+-  }),
+-);
++export default GroupSpec.make()
++  .addFunction(
++    FunctionSpec.publicQuery({
++      name: "list",
++      returns: () => Schema.Array(messagesTable.Doc),
++    }),
++  )
++  .addFunction(
++    FunctionSpec.publicMutation({
++      name: "add",
++      args: () => ({ body: Schema.String }),
++      returns: () => Id("messages"),
++    }),
++  );
 ```
 
 A mutation writes, in one transaction. This one returns the new message's ID.
 
 ## Implement the query
 
-```typescript title="src/messages.live.ts"
+```typescript title="confect/messages.impl.ts"
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { ListMessages, Messages } from "./messages.ts";
+import { FunctionImpl } from "./_generated/server";
+import { DatabaseReader } from "./_generated/services";
+import messagesTable from "./_generated/tables/messages";
+import messagesSpec from "./messages.spec";
 
-export const ListMessagesLive = Layer.succeed(
-  ListMessages,
-  Effect.fn(function* () {
-    return yield* Messages.query().collect;
-  }),
+const list = FunctionImpl.make(messagesSpec, "list", () =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    return yield* reader.table(messagesTable).index("by_creation_time").collect();
+  }).pipe(Effect.orDie),
 );
 ```
 
-A Layer implements a declaration. `Messages.query()` reads the table in the transaction the query runs in.
+`DatabaseReader` reads the table in the transaction the query runs in.
 
 ## Implement the mutation
 
 ```diff lang="typescript"
-// src/messages.live.ts
+// confect/messages.impl.ts
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
--import { ListMessages, Messages } from "./messages.ts";
-+import { AddMessage, ListMessages, Messages } from "./messages.ts";
+import { FunctionImpl } from "./_generated/server";
+-import { DatabaseReader } from "./_generated/services";
++import { DatabaseReader, DatabaseWriter } from "./_generated/services";
+import messagesTable from "./_generated/tables/messages";
+import messagesSpec from "./messages.spec";
 
-export const ListMessagesLive = Layer.succeed(
-  ListMessages,
-  Effect.fn(function* () {
-    return yield* Messages.query().collect;
-  }),
+const list = FunctionImpl.make(messagesSpec, "list", () =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    return yield* reader.table(messagesTable).index("by_creation_time").collect();
+  }).pipe(Effect.orDie),
 );
 +
-+export const AddMessageLive = Layer.succeed(
-+  AddMessage,
-+  Effect.fn(function* ({ body }) {
-+    return yield* Messages.insert({ body });
-+  }),
++const add = FunctionImpl.make(messagesSpec, "add", ({ body }) =>
++  Effect.gen(function* () {
++    const writer = yield* DatabaseWriter;
++    return yield* writer.table(messagesTable).insert({ body });
++  }).pipe(Effect.orDie),
 +);
+```
+
+`DatabaseWriter` only type-checks in a mutation: a query can't write.
+
+## Finish the group
+
+```diff lang="typescript"
+// confect/messages.impl.ts
+import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
+-import { FunctionImpl } from "./_generated/server";
++import { FunctionImpl, GroupImpl } from "./_generated/server";
+import { DatabaseReader, DatabaseWriter } from "./_generated/services";
+import messagesTable from "./_generated/tables/messages";
+import messagesSpec from "./messages.spec";
+
+const list = FunctionImpl.make(messagesSpec, "list", () =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    return yield* reader.table(messagesTable).index("by_creation_time").collect();
+  }).pipe(Effect.orDie),
+);
+
+const add = FunctionImpl.make(messagesSpec, "add", ({ body }) =>
+  Effect.gen(function* () {
+    const writer = yield* DatabaseWriter;
+    return yield* writer.table(messagesTable).insert({ body });
+  }).pipe(Effect.orDie),
+);
 +
-+export const MessagesLive = Layer.mergeAll(ListMessagesLive, AddMessageLive);
++export default GroupImpl.make(messagesSpec).pipe(
++  Layer.provide(list),
++  Layer.provide(add),
++  GroupImpl.finalize,
++);
 ```
 
-`insert` only type-checks in a mutation: a query can't write.
-
-## Serve the functions
-
-```typescript title="convex/messages.ts"
-import * as Convex from "@alchemy.run/convex/Server";
-import { MessagesLive } from "../src/messages.live.ts";
-import { AddMessage, ListMessages } from "../src/messages.ts";
-
-export const list = Convex.serve(ListMessages, MessagesLive);
-export const add = Convex.serve(AddMessage, MessagesLive);
-```
-
-Each export registers one function. Its path is the file and the export name, so `messages:list` is `list` in `convex/messages.ts`.
+`GroupImpl.finalize` only type-checks once every function in the spec has a handler. Codegen turns the group into `messages:list` and `messages:add` in `convex/messages.ts`.
 
 ## Declare a project and a deployment
 
@@ -171,7 +206,7 @@ export default Alchemy.Stack(
 );
 ```
 
-`rootDir` is the folder with `convex/` and a `package.json` that lists `convex`.
+`rootDir` is the folder with `confect/`, `convex/` and a `package.json` that lists `convex`. Each deploy runs `confect codegen` there, then pushes.
 
 ## Deploy
 

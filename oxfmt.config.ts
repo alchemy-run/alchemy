@@ -26,6 +26,10 @@ export default defineConfig({
     "**/__snapshots__/**",
     "**/.svelte-kit/**",
     "**/routeTree.gen.ts",
+    // Written by `confect codegen`, which a Convex.Functions push reruns.
+    "**/confect/_generated/**",
+    "packages/integration-tests/test/Convex/fixtures/confect*/convex/**",
+    "examples/cloudflare-convex-worker/convex/**",
     "**/test-results/**",
     "examples/prisma-tanstack-start/src/prisma/contract.d.ts",
     "examples/prisma-tanstack-start/src/prisma/contract.json",

@@ -18,6 +18,10 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "workspace:*",
     "@alchemy.run/convex": "workspace:*",
+    "@confect/cli": "file:../../vendor/confect/confect-cli-11.0.0.tgz",
+    "@confect/core": "file:../../vendor/confect/confect-core-11.0.0.tgz",
+    "@confect/js": "file:../../vendor/confect/confect-js-11.0.0.tgz",
+    "@confect/server": "file:../../vendor/confect/confect-server-11.0.0.tgz",
     "alchemy": "workspace:*",
     "convex": "1.49.0",
     "effect": "catalog:"

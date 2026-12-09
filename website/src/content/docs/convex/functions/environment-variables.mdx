@@ -5,7 +5,7 @@ description: Set a deployment's variables from your Stack, take over ones set by
 
 import Tree from "../../../../components/diagrams/Tree.astro";
 
-Each Convex deployment has its own **environment variables**. Functions read them with `process.env`, or with `Config` in a function written with Effect, and `auth.config.ts` reads them to find its identity providers. A project also has **defaults**: values a new deployment of a given type starts with, which it then keeps as its own.
+Each Convex deployment has its own **environment variables**. Functions read them with `process.env`, or with `Config` in a [Confect](https://confect.dev/server/environment-variables) function, and `auth.config.ts` reads them to find its identity providers. A project also has **defaults**: values a new deployment of a given type starts with, which it then keeps as its own.
 
 <Tree
   nodes={[
@@ -29,7 +29,7 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-Alchemy sets `env` before the push, because `auth.config.ts` may read it. Values go through Convex's API, so they stay out of `argv`.
+Alchemy sets `env` before the push, because `auth.config.ts` may read it. Values go through Convex's API, so they stay out of `argv`. `Config` that a Confect app's dependency layers read is set the same way, without listing it in `env`: see [Read Config from your machine](/convex/functions/queries-mutations-actions#read-config-from-your-machine).
 
 ## Values from a secrets manager
 
