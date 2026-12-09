@@ -1,5 +1,6 @@
 import * as Output from "alchemy/Output";
 import { RuntimeContext, sanitizeKey } from "alchemy/RuntimeContext";
+import { sha256 } from "alchemy/Util/sha256";
 import type * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -174,14 +175,7 @@ const encodeOffset = (from: Offset | undefined) =>
  * gateway, behind its token check, rather than the node's own unauthenticated
  * port, and still meet the same stream the node serves.
  */
-const actorKey = (path: string) =>
-  Effect.promise(() =>
-    crypto.subtle.digest("SHA-256", new TextEncoder().encode(`default\0${STREAM_PATH}${path}`)),
-  ).pipe(
-    Effect.map((hash) =>
-      Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join(""),
-    ),
-  );
+const actorKey = (path: string) => sha256(`default\0${STREAM_PATH}${path}`);
 
 const makeClient = <A>(
   name: string,

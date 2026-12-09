@@ -1,12 +1,13 @@
+import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
+import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
+import type { CodemodeRemote } from "@earendil-works/pi-codemode";
+import type { RpcCallError } from "alchemy/Rpc";
 /**
  * The places code mode programs run on Cloudflare.
  *
  * @module
  */
-import type { Worker } from "@alchemy.run/cloudflare/Workers/Worker";
-import { WorkerLoader } from "@alchemy.run/cloudflare/Workers/WorkerLoader";
-import type { CodemodeRemote } from "@earendil-works/pi-codemode";
-import type { RpcCallError } from "alchemy/Rpc";
+import { sha256 } from "alchemy/Util/sha256";
 import type { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -111,7 +112,7 @@ export const EvalWorkerLoader = (
           Effect.gen(function* () {
             const source = scriptModule(script);
             // The same program loads the same isolate.
-            const id = yield* load(() => digest(`${ISOLATE_MODULE}\n${source}`));
+            const id = yield* sha256(`${ISOLATE_MODULE}\n${source}`);
             const isolate = yield* loader.get(id, () => ({
               compatibilityDate: options.compatibilityDate ?? "2026-01-28",
               mainModule: "program.js",
@@ -252,11 +253,6 @@ const messageOf = (cause: unknown): string =>
   cause !== null && typeof cause === "object" && "message" in cause
     ? String(cause.message)
     : String(cause);
-
-const digest = async (text: string): Promise<string> =>
-  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
 
 /** The module a script is, which its frames in a stack are reported under. */
 const SCRIPT_FILE = "script.js";
