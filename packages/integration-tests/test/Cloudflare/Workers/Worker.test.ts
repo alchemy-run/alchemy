@@ -2,8 +2,10 @@ import { pathToFileURL } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import * as R2 from "@alchemy.run/cloudflare/R2";
+import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as dns from "@distilled.cloud/cloudflare/dns";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers_for_platforms";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
@@ -12,6 +14,7 @@ import * as Command from "alchemy/Command";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
 import { isResourceState } from "alchemy/State/State";
@@ -29,6 +32,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import * as pathe from "pathe";
 import { stageSuffix, testName } from "../../names.ts";
 import { cloneFixture } from "../Utils/Fixture.ts";
@@ -106,6 +110,14 @@ const { test: precreateRaceTest } = Test.make({
 });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+
+// Every DNS record at `name`, whatever its type.
+const listDnsRecords = (zoneId: string, name: string) =>
+  dns.listRecords.items({ zoneId, name: { exact: name } }).pipe(
+    Stream.filter((record) => record.name === name),
+    Stream.runCollect,
+    Effect.map((records) => Array.from(records)),
+  );
 
 const main = pathe.resolve(import.meta.dirname, "fixtures/worker.ts");
 const doMain = pathe.resolve(import.meta.dirname, "fixtures/do-counter-worker.ts");
@@ -2404,6 +2416,79 @@ export default { fetch() { return new Response("adopted"); } };
           yield* stack.destroy();
           yield* waitForWorkerToBeDeleted(deployed.a.workerName, accountId);
           yield* waitForWorkerToBeDeleted(deployed.b.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 360_000 },
+    );
+
+    // A custom domain on a hostname that already has DNS records Alchemy
+    // doesn't manage (e.g. left over from a previous host) is refused until
+    // the user opts in with `--adopt` / `adopt(true)`, which then replaces
+    // the records with the Worker's own.
+    const externalDnsZone =
+      process.env.CLOUDFLARE_TEST_WORKER_DOMAIN_ZONE_NAME ?? "alchemy-test-2.us";
+    test.provider(
+      "domain over externally managed DNS records is refused without adopt and taken over with it",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const hostname = `alchemy-external-dns-${stageSuffix()}.${externalDnsZone}`;
+          const zone = yield* findZoneByName({ accountId, name: externalDnsZone });
+          if (!zone) {
+            return yield* Effect.die(new Error(`zone "${externalDnsZone}" not found`));
+          }
+
+          yield* stack.destroy();
+
+          // Deploy a record, then drop it from the stack while keeping it in
+          // Cloudflare: Alchemy no longer manages it, like a record left by
+          // another host. `adopt(true)` lets an interrupted earlier run's
+          // leftover record be picked up again.
+          yield* stack.deploy(
+            Cloudflare.DNS.Record("ExternalRecord", {
+              zoneId: zone.id,
+              name: hostname,
+              type: "A",
+              content: "192.0.2.1",
+              proxied: true,
+            }).pipe(adopt(true), RemovalPolicy.retain()),
+          );
+          yield* stack.deploy(Effect.void);
+          const external = yield* listDnsRecords(zone.id, hostname);
+          expect(external.map((record) => record.content)).toEqual(["192.0.2.1"]);
+
+          const program = () =>
+            Cloudflare.Worker("ExternalDnsWorker", {
+              main,
+              workersDev: false,
+              domain: hostname,
+            });
+
+          const refused = yield* stack.deploy(program()).pipe(Effect.flip);
+          expect(refused._tag).toEqual("WorkerDomainHasDnsRecords");
+          // The refusal left the foreign record untouched.
+          expect((yield* listDnsRecords(zone.id, hostname)).map((r) => r.content)).toEqual([
+            "192.0.2.1",
+          ]);
+
+          const worker = yield* stack.deploy(program().pipe(adopt(true)));
+          expect(worker.url).toEqual(`https://${hostname}`);
+          const attached = yield* workers.listDomains({ accountId, hostname });
+          expect((attached.result ?? []).map((d) => d.service)).toEqual([worker.workerName]);
+          // Cloudflare replaced the foreign A record with the Worker's own.
+          const after = yield* listDnsRecords(zone.id, hostname);
+          expect(after.map((record) => record.content)).not.toContain("192.0.2.1");
+
+          // Once attached, a plain redeploy has nothing to adopt.
+          const settled = yield* stack.plan(program());
+          const node = (Object.values(settled.resources) as any[]).find(
+            (candidate) => candidate.resource.LogicalId === "ExternalDnsWorker",
+          );
+          expect(node?.action).toBe("noop");
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+          const detached = yield* workers.listDomains({ accountId, hostname });
+          expect(detached.result ?? []).toEqual([]);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 360_000 },
     );

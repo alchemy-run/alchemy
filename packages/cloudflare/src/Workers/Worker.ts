@@ -979,6 +979,11 @@ export interface WorkerProps<
    * Omitting the prop leaves custom domains unmanaged — attachments made
    * outside Alchemy are preserved. Pass `null` to explicitly detach every
    * custom domain (and remove their redirect rules).
+   *
+   * A hostname that already has A, AAAA or CNAME records (for example
+   * pointing at a previous host) fails with `WorkerDomainHasDnsRecords`.
+   * Deploy with `--adopt` (or `adopt(true)`) to delete those records and
+   * attach the Worker in their place; other record types are kept.
    */
   domain?: string | WorkerDomainConfig | null;
   /**
