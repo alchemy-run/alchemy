@@ -82,9 +82,18 @@ export const sharedWithOtherEnvironments = (serviceId: string, environmentId: st
   collect(
     Railway.service({ id: serviceId })
       .serviceInstances({ first: 50 })
-      .pipe(Query.map((instance) => instance.environmentId)),
+      .pipe(
+        Query.map((instance) => ({
+          environmentId: instance.environmentId,
+          deletedAt: instance.deletedAt,
+        })),
+      ),
   ).pipe(
-    Effect.map((environmentIds) => environmentIds.some((id) => id !== environmentId)),
+    Effect.map((instances) =>
+      instances.some(
+        (instance) => instance.deletedAt == null && instance.environmentId !== environmentId,
+      ),
+    ),
     Effect.catchTag("RailwayNotFound", () => Effect.succeed(false)),
   );
 

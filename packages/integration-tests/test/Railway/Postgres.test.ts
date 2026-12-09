@@ -359,6 +359,7 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(created.prod.volumeInstanceId)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: [
