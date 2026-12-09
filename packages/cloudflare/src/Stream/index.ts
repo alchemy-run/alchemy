@@ -7,3 +7,7 @@ export * from "./Stream.ts";
 export * from "./StreamBinding.ts";
 export * from "./Watermark.ts";
 export * from "./Webhook.ts";
+export * from "./ReadStreamMetadata.ts";
+export * from "./ReadStreamMetadataHttp.ts";
+export * from "./WriteStream.ts";
+export * from "./WriteStreamHttp.ts";
