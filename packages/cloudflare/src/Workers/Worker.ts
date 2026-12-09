@@ -25,11 +25,16 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { Self as SelfService } from "alchemy/Self";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import type { WebhookHost } from "alchemy/WebhookHost";
+import { HostedExport } from "alchemy/Workers/HostedExport";
+import type { TcpSocket } from "alchemy/Workers/Workerd/Socket";
 import type { ConfigError } from "effect/Config";
+import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import type * as Scope from "effect/Scope";
+import type * as Types from "effect/Types";
 import path from "pathe";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Container } from "../Containers/Container.ts";
@@ -40,6 +45,7 @@ import type { DispatchNamespace } from "../WorkersForPlatforms/DispatchNamespace
 import type { WorkflowBinding, WorkflowLike } from "../Workflows/Workflow.ts";
 import type { Reference as ZoneReference } from "../Zone/lookup.ts";
 import { type Assets, type AssetsConfig, type AssetsProps } from "./Assets.ts";
+import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { Request } from "./Request.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
 import type { WorkerBuildOptions } from "./Sources/Rolldown.ts";
@@ -130,6 +136,148 @@ export type WorkerCodeUpdateStrategy =
       maxDelay?: Duration.Input;
     };
 
+/**
+ * What a Worker hosts for other Workers to bind, listed beside its id:
+ *
+ * ```typescript
+ * export class Api extends Cloudflare.Worker<Api>()("Api", {
+ *   objects: [Counter],
+ *   entrypoints: [Gateway, Admin],
+ * }) {}
+ * ```
+ *
+ * The Worker exports every class listed here, so its program does not yield
+ * them. One declared without an implementation still needs its Layer.
+ */
+export type WorkerHosts<Objects extends WorkerHosted, Entrypoints extends WorkerHosted> =
+  | {
+      /** Durable Objects the Worker hosts, bound with `Counter.from(Api)`. */
+      objects: Objects;
+      /** `WorkerEntrypoint` classes the Worker exports, bound with `Gateway.from(Api)`. */
+      entrypoints?: Entrypoints;
+    }
+  | { objects?: Objects; entrypoints: Entrypoints };
+
+/** Classes a Worker lists under one key of its {@link WorkerHosts}. */
+export type WorkerHosted = ReadonlyArray<HostedExport & (new (_: never) => unknown)>;
+
+/** The union of what the classes of a {@link WorkerHosted} list are instances of. */
+export type WorkerHostedInstance<Hosted extends WorkerHosted> = Hosted[number] extends infer Class
+  ? Class extends new (_: never) => infer Instance
+    ? Instance
+    : never
+  : never;
+
+/**
+ * The class `Cloudflare.Worker<Self, Shape>()(id, hosts)` returns: a tag
+ * other Workers import to bind this one, implemented by the Layer `make` builds.
+ */
+export type WorkerTagClass<
+  Self,
+  Shape,
+  Id extends string,
+  Objects extends WorkerHosted,
+  Entrypoints extends WorkerHosted,
+> = Effect.Effect<
+  Worker &
+    Rpc<Self> &
+    Dependencies<WorkerHostedInstance<Objects>> &
+    WorkerEntrypoints<WorkerHostedInstance<Entrypoints>>,
+  never,
+  Self | Providers
+> &
+  Named<Id> &
+  PlatformIdentity<Id> & {
+    new (_: never): MakeShape<Shape, WorkerShape> & Named<Id> & Tag<WorkerTypeId>;
+    of(shape: Shape & WorkerShape): MakeShape<Shape, WorkerShape>;
+    make<PropsReq = never, InitReq = never>(
+      props:
+        | InputProps<WorkerProps>
+        | Effect.Effect<InputProps<WorkerProps>, ConfigError, PropsReq>,
+      impl: Effect.Effect<Shape, ConfigError, InitReq>,
+    ): Layer.Layer<
+      Self,
+      never,
+      | Extract<InitReq | WorkerHostedServices<Objects | Entrypoints>, Container.Application<any>>
+      | Providers
+      | Exclude<PropsReq | InitReq, Self | WorkerServices | Tag<WorkerTypeId>>
+      // The Worker yields a listed class outside its program, so what one
+      // declared with its implementation still needs is the Layer's to ask for.
+      | Exclude<
+          WorkerHostedServices<Objects | Entrypoints>,
+          Self | WorkerServices | Tag<WorkerTypeId> | WorkerHostedInstance<Objects | Entrypoints>
+        >
+    >;
+  };
+
+/** What the classes of a {@link WorkerHosted} list need to be yielded. */
+export type WorkerHostedServices<Hosted extends WorkerHosted> = Hosted[number] extends infer Class
+  ? Class extends Effect.Effect<unknown, unknown, infer Services>
+    ? Services
+    : never
+  : never;
+
+/** A Worker lists a class whose implementation no Layer provided. */
+export class WorkerHostedNotImplemented extends Data.TaggedError("WorkerHostedNotImplemented")<{
+  worker: string;
+  export: string;
+  message: string;
+}> {}
+
+const isWorkerHosts = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  !Effect.isEffect(value) &&
+  (Array.isArray((value as { objects?: unknown }).objects) ||
+    Array.isArray((value as { entrypoints?: unknown }).entrypoints));
+
+/**
+ * The program of a Worker declared with {@link WorkerHosts}: its own, then
+ * each listed class its program did not already export. A class declared with
+ * its implementation is yielded here; one implemented by a Layer was exported
+ * when that Layer was built, so a missing one means the Layer is missing.
+ */
+const hostListed = (
+  id: string,
+  hosts: {
+    objects?: ReadonlyArray<HostedExport & Effect.Effect<unknown>>;
+    entrypoints?: ReadonlyArray<HostedExport & Effect.Effect<unknown>>;
+  },
+  impl: Effect.Effect<unknown>,
+) =>
+  Effect.gen(function* () {
+    const shape = yield* impl;
+    const worker = yield* Worker;
+    for (const hosted of [...(hosts.objects ?? []), ...(hosts.entrypoints ?? [])]) {
+      const name = hosted[HostedExport];
+      if (worker.exported(name)) continue;
+      if ("make" in hosted) {
+        return yield* Effect.die(
+          new WorkerHostedNotImplemented({
+            worker: id,
+            export: name,
+            message: `Worker "${id}" lists "${name}" but nothing implements it: provide the Layer \`${name}.make(...)\` builds to the Worker's program.`,
+          }),
+        );
+      }
+      yield* hosted;
+    }
+    return shape;
+  });
+
+/**
+ * Tags a Worker with the `WorkerEntrypoint` classes it exports, so
+ * `Gateway.from(Api)` type-checks only when `Api` lists `Gateway`.
+ */
+export interface WorkerEntrypoints<A> {
+  /**
+   * Contravariant because it's checked as input to a function (`Gateway.from(Api)`)
+   *
+   * @internal phantom type
+   */
+  "~alchemy/entrypoints": Types.Contravariant<A>;
+}
+
 export type WorkerServices =
   | Worker
   | WebhookHost
@@ -139,7 +287,22 @@ export type WorkerServices =
   | Container.Application<any>
   | SelfService;
 
-export type WorkerShape<Req = never> = Main<WorkerServices | Req> & MainRpc<WorkerServices | Req>;
+/**
+ * The handler for inbound TCP connections: Spectrum (a Spectrum application
+ * whose origin is this Worker) or another Worker's `connect()` over a
+ * service binding. Runs once per connection; the connection stays open until
+ * the Effect settles.
+ */
+export type ConnectHandler<Req = never> = (
+  socket: TcpSocket,
+) => Effect.Effect<void, never, PlatformServices | RuntimeContext | Scope.Scope | Req>;
+
+export type WorkerShape<Req = never> = Main<WorkerServices | Req> & {
+  /**
+   * Accept inbound TCP connections. See {@link ConnectHandler}.
+   */
+  connect?: ConnectHandler<WorkerServices | Req>;
+} & MainRpc<WorkerServices | Req>;
 
 export type WorkerEnv = Record<
   string,
@@ -779,8 +942,11 @@ export interface WorkerProps<
    * `python_workers` compatibility flag is added, and dependencies from
    * `pyproject.toml` (or a prebuilt `python_modules/` directory) are
    * vendored alongside. See the Python Workers section above.
+   *
+   * `null` is the same as omitting it, so a wrapper that spreads its own
+   * props (where `main` means something else) can clear it.
    */
-  main?: string;
+  main?: string | null;
   /**
    * Raw module source for the Worker. When provided, bundling is bypassed
    * entirely and this string is uploaded as a single ESM module
@@ -809,11 +975,12 @@ export interface WorkerProps<
      *
      * Duplicate flags are removed when defaults are applied.
      *
-     * Add `enable_request_signal` to interrupt an Effect `fetch` handler when
-     * the client disconnects: the handler's finalizers run as an interruption
-     * and the Worker stays alive until they finish. Without the flag,
-     * Cloudflare cancels the request and its finalizers never run. `alchemy
-     * dev` does not report client disconnects.
+     * From compatibility date `2026-11-17`, a client disconnect interrupts an
+     * Effect `fetch` handler: its finalizers run as an interruption and the
+     * Worker stays alive until they finish. For an earlier date, add
+     * `enable_request_signal` to get this; add `disable_request_signal` to opt
+     * out, and Cloudflare cancels the request without running its
+     * finalizers. `alchemy dev` does not report client disconnects.
      */
     flags?: (
       | "nodejs_compat"
@@ -846,12 +1013,29 @@ export interface WorkerProps<
    */
   codeUpdateStrategy?: WorkerCodeUpdateStrategy;
   /**
-   * Tracks Durable Object and Workflow exports and captured SQL migrations
+   * Tracks Durable Object, Workflow and named entrypoint exports and captured SQL migrations
    * for Effect-native Workers only.
    * Populated automatically from bindings; do not set manually.
    * @internal
    */
   exports?: Record<string, WorkerExport>;
+  /**
+   * Run the Worker's Construction when its isolate starts, instead of on
+   * the first event the isolate serves. Startup has its own CPU budget, so
+   * the first request on a fresh isolate no longer pays for Construction,
+   * nor does a Durable Object's first call. On the Free plan's 10 ms CPU
+   * per request this keeps cold requests in budget.
+   *
+   * Workers forbid I/O, timers and random values at startup. A Construction
+   * that fetches, queries a database or sleeps fails there and runs again
+   * on the first event, so work it did before failing runs twice. Leave
+   * this off when Construction does I/O.
+   *
+   * Effect-native Workers only.
+   *
+   * @default false
+   */
+  prewarm?: boolean;
   /**
    * Environment variables and native Cloudflare Bindings to bind to
    * the Worker. Accepts:
@@ -979,6 +1163,12 @@ export interface WorkerProps<
    * plugins; `input.resolve.alias` takes precedence over Node compatibility
    * shims. The entry remains {@link main}. Ignored when {@link bundle} is
    * `false`. See {@link WorkerBuildOptions}.
+   *
+   * By default the bundle is minified and its source maps are uploaded with
+   * it, so exception stack traces in Workers Logs and tails point at the
+   * source. `output: { minify: "dce-only" }` turns compression off and keeps
+   * the dead-code removal that strips deploy-time branches;
+   * `output: { sourcemap: false }` stops generating maps.
    */
   build?: WorkerBuildOptions;
   /**
@@ -1016,8 +1206,11 @@ export interface WorkerProps<
    * When Alchemy bundles {@link main}, rules add to the built-in ones
    * (`.wasm`, `.bin`, `.txt`, `.html`, `.sql`) and are checked first: an
    * imported file that matches is uploaded as a module instead of bundled.
-   * JavaScript, TypeScript and JSON are always bundled, and imports inside
-   * nested `?worker` modules don't use rules. For files outside the entry's
+   * JavaScript and TypeScript are always bundled, and imports inside
+   * nested `?worker` modules don't use rules. JSON is bundled unless a rule
+   * matches it: `{ type: "Text", globs: ["**\/openapi.json"] }` uploads a
+   * large document as a string module instead of an object literal the
+   * Worker builds at startup. For files outside the entry's
    * directory, globs may start with `../` or be absolute. `!` globs exclude
    * across your rules; an excluded `.txt` or `.wasm` still matches the
    * built-in rules.
@@ -1171,12 +1364,13 @@ export interface WorkerSourceDescriptor {
    */
   readonly devMode: "server" | "bundle";
   /**
-   * The framework project root. Server-mode dev children are spawned with
-   * this directory as their working directory — some framework dev servers
-   * (e.g. `next dev`, which 404s every route when `process.cwd()` differs
-   * from its `dir`) require cwd to be the project root. Relative paths
-   * resolve against the engine's working directory. Defaults to the
-   * engine's working directory.
+   * The framework project root. The only place a source's root is set:
+   * the engine resolves it once and hands it to the module's `make`, and
+   * server-mode dev children are spawned with it as their working
+   * directory — some framework dev servers (e.g. `next dev`, which 404s
+   * every route when `process.cwd()` differs from its `dir`) require cwd to
+   * be the project root. Relative paths resolve against the engine's
+   * working directory. Defaults to the engine's working directory.
    */
   readonly rootDir?: string;
   /**
@@ -1188,7 +1382,7 @@ export interface WorkerSourceDescriptor {
    */
   readonly runtime?: "node";
   /**
-   * Provider-specific options (rootDir, memo, framework config, ...).
+   * Provider-specific options (memo, framework config, ...).
    * Must be JSON-serializable AND JSON-stable: the descriptor persists
    * in state and participates in the metadata hash, so non-deterministic
    * values here cause perpetual redeploys.
@@ -1196,14 +1390,29 @@ export interface WorkerSourceDescriptor {
   readonly options?: unknown;
 }
 
-export interface ViteOptions {
+/**
+ * Which files are hashed to decide whether a framework build re-runs: by
+ * default every non-gitignored file under the root plus the nearest
+ * lockfile, and the workspace packages the build imports.
+ */
+export interface WorkspaceMemoOptions extends MemoOptions {
   /**
-   * Framework-specific build metadata interpreted after Vite completes.
-   * Set by `Website.Foldkit` to derive asset routing from its manifest.
-   * @internal
+   * Workspace directories outside the root to hash. `"auto"` hashes the
+   * workspaces the build's module graph reached; an explicit array pins
+   * them, each hashed under its own scope.
+   * @default "auto"
    */
-  framework?: "foldkit";
+  workspaces?:
+    | "auto"
+    | Array<
+        MemoOptions & {
+          /** The workspace directory, relative to the root. */
+          cwd: string;
+        }
+      >;
+}
 
+export interface ViteOptions {
   /**
    * Overrides the module that becomes the deployed Worker entry, forwarded
    * to the Cloudflare Vite plugin's `main` option. Relative paths resolve
@@ -1229,30 +1438,29 @@ export interface ViteOptions {
    */
   rootDir?: string;
   /**
+   * Vite [mode](https://vite.dev/guide/env-and-mode#modes), as passed to
+   * `vite build --mode`. It selects which `.env.[mode]` files load and
+   * sets `import.meta.env.MODE`. Changing it rebuilds the Worker, or
+   * restarts the dev server in `alchemy dev`.
+   *
+   * Edits to a gitignored `.env.[mode]` file don't trigger a rebuild on
+   * their own. Add the file to `memo.include` if they should.
+   *
+   * @default "production" on deploy, "development" in `alchemy dev`
+   * @example
+   * ```typescript
+   * vite: { mode: "staging" }
+   * ```
+   */
+  mode?: string;
+  /**
    * Controls which files are hashed to decide whether a rebuild is needed.
    * By default every non-gitignored file in `cwd` is hashed, plus the nearest
    * lockfile. Provide explicit globs to narrow the scope.
    *
    * @see {@link MemoOptions}
    */
-  memo?: MemoOptions & {
-    /**
-     * Configure additional workspaces to hash.
-     * By default, auto-detects workspaces during Vite build, then hashes all
-     * non-gitignored files in the workspace plus the nearest lockfile.
-     * @default "auto"
-     */
-    workspaces?:
-      | "auto"
-      | Array<
-          MemoOptions & {
-            /**
-             * The working directory to hash, relative to the Vite root.
-             */
-            cwd: string;
-          }
-        >;
-  };
+  memo?: WorkspaceMemoOptions;
   /**
    * Selects which Vite environments make up the deployed Worker, for
    * frameworks that build more than one (e.g. React Server Components).
@@ -1275,6 +1483,13 @@ export interface ViteOptions {
     children?: string[];
   };
 }
+
+/**
+ * The metadata part of a Worker's script upload, as a dispatch-namespace
+ * Worker records it in {@link Worker} `uploadMetadata`. A named interface, so
+ * a Worker's inferred type never has to name the SDK's type.
+ */
+export interface WorkerUploadMetadata extends workers.PutScriptMetadata {}
 
 // PERF: deliberately NOT `Bindings extends WorkerBindings`. The constraint
 // forced the checker to prove the generic `NormalizedBindings<...>` mapped
@@ -1442,6 +1657,26 @@ export type Worker<Bindings = any> = Resource<
      * Alchemy are never listed, and never deleted.
      */
     secretNames?: string[] | undefined;
+    /**
+     * The shape of this Worker's last upload, for a Worker in a dispatch
+     * namespace: its bindings (service-binding `props` included), Durable
+     * Object and entrypoint `exports`, compatibility date and flags, limits,
+     * placement, observability and code update strategy. A script can be put
+     * again with the same metadata, for example through
+     * `WriteScripts.putScript`. Cloudflare's settings and bindings reads
+     * return neither service-binding props nor Durable Object declarations,
+     * so this is the deployed value, not an observed one. Secret values, tags
+     * and assets are left out. `undefined` outside a dispatch namespace.
+     */
+    uploadMetadata?: WorkerUploadMetadata | undefined;
+    /**
+     * Cloudflare's hash of this Worker's code, for a Worker in a dispatch
+     * namespace: every module it uploaded, and nothing else, so a deploy that
+     * changes only bindings or settings keeps it. A caller can tell whether
+     * the code changed. Read from Cloudflare, so code changed outside Alchemy
+     * shows as drift. `undefined` outside a dispatch namespace.
+     */
+    etag?: string | undefined;
     hash?: {
       assets: string | undefined;
       bundle: string | undefined;
@@ -1501,6 +1736,8 @@ export type Worker<Bindings = any> = Resource<
       hash: string | undefined;
     }[];
     crons?: string[];
+    /** Durable Object classes kept only while their objects move out: see `DurableObjectRetirement`. */
+    retiringClasses?: RetiringClass[];
     hyperdrives?: Record<string, Required<DevOrigin>>;
     /**
      * Dev-only channel (like `hyperdrives`): binding name → opt-out of local
@@ -2012,6 +2249,32 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  *     };
  *   }),
  * );
+ * ```
+ *
+ * **Example:** Binding a named entrypoint of another Worker
+ *
+ * `bindWorker` calls the target's default export. Pass `entrypoint` to call
+ * a `WorkerEntrypoint` class the target exports instead, and give the
+ * client's shape as the type argument. Each entrypoint is its own service
+ * binding, so one Worker can bind several entrypoints of the same target.
+ * ```typescript
+ * // target/src/worker.ts exports `class Admin extends WorkerEntrypoint`
+ * interface AdminShape {
+ *   rotateKeys(): Effect.Effect<void>;
+ * }
+ *
+ * // Construction
+ * const target = yield* Target;
+ * const admin = yield* Cloudflare.Workers.bindWorker<AdminShape>(target, {
+ *   entrypoint: "Admin",
+ * });
+ *
+ * return {
+ *   fetch: Effect.gen(function* () {
+ *     yield* admin.rotateKeys();
+ *     return HttpServerResponse.text("rotated");
+ *   }),
+ * };
  * ```
  *
  * ### Configuration
@@ -2596,6 +2859,51 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * };
  * ```
  *
+ * ### TCP Connections
+ * Return a `connect` handler to accept raw TCP connections: from a
+ * Spectrum application whose origin is the Worker (`trafficType:
+ * "worker"`), or from another Worker's `connect()` over a service binding.
+ * The handler gets an Effect `Socket` (`socket.raw` is the native one) and
+ * the connection stays open until its Effect settles. See
+ * [Accept TCP connections](/cloudflare/compute/tcp).
+ *
+ * **Example:** Echo every line back in capitals
+ * ```typescript
+ * const decoder = new TextDecoder();
+ *
+ * export default class Echo extends Cloudflare.Worker<Echo>()(
+ *   "Echo",
+ *   { main: import.meta.url },
+ *   Effect.gen(function* () {
+ *     return {
+ *       connect: (socket) =>
+ *         Effect.gen(function* () {
+ *           const { pull } = yield* socket.reader;
+ *           const writer = yield* socket.writer;
+ *           while (true) {
+ *             for (const chunk of yield* pull) {
+ *               const text = typeof chunk === "string" ? chunk : decoder.decode(chunk);
+ *               yield* writer.write(text.toUpperCase());
+ *             }
+ *           }
+ *         }).pipe(Effect.catch(() => Effect.void)),
+ *     };
+ *   }),
+ * ) {}
+ * ```
+ *
+ * **Example:** Serve it on a public port with Spectrum
+ * ```typescript
+ * const echo = yield* Echo;
+ * yield* Cloudflare.Spectrum.Application("EchoTcp", {
+ *   zoneId: zone.zoneId,
+ *   dns: { type: "CNAME", name: "tcp.example.com" },
+ *   protocol: "tcp/9000",
+ *   trafficType: "worker",
+ *   originWorkerId: echo.workerId,
+ * });
+ * ```
+ *
  * ### Background Work & Scopes
  * Each incoming event (fetch, RPC call, scheduled run) gets its own Effect
  * `Scope`. When the handler finishes, the bridge closes that scope and
@@ -2804,6 +3112,11 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * namespace handle. Call `getByName` or `getById` to get a typed RPC
  * stub, then call its methods from your runtime handlers.
  *
+ * `RemovalPolicy.protect()` on the Worker also refuses deletion of inline
+ * Durable Object classes during a normal in-place update. To delete a class
+ * on purpose, drop `protect()` in the same deploy. `renamedFrom` preserves
+ * existing data when renaming a class and remains allowed while protected.
+ *
  * **Example:** Using a Durable Object
  * ```typescript
  * // Construction
@@ -2907,10 +3220,14 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  */
 export const Worker: ResourceClassLike<Worker> & {
   /**
-   * Reference a deployed Worker — in the current stack/stage by default, or
-   * in another via `options`. Pass the Worker's declaration instead of its
-   * logical id to keep its type, including its RPC methods, for service
-   * bindings from another stack.
+   * Reference a Worker by its logical id, in the current stack/stage by
+   * default or in another via `options`. Another Worker this program
+   * declares in the same stack and stage is bound to that declaration (no
+   * earlier deploy needed), so a ref breaks a cycle between two Workers that
+   * bind each other; any other ref, including one to the Worker itself,
+   * reads the deployed Worker from state. Pass
+   * the Worker's declaration instead of its logical id to keep its type,
+   * including its RPC methods, for service bindings from another stack.
    */
   ref: WorkerRef;
   /**
@@ -2920,33 +3237,39 @@ export const Worker: ResourceClassLike<Worker> & {
    */
   lookup(props: PropsInput<WorkerLookup>): Worker;
 } & Effect.Effect<Worker & WorkerRuntimeContext & RuntimeContext, never, Worker> & {
-    <Self, Shape extends WorkerShape, Deps = never>(): {
-      <const Id extends string>(
+    <Self, Shape extends WorkerShape>(): {
+      <const Id extends string>(id: Id): WorkerTagClass<Self, Shape, Id, [], []>;
+      <
+        const Id extends string,
+        const Objects extends WorkerHosted = [],
+        const Entrypoints extends WorkerHosted = [],
+      >(
         id: Id,
-      ): Effect.Effect<
-        Worker & Rpc<Self> & Dependencies<Deps>,
-        never,
-        Self | Extract<Deps, Container.Application<any>> | Providers
-      > &
-        Named<Id> &
-        PlatformIdentity<Id> & {
-          new (_: never): MakeShape<Shape, WorkerShape> & Named<Id> & Tag<WorkerTypeId>;
-          of(shape: Shape & WorkerShape): MakeShape<Shape, WorkerShape>;
-          make<PropsReq = never, InitReq = never>(
-            props:
-              | InputProps<WorkerProps>
-              | Effect.Effect<InputProps<WorkerProps>, ConfigError, PropsReq>,
-            impl: Effect.Effect<Shape, ConfigError, InitReq>,
-          ): Layer.Layer<
-            Self,
-            never,
-            | Extract<Deps, Container.Application<any>>
-            | Providers
-            | Exclude<PropsReq | InitReq, Self | WorkerServices | Tag<WorkerTypeId>>
-          >;
-        };
+        hosts: WorkerHosts<Objects, Entrypoints>,
+      ): WorkerTagClass<Self, Shape, Id, Objects, Entrypoints>;
     };
     <Self>(): {
+      /**
+       * A tag with no RPC methods of its own, listing what the Worker hosts
+       * for other Workers to bind:
+       *
+       * ```typescript
+       * export class Api extends Cloudflare.Worker<Api>()("Api", {
+       *   objects: [Counter],
+       *   entrypoints: [Gateway],
+       * }) {}
+       * ```
+       */
+      <
+        const Id extends string,
+        const Objects extends WorkerHosted = [],
+        const Entrypoints extends WorkerHosted = [],
+      >(
+        id: Id,
+        hosts: WorkerHosts<Objects, Entrypoints>,
+      ): WorkerTagClass<Self, {}, Id, Objects, Entrypoints>;
+      /** A tag with no RPC methods of its own, implemented by the Layer `make` builds. */
+      <const Id extends string>(id: Id): WorkerTagClass<Self, {}, Id, [], []>;
       <
         const Id extends string,
         Shape extends WorkerShape,
@@ -3064,15 +3387,21 @@ export const Worker: ResourceClassLike<Worker> & {
               ),
             ),
       createRuntimeContext: (id) => makeWorkerRuntimeContext(id),
-      // Normalize `main` relative to the cwd, then let `domain.dns` naming a
-      // non-Cloudflare DNS host compose Cloudflare for SaaS custom hostnames +
-      // records and rewrite `domain` into routes.
+      tagOptions: { is: isWorkerHosts, wrap: hostListed },
+      // Drop a `null` main and normalize a path `main` relative to the cwd,
+      // then let `domain.dns` naming a non-Cloudflare DNS host compose
+      // Cloudflare for SaaS custom hostnames + records and rewrite `domain`
+      // into routes.
       transformProps: (id, props) =>
         transformWorkerDomainProps(
           id,
-          globalThis.__ALCHEMY_RUNTIME__ || typeof props?.main !== "string"
+          globalThis.__ALCHEMY_RUNTIME__ || props === undefined
             ? props
-            : { ...props, main: relativeWorkerMain(props.main, process.cwd()) },
+            : props.main === null
+              ? { ...props, main: undefined }
+              : typeof props.main === "string"
+                ? { ...props, main: relativeWorkerMain(props.main, process.cwd()) }
+                : props,
         ),
     },
     { URL },

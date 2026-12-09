@@ -1,0 +1,145 @@
+---
+title: Sending email
+description: Send email with Azure Communication Services — an email service, an Azure-managed or custom sender domain, sender addresses, and SendEmail from a Function with an Entra role, no keys.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Communication Services** sends email, SMS and chat. For email
+there are two resources. An **email service** holds **sender domains**,
+and each domain has **sender addresses** such as `DoNotReply`. A
+**communication service** is the endpoint your code calls, and it can
+send from the domains linked to it.
+
+<Tree
+  areas={["api acs", ". email"]}
+  phoneAreas={["api", "acs", "email"]}
+  colGap={4}
+  nodes={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent", icon: "square-function" },
+    { id: "acs", label: "Acs", type: "communication service", icon: "send" },
+    { id: "email", label: "Email", type: "email service", icon: "mail", areas: ["domain"] },
+    { id: "domain", label: "<guid>.azurecomm.net", type: "sender domain", parent: "email", icon: "globe", dashed: true, areas: ["dnr alerts"], phoneAreas: ["dnr", "alerts"], colGap: 1 },
+    { id: "dnr", label: "DoNotReply", type: "sender", parent: "domain", icon: "at-sign" },
+    { id: "alerts", label: "alerts", type: "sender", parent: "domain", icon: "at-sign" },
+  ]}
+  links={[
+    { from: "api", to: "acs", label: "SendEmail" },
+    { from: "acs", to: "domain", label: "linked" },
+  ]}
+  caption="The Function calls the communication service, which sends from a domain linked to it. The domain lives in an email service, with one or more sender addresses."
+/>
+
+## Create the services and a domain
+
+```typescript
+// src/email.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Acs = Effect.gen(function* () {
+  const email = yield* Azure.Communication.EmailService("Email");
+  const domain = yield* Azure.Communication.EmailDomain("Domain", {
+    emailService: email.emailServiceName,
+  });
+  const acs = yield* Azure.Communication.CommunicationService("Acs", {
+    linkedDomains: [domain.domainId],
+  });
+  return { acs, domain };
+});
+```
+
+The domain is Azure-managed: a free `<guid>.azurecomm.net` domain that
+sends right away, from `DoNotReply@<domain.fromSenderDomain>`. Azure
+limits how much an Azure-managed domain may send, so use your own domain
+in production. The services keep data in the United States unless you
+set `dataLocation`, and a domain must be in the same data location as
+the communication service.
+
+## Send from a Function
+
+`SendEmail` assigns a custom role with the communication service's read
+and write actions, on that service only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Acs } from "./email.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const { acs, domain } = yield* Acs;
+    const sendEmail = yield* Azure.Communication.SendEmail(acs);
+    const from = yield* domain.fromSenderDomain;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const sent = yield* sendEmail({
+          senderAddress: `DoNotReply@${yield* from}`,
+          content: { subject: "Welcome", plainText: "Hello from Azure" },
+          recipients: { to: [{ address: "user@example.com" }] },
+        });
+        return yield* HttpServerResponse.json({ id: sent.id });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.Communication.SendEmailHttp)),
+) {}
+```
+
+`SendEmail` queues the message and returns an operation `id`.
+
+## Check delivery
+
+```typescript
+// init
+const getEmailSendResult = yield* Azure.Communication.GetEmailSendResult(acs);
+
+// runtime
+const result = yield* getEmailSendResult({ operationId });
+// result.status → "Succeeded" | "Failed" | "Running" | …
+```
+
+Provide `Azure.Communication.GetEmailSendResultHttp`.
+
+## Send from your own domain
+
+A customer-managed domain sends from a domain you own:
+
+```typescript
+const domain = yield* Azure.Communication.EmailDomain("Mail", {
+  emailService: email.emailServiceName,
+  domainManagement: "CustomerManaged",
+  name: "mail.example.com",
+});
+```
+
+Publish `domain.verificationRecords` (the domain, SPF and DKIM records) in
+the domain's DNS, for example with `Azure.Dns.RecordSet`, then start
+verification in the portal. Azure doesn't send from the domain until
+it's verified.
+
+## Add sender addresses
+
+Every domain has a `DoNotReply` sender. Add more, or give one a display
+name:
+
+```typescript
+yield* Azure.Communication.SenderUsername("Alerts", {
+  emailService: email.emailServiceName,
+  domain: domain.domainName,
+  username: "alerts",
+  displayName: "Contoso Alerts",
+});
+```
+
+## Where next
+
+- [SMS](/azure/email/sms) — text messages from the same communication
+  service.
+- [DNS & custom domains](/azure/networking/dns) — publish the
+  verification records.
+- [Communication reference](/providers/azure/communication) — every prop
+  and binding.

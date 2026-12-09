@@ -17,16 +17,29 @@ import type * as Projection from "./Projection.ts";
 import type * as Rejection from "./Rejection.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as Telemetry from "./Telemetry.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 import * as View from "./View.ts";
 
 /** A write to read at least: a command's `stream` and `version`, as its receipt carries them. */
 export interface AtLeast {
   readonly stream: string;
   readonly version: number;
+  /**
+   * The Api's signature of this write, when it signs receipts (`Domain.ReceiptKey`).
+   * A caller `validate` refuses waits only for writes with a valid signature.
+   */
+  readonly sig?: string;
 }
 
 /** A receipt on the wire. */
-const Receipt = Schema.Struct({ stream: Schema.String, version: Schema.Number });
+const Receipt = Schema.Struct({
+  stream: Schema.String,
+  version: Schema.Number,
+  sig: Schema.optional(Schema.String),
+});
+
+/** `atLeast` on the wire: one receipt, or several. @internal */
+export const AtLeastJson = Schema.Union([Receipt, Schema.Array(Receipt)]);
 
 /** One receipt, or one per command a client sent before it asks. */
 export type AtLeastInput = AtLeast | ReadonlyArray<AtLeast>;
@@ -86,6 +99,67 @@ export interface LayerOptions {
   /** Page size limits of a paged query. @default { default: 50, max: 500 } */
   readonly take?: Take;
 }
+
+/** What a paged query's client sends besides its input: the cursor and the page size. */
+const paging = { after: Schema.optional(Schema.String), take: Schema.optional(Schema.Number) };
+
+/**
+ * The Effect RPC of a query: its input and the writes to wait for (and, for
+ * a paged query, the page) as the payload; its result, or a page of it, as
+ * the answer; its rejections, and `ConsistencyTimeout` when it waits.
+ */
+const queryRpc = <
+  const Name extends string,
+  F extends Fields,
+  const P extends boolean,
+  S extends Schema.Top | undefined,
+  const From extends ReadonlyArray<unknown>,
+  const Ms extends Middleware.List,
+  const Rejects extends ReadonlyArray<Schema.Top>,
+>(
+  name: Name,
+  input: F | undefined,
+  paged: P,
+  success: S,
+  waitsFor: From,
+  middleware: Ms,
+  rejects: Rejects,
+) => {
+  const row = (success ?? Schema.Void) as S extends Schema.Top ? S : typeof Schema.Void;
+  const errors = [...rejects, ...(waitsFor.length > 0 ? [View.ConsistencyTimeout] : [])];
+  return Middleware.apply(
+    Rpc.make(name, {
+      payload: {
+        input: inputSchema(input),
+        atLeast: Schema.optional(AtLeastJson),
+        ...((paged ? paging : {}) as P extends true ? typeof paging : {}),
+      },
+      success: (paged
+        ? Schema.Struct({ entries: Schema.Array(row), cursor: Schema.NullOr(Schema.String) })
+        : row) as P extends true
+        ? Schema.Struct<{
+            readonly entries: Schema.$Array<typeof row>;
+            readonly cursor: Schema.NullOr<typeof Schema.String>;
+          }>
+        : typeof row,
+      error: (errors.length === 0 ? Schema.Never : Schema.Union(errors)) as Schema.Union<
+        From extends readonly [] ? Rejects : [...Rejects, typeof View.ConsistencyTimeout]
+      >,
+    }),
+    middleware,
+  );
+};
+
+/** The Effect RPC definition of a query. */
+export type QueryRpc<
+  Name extends string,
+  F extends Fields,
+  P extends boolean,
+  S extends Schema.Top | undefined,
+  From extends ReadonlyArray<unknown>,
+  Ms extends Middleware.List,
+  Rejects extends ReadonlyArray<Schema.Top>,
+> = ReturnType<typeof queryRpc<Name, F, P, S, From, Ms, Rejects>>;
 
 /** A query's implementation, as its Layer provides it. @internal */
 export interface Implementation {
@@ -177,9 +251,9 @@ export interface Definition<
    * `atLeast`, before the handler runs: projections (whose store it reads),
    * views and streams. The caller passes only the receipt: the keys to wait
    * on come from that command's own events, routed through each read's
-   * `key`/`keyOf`, so they may be keyed differently. A view waits for an
-   * aggregate it reads directly; a stream, for the projections that write
-   * it. An aggregate is never listed: the handler reads its latest commit
+   * `key`/`keyOf`, so they may be keyed differently. Each read waits
+   * through the views between it and the command's aggregate; a stream
+   * waits for the projections that write it. An aggregate is never listed: the handler reads its latest commit
    * with `get`. Reads not listed here are not covered.
    */
   readonly waitsFor?: From;
@@ -272,7 +346,7 @@ export interface Definition<
  *
  * **Example:** Reading your own write
  * ```typescript
- * const receipt = yield* bank.DepositMoney(accountId, { amount: 100 });
+ * const receipt = yield* bank.DepositMoney({ accountId, amount: 100 });
  * const page = yield* bank.AccountLedger({ account: accountId }, { atLeast: receipt });
  * ```
  *
@@ -304,7 +378,7 @@ export const make = <
   const Rejects extends ReadonlyArray<Rejection.Any> = readonly [],
 >(
   name: Name,
-  definition: Definition<F, P, S, From, Ms, Rejects>,
+  definition: Thunk<Definition<F, P, S, From, Ms, Rejects>>,
   annotations: Annotations = {},
 ): QueryClass<
   Name,
@@ -313,38 +387,36 @@ export const make = <
   ResultType<P, S>,
   PageOf<P>,
   Aggregate.InstanceOf<Rejects[number]>,
-  Ms
+  Ms,
+  QueryRpc<Name, F, P, S, From, Ms, Rejects>
 > => {
-  const rejects = definition.rejects ?? [];
-  const errors: ReadonlyArray<Schema.Top> = [
-    ...rejects,
-    ...((definition.waitsFor ?? []).length > 0 ? [View.ConsistencyTimeout] : []),
-  ];
-  const middleware = definition.middleware ?? [];
-  const rpc = Rpc.make(name, {
-    payload: {
-      input: inputSchema(definition.input),
-      atLeast: Schema.optional(Schema.Union([Receipt, Schema.Array(Receipt)])),
-      ...(definition.paged
-        ? { after: Schema.optional(Schema.String), take: Schema.optional(Schema.Number) }
-        : {}),
-    },
-    success: definition.paged
-      ? Schema.Struct({
-          entries: Schema.Array(definition.success ?? Schema.Void),
-          cursor: Schema.NullOr(Schema.String),
-        })
-      : (definition.success ?? Schema.Void),
-    error: errors.length === 0 ? Schema.Never : Schema.Union(errors),
+  const given = memo(definition);
+  const rpcOf = memo(() => {
+    const read = given();
+    return queryRpc(
+      name,
+      read.input,
+      (read.paged ?? false) as P,
+      read.success as S,
+      (read.waitsFor ?? []) as unknown as From,
+      (read.middleware ?? []) as unknown as Ms,
+      (read.rejects ?? []) as unknown as Rejects,
+    );
   });
   const Tag = Context.Service<QueryKey<Name>, Implementation>()(`alchemy/Domain/Query/${name}`);
   return class extends Tag {
     static readonly kind = "Query" as const;
     static readonly annotations: Annotations = annotations;
     static readonly queryName: Name = name;
-    static readonly definition = definition;
-    static readonly middleware = middleware;
-    static readonly rpc = Middleware.apply(rpc, middleware);
+    static get definition() {
+      return given();
+    }
+    static get middleware() {
+      return given().middleware ?? [];
+    }
+    static get rpc() {
+      return rpcOf();
+    }
     static toLayer<E, R>(
       build: Effect.Effect<Implementation["handle"], E, R>,
       options: LayerOptions = {},
@@ -361,7 +433,8 @@ export const make = <
     ResultType<P, S>,
     PageOf<P>,
     Aggregate.InstanceOf<Rejects[number]>,
-    Ms
+    Ms,
+    QueryRpc<Name, F, P, S, From, Ms, Rejects>
   >;
 };
 
@@ -376,6 +449,7 @@ export interface QueryClass<
   Page,
   Rejected,
   Ms extends Middleware.List,
+  R extends Rpc.Any = Rpc.Any,
 > extends Context.ServiceClass<QueryKey<Name>, string, Implementation> {
   readonly kind: "Query";
   readonly annotations: Annotations;
@@ -384,7 +458,7 @@ export interface QueryClass<
   /** The middleware that guards the query when an Api exposes it, in order. */
   readonly middleware: Ms;
   /** The query as an Effect RPC, for exposing it in an Api. */
-  readonly rpc: Rpc.Any;
+  readonly rpc: R;
   readonly "~input": I;
   readonly "~result": Result;
   /**
@@ -409,7 +483,11 @@ export interface RunOptions {
 /** Wait until a read has handled a command's events. @internal */
 export type CaughtUp = (
   receipt: AtLeast,
-  options?: { readonly timeout?: Duration.Input },
+  options?: {
+    readonly timeout?: Duration.Input;
+    /** Wait for this key of a view only, not every key the command reaches. */
+    readonly key?: string;
+  },
 ) => Effect.Effect<void, View.ConsistencyTimeout>;
 
 /** What a query may wait on: a projection, a view, or a stream. */
@@ -462,7 +540,10 @@ export const host = (
           }
         }
         if (!def.paged) return yield* implementation.handle(input, undefined);
-        const size = take === undefined ? fallback : Math.min(max, Math.max(1, Math.floor(take)));
+        const size =
+          take === undefined || Number.isNaN(take)
+            ? fallback
+            : Math.min(max, Math.max(1, Math.floor(take)));
         const page = (yield* implementation.handle(input, {
           after,
           take: size,

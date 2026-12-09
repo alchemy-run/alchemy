@@ -5,10 +5,10 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as artifactregistry from "@distilled.cloud/gcp/artifactregistry_v1";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,6 +20,7 @@ import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
 import EffectApiCaller from "./fixtures/effect-apis/caller.ts";
 import BoundContainerService from "./fixtures/service-bound-container.ts";
+import ExtraFilesService from "./fixtures/service-extra-files.ts";
 import PublishOnlyService from "./fixtures/service-publish-only.ts";
 import BoundRedisService from "./fixtures/service-redis.ts";
 import SidecarService from "./fixtures/service-sidecar.ts";
@@ -127,6 +128,61 @@ test.provider(
 
       yield* stack.destroy();
 
+      const gone = yield* waitUntilGone(created.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+);
+
+test.provider(
+  "a redeploy does not patch a template that uses omitted protobuf defaults",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Cloud Run omits `false` / `0` from its responses, and returns object
+      // keys in its own order. Reordering `env` reaches reconcile without
+      // changing anything Cloud Run sees, so no PATCH should be sent.
+      const deploy = (env: { name: string; value: string }[]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            return yield* GCP.Run.Service("Defaults", {
+              location: "us-central1",
+              template: {
+                scaling: { minInstanceCount: 0, maxInstanceCount: 2 },
+                volumes: [{ emptyDir: { sizeLimit: "64Mi", medium: "MEMORY" }, name: "scratch" }],
+                containers: [
+                  {
+                    image: HELLO_IMAGE,
+                    env,
+                    resources: {
+                      limits: { cpu: "1", memory: "512Mi" },
+                      cpuIdle: false,
+                      startupCpuBoost: false,
+                    },
+                  },
+                ],
+              },
+            });
+          }),
+        );
+
+      const created = yield* deploy([
+        { name: "A", value: "1" },
+        { name: "B", value: "2" },
+      ]);
+      const first = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(first.generation).toEqual(expect.any(String));
+
+      yield* deploy([
+        { name: "B", value: "2" },
+        { name: "A", value: "1" },
+      ]);
+      const second = yield* cloudrun.getProjectsLocationsServices({ name: created.name });
+      expect(second.generation).toEqual(first.generation);
+      expect(second.latestCreatedRevision).toEqual(first.latestCreatedRevision);
+
+      yield* stack.destroy();
       const gone = yield* waitUntilGone(created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
@@ -691,4 +747,26 @@ test.provider(
       yield* stack.destroy();
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 180_000 },
+);
+
+test.provider(
+  "effect-native Function serves files shipped beside its bundle",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* ExtraFilesService;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+
+      const body = yield* fetchJson<{ public: string; root: string }>(out.uri!);
+      expect(body).toEqual({ public: "hello from public", root: "hello from root" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(out.name)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
 );

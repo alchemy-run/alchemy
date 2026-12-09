@@ -1,5 +1,7 @@
+import { Retry as PlanetscaleRetry } from "@distilled.cloud/planetscale/Retry";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
 import { ProfileStoreLive } from "alchemy/Auth/Profile";
+import * as DeployRetry from "alchemy/DeployRetry";
 import * as Provider from "alchemy/Provider";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -8,6 +10,7 @@ import * as Credentials from "./Credentials.ts";
 import { MySQLBranch, MySQLBranchProvider } from "./MySQL/MySQLBranch.ts";
 import { MySQLDatabase, MySQLDatabaseProvider } from "./MySQL/MySQLDatabase.ts";
 import { MySQLPassword, MySQLPasswordProvider } from "./MySQL/MySQLPassword.ts";
+import { PostgresBouncer, PostgresBouncerProvider } from "./Postgres/PostgresBouncer.ts";
 import { PostgresBranch, PostgresBranchProvider } from "./Postgres/PostgresBranch.ts";
 import { PostgresDatabase, PostgresDatabaseProvider } from "./Postgres/PostgresDatabase.ts";
 import {
@@ -46,6 +49,7 @@ export const providers = () =>
       MySQLPassword,
       PostgresRole,
       PostgresDefaultRole,
+      PostgresBouncer,
       ServiceToken,
     ]),
   ).pipe(
@@ -58,9 +62,11 @@ export const providers = () =>
         MySQLPasswordProvider(),
         PostgresRoleProvider(),
         PostgresDefaultRoleProvider(),
+        PostgresBouncerProvider(),
         ServiceTokenProvider(),
       ),
     ),
+    Layer.provideMerge(Layer.succeed(PlanetscaleRetry, DeployRetry.policy)),
     Layer.provideMerge(Credentials.fromAuthProvider()),
     Layer.provideMerge(FetchHttpClient.layer),
     Layer.provideMerge(PlanetscaleAuth),

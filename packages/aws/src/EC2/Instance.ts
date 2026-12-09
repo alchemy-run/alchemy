@@ -9,7 +9,7 @@ import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { type LookupMethod, Resource } from "alchemy/Resource";
-import type { ServerHost } from "alchemy/Runtime/Process";
+import type { ServerHost } from "alchemy/Runtime/ServerHost";
 import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { createAlchemyTagFilters, createInternalTags, diffTags } from "alchemy/Tags";
@@ -23,12 +23,14 @@ import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import { nameTagFilter, single } from "../internal/Lookup.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import {
   type Ec2HostedProps,
   type InstanceEnclaveOptions,
   type InstanceMetadataOptions,
+  CONTAINER_UNIT_VERSION,
   createEc2HostRuntimeContext,
   createEc2HostedSupport,
   type Ec2HostRuntimeContext,
@@ -44,7 +46,7 @@ export const InstanceId = <ID extends string>(id: ID): ID & InstanceId<ID> =>
   `i-${id}` as ID & InstanceId<ID>;
 
 export type InstanceArn<ID extends InstanceId = InstanceId> =
-  `arn:aws:ec2:${RegionID}:${AccountID}:instance/${ID}`;
+  `arn:${Partition}:ec2:${RegionID}:${AccountID}:instance/${ID}`;
 
 export const isInstance = (value: any): value is Instance =>
   typeof value === "object" &&
@@ -101,6 +103,28 @@ export interface InstanceProps extends PlatformProps {
    */
   availabilityZone?: string;
   /**
+   * The {@link DedicatedHost} to launch the instance on. Implies
+   * `tenancy: "host"`; the host must run this instance type and sit in the
+   * subnet's zone. Changing it replaces the instance.
+   */
+  hostId?: string;
+  /**
+   * Where the instance runs: on shared hardware (`"default"`), on hardware
+   * dedicated to your account (`"dedicated"`), or on one of your Dedicated
+   * Hosts (`"host"`). With `"host"` and no {@link hostId}, EC2 picks a host
+   * of yours that has auto-placement on. Changing it replaces the instance.
+   * @default "default", or "host" when hostId is set
+   */
+  tenancy?: "default" | "dedicated" | "host";
+  /**
+   * Secondary interfaces that attach the instance to
+   * {@link SecondarySubnet}s, each on its own network card, beside the VPC
+   * interface. Only instance types built for a secondary network have the
+   * network cards; EC2 gives the interfaces at launch and they can't be
+   * changed afterwards, so changing the list replaces the instance.
+   */
+  secondaryInterfaces?: InstanceSecondaryInterfaceProps[];
+  /**
    * Whether source/destination checking is enabled.
    * @default true
    */
@@ -155,9 +179,23 @@ export interface InstanceProps extends PlatformProps {
    */
   port?: number;
   /**
-   * Additional environment variables for the hosted process.
+   * Additional environment variables for the hosted process. systemd loads
+   * them, so keys must be shell-style names (`[A-Za-z_][A-Za-z0-9_]*`);
+   * another fails the deploy.
    */
   env?: Record<string, any>;
+  /**
+   * Environment variables the hosted process reads from a secret store:
+   * env-var name → Secrets Manager secret ARN or SSM Parameter Store
+   * parameter ARN. A secret ARN may pin a version
+   * (`arn:…:secret:name-AbCdEf:::versionId`), so a new version restarts the
+   * process with it. Each time the process starts, the instance reads the
+   * values with its own role, which is granted exactly these ARNs, into a
+   * file only root can read: unlike {@link env}, they never reach the
+   * assets bucket or user data. Setting it on an instance launched before
+   * `secrets` existed replaces the instance.
+   */
+  secrets?: Record<string, string>;
   /**
    * Bundler configuration for the hosted process entrypoint. Unused
    * code is tree-shaken. `effect`, alchemy, and `@distilled.cloud` are
@@ -170,6 +208,47 @@ export interface InstanceProps extends PlatformProps {
    * This can only be used when Alchemy manages the instance profile.
    */
   roleManagedPolicyArns?: string[];
+}
+
+/**
+ * A secondary interface: the instance's attachment to a
+ * {@link SecondarySubnet}.
+ */
+export interface InstanceSecondaryInterfaceProps {
+  /**
+   * The secondary subnet to attach to. It must be in the instance's zone.
+   */
+  secondarySubnetId: string;
+  /**
+   * The network card the interface uses. Card 0 carries the VPC interface,
+   * so secondary interfaces start at 1.
+   */
+  networkCardIndex?: number;
+  /**
+   * The interface's position on its network card.
+   * @default 0
+   */
+  deviceIndex?: number;
+  /**
+   * Private IPv4 addresses to give the interface, from the subnet's block.
+   * Set this or {@link privateIpAddressCount}.
+   */
+  privateIpAddresses?: string[];
+  /**
+   * How many private IPv4 addresses EC2 picks for the interface.
+   * @default 1
+   */
+  privateIpAddressCount?: number;
+  /**
+   * How many IPv6 addresses EC2 picks for the interface, from the subnet's
+   * IPv6 block.
+   */
+  ipv6AddressCount?: number;
+  /**
+   * Whether the interface is deleted with the instance.
+   * @default true
+   */
+  deleteOnTermination?: boolean;
 }
 
 export interface Instance extends Resource<
@@ -208,6 +287,10 @@ export interface Instance extends Resource<
      * The availability zone of the instance.
      */
     availabilityZone?: string;
+    /**
+     * The Dedicated Host the instance runs on, if any.
+     */
+    hostId?: string;
     /**
      * The attached security group IDs.
      */
@@ -306,6 +389,15 @@ export interface Instance extends Resource<
      */
     code?: {
       hash: string;
+      /**
+       * Version of the systemd unit a container instance was launched with.
+       */
+      unit?: number;
+      /**
+       * Version of the setup step that reads `secrets`, if the instance's
+       * unit has one.
+       */
+      secrets?: number;
     };
   },
   {
@@ -377,6 +469,37 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  * });
  * ```
  *
+ * ### Running on a Dedicated Host
+ * **Example:** Instance on a host allocated by the stack
+ * ```typescript
+ * const host = yield* AWS.EC2.DedicatedHost("Host", {
+ *   availabilityZone: "us-west-2a",
+ *   instanceFamily: "m5",
+ * });
+ *
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "m5.large",
+ *   subnetId: subnet.subnetId,
+ *   hostId: host.hostId,
+ * });
+ * ```
+ *
+ * ### Joining a secondary network
+ * **Example:** Instance with an interface in a secondary subnet
+ * The VPC interface stays on network card 0; each secondary interface gets
+ * its own card.
+ * ```typescript
+ * const server = yield* AWS.EC2.Instance("Server", {
+ *   imageId,
+ *   instanceType,
+ *   subnetId: subnet.subnetId,
+ *   secondaryInterfaces: [
+ *     { secondarySubnetId: secondarySubnet.secondarySubnetId, networkCardIndex: 1 },
+ *   ],
+ * });
+ * ```
+ *
  * ### Hosting Processes
  * **Example:** HTTP Server on an Instance
  * ```typescript
@@ -435,6 +558,24 @@ export type InstanceRuntimeContext = Ec2HostRuntimeContext;
  * });
  * ```
  *
+ * ### Reading secrets from Secrets Manager
+ * `env` values land in the assets bucket. `secrets` names where a value
+ * is instead, and the instance reads it with its own role each time the
+ * process starts.
+ *
+ * **Example:** An API key from Secrets Manager
+ * ```typescript
+ * const apiKey = yield* AWS.SecretsManager.Secret("ApiKey", {
+ *   secretString: Redacted.make("sk_live_…"),
+ * });
+ * const worker = yield* AWS.EC2.Instance("Worker", {
+ *   main: "./src/worker.ts",
+ *   imageId: AWS.EC2.amazonLinux2023(),
+ *   instanceType: "t3.small",
+ *   secrets: { API_KEY: apiKey.secretArn },
+ * });
+ * ```
+ *
  * ### Looking up an existing instance
  * `Instance.lookup` references an instance Alchemy doesn't manage (created in the
  * console or by another stack), found by `instanceId` or its `Name` tag. It is read during
@@ -466,7 +607,7 @@ export const InstanceProvider = () =>
         AWSEnvironment.current.pipe(
           Effect.map(
             (env) =>
-              `arn:aws:ec2:${env.region}:${env.accountId}:instance/${instanceId}` as InstanceArn,
+              `arn:${partitionOf(env.region)}:ec2:${env.region}:${env.accountId}:instance/${instanceId}` as InstanceArn,
           ),
         );
 
@@ -549,6 +690,7 @@ export const InstanceProvider = () =>
           vpcId: instance.VpcId as VpcId | undefined,
           subnetId: instance.SubnetId as SubnetId | undefined,
           availabilityZone: instance.Placement?.AvailabilityZone,
+          hostId: instance.Placement?.HostId,
           securityGroupIds: (instance.SecurityGroups ?? [])
             .map((group) => group.GroupId)
             .filter((value): value is string => Boolean(value)),
@@ -728,27 +870,53 @@ export const InstanceProvider = () =>
         },
         tags: Record<string, string>,
         clientToken: string,
-      ): ec2.RunInstancesRequest => ({
-        ...hosted.buildLaunchTemplateData(
-          {
-            imageId: news.imageId,
-            instanceType: news.instanceType,
-            keyName: news.keyName as string | undefined,
-            subnetId: news.subnetId as string | undefined,
-            securityGroupIds: news.securityGroupIds as string[] | undefined,
-            associatePublicIpAddress: news.associatePublicIpAddress,
-            privateIpAddress: news.privateIpAddress,
-            availabilityZone: news.availabilityZone,
-            metadataOptions: news.metadataOptions,
-            enclaveOptions: news.enclaveOptions,
-            tags,
-          },
-          runtime,
-        ),
-        MinCount: 1,
-        MaxCount: 1,
-        ClientToken: clientToken,
-      });
+      ): ec2.RunInstancesRequest => {
+        const tenancy = news.tenancy ?? (news.hostId ? "host" : undefined);
+        return {
+          ...hosted.buildLaunchTemplateData(
+            {
+              imageId: news.imageId,
+              instanceType: news.instanceType,
+              keyName: news.keyName as string | undefined,
+              subnetId: news.subnetId as string | undefined,
+              securityGroupIds: news.securityGroupIds as string[] | undefined,
+              associatePublicIpAddress: news.associatePublicIpAddress,
+              privateIpAddress: news.privateIpAddress,
+              availabilityZone: news.availabilityZone,
+              metadataOptions: news.metadataOptions,
+              enclaveOptions: news.enclaveOptions,
+              tags,
+            },
+            runtime,
+          ),
+          Placement:
+            news.availabilityZone || news.hostId || tenancy
+              ? {
+                  AvailabilityZone: news.availabilityZone,
+                  HostId: news.hostId,
+                  Tenancy: tenancy,
+                }
+              : undefined,
+          SecondaryInterfaces: news.secondaryInterfaces?.map((secondary) => ({
+            SecondarySubnetId: secondary.secondarySubnetId,
+            InterfaceType: "secondary",
+            NetworkCardIndex: secondary.networkCardIndex,
+            DeviceIndex: secondary.deviceIndex ?? 0,
+            PrivateIpAddresses: secondary.privateIpAddresses?.map((address) => ({
+              PrivateIpAddress: address,
+            })),
+            PrivateIpAddressCount:
+              secondary.privateIpAddresses === undefined
+                ? (secondary.privateIpAddressCount ?? 1)
+                : undefined,
+            Ipv6AddressCount: secondary.ipv6AddressCount,
+            DeleteOnTermination: secondary.deleteOnTermination ?? true,
+          })),
+          MinCount: 1,
+          MaxCount: 1,
+          ClientToken: clientToken,
+        };
+      };
 
       return {
         stables: ["instanceId", "instanceArn", "vpcId", "subnetId"],
@@ -788,8 +956,21 @@ export const InstanceProvider = () =>
             !isResolved(raw.userData) || !deepEqual(raw.userData, olds.userData);
           const hostModeChanged =
             Boolean(olds.main || olds.context) !== Boolean(raw.main || raw.context);
+          // User data installs the unit once, so a different container unit
+          // (or a switch between program and container) needs a new instance.
+          const containerUnitChanged =
+            output?.code !== undefined &&
+            output.code.unit !== (raw.context !== undefined ? CONTAINER_UNIT_VERSION : undefined);
+          // A unit installed before `secrets` existed can't read them.
+          const secretsUnitMissing =
+            output?.code !== undefined &&
+            output.code.secrets === undefined &&
+            (!isResolved(raw.secrets) ||
+              Object.keys((raw.secrets as Record<string, string> | undefined) ?? {}).length > 0);
           if (
             hostModeChanged ||
+            containerUnitChanged ||
+            secretsUnitMissing ||
             launchConfigChanged(raw.imageId, olds.imageId) ||
             launchConfigChanged(raw.subnetId, olds.subnetId) ||
             launchConfigChanged(raw.keyName, olds.keyName) ||
@@ -798,6 +979,10 @@ export const InstanceProvider = () =>
             launchConfigChanged(raw.associatePublicIpAddress, olds.associatePublicIpAddress) ||
             launchConfigChanged(raw.privateIpAddress, olds.privateIpAddress) ||
             launchConfigChanged(raw.availabilityZone, olds.availabilityZone) ||
+            launchConfigChanged(raw.hostId, olds.hostId) ||
+            launchConfigChanged(raw.tenancy, olds.tenancy) ||
+            !isResolved(raw.secondaryInterfaces) ||
+            !deepEqual(raw.secondaryInterfaces ?? [], olds.secondaryInterfaces ?? []) ||
             !isResolved(raw.enclaveOptions) ||
             (olds.enclaveOptions?.enabled ?? false) !==
               ((raw.enclaveOptions as InstanceEnclaveOptions | undefined)?.enabled ?? false)
@@ -858,6 +1043,7 @@ export const InstanceProvider = () =>
             olds.handler !== news.handler ||
             olds.port !== news.port ||
             !deepEqual(olds.env ?? {}, news.env ?? {}) ||
+            !deepEqual(olds.secrets ?? {}, news.secrets ?? {}) ||
             !deepEqual(olds.build ?? {}, news.build ?? {}) ||
             !deepEqual(olds.roleManagedPolicyArns ?? [], news.roleManagedPolicyArns ?? []) ||
             !deepEqual(
@@ -975,6 +1161,9 @@ export const InstanceProvider = () =>
           // last instance it launched, so a launch retried after a lost reply
           // returns the first instance, and a relaunch after the instance was
           // terminated sends a new token.
+          // A fresh launch already boots the current bundle and env, so the
+          // hosted-runtime reboot below is only for an instance that existed.
+          const launchedNow = instance === undefined;
           if (instance === undefined) {
             const launch = (previous: string) =>
               ec2
@@ -1022,7 +1211,7 @@ export const InstanceProvider = () =>
           }
 
           const instanceId = instance.InstanceId as InstanceId;
-          let restarted = false;
+          let restarted = launchedNow;
 
           // Sync security groups — observed primary-ENI groups vs desired.
           const observedSecurityGroups = (instance.SecurityGroups ?? [])

@@ -1,15 +1,14 @@
 import type { DurableObjectExport } from "alchemy/Workers/DurableObject";
 import { makeDurableObjectBridge as makeWorkerdBridge } from "alchemy/Workers/Workerd/DurableObjectBridge";
+import { takeRpcTraceContext } from "alchemy/Workers/Workerd/RpcTraceContext";
 import type { DurableObject as DurableObjectClass } from "cloudflare:workers";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
-import { makeDurableObjectCallbackFactory } from "./AlarmCallback.ts";
 import {
   DurableObjectState,
   fromDurableObjectState,
   type NativeDurableObjectState,
 } from "./DurableObjectState.ts";
-import { takeRpcTraceContext } from "./internal/RpcTraceContext.ts";
 import { getWorkerExport } from "./WorkerBridge.ts";
 
 /**
@@ -24,7 +23,6 @@ export const makeDurableObjectBridge = (
   },
 ) => {
   const bridge = makeWorkerdBridge(DurableObject, {
-    makeCallback: makeDurableObjectCallbackFactory,
     getExport: (exportName) => getWorkerExport<DurableObjectExport>({ ...options, exportName }),
     // The native state workerd constructed the object with. `unknown` skips
     // comparing its two declarations, which hangs (see `NativeDurableObjectState`).

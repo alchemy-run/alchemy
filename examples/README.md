@@ -16,6 +16,9 @@ Examples create billable infrastructure. Follow each README's cleanup commands.
 | Cloudflare Workers | PlanetScale Postgres through Hyperdrive | Drizzle | [cloudflare-planetscale-postgres-drizzle](./cloudflare-planetscale-postgres-drizzle) |
 | Cloudflare Workers | Turso, one database per tenant | Drizzle | [cloudflare-turso-drizzle](./cloudflare-turso-drizzle) |
 | Cloudflare Workers | Modal sandboxes, a volume per user | — | [cloudflare-modal-sandbox](./cloudflare-modal-sandbox) |
+| Cloudflare Workers | Convex, read and written through bindings | Convex | [cloudflare-convex-worker](./cloudflare-convex-worker) |
+| Cloudflare Workers | TanStack Start reading live data from Convex | Convex | [cloudflare-convex-tanstack-start](./cloudflare-convex-tanstack-start) |
+| AWS ECS | Self-hosted Convex, one shared platform per account | Convex | [aws-convex-self-hosted](./aws-convex-self-hosted) |
 | Cloudflare Workers | Neon Postgres through Hyperdrive | Prisma ORM, TypeScript-first | [cloudflare-neon-prisma](./cloudflare-neon-prisma) |
 | Cloudflare Workers | Neon Postgres through Hyperdrive | Prisma ORM, PSL-first | [cloudflare-neon-prisma-psl](./cloudflare-neon-prisma-psl) |
 | Fly Service | Fly Managed Postgres | Drizzle | [fly-postgres](./fly-postgres) |
@@ -27,6 +30,12 @@ Examples create billable infrastructure. Follow each README's cleanup commands.
 [Aurora PostgreSQL guide](https://alchemy.run/aws/data/drizzle-aurora) · [Aurora DSQL guide](https://alchemy.run/aws/data/drizzle-dsql)
 
 These are separate database integrations. `aws-rds` uses plain `pg`, not Drizzle.
+
+## Multi-tenant platforms
+
+| Runtime | Per tenant | Runnable project |
+| --- | --- | --- |
+| Cloudflare Workers for Platforms | a user Worker, with its own Durable Objects, created at runtime | [cloudflare-workers-for-platforms](./cloudflare-workers-for-platforms) |
 
 ## Guides and lifecycle
 

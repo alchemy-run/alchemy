@@ -4,12 +4,14 @@ import { InMemory } from "@alchemy.run/domain/InMemory";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Sse from "effect/encoding/Sse";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as OpenApi from "effect/http-api/OpenApi";
@@ -34,10 +36,17 @@ class Session extends RpcMiddleware.Service<Session, { provides: Owner }>()("Tes
   // A middleware error answers with the status it is annotated with.
   error: Unauthenticated.pipe(HttpApiSchema.status(401)),
 }) {}
+/** What a defect says: an HTTP caller must never receive it. */
+const SECRET = "secret: SELECT * FROM wallets";
+/** The owner whose session adapter dies. */
+const CRASH = "crash";
 const SessionLive = Layer.succeed(Session, (effect, { headers }) =>
   Option.match(Headers.get(headers, "x-owner"), {
     onNone: () => Effect.fail(new Unauthenticated()),
-    onSome: (owner) => Effect.provideService(effect, Owner, owner),
+    onSome: (owner) =>
+      owner === CRASH
+        ? Effect.die(new Error(`${SECRET} (session)`))
+        : Effect.provideService(effect, Owner, owner),
   }),
 );
 
@@ -51,10 +60,9 @@ class OverLimit extends Domain.Rejection("OverLimit", { limit: Schema.Int }) {}
 class NotOwner extends Domain.Rejection("NotOwner", {}, { httpApiStatus: 403 }) {}
 
 class Deposit extends Domain.Command("Deposit", {
-  target: WalletId,
   middleware: [Session],
   // `at` is a transform (an ISO string on the wire, a DateTime in `decide`).
-  input: { amount: Schema.Int, at: Schema.DateTimeUtc },
+  input: { walletId: WalletId, amount: Schema.Int, at: Schema.DateTimeUtc },
   events: [Deposited],
   rejects: [OverLimit],
   reply: { balance: Schema.Int, at: Schema.NullOr(Schema.DateTimeUtc) },
@@ -71,9 +79,12 @@ class Wallet extends Domain.Aggregate("Wallet", {
   state: WalletState,
   initial: { owner: null, balance: 0, at: null },
   commands: [Deposit],
+  keyOf: (command) => command.walletId,
   decide: {
     Deposit: Effect.fn(function* (_, cmd) {
       if (cmd.amount > 100) return yield* new OverLimit({ limit: 100 });
+      // An amount the wallet's adapter dies on.
+      if (cmd.amount === 13) return yield* Effect.die(new Error(`${SECRET} (decide)`));
       return [new Deposited({ owner: yield* Owner, amount: cmd.amount, at: cmd.at })];
     }),
   },
@@ -129,7 +140,7 @@ const ServerCredential = RpcMiddleware.layerClient(SignedSession, ({ request, ne
 
 class Signed extends Domain.Event("Signed", { owner: Schema.String }) {}
 class Sign extends Domain.Command("Sign", {
-  target: Schema.String,
+  input: { id: Schema.String },
   middleware: [SignedSession],
   events: [Signed],
   reply: { owner: Schema.NullOr(Schema.String) },
@@ -139,6 +150,7 @@ class Ledger extends Domain.Aggregate("Ledger", {
   state: Schema.Struct({ owner: Schema.NullOr(Schema.String) }),
   initial: { owner: null },
   commands: [Sign],
+  keyOf: (command) => command.id,
   decide: {
     Sign: Effect.fn(function* () {
       return [new Signed({ owner: yield* Owner })];
@@ -284,11 +296,37 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const { status, body } = yield* send("POST", "/Deposit", {
         owner: "sam",
-        body: { target: "w-1", input: { amount: 40, at } },
+        body: { input: { walletId: "w-1", amount: 40, at } },
       });
       expect(status).toBe(200);
       // The transform is decoded once on the way in and encoded once on the way out.
-      expect(body).toEqual({ reply: { balance: 40, at }, stream: expect.any(String), version: 1 });
+      expect(body).toEqual({
+        reply: { balance: 40, at },
+        stream: expect.any(String),
+        version: 1,
+        commits: [{ stream: expect.any(String), version: 1 }],
+      });
+    }).pipe(Effect.provide(Served)),
+  );
+
+  it.live("a defect answers with a 500 that holds nothing of its cause", () =>
+    Effect.gen(function* () {
+      const responses = [
+        // A defect in the command's handler, then in its middleware, then in a read's middleware.
+        yield* execute("POST", "/Deposit", {
+          owner: "sam",
+          body: { input: { walletId: "w-defect", amount: 13, at } },
+        }),
+        yield* execute("POST", "/Deposit", {
+          owner: CRASH,
+          body: { input: { walletId: "w-defect", amount: 1, at } },
+        }),
+        yield* execute("GET", "/Balance/w-defect", { owner: CRASH }),
+      ];
+      for (const response of responses) {
+        expect(response.status).toBe(500);
+        expect(yield* response.text).not.toContain(SECRET);
+      }
     }).pipe(Effect.provide(Served)),
   );
 
@@ -296,21 +334,21 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const over = yield* send("POST", "/Deposit", {
         owner: "sam",
-        body: { target: "w-1", input: { amount: 500, at } },
+        body: { input: { walletId: "w-1", amount: 500, at } },
       });
       // A declared rejection with no status of its own is a 422.
       expect(over).toEqual({ status: 422, body: { _tag: "OverLimit", limit: 100 } });
 
       // The middleware runs as for any client, and its error keeps its annotated status.
       const anonymous = yield* send("POST", "/Deposit", {
-        body: { target: "w-1", input: { amount: 1, at } },
+        body: { input: { walletId: "w-1", amount: 1, at } },
       });
       expect(anonymous).toEqual({ status: 401, body: { _tag: "Unauthenticated" } });
 
       // Input the command's schema refuses never reaches the model.
       const malformed = yield* send("POST", "/Deposit", {
         owner: "sam",
-        body: { target: "w-1", input: { amount: "lots", at } },
+        body: { input: { walletId: "w-1", amount: "lots", at } },
       });
       expect(malformed.status).toBe(400);
     }).pipe(Effect.provide(Served)),
@@ -355,7 +393,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
         const responses = [
           yield* execute("POST", "/Deposit", {
             owner: "sam",
-            body: { target: "w-cache", input: { amount: 1, at } },
+            body: { input: { walletId: "w-cache", amount: 1, at } },
           }),
           yield* execute("QUERY", "/Rates", { owner: "sam", body: { input: { base: "USD" } } }),
           yield* execute("QUERY", "/Rates", { owner: "sam", body: { input: { base: "XYZ" } } }),
@@ -388,7 +426,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const { body: receipt } = yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-2", input: { amount: 25, at } },
+        body: { input: { walletId: "w-2", amount: 25, at } },
       });
       const read = yield* send(
         "GET",
@@ -411,16 +449,20 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     }).pipe(Effect.provide(Served)),
   );
 
-  it.live("a snapshot endpoint answers with the state and its cursor", () =>
+  it.live("a snapshot endpoint answers with the state, its cursor and the fact it reflects", () =>
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-4", input: { amount: 7, at } },
+        body: { input: { walletId: "w-4", amount: 7, at } },
       });
       const snapshot = yield* send("GET", "/Balance/w-4/snapshot", { owner: "kim" });
       expect(snapshot).toEqual({
         status: 200,
-        body: { state: { owner: "kim", balance: 7 }, cursor: expect.any(Number) },
+        body: {
+          state: { owner: "kim", balance: 7 },
+          cursor: expect.any(Number),
+          position: { stream: "Wallet/w-4", seq: 1 },
+        },
       });
       // Its own path: `get` still answers with the bare state.
       expect((yield* send("GET", "/Balance/w-4", { owner: "kim" })).body).toEqual({
@@ -434,7 +476,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-5", input: { amount: 10, at } },
+        body: { input: { walletId: "w-5", amount: 10, at } },
       });
       const watch = yield* listen("/Balance/w-5/watch", { owner: "kim" });
       expect(watch.status).toBe(200);
@@ -442,18 +484,104 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
       const events = yield* Effect.forkChild(watch.take(2));
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-5", input: { amount: 5, at } },
+        body: { input: { walletId: "w-5", amount: 5, at } },
       });
       expect(yield* Fiber.join(events)).toEqual([
         {
           event: "message",
-          data: { state: { owner: "kim", balance: 10 }, cursor: expect.any(Number) },
+          data: {
+            state: { owner: "kim", balance: 10 },
+            cursor: expect.any(Number),
+            position: { stream: "Wallet/w-5", seq: 1 },
+          },
         },
         {
           event: "message",
-          data: { state: { owner: "kim", balance: 15 }, cursor: expect.any(Number) },
+          data: {
+            state: { owner: "kim", balance: 15 },
+            cursor: expect.any(Number),
+            position: { stream: "Wallet/w-5", seq: 2 },
+          },
         },
       ]);
+    }).pipe(Effect.provide(Served)),
+  );
+
+  it.live("an HttpApiClient over the published api calls each endpoint with its types", () =>
+    Effect.gen(function* () {
+      const client = yield* HttpApiClient.make(WalletHttp.api, {
+        transformClient: HttpClient.mapRequest(HttpClientRequest.setHeader("x-owner", "lee")),
+      });
+      const walletId = Schema.decodeSync(WalletId)("w-client");
+
+      // The command's input and reply keep their transforms: `at` is a DateTime both ways.
+      const receipt = yield* client.WalletApi.Deposit({
+        payload: { input: { walletId, amount: 30, at: DateTime.makeUnsafe(at) } },
+      });
+      expect(receipt.reply.balance).toBe(30);
+      expect(receipt.reply.at && DateTime.formatIso(receipt.reply.at)).toBe(at);
+
+      // A rejection fails the call with its typed failure.
+      const refused = yield* Effect.flip(
+        client.WalletApi.Deposit({
+          payload: { input: { walletId, amount: 500, at: DateTime.makeUnsafe(at) } },
+        }),
+      );
+      expect(refused._tag === "OverLimit" && refused.limit).toBe(100);
+
+      // A read waits for the receipt's write, given as its query.
+      const balance = yield* client.WalletApi["Balance.get"]({
+        params: { key: walletId },
+        query: { stream: receipt.stream, version: receipt.version },
+      });
+      expect(balance).toEqual({ owner: "lee", balance: 30 });
+
+      // A query takes its input and page in the body.
+      const page = yield* client.WalletApi.Rates({ payload: { input: { base: "USD" }, take: 2 } });
+      expect(page).toEqual({ entries: rates.slice(0, 2), cursor: "GBP" });
+
+      // `snapshot` and `list` answer as the Api's own client does.
+      const snapshot = yield* client.WalletApi["Balance.snapshot"]({
+        params: { key: walletId },
+        query: {},
+      });
+      expect(snapshot.state).toEqual({ owner: "lee", balance: 30 });
+      expect(snapshot.position).toEqual({ stream: "Wallet/w-client", seq: 1 });
+      const listed = yield* client.WalletApi["Balance.list"]({
+        params: { key: walletId },
+        query: { order: "desc", take: 1 },
+      });
+      expect(listed.entries.map((entry) => entry.state?.balance)).toEqual([30]);
+
+      // A live read is a Stream of its frames: the state, then every change.
+      const watch = yield* client.WalletApi["Balance.watch"]({ params: { key: walletId } });
+      const frames = yield* watch.pipe(
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      // `events` resumes after a cursor: history, a CaughtUp frame, then live events.
+      const events = yield* client.WalletApi["Balance.events"]({
+        params: { key: walletId },
+        query: { after: 0 },
+      });
+      const entries = yield* events.pipe(
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.timeout("5 seconds"),
+        Effect.forkChild,
+      );
+      yield* Effect.sleep("100 millis");
+      yield* client.WalletApi.Deposit({
+        payload: { input: { walletId, amount: 5, at: DateTime.makeUnsafe(at) } },
+      });
+      expect((yield* Fiber.join(frames)).map((frame) => frame.state?.balance)).toEqual([30, 35]);
+      expect(
+        (yield* Fiber.join(entries)).map((entry) =>
+          "state" in entry ? entry.state?.balance : entry._tag,
+        ),
+      ).toEqual([30, "CaughtUp", 35]);
     }).pipe(Effect.provide(Served)),
   );
 
@@ -461,7 +589,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-6", input: { amount: 1, at } },
+        body: { input: { walletId: "w-6", amount: 1, at } },
       });
       // The session middleware refuses a caller with no owner.
       expect(yield* send("GET", "/Balance/w-6/watch")).toEqual({
@@ -482,14 +610,14 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-7", input: { amount: 1, at } },
+        body: { input: { walletId: "w-7", amount: 1, at } },
       });
       const watch = yield* listen("/Balance/w-7/watch", { owner: "kim" });
       const events = yield* Effect.forkChild(watch.take(3));
       // Sam's deposit makes Sam the owner, so Kim may no longer read the wallet.
       yield* send("POST", "/Deposit", {
         owner: "sam",
-        body: { target: "w-7", input: { amount: 1, at } },
+        body: { input: { walletId: "w-7", amount: 1, at } },
       });
       const [first, failure, ...rest] = yield* Fiber.join(events);
       expect(first!.data.state).toEqual({ owner: "kim", balance: 1 });
@@ -505,17 +633,17 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-8", input: { amount: 2, at } },
+        body: { input: { walletId: "w-8", amount: 2, at } },
       });
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-8", input: { amount: 3, at } },
+        body: { input: { walletId: "w-8", amount: 3, at } },
       });
       const all = yield* listen("/Balance/w-8/events", { owner: "kim" });
       const history = yield* Effect.forkChild(all.take(4));
       yield* send("POST", "/Deposit", {
         owner: "kim",
-        body: { target: "w-8", input: { amount: 4, at } },
+        body: { input: { walletId: "w-8", amount: 4, at } },
       });
       const frames = (yield* Fiber.join(history)).map(({ data }) =>
         data._tag === "CaughtUp" ? "caught up" : data.event.amount,
@@ -538,13 +666,18 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       // The server holds a credential for its own calls; an HTTP caller signs as itself.
       expect(
-        yield* send("POST", "/Sign", { owner: "alice", body: { target: "l-1", input: {} } }),
+        yield* send("POST", "/Sign", { owner: "alice", body: { input: { id: "l-1" } } }),
       ).toEqual({
         status: 200,
-        body: { reply: { owner: "alice" }, stream: "Ledger/l-1", version: 1 },
+        body: {
+          reply: { owner: "alice" },
+          stream: "Ledger/l-1",
+          version: 1,
+          commits: [{ stream: "Ledger/l-1", version: 1 }],
+        },
       });
       // A caller without one is refused, not signed in as the server.
-      expect(yield* send("POST", "/Sign", { body: { target: "l-2", input: {} } })).toEqual({
+      expect(yield* send("POST", "/Sign", { body: { input: { id: "l-2" } } })).toEqual({
         status: 401,
         body: { _tag: "Unauthenticated" },
       });
@@ -562,7 +695,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const deposit = yield* send("POST", "/v1/Deposit", {
         owner: "sam",
-        body: { target: "w-3", input: { amount: 5, at } },
+        body: { input: { walletId: "w-3", amount: 5, at } },
       });
       expect(deposit.status).toBe(200);
       expect((yield* send("POST", "/Deposit", { owner: "sam", body: {} })).status).toBe(404);
@@ -573,7 +706,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const deposit = yield* send("POST", "/Deposit", {
         owner: "sam",
-        body: { target: "w-10", input: { amount: 2, at } },
+        body: { input: { walletId: "w-10", amount: 2, at } },
       });
       expect(deposit.status).toBe(200);
       expect((yield* send("GET", "/Balance/w-10", { owner: "sam" })).status).toBe(404);
@@ -593,7 +726,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     class Credit extends Domain.Command(
       "Credit",
       {
-        target: Schema.String,
+        input: { id: Schema.String },
         events: [Credited],
       },
       { description: "Add a cent to a purse." },
@@ -603,6 +736,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
       state: Schema.Struct({ balance: Schema.Int }),
       initial: { balance: 0 },
       commands: [Credit],
+      keyOf: (command) => command.id,
       decide: { Credit: () => [] },
       evolve: { Credited: (_, e) => ({ balance: e.balance }) },
     }) {}
@@ -648,7 +782,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     const deposit = spec.paths["/Deposit"]!.post!;
     expect(deposit.operationId).toBe("WalletApi.Deposit");
     const body = JSON.stringify(deposit.requestBody);
-    for (const field of ["target", "amount", "at", "commandId"]) expect(body).toContain(field);
+    for (const field of ["walletId", "amount", "at", "commandId"]) expect(body).toContain(field);
     expect(Object.keys(deposit.responses).sort()).toEqual(["200", "401", "422"]);
     expect(JSON.stringify(deposit.responses["422"])).toContain("OverLimit");
 
@@ -664,6 +798,7 @@ describe("Domain toHttpApi", { tags: ["unit", "local"] }, () => {
     const balance = spec.paths["/Balance/{key}"]!.get!;
     expect(balance.parameters.map((p) => [p.name, p.in]).sort()).toEqual([
       ["key", "path"],
+      ["sig", "query"],
       ["stream", "query"],
       ["version", "query"],
     ]);

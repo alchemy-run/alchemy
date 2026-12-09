@@ -1,15 +1,13 @@
 import type * as cf from "@cloudflare/workers-types";
 import * as Namespace from "alchemy/Namespace";
-import type { FunctionContext } from "alchemy/Runtime/Function";
-import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as DurationUtil from "alchemy/Util/Duration";
-import * as Cause from "effect/Cause";
+import { listenQueue } from "alchemy/Workers/Workerd/EventSources";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { isWorkerEvent, Worker } from "../Workers/Worker.ts";
+import { Worker } from "../Workers/Worker.ts";
 import { Consumer } from "./Consumer.ts";
 import type { Queue } from "./Queue.ts";
 
@@ -255,51 +253,10 @@ export const EventSourceLive = Layer.effect(
         );
       }
 
-      // Resolve the runtime context per-call rather than at layer
-      // construction. Capturing it on the layer would leak the
-      // requirement past `PlatformServices` exclusion when the
-      // Worker typechecks its init effect.
-      const ctx = (yield* RuntimeContext) as unknown as FunctionContext;
-      // Capture the queue-name accessor once; the listener body
-      // re-resolves it per event via `yield* QueueName`. A worker
-      // can consume multiple queues — each subscribe registers its
-      // own listener and they all see every queue event, so the
+      // A worker can consume multiple queues — each subscribe registers
+      // its own listener and they all see every queue event, so the
       // queue-name match is what scopes the handler.
-      const QueueName = yield* queue.queueName;
-
-      yield* ctx.listen<void, Req>((event) => {
-        if (!isWorkerEvent(event) || event.type !== "queue") return;
-        const batch = event.input as cf.MessageBatch<Body>;
-
-        return Effect.gen(function* () {
-          const queueName = yield* QueueName;
-          if (batch.queue !== queueName) return;
-
-          yield* process(Stream.fromIterable(batch.messages)).pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                for (const msg of batch.messages) msg.ack();
-              }),
-            ),
-            Effect.onError((cause) =>
-              // Surface the failure so the operator sees what
-              // tripped the retry path; without this the only
-              // signal is the message reappearing on the next
-              // attempt.
-              Effect.logError(
-                `[EventSource] handler failed on queue ` + `"${queueName}": ${Cause.pretty(cause)}`,
-              ).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    for (const msg of batch.messages) msg.retry();
-                  }),
-                ),
-              ),
-            ),
-            Effect.ignoreCause,
-          );
-        });
-      });
+      yield* listenQueue<Body, Req>(yield* queue.queueName, process);
     }) as EventSourceService;
   }),
 );
