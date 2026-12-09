@@ -91,6 +91,9 @@ fn main() {
             .chain(request.solver_args.iter().cloned())
             .collect::<Vec<_>>()
             .join("\t");
+        if let Some(directory) = &request.cache {
+            prove::remember(directory);
+        }
         let (checks, relations, whole) = prove::prove(&model, &solver);
         solver_of = Some(solver.clone());
         assumed = prove::assumed(&model, &solver, &checks);
@@ -223,6 +226,12 @@ fn main() {
     }
     report.tried = tried;
     report.assumed = assumed;
+    if request.proofs {
+        report.questions = Some(model::Questions {
+            asked: prove::ASKED.load(std::sync::atomic::Ordering::Relaxed),
+            solved: prove::SOLVED.load(std::sync::atomic::Ordering::Relaxed),
+        });
+    }
     lap("done");
     println!("{}", serde_json::to_string(&report).unwrap());
 }

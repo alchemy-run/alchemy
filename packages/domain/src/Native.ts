@@ -196,6 +196,15 @@ export interface Options {
    */
   readonly solver?: string;
   /**
+   * A directory the solver's answers are kept in, so a question it answered
+   * on an earlier run is not asked again. An answer is kept by the question's
+   * whole text: a change to the model that changes a question asks it anew.
+   * Left out, it is the one `FORMAL_EFFECT_CACHE` names, or
+   * `node_modules/.cache/formal-effect` where there is a `node_modules`.
+   * `false` keeps nothing.
+   */
+  readonly cache?: string | false;
+  /**
    * The engine's program. Left out, it is the one `FORMAL_EFFECT_BINARY`
    * names, the one built in this repository, or the one
    * `@alchemy.run/formal-effect` ships for this platform.
@@ -252,6 +261,12 @@ export interface Report {
   readonly unread?: ReadonlyArray<string>;
   /** What the options chose to leave out, such as what an operator runs. */
   readonly left?: ReadonlyArray<string>;
+  /**
+   * With proofs: how many questions they came to, and how many of those the
+   * solver was asked. The rest it had answered before, in this run or in one
+   * whose answers were kept.
+   */
+  readonly questions?: { readonly asked: number; readonly solved: number };
   /**
    * What the proofs took for granted, where one leans on it and it is not
    * shown: a command not shown to keep whole numbers ones JavaScript holds
@@ -687,6 +702,16 @@ const onPath = (program: string): boolean =>
     .split(delimiter)
     .some((dir) => dir !== "" && existsSync(join(dir, program)));
 
+/** Where the solver's answers are kept from one run to the next: see `Options.cache`. */
+const cacheOf = (given: string | false | undefined): string | undefined => {
+  if (given === false) return undefined;
+  if (given !== undefined) return given;
+  const named = process.env.FORMAL_EFFECT_CACHE;
+  if (named !== undefined && named !== "") return named;
+  const modules = join(process.cwd(), "node_modules");
+  return existsSync(modules) ? join(modules, ".cache", "formal-effect") : undefined;
+};
+
 /**
  * The solver a proof asks: `z3` where it is installed. Where it is not, the
  * one `@alchemy.run/formal-effect` depends on, built for WebAssembly and run
@@ -891,6 +916,7 @@ export const request = (model: Model.Any, options: Options) => {
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
     ...(options.solver === undefined ? solver() : { solver: options.solver }),
+    ...(cacheOf(options.cache) === undefined ? {} : { cache: cacheOf(options.cache) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),
     decisions: definitions.definitions.decisions.map((decision) => ({
       name: decision.name,

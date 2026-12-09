@@ -905,7 +905,10 @@ export interface Report {
   readonly model: string;
   readonly rules: ReadonlyArray<Rule>;
   /** What the engine searched, for the rules no proof settled. */
-  readonly search: Omit<Native.Report, "rules" | "unread" | "left" | "tried" | "assumed">;
+  readonly search: Omit<
+    Native.Report,
+    "rules" | "unread" | "left" | "tried" | "assumed" | "questions"
+  >;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread: ReadonlyArray<string>;
   /** Each part of the check that was not done. */
@@ -943,6 +946,7 @@ export const report = (
       left,
       tried: _tried,
       assumed,
+      questions: _questions,
       ...search
     } = yield* Native.check(model, {
       ...engine,

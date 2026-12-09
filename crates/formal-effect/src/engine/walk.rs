@@ -144,6 +144,7 @@ impl Engine for Walk {
             },
             left: model.left.clone(),
             assumed: Vec::new(),
+            questions: None,
             tried: serde_json::Value::Null,
         }
     }

@@ -1003,6 +1003,7 @@ impl Engine for Tla {
             unread,
             left: model.left.clone(),
             assumed: Vec::new(),
+            questions: None,
             tried: serde_json::Value::Null,
         };
         // A view or a projection is built from what the aggregates record and changes none of

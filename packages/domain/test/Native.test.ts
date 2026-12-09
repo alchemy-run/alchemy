@@ -639,13 +639,15 @@ it.effect(
       const standing = standings(vault);
       expect(standing["Coffer.NeverOverdrawn"]).toBe("proved");
       expect(standing["Coffer.CountsItsDeposits"]).toBe("proved");
-      // With no solver nothing is proved: each rule stands as the search left it.
+      // With no solver, and no answers kept from a run that had one, nothing is proved: each
+      // rule stands as the search left it.
       const without = yield* Native.check(Vault, {
         source: new URL("./fixtures/Vault.model.ts", import.meta.url),
         apis: [VaultApi],
         depth: 1,
         scope,
         solver: "/no/such/solver",
+        cache: false,
       });
       expect(standings(without)["Coffer.NeverOverdrawn"]).toBe("checked");
       const off = yield* Native.check(Vault, {

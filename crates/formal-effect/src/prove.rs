@@ -8213,14 +8213,70 @@ fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
     let said = asked(solver, &fresh)?;
     let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let known = known.get_or_insert_with(Default::default);
-    for (query, no) in fresh.iter().zip(said) {
-        known.insert(print_of(&query.text), no);
+    let mut kept = String::new();
+    for (query, (no, sure)) in fresh.iter().zip(said) {
+        let print = print_of(&query.text);
+        known.insert(print, no);
+        // An answer is kept for another run where it is one: giving up in time is not.
+        if sure {
+            kept.push_str(&format!("{print:032x} {}\n", u8::from(no)));
+        }
     }
+    keep(&kept);
     prints.iter().map(|print| known.get(print).copied()).collect()
 }
 
-/// Ask the solver each question: whether it said no, for each in order.
-fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<bool>> {
+/// Where answers are kept from one run to the next: a file of one answer a line.
+static KEPT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Take up the answers an earlier run kept in a directory, and keep this run's there.
+///
+/// An answer is kept by the question's text, so it is the answer to that question whatever
+/// asks it: a change to a model, or to how the engine writes a question, is another text.
+/// Whether a set of assertions can all be true does not depend on the solver that says so.
+pub fn remember(directory: &str) {
+    let directory = std::path::Path::new(directory);
+    if std::fs::create_dir_all(directory).is_err() {
+        return;
+    }
+    let file = directory.join("answers");
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = known.get_or_insert_with(Default::default);
+        for line in text.lines() {
+            // A line another run was cut off in the middle of is no answer.
+            let Some((print, no)) = line.split_once(' ') else {
+                continue;
+            };
+            let (Ok(print), true) = (u128::from_str_radix(print, 16), print.len() == 32) else {
+                continue;
+            };
+            match no {
+                "0" => known.insert(print, false),
+                "1" => known.insert(print, true),
+                _ => continue,
+            };
+        }
+    }
+    *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
+}
+
+/// Add lines to the answers kept. Each is written whole, at the end, so two runs that keep
+/// at once leave both their answers.
+fn keep(lines: &str) {
+    if lines.is_empty() {
+        return;
+    }
+    let kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(file) = kept.as_ref() else { return };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = file.write_all(lines.as_bytes());
+    }
+}
+
+/// Ask the solver each question: whether it said no, and whether what it said is an answer
+/// and not that it gave up, for each in order.
+fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<(bool, bool)>> {
     if queries.is_empty() {
         return Some(Vec::new());
     }
@@ -8250,7 +8306,12 @@ fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<bool>> {
     if lines.len() != queries.len() {
         return None;
     }
-    Some(lines.iter().map(|line| line.trim() == "unsat").collect())
+    Some(
+        lines
+            .iter()
+            .map(|line| (line.trim() == "unsat", matches!(line.trim(), "unsat" | "sat")))
+            .collect(),
+    )
 }
 
 /// For whoever is finding out why a rule is not proved: said only where asked for.

@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as Native from "@alchemy.run/domain/Native";
 import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -123,6 +126,55 @@ it.effect(
         yield* Verify.report(Garage, { source: garage, apis: [GarageApi] }),
       );
       expect(rendered.slice(rendered.indexOf("Assumed"))).toContain(`  - ${said}`);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "what the solver answered is kept, and a question is asked of it once",
+  () =>
+    Effect.gen(function* () {
+      const cache = fs.mkdtempSync(path.join(os.tmpdir(), "formal-effect-answers-"));
+      const check = (model: typeof Strides | typeof Garage, api: never, file: string) =>
+        Native.check(model, {
+          source: new URL(`./fixtures/${file}.model.ts`, import.meta.url),
+          apis: [api],
+          proofs: true,
+          cache,
+        });
+      const first = yield* check(Strides, StridesApi as never, "Stride");
+      expect(first.questions!.asked).toBeGreaterThan(0);
+      expect(first.questions!.solved).toBeGreaterThan(0);
+      expect(first.questions!.solved).toBeLessThanOrEqual(first.questions!.asked);
+      // The same model again: every question is one it kept the answer to, and it says the
+      // same of every rule.
+      const again = yield* check(Strides, StridesApi as never, "Stride");
+      expect(again.questions).toEqual({ asked: first.questions!.asked, solved: 0 });
+      expect(again.rules).toEqual(first.rules);
+      // Another model asks other questions: what is kept answers none of them wrongly.
+      const other = yield* check(Garage, GarageApi as never, "Odometer");
+      const fresh = yield* Native.check(Garage, {
+        source: new URL("./fixtures/Odometer.model.ts", import.meta.url),
+        apis: [GarageApi],
+        proofs: true,
+        cache: false,
+      });
+      expect(other.questions!.solved).toBeGreaterThan(0);
+      expect(other.rules).toEqual(fresh.rules);
+      // A file cut off in the middle of a line, or with something else in it, is read past.
+      fs.appendFileSync(path.join(cache, "answers"), "not an answer\n0123 1\n00ff");
+      const mended = yield* check(Strides, StridesApi as never, "Stride");
+      expect(mended.questions!.solved).toBe(0);
+      expect(mended.rules).toEqual(first.rules);
+      // With nothing kept, each run asks.
+      const unkept = yield* Native.check(Strides, {
+        source: new URL("./fixtures/Stride.model.ts", import.meta.url),
+        apis: [StridesApi],
+        proofs: true,
+        cache: false,
+      });
+      expect(unkept.questions).toEqual(first.questions);
+      fs.rmSync(cache, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );

@@ -77,6 +77,8 @@ pub struct Request {
     pub proofs: bool,
     /// The solver's program: `z3` on the path, left out.
     pub solver: Option<String>,
+    /// A directory the solver's answers are kept in from one run to the next: none, left out.
+    pub cache: Option<String>,
     /// What the solver's program is given before `-in`: the script, where the program runs one.
     #[serde(default, rename = "solverArgs")]
     pub solver_args: Vec<String>,
@@ -511,6 +513,15 @@ pub struct RuleReport {
     pub unproved: Option<String>,
 }
 
+/// How much a run's proofs asked.
+#[derive(Serialize)]
+pub struct Questions {
+    /// The questions the proofs came to.
+    pub asked: usize,
+    /// Those of them the solver was asked.
+    pub solved: usize,
+}
+
 #[derive(Serialize)]
 pub struct Report {
     pub engine: String,
@@ -530,6 +541,10 @@ pub struct Report {
     /// What the request chose to leave out, such as what an operator runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
+    /// How many questions the proofs came to, and how many of them the solver was asked:
+    /// the rest were asked before, in this run or one whose answers were kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub questions: Option<Questions>,
     /// What the proofs took for granted, where one leans on it and it is not shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assumed: Vec<String>,
