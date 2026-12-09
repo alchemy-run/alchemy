@@ -6,7 +6,13 @@ import * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
 import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
 import { dotAlchemyDirectory } from "alchemy/AlchemyContext";
 import { Artifacts } from "alchemy/Artifacts";
-import { type Diff, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
+import {
+  type DeletedItem,
+  type Diff,
+  havePropsChanged,
+  isResolved,
+  stripEffects,
+} from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
@@ -6806,7 +6812,7 @@ const durableObjectClassChanges = (
 const plannedClassDeletions = (
   output: Worker["Attributes"] | undefined,
   newBindings: unknown,
-): string[] => {
+): DeletedItem[] => {
   if (output === undefined || output.versionOf || output.previewOf) return [];
   if (!Array.isArray(newBindings)) return [];
   const resourceBindings = newBindings as ResourceBinding<Worker["Binding"]>[];
@@ -6840,7 +6846,10 @@ const plannedClassDeletions = (
   );
   return deletedClassCandidates
     .filter((className) => !notHere.has(className))
-    .map((className) => `Durable Object namespace ${output.workerName}_${className}`);
+    .map((className) => ({
+      name: `namespace ${output.workerName}_${className}`,
+      type: "Cloudflare.DurableObject",
+    }));
 };
 
 /**

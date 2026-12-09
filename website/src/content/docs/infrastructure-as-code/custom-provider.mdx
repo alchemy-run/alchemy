@@ -345,7 +345,8 @@ plan.
 
 - `{ action: "noop" }` — change is trivial, skip reconciling
 - `{ action: "update", stables?: [...], deletes?: [...] }` — apply in
-  place; `deletes` names anything the update destroys, shown in the plan
+  place; `deletes` lists what the update destroys as `{ name, type }`
+  items, drawn under the resource in the plan
 - `{ action: "replace", deleteFirst?: boolean }` — destroy and
   recreate
 - `undefined` / `void` — fall back to default (plan an in-place

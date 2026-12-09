@@ -1,3 +1,4 @@
+import type { DeletedItem } from "../../../Diff.ts";
 import type { ApplyEvent, ApplyStatus, ResourceStatusChanged } from "../../../Events.ts";
 import type { ActionApply, ActionDelete, CRUD, Plan } from "../../../Plan.ts";
 import type { ProviderMode } from "../../../ProviderMode.ts";
@@ -34,7 +35,7 @@ export type PlanRow =
       fromProviderMode?: ProviderMode;
       propertyYaml?: DeclaredPropertyYaml;
       /** What an update deletes inside the resource. */
-      deletes?: string[];
+      deletes?: DeletedItem[];
     }
   | {
       key: string;

@@ -39,15 +39,18 @@ describe("formatPlanLines", { tags: ["unit", "local"] }, () => {
         planWith([
           {
             ...updateNode({ classes: ["Space", "Files", "Rooms"] }, { classes: ["Files"] }, "App"),
-            deletes: ["table app_Space", "table app_Rooms"],
+            deletes: [
+              { name: "table app_Space", type: "Test.Table" },
+              { name: "table app_Rooms", type: "Test.Table" },
+            ],
           },
         ]),
       ),
     ).toEqual([
       "Plan: 1 to update",
       "[App] update",
-      "  deletes table app_Space",
-      "  deletes table app_Rooms",
+      "  - table app_Space (Test.Table)",
+      "  - table app_Rooms (Test.Table)",
     ]);
   });
 

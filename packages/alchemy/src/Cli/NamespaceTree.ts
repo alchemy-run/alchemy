@@ -1,3 +1,4 @@
+import type { DeletedItem } from "../Diff.ts";
 import { toPath } from "../FQN.ts";
 import type { BindingAction, CRUD, ActionApply, ActionDelete, Plan } from "../Plan.ts";
 import type { ProviderMode } from "../ProviderMode.ts";
@@ -167,7 +168,7 @@ export interface FlattenedItem {
   /** Safe YAML detail attached only when the caller opts into detailed view. */
   propertyYaml?: DeclaredPropertyYaml;
   /** For an update, what it deletes inside the resource (`UpdateDiff.deletes`). */
-  deletes?: string[];
+  deletes?: DeletedItem[];
 }
 
 export interface FlattenTreeOptions {

@@ -379,18 +379,21 @@ it(
 it(
   "names what an update deletes under its row in the plan review, one line each",
   () => {
-    const deletes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"].map(
-      (name) => `Durable Object namespace app_${name}`,
-    );
+    const classes = ["Counter", "Sessions", "Rooms", "Presence", "RateLimiter", "Jobs"];
+    const deletes = classes.map((name) => ({
+      name: `namespace app_${name}`,
+      type: "Cloudflare.DurableObject",
+    }));
     const tree = new PlanTree(
-      planWith([{ ...updateNode({ classes: deletes }, { classes: [] }, "App"), deletes }]),
+      planWith([{ ...updateNode({ classes }, { classes: [] }, "App"), deletes }]),
       { viewport: "full" },
     );
     const lines = formatStatic(<Plan tree={tree} />, { columns: 80 }).split("\n");
-    // The row keeps its name and type whole however many things it deletes.
+    // The row keeps its name and type whole however many things it deletes,
+    // and each deletion is drawn under it like a deleted resource.
     expect(lines).toContain("~ App (Test.Resource)");
-    for (const deleted of deletes) {
-      expect(lines.some((line) => line.endsWith(`deletes ${deleted}`))).toBe(true);
+    for (const name of classes) {
+      expect(lines).toContain(`  - namespace app_${name} (Cloudflare.DurableObject)`);
     }
   },
   { tags: ["unit", "local"] },

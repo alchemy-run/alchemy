@@ -386,21 +386,24 @@ Include the following information:
 You should almost never use `no-op` in the Diff. No-op should be explicitly designed as a way to say "i know this property changed, but i don't want it to trigger an update". This is an edge-case and not the norm. Usually you want diff to return `undefined` or `void` to let the engine apply the default update logic. Diff is usually just use as an optimization or to identify replacement instead of update.
 :::
 
-An update that destroys something inside the resource (a Worker dropping a Durable Object class deletes that namespace and every object in it; a table dropped from a database's schema) must say so: return `deletes`, one entry per destroyed thing, named for a person reading the plan. The plan lists each under the resource's row, so the user sees the data loss before applying:
+An update that destroys something inside the resource (a Worker dropping a Durable Object class deletes that namespace and every object in it; a table dropped from a database's schema) must say so: return `deletes`, one `{ name, type }` item per destroyed thing, `name` written for a person reading the plan. The plan draws each under the resource's row like a deleted resource, so the user sees the data loss before applying:
 
 ```ts
 diff: Effect.fn(function* ({ news, olds, output }) {
   if (!isResolved(news)) return undefined;
   const dropped = droppedTables(olds, news); // the same rule reconcile uses
   if (dropped.length) {
-    return { action: "update", deletes: dropped.map((t) => `table ${t}`) } as const;
+    return {
+      action: "update",
+      deletes: dropped.map((t) => ({ name: `table ${t}`, type: "Neon.Table" })),
+    } as const;
   }
 }),
 ```
 
 ```
-[Db] update
-  deletes table reports
+~ Db (Neon.Database)
+  - table reports (Neon.Table)
 ```
 
 Compute `deletes` with the same function `reconcile` uses to decide what to delete, so the plan and the deploy never disagree. Work it out from props and `output` only: no API calls at plan time. Return it from every `diff` path that plans an update, including the one taken while other props are unresolved. A `replace` destroys the whole resource and needs no `deletes`. Reference: `durableObjectClassChanges` in [WorkerProvider.ts](./packages/cloudflare/src/Workers/WorkerProvider.ts).

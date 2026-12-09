@@ -28,12 +28,20 @@ export interface UpdateDiff {
   /** properties that won't change as part of this update */
   stables?: string[];
   /**
-   * What this update destroys inside the resource, each named for a person
-   * reading the plan (e.g. `table reports`). The plan prints them on the
-   * resource's row, so an update that deletes stored data says so before it
+   * What this update destroys inside the resource. The plan lists each under
+   * the resource's row like a deleted resource (`- table reports
+   * (Neon.Table)`), so an update that deletes stored data says so before it
    * is applied.
    */
-  deletes?: string[];
+  deletes?: DeletedItem[];
+}
+
+/** One thing an in-place update destroys inside its resource. */
+export interface DeletedItem {
+  /** What is deleted, named for a person reading the plan, e.g. `table reports`. */
+  name: string;
+  /** Its type, shown in parentheses like a resource's, e.g. `Neon.Table`. */
+  type: string;
 }
 
 export interface ReplaceDiff {

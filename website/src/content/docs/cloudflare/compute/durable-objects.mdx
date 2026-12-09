@@ -732,8 +732,8 @@ object stored in it, even though the Worker itself is only updated, not
 replaced. The plan names the namespace under the Worker's row:
 
 ```
-[Api] update
-  deletes Durable Object namespace api_Counter
+~ Api (Cloudflare.Worker)
+  - namespace api_Counter (Cloudflare.DurableObject)
 ```
 
 Protect the Worker to refuse that deletion. The deploy fails with

@@ -662,7 +662,10 @@ export const deletesResourceProvider = () =>
       if (dropped.length === 0 && now.length === before.length) return { action: "noop" } as const;
       return {
         action: "update",
-        deletes: dropped.length > 0 ? dropped.map((store) => `store ${store}`) : undefined,
+        deletes:
+          dropped.length > 0
+            ? dropped.map((store) => ({ name: `store ${store}`, type: "Test.Store" }))
+            : undefined,
       } as const;
     }),
     reconcile: Effect.fn(function* ({ news = {} }) {

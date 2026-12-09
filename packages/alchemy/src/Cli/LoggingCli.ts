@@ -132,11 +132,11 @@ export const formatPlanLines = (plan: Plan, options: PlanDisplayOptions = {}): s
         ? ` ${dim(`(renamed from ${item.renamedFrom.join(", ")})`)}`
         : "";
     lines.push(`${tag(item.resource.FQN)} ${action}${mode}${renamed}`);
-    // An update that destroys something inside the resource says what, one
-    // line each, so a long list never runs into a single unreadable row.
+    // What an update destroys inside the resource, one line each, marked
+    // like a deletion.
     if ("deletes" in item) {
       for (const deleted of item.deletes ?? []) {
-        lines.push(`  ${actionColor.delete(`deletes ${deleted}`)}`);
+        lines.push(`  ${actionColor.delete(`- ${deleted.name}`)} ${dim(`(${deleted.type})`)}`);
       }
     }
     for (const binding of [...item.bindings].sort((a, b) => a.sid.localeCompare(b.sid))) {

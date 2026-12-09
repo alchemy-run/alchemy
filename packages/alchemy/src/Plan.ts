@@ -26,6 +26,7 @@ import {
 } from "./Artifacts.ts";
 import { demandRemoteCredentials, failCredentialsRequired } from "./Auth/Demand.ts";
 import {
+  type DeletedItem,
   dedupeBindings,
   diffBindings,
   havePropsChanged,
@@ -174,7 +175,7 @@ export interface Update<R extends ResourceLike = ResourceLike> extends ApplyNode
   /** True while this is the first reconcile after a cold adoption. */
   adopting?: boolean;
   /** What the provider's diff says this update destroys ({@link UpdateDiff.deletes}). */
-  deletes?: string[];
+  deletes?: DeletedItem[];
   props: R["Props"];
   state:
     | CreatedResourceState

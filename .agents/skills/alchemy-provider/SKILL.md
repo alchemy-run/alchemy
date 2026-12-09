@@ -409,8 +409,8 @@ are the mistakes that most often slip through review (each has a check in
 - **Updates that destroy data say so.** When an in-place update deletes
   something inside the resource (a schema's table, a Durable Object
   namespace, a bucket's objects), `diff` returns `{ action: "update",
-  deletes: [...] }`, computed by the same function `reconcile` uses and
-  without API calls, so the plan lists each deletion under the row. See
+  deletes: [{ name, type }] }`, computed by the same function `reconcile`
+  uses and without API calls, so the plan draws each deletion under the row. See
   **Diff** in `AGENTS.md`.
 - **Missing is not forbidden.** Only a typed not-found tag means "gone".
   A permission error treated as not-found drops the row from state and

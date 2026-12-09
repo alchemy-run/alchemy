@@ -445,13 +445,17 @@ function PlanRowView(props: {
           {modeNote && <Text tone="muted">({modeNote})</Text>}
           {row.id !== row.resourceType ? <Text tone="muted">({row.resourceType})</Text> : null}
         </TaskRow>
-        {/* One line per deletion, so a long list never crowds out the row. */}
+        {/* What the update deletes inside the resource, drawn like deleted resources. */}
         {row.deletes?.map((deleted) => (
-          <DetailLine key={deleted} paddingLeft={row.depth * 2 + 2}>
-            <Text color={namespaceStyle("delete").color} wrap="truncate-end">
-              deletes {deleted}
-            </Text>
-          </DetailLine>
+          <TaskRow
+            key={`${deleted.type}:${deleted.name}`}
+            icon={glyphs[actionStyle.delete.icon]}
+            iconColor={actionStyle.delete.color}
+            label={<Text color={actionStyle.delete.color}>{deleted.name}</Text>}
+            depth={row.depth + 1}
+          >
+            <Text tone="muted">({deleted.type})</Text>
+          </TaskRow>
         ))}
         {yaml}
       </Box>

@@ -2609,7 +2609,9 @@ describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
       }).pipe(makePlan);
       const node = plan.resources.A!;
       expect(node.action).toBe("update");
-      expect(node.action === "update" ? node.deletes : undefined).toEqual(["store b"]);
+      expect(node.action === "update" ? node.deletes : undefined).toEqual([
+        { name: "store b", type: "Test.Store" },
+      ]);
     }),
   );
 
