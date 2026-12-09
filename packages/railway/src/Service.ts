@@ -126,7 +126,8 @@ export interface ServiceProps extends PlatformProps {
   env?: Record<string, any>;
   /**
    * Private-mesh RPC token. Minted by a child `Alchemy.Random`
-   * (`{logicalId}RpcToken`) and persisted in state. Set automatically.
+   * (`{logicalId}RpcToken`) and persisted in state. Set automatically for
+   * a `main` program; other Services serve no RPC and get none.
    */
   rpcToken?: Redacted.Redacted<string>;
   /**
@@ -368,7 +369,8 @@ export type Service = Resource<
     /**
      * Shared token for private schemaless RPC. Value of the child
      * `Alchemy.Random` resource. Packed onto callers by `bindService` /
-     * `bindFunction`; never send this to the public internet.
+     * `bindFunction`; never send this to the public internet. Empty for a
+     * Service without `main`.
      */
     rpcToken: string;
     /** Railway service domain id. */
@@ -713,6 +715,11 @@ export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRu
             : Effect.isEffect(props.environment)
               ? yield* props.environment as Effect.Effect<ServiceEnvironment, never, Providers>
               : props.environment;
+        // Only a hosted program (`main`) serves RPC and reads the token. An
+        // image-, repo- or context-built Service gets none: minting one leaves
+        // its props unresolved at plan time, so an existing service could not
+        // be adopted.
+        if (!props.main) return { ...props, project, environment };
         const rpcToken = yield* mintRpcToken(id);
         return { ...props, project, environment, rpcToken };
       }),
