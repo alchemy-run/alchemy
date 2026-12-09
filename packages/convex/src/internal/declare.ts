@@ -6,7 +6,6 @@ import type {
   FunctionSpec,
   Handler,
 } from "../Function.ts";
-import { declarations } from "./registry.ts";
 
 /** The factory behind `Convex.Query`, `Convex.Mutation` and `Convex.Action`. */
 export const declare =
@@ -21,8 +20,8 @@ export const declare =
   >(
     path: Path,
     spec: FunctionSpec<Args, Returns, Error, Internal>,
-  ) => {
-    const declared = Object.assign(
+  ) =>
+    Object.assign(
       Context.Service<Self, Handler<Kind, Args, Returns, Error>>()(`Convex.Function/${path}`),
       {
         kind,
@@ -31,10 +30,5 @@ export const declare =
         returns: spec.returns as Returns,
         error: spec.error as Error,
         internal: (spec.internal ?? false) as Internal,
-        node: spec.node ?? false,
       } satisfies FunctionDeclaration<Kind, Path, Args, Returns, Error, Internal>,
     );
-    // Exploration: the last declaration of a path wins, with no warning.
-    declarations.set(path, declared);
-    return declared;
-  };

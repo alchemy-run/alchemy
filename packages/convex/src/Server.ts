@@ -17,7 +17,6 @@ export * from "./HttpModule.ts";
 export * from "./Module.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
-export * from "./Registry.ts";
 export * from "./Serve.ts";
 export * from "./Table.ts";
 export {

@@ -1,16 +1,16 @@
 /**
- * Exploration: a value that the deployment reads from its own environment
- * variable. In a module that Alchemy writes it is `process.env.<name>`, as in
- * a hand-written `auth.config.ts`. The stack names the variable, and the
- * backend reads its value.
+ * A value that the deployment reads from its own environment variable. In a
+ * module that Alchemy writes it is `process.env.<name>`, as in a hand-written
+ * `auth.config.ts`. The stack names the variable, and the backend reads its
+ * value.
  */
 export interface EnvironmentVariable {
   readonly environmentVariable: string;
 }
 
 /**
- * Exploration: names an environment variable of the deployment, for a value
- * that the backend reads at the push and not Alchemy at the deploy.
+ * Names an environment variable of the deployment, for a value that the
+ * backend reads at the push and not Alchemy at the deploy.
  *
  * **Example:** A JWKS that is a variable of the deployment
  * ```typescript
@@ -31,6 +31,7 @@ export const environmentVariable = (name: string): EnvironmentVariable => ({
   environmentVariable: name,
 });
 
+/** Whether a value of the auth config names a variable of the deployment. */
 export const isEnvironmentVariable = (value: unknown): value is EnvironmentVariable =>
   typeof value === "object" &&
   value !== null &&

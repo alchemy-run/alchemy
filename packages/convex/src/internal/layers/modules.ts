@@ -1,11 +1,11 @@
 /**
- * Exploration: an app without a `convex/` folder, given to `Convex.Functions`
- * by name: `modules` holds the `Convex.Module` classes, each a file of
- * functions under the name of its module, and `schema`, `crons` and `http`
- * hold what Convex has one time.
+ * An app without a `convex/` folder, given to `Convex.Functions` by name:
+ * `modules` holds the `Convex.Module` classes, each a file of functions under
+ * the name of its module, and `schema`, `crons`, `http`, `auth` and
+ * `components` hold what Convex has one time.
  * A class names its own file, so the bundle of a module holds only that
- * file's code. The schema and the jobs are data: their modules are written
- * from it, and import no file of the app.
+ * file's code. The schema, the jobs, the auth config and the components are
+ * data: their modules are written from it, and import no file of the app.
  */
 import { existsSync, realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
@@ -17,12 +17,10 @@ import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { AnyHttpModule } from "../../HttpModule.ts";
 import { type AnyFunctionModule, isModule, type ModuleBase } from "../../Module.ts";
-import { exportedSchema, type Table } from "../../Table.ts";
+import { schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
-import type { EntrySpec } from "./entry.ts";
 import {
   type GlueModule,
-  glueModules,
   IDENTIFIER,
   isBindingName,
   isModuleName,
@@ -79,7 +77,7 @@ export interface ComponentSpec {
 }
 
 /** What a deploy learns about the app. Plain data, so it can be a resource prop. */
-export interface ModulesSpec {
+export interface AppSpec {
   readonly modules: ReadonlyArray<ModuleSpec>;
   readonly schema?: {
     readonly tables: ReadonlyArray<string>;
@@ -116,10 +114,35 @@ export interface AppInput {
 }
 
 /** The props that need Convex's own bundler, which the generated folder gets. */
-export const folderOnly = (spec: Pick<ModulesSpec, "components" | "node">) => [
+export const folderOnly = (spec: Pick<AppSpec, "components" | "node">) => [
   ...((spec.components ?? []).length > 0 ? ["`components`"] : []),
   ...((spec.node?.externalPackages ?? []).length > 0 ? ["`node.externalPackages`"] : []),
 ];
+
+const KEY_PREFIX = "Convex.Function/";
+
+/** The function paths among the keys of a built Layer's context. */
+export const implementedPaths = (keys: Iterable<string>): ReadonlyArray<string> =>
+  [...keys].filter((key) => key.startsWith(KEY_PREFIX)).map((key) => key.slice(KEY_PREFIX.length));
+
+/**
+ * The schema of `tables` as Convex exports it: the JSON text that the
+ * backend reads from a schema module, by a call of `export` on its default
+ * export. Convex's types hide that method, so it is looked up here.
+ */
+export const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): string => {
+  const definition: object = schemaOf(...tables);
+  const exported: unknown =
+    "export" in definition && typeof definition.export === "function"
+      ? definition.export()
+      : undefined;
+  if (typeof exported !== "string") {
+    throw new Error(
+      "This version of `convex` gives no exported schema: `defineSchema(...).export()` is not a function that returns text.",
+    );
+  }
+  return exported;
+};
 
 const fileOf = (main: string) =>
   main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main);
@@ -266,13 +289,6 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
         `The module "${name}" runs in Node.js, where Convex runs only actions. These are not actions: ${notActions.map((fn) => `${fn.path} (${fn.kind})`).join(", ")}. Move them to a module of the default runtime.`,
       );
     }
-    const wantNode = module.functions.filter((fn) => fn.node);
-    if (!node && wantNode.length > 0) {
-      return yield* invalid(
-        main,
-        `These declarations have \`node: true\`, but the module "${name}" runs in the default runtime: ${wantNode.map((fn) => fn.path).join(", ")}. Set \`runtime: "node"\` on the module.`,
-      );
-    }
     const where = yield* place(
       module,
       `the module "${name}"`,
@@ -300,7 +316,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
         ),
     });
 
-  let schema: ModulesSpec["schema"];
+  let schema: AppSpec["schema"];
   if (app.schema !== undefined) {
     const tables = app.schema;
     const names = tables.map((table) => table.name);
@@ -317,7 +333,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     };
   }
 
-  let crons: ModulesSpec["crons"];
+  let crons: AppSpec["crons"];
   if (app.crons !== undefined) {
     for (const [name, job] of Object.entries(app.crons)) {
       const { path } = job.function;
@@ -370,7 +386,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     return yield* invalid("node", "`node.defaultMemoryMb` must be an integer.");
   }
 
-  const spec: ModulesSpec = {
+  const spec: AppSpec = {
     modules: specs,
     ...(schema === undefined ? {} : { schema }),
     ...(crons === undefined ? {} : { crons }),
@@ -382,25 +398,22 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   return spec;
 });
 
-/** An app without a `convex/` folder: one entry module, or classes and data by name. */
-export type AppSpec = EntrySpec | ModulesSpec;
-
-/** The file or files that `spec` was read from, for a message. */
+/** The files that `spec` was read from, for a message. */
 export const sourceOf = (spec: AppSpec) =>
-  "modules" in spec
-    ? [...spec.modules, spec.http]
-        .flatMap((module) => (module === undefined ? [] : [module.main]))
-        .join(", ")
-    : spec.main;
+  [...spec.modules, spec.http]
+    .flatMap((module) => (module === undefined ? [] : [module.main]))
+    .join(", ");
 
-/** The generated modules of `spec`, whichever form it has. */
+/**
+ * The modules that Alchemy writes for `spec`, after a check of the values
+ * that are known only at the push. `importPath` gives the import specifier
+ * of `target`, seen from a generated module.
+ */
 export const glueOf = (
   spec: AppSpec,
   importPath: (module: string, target: string) => string,
 ): Effect.Effect<ReadonlyArray<GlueModule>, InvalidConvexProject> =>
-  "modules" in spec
-    ? checkAuth(spec.auth).pipe(Effect.map(() => moduleGlue(spec, importPath)))
-    : glueModules(spec, (module) => importPath(module, spec.main));
+  checkAuth(spec.auth).pipe(Effect.map(() => moduleGlue(spec, importPath)));
 
 /** The name of a variable, as it can stand after `process.env.` in a module. */
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -540,7 +553,7 @@ const cronsGlue = (jobs: ReadonlyArray<CronJobSpec>): GlueModule => {
  * specifier of `target`, seen from a generated module.
  */
 export function moduleGlue(
-  spec: ModulesSpec,
+  spec: AppSpec,
   importPath: (module: string, target: string) => string,
 ): ReadonlyArray<GlueModule> {
   const imported = (name: string, local: string) =>

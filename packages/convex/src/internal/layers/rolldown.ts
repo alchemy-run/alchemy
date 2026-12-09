@@ -1,9 +1,9 @@
 /**
- * Exploration, approach C: bundle the modules of {@link glueOf} with
- * Alchemy's own bundler (rolldown) as virtual modules, and put the output
- * straight into a push request. No file of the app is written, and the
- * Convex CLI's bundler is not used, so the request is not the one that
- * `convex deploy` sends.
+ * Alchemy's bundler for an app without a `convex/` folder: the modules of
+ * {@link glueOf} are bundled with rolldown as virtual modules, and the
+ * output goes straight into a push request. No file of the app is written,
+ * and the Convex CLI's bundler is not used, so the request is not the one
+ * that `convex deploy` sends.
  */
 import * as Bundle from "alchemy/Bundle/Bundle";
 import * as Effect from "effect/Effect";
@@ -16,7 +16,7 @@ import type { Module } from "../bundle/modules.ts";
 import type { PushRequest } from "../bundle/pushRequest.ts";
 import { resolveConvexPackage } from "../bundle/toolchain.ts";
 import { checkNodeOptions, refuseHandWritten, WITHOUT_IMPORT_META_URL } from "./folder.ts";
-import { type AppSpec, folderOnly, glueOf, type ModulesSpec, sourceOf } from "./modules.ts";
+import { type AppSpec, folderOnly, glueOf, sourceOf } from "./modules.ts";
 
 const GLUE = "\0convex-glue:";
 const ASYNC_HOOKS = "\0convex-async-hooks";
@@ -140,19 +140,18 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
   const path = yield* Path.Path;
   const rootDir = yield* refuseHandWritten(input.rootDir);
   const { version } = yield* resolveConvexPackage(rootDir);
-  const options: Pick<ModulesSpec, "components" | "node" | "bundler"> =
-    "modules" in input.spec ? input.spec : {};
+  const { spec } = input;
   // What only Convex's own bundler does is never left out without a sign.
-  const needsFolder = folderOnly(options);
+  const needsFolder = folderOnly(spec);
   if (needsFolder.length > 0) {
     return yield* new InvalidConvexProject({
       path: needsFolder.join(", "),
       message: `Alchemy's bundler cannot push ${needsFolder.join(" and ")}: only Convex's bundler does that. Remove \`via: "rolldown"\`, and the push goes through a generated folder and Convex's bundler.`,
     });
   }
-  yield* checkNodeOptions(options.node, version);
-  const modules = yield* glueOf(input.spec, (_module, target) => target);
-  const source = sourceOf(input.spec);
+  yield* checkNodeOptions(spec.node, version);
+  const modules = yield* glueOf(spec, (_module, target) => target);
+  const source = sourceOf(spec);
   // A copy of what is pushed, to look at. The request is made from memory.
   const outDir = path.join(rootDir, ".alchemy", "convex", input.name, "rolldown");
   yield* fs.remove(outDir, { recursive: true, force: true });
@@ -166,7 +165,7 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
           texts,
           environment,
           pure: input.pure ?? [],
-          sourcesContent: options.bundler?.includeSourcesContent ?? false,
+          sourcesContent: spec.bundler?.includeSourcesContent ?? false,
         });
   const textsOf = (keep: (module: (typeof modules)[number]) => boolean) =>
     new Map(modules.filter(keep).map((module) => [module.module, module.text]));
@@ -224,10 +223,10 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
     },
     componentDefinitions: [],
     nodeDependencies: [],
-    ...(options.node?.nodeVersion === undefined ? {} : { nodeVersion: options.node.nodeVersion }),
-    ...(options.node?.defaultMemoryMb === undefined
+    ...(spec.node?.nodeVersion === undefined ? {} : { nodeVersion: spec.node.nodeVersion }),
+    ...(spec.node?.defaultMemoryMb === undefined
       ? {}
-      : { nodeDefaultMemoryMb: options.node.defaultMemoryMb }),
+      : { nodeDefaultMemoryMb: spec.node.defaultMemoryMb }),
     forCodegen: false,
   };
   return request;

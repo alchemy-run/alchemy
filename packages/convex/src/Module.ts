@@ -31,6 +31,7 @@ export interface ModuleBase {
 /** The functions of a module: at least one. */
 type Declarations = readonly [Declaration, ...ReadonlyArray<Declaration>];
 
+/** What {@link Module} takes besides the Layer. */
 export interface ModuleProps<Functions extends Declarations> {
   /**
    * The file that exports the class: `import.meta.url`. Alchemy bundles the
@@ -58,6 +59,7 @@ export interface AnyFunctionModule extends ModuleBase {
   readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
 }
 
+/** The class that {@link Module} makes. */
 export interface ModuleClass<Functions extends Declarations> extends AnyFunctionModule {
   new (_: never): {};
   readonly functions: Functions;
@@ -93,12 +95,13 @@ type ServedFunction =
   | RegisteredMutation<"public" | "internal", any, Promise<any>>
   | RegisteredAction<"public" | "internal", any, Promise<any>>;
 
+/** Whether a value is a class made with {@link Module} or `Convex.HttpModule`. */
 export const isModule = (value: unknown): value is ModuleBase =>
   typeof value === "function" && ModuleTypeId in value;
 
 /**
- * Exploration: one file of functions of the functions folder as a class: its
- * functions, the Layer that implements them, and its runtime.
+ * One file of functions of the functions folder as a class: its functions,
+ * the Layer that implements them, and its runtime.
  * `Convex.Functions` takes every module of the app in `modules`, each under
  * its name, and pushes them together. The class has no name of its own: the
  * paths of its functions say it, and the key in `modules` says it again.

@@ -104,7 +104,7 @@ export const pushBody = (
  */
 export const pushCode = <R, E2 = never, R2 = never>(input: {
   readonly rootDir: string;
-  /** Exploration: a request built by other means than the bundler of `rootDir`. */
+  /** A request built by other means than the bundler of `rootDir`, for an app without a `convex/` folder. */
   readonly request?: Effect.Effect<PushRequest, E2, R2>;
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */

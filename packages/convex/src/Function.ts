@@ -54,23 +54,23 @@ export interface RunnerShape {
 export class Runner extends Context.Service<Runner, RunnerShape>()("Convex.Runner") {}
 
 /**
- * Exploration: runs a query by its reference, in the transaction of the
- * caller. Every kind of function has it. See {@link callQuery}.
+ * Runs a query by its reference, in the transaction of the caller. Every
+ * kind of function has it. See {@link callQuery}.
  */
 export class QueryRunner extends Context.Service<QueryRunner, GenericActionCtx<any>["runQuery"]>()(
   "Convex.QueryRunner",
 ) {}
 
 /**
- * Exploration: runs a mutation by its reference. A mutation and an action
- * have it. See {@link callMutation}.
+ * Runs a mutation by its reference. A mutation and an action have it. See
+ * {@link callMutation}.
  */
 export class MutationRunner extends Context.Service<
   MutationRunner,
   GenericActionCtx<any>["runMutation"]
 >()("Convex.MutationRunner") {}
 
-/** Exploration: runs an action by its reference. An action has it. See {@link callAction}. */
+/** Runs an action by its reference. An action has it. See {@link callAction}. */
 export class ActionRunner extends Context.Service<
   ActionRunner,
   GenericActionCtx<any>["runAction"]
@@ -123,8 +123,6 @@ export interface FunctionDeclaration<
   readonly error: Error;
   /** An internal function can only be called by other functions. */
   readonly internal: Internal;
-  /** Exploration: the module that Alchemy generates for it runs in Node.js. */
-  readonly node: boolean;
 }
 
 export interface FunctionSpec<
@@ -144,13 +142,6 @@ export interface FunctionSpec<
    * @default false
    */
   readonly internal?: Internal;
-  /**
-   * Exploration: run the action in Node.js. It only has an effect on a
-   * module that Alchemy generates: there it stands for the `"use node"`
-   * line of a hand-written file in `convex/`.
-   * @default false
-   */
-  readonly node?: boolean;
 }
 
 /** The value a function returns. */
@@ -241,9 +232,9 @@ export const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, ar
 ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, Runner>;
 
 /**
- * Exploration: call a query by its reference, such as a function of a
- * component. The arguments and the result are Convex values: no Effect
- * schema encodes or decodes them. A call that throws is a defect.
+ * Call a query by its reference, such as a function of a component. The
+ * arguments and the result are Convex values: no Effect schema encodes or
+ * decodes them. A call that throws is a defect.
  *
  * **Example:** Read from a component
  * ```typescript
@@ -257,8 +248,8 @@ export const callQuery = <Reference extends FunctionReference<"query", "public" 
   QueryRunner.use((runQuery) => Effect.promise(() => runQuery(reference, ...args)));
 
 /**
- * Exploration: call a mutation by its reference, from a mutation or an
- * action. See {@link callQuery}.
+ * Call a mutation by its reference, from a mutation or an action. See
+ * {@link callQuery}.
  */
 export const callMutation = <
   Reference extends FunctionReference<"mutation", "public" | "internal">,
@@ -268,7 +259,7 @@ export const callMutation = <
 ): Effect.Effect<FunctionReturnType<Reference>, never, MutationRunner> =>
   MutationRunner.use((runMutation) => Effect.promise(() => runMutation(reference, ...args)));
 
-/** Exploration: call an action by its reference, from an action. See {@link callQuery}. */
+/** Call an action by its reference, from an action. See {@link callQuery}. */
 export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
   reference: Reference,
   ...args: OptionalRestArgs<Reference>

@@ -10,8 +10,8 @@ export type AnyComponentReference = {
 } & FunctionReference<any, any>;
 
 /**
- * Exploration: a Convex component that the app mounts: `app.use(...)` in a
- * hand-written `convex.config.ts`.
+ * A Convex component that the app mounts: `app.use(...)` in a hand-written
+ * `convex.config.ts`.
  */
 export interface Component<Name extends string = string, Api = AnyComponentReference> {
   /** The name that the app mounts the component under. It is its key in `components`. */
@@ -22,6 +22,7 @@ export interface Component<Name extends string = string, Api = AnyComponentRefer
   readonly api: Api;
 }
 
+/** What {@link Component} takes besides the name. */
 export interface ComponentProps {
   /** The import specifier of the component's definition: its `convex.config` file. */
   readonly from: string;
@@ -37,9 +38,9 @@ export type ComponentsByName<Components> = {
 };
 
 /**
- * Exploration: a component of the app, with the name that the app mounts it
- * under. `Api` is the type of the component's functions, which its package
- * exports. Without it every reference is untyped.
+ * A component of the app, with the name that the app mounts it under. `Api`
+ * is the type of the component's functions, which its package exports.
+ * Without it every reference is untyped.
  *
  * `Convex.Functions` takes the value in `components`, and writes the import
  * of the definition: Convex finds a component only from a static import in

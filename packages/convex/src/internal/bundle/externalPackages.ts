@@ -85,7 +85,7 @@ const findPackageJson = Effect.fn(function* (appDir: string) {
 export const findExternalPackages = Effect.fn(function* (
   appDir: string,
   allowList: ReadonlyArray<string>,
-  /** Exploration: stop for a listed package that cannot be external, where the CLI bundles it. */
+  /** Stop for a listed package that cannot be external, where the CLI bundles it. */
   strict = false,
 ) {
   const externalPackages = new Map<string, string>();

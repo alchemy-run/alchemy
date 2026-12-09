@@ -89,6 +89,7 @@ const convexRouter = (routes: HttpRoutes): ConvexHttpRouter => {
   return router;
 };
 
+/** What {@link HttpModule} takes besides the routes. */
 export interface HttpModuleProps {
   /** The file that exports the class: `import.meta.url`. */
   readonly main: string;
@@ -102,16 +103,17 @@ export interface AnyHttpModule extends ModuleBase {
   readonly serve: () => ConvexHttpRouter;
 }
 
+/** The class that {@link HttpModule} makes. */
 export interface HttpModuleClass extends AnyHttpModule {
   new (_: never): {};
 }
 
 /**
- * Exploration: `http.ts` of the functions folder as a class. Its routes are
- * a Layer for Effect's `HttpRouter`, as a Cloudflare Worker has. A handler
- * runs as a Convex HTTP action: it calls queries and mutations with
- * `Convex.run`. Convex serves the routes on the site address of the
- * deployment. `Convex.Functions` takes the class as `http`.
+ * `http.ts` of the functions folder as a class. Its routes are a Layer for
+ * Effect's `HttpRouter`, as a Cloudflare Worker has. A handler runs as a
+ * Convex HTTP action: it calls queries and mutations with `Convex.run`.
+ * Convex serves the routes on the site address of the deployment.
+ * `Convex.Functions` takes the class as `http`.
  *
  * **Example:** A route that reads through a query
  * ```typescript

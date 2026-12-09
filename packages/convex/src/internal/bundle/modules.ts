@@ -41,17 +41,17 @@ export interface BundleInput {
   /** The rule of convex 1.51.1 and later for an import of an external package. */
   readonly externalByRealPath?: boolean;
   /**
-   * Exploration: the folder whose `package.json` and `node_modules` name the
-   * external packages, when it is not `appDir`. With it a listed package
-   * that cannot be external stops the build.
+   * The folder whose `package.json` and `node_modules` name the external
+   * packages, when it is not `appDir`. With it a listed package that cannot
+   * be external stops the build.
    */
   readonly externalPackagesFrom?: string;
   readonly includeSourcesContent?: boolean;
   /** `false` makes one module for each entry point, with no shared chunks. */
   readonly splitting?: boolean;
   /**
-   * Exploration: more esbuild `define` entries. The CLI has none, so a
-   * bundle made with them is not the one that `convex deploy` makes.
+   * More esbuild `define` entries. The CLI has none, so a bundle made with
+   * them is not the one that `convex deploy` makes.
    */
   readonly define?: Readonly<Record<string, string>>;
 }

@@ -57,13 +57,13 @@ export interface PushRequestInput {
   /** The folder with the app's `package.json` and `convex.json`: where `convex deploy` runs. */
   readonly appDir: string;
   /**
-   * Exploration: esbuild `define` entries for the code of the default
-   * runtime. With them the request is not the one that `convex deploy` builds.
+   * esbuild `define` entries for the code of the default runtime. With them
+   * the request is not the one that `convex deploy` builds.
    */
   readonly isolateDefine?: Readonly<Record<string, string>>;
   /**
-   * Exploration: the folder whose `package.json` and `node_modules` name the
-   * external packages of the Node.js bundle, for a generated app that has no
+   * The folder whose `package.json` and `node_modules` name the external
+   * packages of the Node.js bundle, for a generated app that has no
    * dependencies of its own.
    */
   readonly externalPackagesFrom?: string;

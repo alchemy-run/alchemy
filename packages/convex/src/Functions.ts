@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import * as deployment from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
@@ -38,13 +38,13 @@ import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
-import { discover, implementedPaths, layerOf, type Lookup } from "./internal/layers/entry.ts";
-import { filesPushRequest, folderPushRequest } from "./internal/layers/folder.ts";
+import { folderPushRequest } from "./internal/layers/folder.ts";
 import {
   type AppSpec,
   type BundlerOptions,
   describeModules,
   folderOnly,
+  implementedPaths,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
 import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
@@ -138,29 +138,23 @@ export type FunctionsProps = FunctionsTarget & {
    */
   allowUnstagingSchema?: boolean;
   /**
-   * Exploration: the functions and tables of an app without a `convex/`
-   * folder, as `main` or `modules` in {@link FunctionsDeclaration} found them.
+   * An app without a `convex/` folder, as plain data: what `modules`,
+   * `schema`, `crons`, `http`, `auth`, `components`, `node` and `bundler` of
+   * {@link FunctionsDeclaration} hold. Alchemy writes the modules of the
+   * push from it.
    * @internal
    */
-  entry?: AppSpec;
+  app?: AppSpec;
   /**
-   * Exploration: how the push request of `entry` is made: from a generated
-   * folder with Convex's bundler, or with Alchemy's rolldown bundler. An app
-   * with `components` or `node.externalPackages` needs Convex's bundler:
-   * `"rolldown"` stops the deploy for it.
-   * @default "rolldown" with `modules`, and "folder" with `main` or with a prop that needs Convex's bundler
+   * How the push request of an app without a `convex/` folder is made.
+   * `"rolldown"` bundles with Alchemy's bundler, from memory. `"folder"`
+   * writes the app to `<rootDir>/.alchemy/convex/<id>/app` and bundles that
+   * folder with Convex's bundler. An app with `components` or
+   * `node.externalPackages` needs Convex's bundler: `"rolldown"` stops the
+   * deploy for it.
+   * @default "rolldown", and "folder" with a prop that needs Convex's bundler
    */
   via?: "folder" | "rolldown";
-  /**
-   * Exploration: the functions folder as text, for an app whose modules come
-   * from another source than Alchemy's declarations, such as a command
-   * catalog. Each key is a path below `convex/`, each value the file's text.
-   * Alchemy writes them to `<rootDir>/.alchemy/convex/<id>/app` and pushes
-   * that folder as a hand-written one. A text imports the app's code by a
-   * package name, or by a relative path: the functions folder is five
-   * folders below `rootDir`.
-   */
-  files?: Record<string, string>;
 };
 
 export interface FunctionsAttributes {
@@ -329,6 +323,54 @@ export type Functions = Resource<
  * });
  * ```
  *
+ * ### An App Without a `convex/` Folder
+ * `modules` takes the files of functions as classes made with
+ * `Convex.Module`, each under the name of its Convex module. `schema`,
+ * `crons`, `http`, `auth`, `components`, `node` and `bundler` stand for the
+ * other files of the functions folder and for `convex.json`. Alchemy writes
+ * the modules of the push from them, and one push takes them all. `rootDir`
+ * must then hold no `convex/` folder: the deploy stops if it does.
+ *
+ * **Example:** Two modules, the schema and a scheduled job
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   modules: { messages: MessagesModule, digest: DigestModule },
+ *   schema: [Messages],
+ *   crons: {
+ *     tick: Convex.cronJob(Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** HTTP routes and an auth provider
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   modules: { messages: MessagesModule },
+ *   http: Http,
+ *   auth: {
+ *     providers: [
+ *       { domain: "https://accounts.example.com", applicationID: "my-app" },
+ *     ],
+ *   },
+ * });
+ * ```
+ *
+ * The modules are bundled with Alchemy's bundler. An app with `components`
+ * or `node.externalPackages` needs Convex's own bundler: Alchemy writes the
+ * app to `<rootDir>/.alchemy/convex/<id>/app` and bundles that folder, and
+ * the deploy logs a warning that says so. `via` picks the way by hand.
+ *
+ * **Example:** A component
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   modules: { messages: MessagesModule },
+ *   components: { shardedCounter: Counter },
+ * });
+ * ```
+ *
  * @resource
  * @product Functions
  */
@@ -337,14 +379,20 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
+/**
+ * What `Convex.Functions` takes: the props of the resource, with the Layer of
+ * an app that has a hand-written `convex/` folder (`functions`), or the parts
+ * of an app without one (`modules` and its siblings).
+ */
 export type FunctionsDeclaration<
   Modules = Record<string, AnyFunctionModule>,
   Components = Record<string, Component<string, unknown>>,
-> = Omit<InputProps<FunctionsProps>, "rootDir" | "entry"> & {
+> = Omit<InputProps<FunctionsProps>, "rootDir" | "app"> & {
   /**
    * Folder holding the app's `convex/` directory and a `package.json` listing
-   * `convex`. With `main`, the folder of the nearest `package.json` above the
-   * entry module when omitted.
+   * `convex`. An app without a `convex/` folder can omit it: it is then the
+   * folder of the nearest `package.json` above the file of the first class in
+   * `modules`, or of the class in `http`.
    */
   rootDir?: InputProps<FunctionsProps>["rootDir"];
   /**
@@ -359,121 +407,70 @@ export type FunctionsDeclaration<
    */
   functions?: FunctionsLayer;
   /**
-   * Exploration: the entry module of an app without a `convex/` folder, as a
-   * path or a `file:` URL such as `import.meta.url`. Its default export is
-   * the Layer that implements the app's functions. Alchemy builds the Layer
-   * at deploy, takes the function paths it implements, and makes one module
-   * of the functions folder for each module part of a path.
-   */
-  main?: string;
-  /**
-   * Exploration: how the generated modules find a declaration.
-   * - `exports`: the entry module exports each declaration class and each
-   *   table, and the generated modules import them by name.
-   * - `registry`: the generated modules look a declaration up by its path at
-   *   run time, and the tables come from `tables`.
-   * - `catalog`: the default export of the entry module is the whole app as
-   *   one value, `{ functions: [each declaration], tables: [each table], layer }`.
-   *   The list of functions is `functions`; no other export is read.
-   * @default "exports"
-   */
-  discover?: Lookup;
-  /** Exploration: the tables of the schema. Needed with `discover: "registry"`. */
-  tables?: ReadonlyArray<{ readonly name: string }>;
-  /**
-   * Exploration: the files of functions of an app without a `convex/`
-   * folder: each a class made with `Convex.Module`, under the name of its
-   * Convex module, such as `messages` or `"stats/channels"`. The paths of a
-   * class's functions start with that name. One push takes them all, with
-   * `schema`, `crons` and `http`, because a push replaces every module of the
+   * The files of functions of an app without a `convex/` folder: each a
+   * class made with `Convex.Module`, under the name of its Convex module,
+   * such as `messages` or `"stats/channels"`. The paths of a class's
+   * functions start with that name. One push takes them all, with the other
+   * props of the app, because a push replaces every module of the
    * deployment. Alchemy builds the Layer of each module at deploy, as it does
    * for `functions`, and bundles each module from the file of its class, for
    * the runtime that the class names.
    */
   modules?: ModulesByName<Modules>;
   /**
-   * Exploration: `schema.ts` of an app without a `convex/` folder: every
-   * table of the app. Alchemy writes the schema module from the tables at
-   * deploy. No file of the app is bundled for it.
+   * `schema.ts` of an app without a `convex/` folder: every table of the
+   * app. Alchemy writes the schema module from the tables at deploy. No file
+   * of the app is bundled for it.
    */
   schema?: ReadonlyArray<Table<any, any, any>>;
   /**
-   * Exploration: `crons.ts` of an app without a `convex/` folder: every
-   * scheduled job, made with `Convex.cronJob`, under its name. The function
-   * of a job is one that a class in `modules` lists. A job is data: its
-   * name, its schedule, the path of its function and the encoded arguments
-   * are a part of this resource's props, and so of the state.
+   * `crons.ts` of an app without a `convex/` folder: every scheduled job,
+   * made with `Convex.cronJob`, under its name. The function of a job is one
+   * that a class in `modules` lists. A job is data: its name, its schedule,
+   * the path of its function and the encoded arguments are a part of this
+   * resource's props, and so of the state.
    */
   crons?: Readonly<Record<string, CronJob<FunctionPaths<Modules>>>>;
-  /**
-   * Exploration: `http.ts` of an app without a `convex/` folder: the class
-   * made with `Convex.HttpModule`.
-   */
+  /** `http.ts` of an app without a `convex/` folder: the class made with `Convex.HttpModule`. */
   http?: AnyHttpModule;
   /**
-   * Exploration: `auth.config.ts` of an app without a `convex/` folder: the
-   * providers whose tokens the deployment takes. A value is a text, which
-   * can be the output of another resource, or
-   * `Convex.environmentVariable("NAME")` for a value that the backend reads
-   * from a variable of the deployment. A text is a part of the state.
+   * `auth.config.ts` of an app without a `convex/` folder: the providers
+   * whose tokens the deployment takes. A value is a text, which can be the
+   * output of another resource, or `Convex.environmentVariable("NAME")` for a
+   * value that the backend reads from a variable of the deployment. A text
+   * is a part of the state.
    */
   auth?: Input<AuthConfig>;
   /**
-   * Exploration: `convex.config.ts` of an app without a `convex/` folder:
-   * each component that the app mounts, made with `Convex.Component`, under
-   * its name. An app with components is pushed through a generated folder
-   * and Convex's own bundler.
+   * `convex.config.ts` of an app without a `convex/` folder: each component
+   * that the app mounts, made with `Convex.Component`, under its name. An
+   * app with components is pushed through a generated folder and Convex's
+   * own bundler.
    */
   components?: ComponentsByName<Components>;
   /**
-   * Exploration: the `node` object of `convex.json`, for an app without a
-   * `convex/` folder. With `externalPackages` the app is pushed through a
-   * generated folder and Convex's own bundler.
+   * The `node` object of `convex.json`, for an app without a `convex/`
+   * folder. With `externalPackages` the app is pushed through a generated
+   * folder and Convex's own bundler.
    */
   node?: NodeOptions;
-  /** Exploration: the `bundler` object of `convex.json`, for an app without a `convex/` folder. */
+  /** The `bundler` object of `convex.json`, for an app without a `convex/` folder. */
   bundler?: BundlerOptions;
 };
 
-/** Exploration: the entry module as a real path, and the folder of the nearest `package.json` above it. */
-const locate = (main: string) =>
+/** The folder of the nearest `package.json` above the file `main`, a path or a `file:` URL. */
+const packageDirOf = (main: string) =>
   Effect.sync(() => {
     const file = realpathSync(main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main));
     let dir = dirname(file);
     while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
-    return { file, packageDir: dir };
+    return dir;
   });
 
 /**
- * Exploration: the props for an app without a `convex/` folder. Imports the
- * entry module, builds its Layer as {@link constructed} does, and records
- * what the Layer implements as the `entry` prop.
- */
-const fromMain = (id: string, props: FunctionsDeclaration & { main: string }) =>
-  Effect.gen(function* () {
-    const { main, discover: lookup = "exports", tables, functions, ...rest } = props;
-    const { file, packageDir } = yield* locate(main);
-    const module: Readonly<Record<string, unknown>> = yield* Effect.promise(
-      () => import(pathToFileURL(file).href),
-    );
-    // A corner cut: the Layer comes from a dynamic import, so its type is not
-    // checked. A Layer that needs a service the stack lacks fails at deploy.
-    const layer = functions ?? ((yield* layerOf(file, module, lookup)) as FunctionsLayer);
-    const built = yield* constructed(id, { ...rest, rootDir: rest.rootDir ?? packageDir }, [layer]);
-    const entry = yield* discover({
-      main: file,
-      module,
-      implemented: implementedPaths(built.keys[0] ?? []),
-      lookup,
-      tables,
-    });
-    return { ...built.props, entry } as InputProps<FunctionsProps>;
-  }).pipe(Effect.orDie);
-
-/**
- * Exploration: the props for an app that is given by `modules`, `schema`,
- * `crons` and `http`. Builds the Layer of each module as {@link constructed}
- * does, and records what the app holds as the `entry` prop.
+ * The props for an app without a `convex/` folder. Builds the Layer of each
+ * module as {@link constructed} does, and records what the app holds as the
+ * `app` prop.
  */
 const fromModules = (id: string, props: FunctionsDeclaration) =>
   Effect.gen(function* () {
@@ -486,9 +483,6 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       components,
       node,
       bundler,
-      main,
-      discover: lookup,
-      tables,
       functions,
       ...rest
     } = props;
@@ -502,13 +496,11 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
           "`node` and `bundler` are for an app that is given by `modules`. A hand-written `convex/` folder has them in its `convex.json`.",
       });
     }
-    const others = Object.entries({ main, discover: lookup, tables, functions, files: rest.files })
-      .filter(([, value]) => value !== undefined)
-      .map(([name]) => `\`${name}\``);
-    if (others.length > 0) {
+    if (functions !== undefined) {
       return yield* new InvalidConvexProject({
-        path: "modules",
-        message: `\`modules\`, \`schema\`, \`crons\`, \`http\`, \`auth\`, \`components\`, \`node\` and \`bundler\` cannot be used with ${others.join(", ")}: each module names its own file, functions and Layer.`,
+        path: "functions",
+        message:
+          "`functions` is the Layer of an app with a hand-written `convex/` folder. It cannot be used with `modules`, `schema`, `crons`, `http`, `auth`, `components`, `node` or `bundler`: each class in `modules` has its own Layer.",
       });
     }
     // The types of `modules` say the same. A value can reach it by another way.
@@ -524,7 +516,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       rest,
       modules.map(({ module }) => module.layer),
     );
-    const entry = yield* describeModules({
+    const app = yield* describeModules({
       modules: modules.map((module, index) => ({
         ...module,
         implemented: implementedPaths(built.keys[index] ?? []),
@@ -539,17 +531,17 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
     });
     // The folder of the app comes from a class, which names its file.
     const anchor = modules[0]?.module ?? http;
-    if (rest.rootDir === undefined && anchor === undefined) {
+    const rootDir =
+      rest.rootDir ?? (anchor === undefined ? undefined : yield* packageDirOf(anchor.main));
+    if (rootDir === undefined) {
       return yield* new InvalidConvexProject({
         path: "rootDir",
         message:
           "There is no `Convex.Module` and no `http`, so no file says where the app is. Pass `rootDir`: the folder with the `package.json` that lists `convex`.",
       });
     }
-    const rootDir =
-      rest.rootDir ?? (anchor === undefined ? "." : (yield* locate(anchor.main)).packageDir);
     // What only Convex's own bundler does goes through the generated folder.
-    const needsFolder = folderOnly(entry);
+    const needsFolder = folderOnly(app);
     if (rest.via === "rolldown" && needsFolder.length > 0) {
       return yield* new InvalidConvexProject({
         path: "via",
@@ -567,7 +559,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       rootDir,
       via,
       // The values of `auth` can be outputs: they are resolved with the props.
-      entry: auth === undefined ? entry : { ...entry, auth },
+      app: auth === undefined ? app : { ...app, auth },
     };
   }).pipe(Effect.orDie);
 
@@ -578,7 +570,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
  */
 const constructed = (
   id: string,
-  rest: Omit<FunctionsDeclaration, "functions" | "main" | "discover" | "tables" | "modules">,
+  rest: Omit<FunctionsDeclaration, "functions" | "modules">,
   functions: ReadonlyArray<FunctionsLayer>,
 ) =>
   Effect.gen(function* () {
@@ -636,37 +628,32 @@ const constructed = (
     };
   });
 
+/** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */
+const fromFolder = (id: string, props: FunctionsDeclaration) => {
+  const { functions, ...rest } = props;
+  if (rest.rootDir === undefined) {
+    return Effect.die(
+      new InvalidConvexProject({
+        path: "rootDir",
+        message:
+          "Pass `rootDir`: the folder with the app's `convex/` folder and the `package.json` that lists `convex`. Only an app that is given by `modules` can omit it.",
+      }),
+    );
+  }
+  return functions === undefined
+    ? rest
+    : constructed(id, rest, [functions]).pipe(Effect.map((built) => built.props));
+};
+
 export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
-  const {
-    functions,
-    main,
-    modules,
-    schema,
-    crons,
-    http,
-    auth,
-    components,
-    node,
-    bundler,
-    discover: _discover,
-    tables: _tables,
-    ...rest
-  } = props;
+  const { modules, schema, crons, http, auth, components, node, bundler } = props;
   const byName = [modules, schema, crons, http, auth, components, node, bundler].some(
     (prop) => prop !== undefined,
   );
   return FunctionsResource(
     id,
     // A declaration's Layer never reaches state: only its bound variables do.
-    (byName
-      ? fromModules(id, props)
-      : main !== undefined
-        ? fromMain(id, { ...props, main })
-        : functions === undefined
-          ? rest
-          : constructed(id, rest, [functions]).pipe(
-              Effect.map((built) => built.props),
-            )) as InputProps<FunctionsProps>,
+    (byName ? fromModules(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
   );
 }, FunctionsResource) as typeof FunctionsResource &
   (<const Id extends string, const Modules, const Components>(
@@ -707,9 +694,9 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(plain(props.env), Redacted.value(salt)),
-          entry: props.entry,
+          // Absent for a hand-written folder, whose files are hashed above.
+          app: props.app,
           via: props.via,
-          generatedFiles: props.files,
         }),
       )
       .digest("hex"),
@@ -837,21 +824,21 @@ export const FunctionsProvider = () =>
               }
 
               yield* session.note("Pushing functions...");
-              // Exploration: an app without a `convex/` folder gets its request from the entry.
-              const { entry, files } = news;
-              const folder = {
-                rootDir: news.rootDir,
-                name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
-              };
+              const { app } = news;
               yield* pushCode({
                 rootDir: news.rootDir,
                 request: Effect.gen(function* () {
-                  if (files !== undefined) return yield* filesPushRequest({ ...folder, files });
-                  if (entry === undefined) return yield* buildPushRequest({ appDir: news.rootDir });
-                  const generated = { ...folder, spec: entry };
-                  return news.via === "rolldown"
-                    ? yield* rolldownPushRequest(generated)
-                    : yield* folderPushRequest(generated);
+                  if (app === undefined) return yield* buildPushRequest({ appDir: news.rootDir });
+                  // An app without a `convex/` folder: Alchemy writes its modules.
+                  const generated = {
+                    spec: app,
+                    rootDir: news.rootDir,
+                    // The folder of the output has the name of the resource.
+                    name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
+                  };
+                  return news.via === "folder"
+                    ? yield* folderPushRequest(generated)
+                    : yield* rolldownPushRequest(generated);
                 }),
                 target,
                 secrets: secretsOf(news.env),
