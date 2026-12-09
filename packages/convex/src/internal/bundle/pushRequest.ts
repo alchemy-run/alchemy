@@ -1,5 +1,6 @@
 // Ported from convex 1.48.0, src/cli/lib/components.ts (startComponentsPushAndCodegen)
-// and src/cli/lib/components/definition/bundle.ts (bundleImplementations).
+// and src/cli/lib/components/definition/bundle.ts (bundleImplementations),
+// with `nodeDefaultMemoryMb` from 1.51.0.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -47,6 +48,8 @@ export interface PushRequest {
   readonly componentDefinitions: ReadonlyArray<ComponentDefinition>;
   readonly nodeDependencies: ReadonlyArray<NodeDependency>;
   readonly nodeVersion?: string;
+  /** From convex 1.51.0: `node.defaultMemoryMb` of `convex.json`. */
+  readonly nodeDefaultMemoryMb?: number;
   readonly forCodegen: boolean;
 }
 
@@ -93,6 +96,7 @@ const bundleImplementation = Effect.fn(function* (input: {
       entryPoints: entryPoints.node,
       environment: "node",
       externalPackages: input.externalPackages,
+      externalByRealPath: input.toolchain.rules.externalByRealPath,
       includeSourcesContent,
     });
     const auth = yield* bundleAuthConfig({ esbuild, appDir, dir });
@@ -125,7 +129,7 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
   // esbuild reports real paths, and the CLI compares them with paths below its working directory.
   const appDir = yield* fs.realPath(path.resolve(input.appDir));
   const toolchain = yield* resolveToolchain(appDir);
-  const config = yield* readProjectConfig(appDir);
+  const config = yield* readProjectConfig(appDir, toolchain.rules);
   const functionsDir = path.resolve(appDir, config.functions);
   if (!(yield* fs.exists(functionsDir))) {
     return yield* new InvalidConvexProject({
@@ -195,6 +199,9 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
     componentDefinitions,
     nodeDependencies: app.nodeDependencies,
     ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
+    ...(config.nodeDefaultMemoryMb === undefined
+      ? {}
+      : { nodeDefaultMemoryMb: config.nodeDefaultMemoryMb }),
     forCodegen: false,
   };
   return request;

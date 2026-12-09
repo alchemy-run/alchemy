@@ -91,6 +91,9 @@ export const pushBody = (
   })),
   nodeDependencies: [...request.nodeDependencies],
   ...(request.nodeVersion === undefined ? {} : { nodeVersion: request.nodeVersion }),
+  ...(request.nodeDefaultMemoryMb === undefined
+    ? {}
+    : { nodeDefaultMemoryMb: request.nodeDefaultMemoryMb }),
   forCodegen: request.forCodegen,
 });
 

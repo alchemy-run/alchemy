@@ -41,7 +41,7 @@ yield* Convex.Functions("Functions", {
 - No WorkOS AuthKit setup: `authKit` in `convex.json` is ignored.
 - All modules go in one plain JSON request.
 
-Your project needs `convex` 1.48.0 or a later 1.x version. Another version fails with `UnsupportedConvexVersion`.
+Your project needs `convex` 1.48.0 or a later 1.x version. Another version fails with `UnsupportedConvexVersion`. The push request was compared with the request of `convex deploy` for 1.48.0, 1.49.0 and 1.51.1. With a newer version the deploy logs a warning, because the request can differ.
 
 ## The key it pushes with
 

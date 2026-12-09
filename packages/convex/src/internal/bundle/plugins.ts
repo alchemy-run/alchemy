@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import type { OnLoadResult, Plugin } from "./esbuild.ts";
-import { packageNameOf, resolveNodeModule } from "./externalPackages.ts";
+import { isExternalPackage, packageNameOf, resolveNodeModule } from "./externalPackages.ts";
 
 /** Runs an effect from an esbuild callback, with the services of the build. */
 export type RunPromise = <A, E>(
@@ -75,12 +75,14 @@ export const wasmPlugin = (run: RunPromise, path: Path.Path): Plugin => ({
 /**
  * Leaves an import of an external package out of the bundle, when the import
  * resolves to the copy next to the app's `package.json`. `imported` collects
- * the names of the packages that were left out.
+ * the names of the packages that were left out. `byRealPath` is the rule of
+ * convex 1.51.1 and later.
  */
 export const externalPackagesPlugin = (
   run: RunPromise,
   externalPackages: ReadonlyMap<string, string>,
   imported: Set<string>,
+  byRealPath: boolean,
 ): Plugin => ({
   name: "convex-node-externals",
   setup(build) {
@@ -90,7 +92,8 @@ export const externalPackagesPlugin = (
       const packagePath = externalPackages.get(name);
       if (packagePath === undefined) return null;
       const resolved = await run(resolveNodeModule(name, args.resolveDir));
-      if (resolved !== packagePath) return null;
+      if (resolved === undefined) return null;
+      if (!(await run(isExternalPackage(packagePath, resolved, byRealPath)))) return null;
       imported.add(name);
       return { path: args.path, external: true };
     });

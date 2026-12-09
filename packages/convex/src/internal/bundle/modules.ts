@@ -38,6 +38,8 @@ export interface BundleInput {
   readonly environment: Environment;
   /** The `node.externalPackages` of `convex.json`. Only the app's Node.js bundle has them. */
   readonly externalPackages?: ReadonlyArray<string>;
+  /** The rule of convex 1.51.1 and later for an import of an external package. */
+  readonly externalByRealPath?: boolean;
   readonly includeSourcesContent?: boolean;
   /** `false` makes one module for each entry point, with no shared chunks. */
   readonly splitting?: boolean;
@@ -107,7 +109,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
     plugins: [
       ...(isolate ? [asyncHooksShimPlugin] : []),
       serverOnlyPlugin,
-      externalPackagesPlugin(run, externalPackages, imported),
+      externalPackagesPlugin(run, externalPackages, imported, input.externalByRealPath ?? false),
       wasmPlugin(run, path),
     ],
     write: false,

@@ -169,7 +169,9 @@ export type Functions = Resource<
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
- * `UnsupportedConvexVersion`.
+ * `UnsupportedConvexVersion`. The push request was compared with the request
+ * of `convex deploy` for 1.48.0, 1.49.0 and 1.51.1. With a newer version the
+ * deploy logs a warning, because the request can differ.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`

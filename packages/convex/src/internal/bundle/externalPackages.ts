@@ -1,4 +1,5 @@
-// Ported from convex 1.48.0, src/bundler/external.ts and src/bundler/index.ts (externalPackageVersions).
+// Ported from convex 1.48.0, src/bundler/external.ts and src/bundler/index.ts (externalPackageVersions),
+// with the comparison of real paths from 1.51.1.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -139,6 +140,23 @@ export const resolveNodeModule = Effect.fn(function* (packageName: string, resol
     if (parent === current) return undefined;
     current = parent;
   }
+});
+
+/**
+ * Whether an import that resolves to the folder `resolved` is an import of
+ * the external package in `packagePath`. The CLI compares the paths as they
+ * are, and from convex 1.51.1 (`byRealPath`) with symbolic links resolved: a
+ * package manager can link one installed package into several folders.
+ */
+export const isExternalPackage = Effect.fn(function* (
+  packagePath: string,
+  resolved: string,
+  byRealPath: boolean,
+) {
+  if (!byRealPath) return packagePath === resolved;
+  const fs = yield* FileSystem.FileSystem;
+  const real = (folder: string) => fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+  return (yield* real(packagePath)) === (yield* real(resolved));
 });
 
 /**

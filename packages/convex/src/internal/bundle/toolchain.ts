@@ -9,20 +9,51 @@ import { type Esbuild, isEsbuild } from "./esbuild.ts";
 /**
  * The `convex` versions that this builder takes: 1.48.0, the oldest version
  * whose CLI request was compared with the builder's, and every later 1.x.
- * The bundle is made with the app's own esbuild, and a test compares the
- * request with the CLI's for the version that this repository installs.
+ * The bundle is made with the app's own esbuild. The request was compared
+ * with the CLI's for 1.48.0, 1.49.0 and 1.51.1, and a test compares it for
+ * the version that this repository installs.
  */
 export const SUPPORTED_CONVEX_VERSIONS = ">=1.48.0 <2.0.0";
-const MIN_MINOR = 48;
+const OLDEST_CONVEX_VERSION = "1.48.0";
 
-const isSupported = (version: string) => {
-  const match = /^1\.(\d+)\.\d+/.exec(version);
-  return match !== null && Number(match[1]) >= MIN_MINOR;
+/** The newest `convex` version whose CLI request was compared with the builder's. */
+export const NEWEST_COMPARED_CONVEX_VERSION = "1.51.1";
+
+/** One number for the three numbers of a version. A prerelease counts as its release. */
+const rank = (version: string) => {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  return match === null
+    ? undefined
+    : Number(match[1]) * 1e12 + Number(match[2]) * 1e6 + Number(match[3]);
 };
+
+/** Whether `version` is `floor` or a later version. */
+export const isAtLeast = (version: string, floor: string): boolean => {
+  const [actual, wanted] = [rank(version), rank(floor)];
+  return actual !== undefined && wanted !== undefined && actual >= wanted;
+};
+
+const isSupported = (version: string) =>
+  isAtLeast(version, OLDEST_CONVEX_VERSION) && !isAtLeast(version, "2.0.0");
+
+/** What the CLI of a `convex` version does differently from the CLI of 1.48.0. */
+export interface CliRules {
+  /** From 1.51.0, `node.defaultMemoryMb` of `convex.json` goes in the request. */
+  readonly nodeDefaultMemory: boolean;
+  /** From 1.51.1, an import is of an external package when both have one real path. */
+  readonly externalByRealPath: boolean;
+}
+
+/** The rules of the CLI of the app's `convex` version. */
+export const cliRulesOf = (version: string): CliRules => ({
+  nodeDefaultMemory: isAtLeast(version, "1.51.0"),
+  externalByRealPath: isAtLeast(version, "1.51.1"),
+});
 
 /** The app's own `convex` package and the esbuild that its CLI runs. */
 export interface Toolchain {
   readonly convexVersion: string;
+  readonly rules: CliRules;
   readonly esbuild: Esbuild;
 }
 
@@ -114,7 +145,12 @@ const loadEsbuild = Effect.fn(function* (convexDir: string) {
  */
 export const resolveToolchain = Effect.fn(function* (appDir: string) {
   const { convexDir, version } = yield* resolveConvexPackage(appDir);
+  if (!isAtLeast(NEWEST_COMPARED_CONVEX_VERSION, version)) {
+    yield* Effect.logWarning(
+      `convex ${version} is installed in ${appDir}. The push request was compared with the CLI up to convex ${NEWEST_COMPARED_CONVEX_VERSION}, and not with this version, so it can differ from the request of \`convex deploy\`.`,
+    );
+  }
   const esbuild = yield* loadEsbuild(convexDir);
-  const toolchain: Toolchain = { convexVersion: version, esbuild };
+  const toolchain: Toolchain = { convexVersion: version, rules: cliRulesOf(version), esbuild };
   return toolchain;
 });
