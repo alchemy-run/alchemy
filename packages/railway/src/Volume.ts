@@ -19,6 +19,7 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { MultipleVolumes } from "./MountVolume.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { waitOutVolumeCreateThrottle } from "./transient.ts";
 
 const volumeFields = <E>(instance: Query<VolumeInstance, E>) => ({
   id: instance.id,
@@ -557,8 +558,9 @@ const waitUntilSynced = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // Five minutes: a new environment creates many volumes, which sync slowly.
+      times: 60,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () => getByInstanceId(volumeInstanceId)),
   );
@@ -573,8 +575,9 @@ const waitForInstance = (environmentId: string, projectId: string, volumeId: str
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // Five minutes: a new environment creates many volumes, which sync slowly.
+      times: 60,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () =>
       findInEnvironment(environmentId, projectId, (instance) => instance.volumeId === volumeId),
@@ -644,10 +647,11 @@ const stampName = Query.fn((volumeId: string, name: string) => ({
   id: Railway.volumeUpdate({ volumeId, input: { name } }).id,
 }));
 
-const volumeCreate = Query.fn((input: VolumeCreateInput) => {
+const createVolume = Query.fn((input: VolumeCreateInput) => {
   const volume = Railway.volumeCreate({ input });
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (input: VolumeCreateInput) => waitOutVolumeCreateThrottle(createVolume(input));
 
 const volumeDelete = Query.fn((volumeId: string) => Railway.volumeDelete({ volumeId }));
 

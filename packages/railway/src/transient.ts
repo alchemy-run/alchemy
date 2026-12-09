@@ -26,6 +26,29 @@ export const waitOutCreateRateLimit = <A, E extends { readonly _tag: string }, R
   );
 
 /**
+ * Railway throttles volume creation: a new environment that creates many
+ * volumes at once is answered `You are creating volumes too quickly. Try
+ * again in a sec`. Railway sends that as `BAD_USER_INPUT`, so the SDK types
+ * it as `RailwayValidationError`, not `RailwayRateLimited`. Retry that
+ * rejection (and `RailwayRateLimited`) every 5 seconds, up to 30 times; a
+ * throttled create created nothing. Other validation errors propagate.
+ */
+export const waitOutVolumeCreateThrottle = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  effect.pipe(
+    Effect.retry({
+      while: (error) =>
+        error._tag === "RailwayRateLimited" ||
+        (error._tag === "RailwayValidationError" &&
+          "message" in error &&
+          String(error.message).includes("creating volumes too quickly")),
+      times: 30,
+      schedule: Schedule.spaced("5 seconds"),
+    }),
+  );
+
+/**
  * One in-flight environment-config mutation per environment. Railway's
  * own IaC apply is a single `environmentPatchCommit` of the whole desired
  * state. Alchemy splits that across Group / Bucket / ServiceDomain, and
