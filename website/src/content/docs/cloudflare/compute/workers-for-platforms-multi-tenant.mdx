@@ -210,16 +210,17 @@ const worker = yield* dispatch.get(scriptName(tenant), {}, { outbound: { tenant 
 
 Every `fetch()` a dispatched tenant Worker makes reaches the outbound Worker
 first, with the parameters the platform passed, so the platform can log,
-allow-list or refuse it. It has gaps:
+allow-list or refuse it. Every declared parameter is required on each
+dispatch: pass `null` for no value.
 
-- A tenant's Durable Objects aren't covered. Their `fetch()` and `connect()`
-  go straight to the internet, so keep network calls out of tenant Durable
-  Object code.
-- The tenant Worker's own `connect()` is refused while an outbound Worker is set.
-- The outbound Worker belongs to the dispatch binding, not the namespace. A
-  second binding into the namespace without `outbound` dispatches with no
-  egress control, so set it on every binding.
-- Every declared parameter is required on each dispatch: pass `null` for no value.
+A tenant's Durable Objects aren't covered: their `fetch()` and `connect()` go
+straight to the internet, so keep network calls out of tenant Durable Object
+code. The tenant Worker's own `connect()` is refused while an outbound Worker
+is set.
+
+The outbound Worker belongs to the dispatch binding, not the namespace. A
+second binding into the namespace without `outbound` dispatches with no
+egress control, so set it on every binding.
 
 ## Limit each tenant's CPU and subrequests
 

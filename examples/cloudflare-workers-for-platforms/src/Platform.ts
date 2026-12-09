@@ -70,43 +70,42 @@ export default class Platform extends Cloudflare.Worker<Platform>()(
     // A tenant's Worker is the template's deployed code, uploaded with the
     // metadata the template's deploy recorded: its bindings, Durable Objects,
     // compatibility settings, limits, observability and code update strategy.
-    const putTenant = (id: string) =>
-      Effect.gen(function* () {
-        const tenant = yield* tenantId(id);
-        const script = scriptName(tenant);
-        const name = yield* templateName;
-        const content = yield* scripts.getScriptContent(yield* templates, name);
-        const metadata = yield* templateMetadata;
-        if (
-          content === undefined ||
-          metadata === undefined ||
-          content.etag !== (yield* templateEtag)
-        ) {
-          return yield* new TemplateChanged({
-            message: `Template "${name}" isn't the code this platform Worker was deployed with: retry in a new request.`,
-          });
-        }
-        const put = yield* scripts.putScript(yield* tenants, script, {
-          metadata: {
-            ...metadata,
-            bindings: metadata.bindings?.map((binding) => {
-              // The template's own Durable Objects: the tenant gets its own.
-              if (binding.type === "durable_object_namespace" && binding.scriptName === name) {
-                const { scriptName: _template, ...own } = binding;
-                return own;
-              }
-              // The Worker's name, as Alchemy binds it: the tenant's Worker is its own.
-              if (binding.type === "plain_text" && binding.name === "ALCHEMY_WORKER_NAME") {
-                return { ...binding, text: script };
-              }
-              return binding;
-            }),
-          },
-          modules: content.modules,
-          mainModule: content.mainModule,
+    const putTenant = Effect.fn(function* (id: string) {
+      const tenant = yield* tenantId(id);
+      const script = scriptName(tenant);
+      const name = yield* templateName;
+      const content = yield* scripts.getScriptContent(yield* templates, name);
+      const metadata = yield* templateMetadata;
+      if (
+        content === undefined ||
+        metadata === undefined ||
+        content.etag !== (yield* templateEtag)
+      ) {
+        return yield* new TemplateChanged({
+          message: `Template "${name}" isn't the code this platform Worker was deployed with: retry in a new request.`,
         });
-        return { tenant, script, etag: put.etag };
+      }
+      const put = yield* scripts.putScript(yield* tenants, script, {
+        metadata: {
+          ...metadata,
+          bindings: metadata.bindings?.map((binding) => {
+            // The template's own Durable Objects: the tenant gets its own.
+            if (binding.type === "durable_object_namespace" && binding.scriptName === name) {
+              const { scriptName: _template, ...own } = binding;
+              return own;
+            }
+            // The Worker's name, as Alchemy binds it: the tenant's Worker is its own.
+            if (binding.type === "plain_text" && binding.name === "ALCHEMY_WORKER_NAME") {
+              return { ...binding, text: script };
+            }
+            return binding;
+          }),
+        },
+        modules: content.modules,
+        mainModule: content.mainModule,
       });
+      return { tenant, script, etag: put.etag };
+    });
 
     const route = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
