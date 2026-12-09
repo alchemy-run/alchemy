@@ -1,0 +1,116 @@
+---
+title: "Part 3: Checkout and customers"
+description: Create a Polar customer per user, start a checkout for the Pro plan, and open the customer portal.
+sidebar:
+  order: 3
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Users need to buy the plan. Create a Polar customer for each user, keyed by your user id, then send them to checkout.
+
+## Get the product's id at runtime
+
+```diff lang="typescript"
+const pro = yield* Polar.Product("Pro", { … });
++const productId = yield* pro.id;
+```
+
+Yielding `pro.id` in the Worker's Construction gives an accessor that reads the id while the Worker runs.
+
+## Give the Worker the customer and checkout bindings
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const createCustomer = yield* Polar.CreateCustomer();
++  const createCheckout = yield* Polar.CreateCheckout();
+  return { fetch };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(
++      Polar.CreateCustomerHttp,
++      Polar.CreateCheckoutHttp,
+      Polar.IngestEventsHttp,
+    ),
+  ),
+)
+```
+
+Each binding has its `*Http` Layer, provided once on the Worker.
+
+## Create the customer on sign-up
+
+```diff lang="typescript"
+fetch: Effect.gen(function* () {
++  if (url.pathname === "/signup" && request.method === "POST") {
++    const customer = yield* createCustomer({
++      body: { email: url.searchParams.get("email") ?? "", external_id: user },
++    });
++    return yield* HttpServerResponse.json({ id: customer.id }, { status: 201 });
++  }
+})
+```
+
+The customer's `external_id` is your user id, so every later call names the user, not a Polar id. Polar rejects email addresses on domains that don't accept mail.
+
+## Start a checkout
+
+```diff lang="typescript"
+fetch: Effect.gen(function* () {
++  if (url.pathname === "/checkout" && request.method === "POST") {
++    const checkout = yield* createCheckout({
++      body: {
++        products: [yield* productId],
++        external_customer_id: user,
++        success_url: `${url.origin}/billing?checkout_id={CHECKOUT_ID}`,
++      },
++    });
++    return yield* HttpServerResponse.json({ url: checkout.url });
++  }
+})
+```
+
+`checkout.url` is Polar's hosted payment page for the Pro plan, tied to the user. Polar replaces `{CHECKOUT_ID}` in the success URL.
+
+## Give the Worker the portal binding
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const createSession = yield* Polar.CreateCustomerSession();
+  return { fetch };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(
++      Polar.CreateCustomerSessionHttp,
+      Polar.CreateCustomerHttp,
+    ),
+  ),
+)
+```
+
+`createSession` makes a link that signs one customer into Polar's portal.
+
+## Open the customer portal
+
+```diff lang="typescript"
+fetch: Effect.gen(function* () {
++  if (url.pathname === "/portal" && request.method === "POST") {
++    const session = yield* createSession({
++      body: { external_customer_id: user, return_url: `${url.origin}/billing` },
++    });
++    return yield* HttpServerResponse.json({ url: session.customer_portal_url });
++  }
+})
+```
+
+`POST /portal?user=user-42` returns a portal link that works for an hour. There the user can cancel, change their card, or download invoices.
+
+## Buy the plan
+
+<PackageManagers script={`{run} alchemy deploy
+curl -X POST "$URL/signup?user=user-42&email=you+test@example.org"
+curl -X POST "$URL/checkout?user=user-42"`} />
+
+Open the returned URL and pay with the test card `4242 4242 4242 4242`. The customer now has an active Pro subscription and 100,000 tokens credited.
+
+**Next:** [Part 4: Sync customer state](/polar/tutorial/part-4).

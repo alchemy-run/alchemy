@@ -21,6 +21,21 @@ Polar tells your app what happened by **webhooks**: it POSTs each event to an en
   caption="consumeEvents creates the endpoint at the Worker's URL and binds the same secret into the Worker, which refuses any delivery it can't verify."
 />
 
+## React to customer state
+
+Polar recommends one event above the others: `customer.state_changed`. Its payload is the customer's whole [state](/polar/customers/customers) (active subscriptions, granted benefits and meter balances), sent whenever any of it changes. One handler that stores what you need covers new subscriptions, renewals, cancellations, failed payments and refunds alike:
+
+```typescript
+yield* Polar.consumeEvents(
+  { events: ["customer.state_changed"] },
+  Effect.fn(function* (event) {
+    const state = event.data as { external_id: string | null; active_subscriptions: unknown[] };
+    if (state.external_id === null) return;
+    yield* kv.put(`plan:${state.external_id}`, state.active_subscriptions.length > 0 ? "pro" : "free");
+  }),
+);
+```
+
 ## Handle events in a Worker
 
 `Polar.consumeEvents` creates the endpoint, binds its secret, and runs your handler for each verified delivery:
@@ -36,7 +51,11 @@ yield* Polar.consumeEvents(
 );
 ```
 
-Provide `Polar.ConsumeEventsLive` on the Worker. A delivery with a bad signature gets a 401 and never reaches the handler. Dedupe on `event.event_id`: it stays the same across retries.
+Provide `Polar.ConsumeEventsLive` on the Worker. A delivery with a bad signature gets a 401 and never reaches the handler, and one for an event you didn't subscribe to gets a 202 so Polar doesn't retry it. Dedupe on `event.event_id`: it stays the same across retries.
+
+## The events Polar sends
+
+Events are named for what changed: `checkout.*`, `customer.*` (including `customer.state_changed`), `order.created`, `order.paid` and `order.refunded`, `subscription.created`, `.active`, `.updated`, `.canceled`, `.uncanceled`, `.past_due`, `.paused`, `.resumed` and `.revoked`, `benefit_grant.*`, `customer_seat.*`, `refund.*`, `dispute.*`, `product.*`, `benefit.*` and `discount.*`. `event.data` is the object the event is about.
 
 Under `alchemy dev` the Worker isn't public, so no endpoint is created.
 

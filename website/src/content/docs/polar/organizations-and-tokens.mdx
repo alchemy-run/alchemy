@@ -36,6 +36,18 @@ A [stage](/environments/stages) decides what you deploy. The profile decides whe
 {run} alchemy profile edit --profile prod --add Polar
 {run} alchemy deploy --stage prod --profile prod`} />
 
+## Test in the sandbox
+
+The sandbox at [sandbox.polar.sh](https://sandbox.polar.sh) is a separate Polar, not a mode of your production organization: it has its own sign-up, organizations, catalog, customers and tokens. Pay with the test card `4242 4242 4242 4242`, any future expiry and any CVC. Emails to customers only reach members of your organization, so use addresses like `you+test@example.org`.
+
+## Going live
+
+Nothing carries over from the sandbox: the production organization starts empty, and every product, meter and benefit gets a new id. With the catalog in your Stack, going live is a deploy of the same code with the production profile:
+
+<PackageManagers run="alchemy deploy --stage prod --profile prod" />
+
+Before production can take payments, Polar reviews the organization in the dashboard (**Finance → Account**). It needs a product, a way to deliver it (a checkout link or an access token, ideally with a webhook), a verified owner identity, a payout account, a product description, a public website and a verified support email.
+
 ## What runtimes hold
 
 A binding like `Polar.CreateCheckout` runs inside your Worker or Lambda, so the runtime needs a token too. An organization access token can't create other tokens, so Alchemy gives each runtime the token it deployed with, bound as a secret and never written to the bundle. Polar has no workload identity a runtime could use instead.
@@ -51,7 +63,7 @@ const domain = yield* Polar.OrganizationDomain("Domain", { domain: "example.com"
 // publish domain.verificationRecordName = domain.verificationRecordValue as TXT
 ```
 
-`EmbedHost` allows a site to embed your checkout. See [Checkout](/polar/checkout#embed-checkout-on-your-site).
+`EmbedHost` allows a site to embed your checkout. See [Checkout](/polar/customers/checkout#embed-checkout-on-your-site).
 
 ## In CI
 

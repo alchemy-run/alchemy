@@ -28,7 +28,7 @@ const send = (request: HttpClientRequest.HttpClientRequest) =>
   );
 
 test(
-  "a user signs up, starts a checkout, and reports usage",
+  "a user signs up, checks out, and is refused usage until they pay",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const base = url.replace(/\/+$/, "");
@@ -52,16 +52,26 @@ test(
     };
     expect(checkout.url).toStartWith("https://");
 
-    const call = (yield* send(HttpClientRequest.post(`${base}/call?user=${user}`))) as {
-      inserted: number;
-    };
-    expect(call.inserted).toBe(1);
+    // No subscription yet, so no included tokens: usage is refused.
+    const refused = yield* HttpClient.execute(
+      HttpClientRequest.post(`${base}/generate?user=${user}&tokens=77`),
+    );
+    expect(refused.status).toBe(402);
 
-    // Nothing is paid yet, so no single sign-on.
-    const entitled = (yield* send(HttpClientRequest.get(`${base}/entitled?user=${user}`))) as {
-      sso: boolean;
+    const usage = (yield* send(HttpClientRequest.get(`${base}/usage?user=${user}`))) as {
+      left: number;
     };
-    expect(entitled.sso).toBe(false);
+    expect(usage.left).toBe(0);
+
+    const plan = (yield* send(HttpClientRequest.get(`${base}/plan?user=${user}`))) as {
+      plan: string;
+    };
+    expect(plan.plan).toBe("free");
+
+    const portal = (yield* send(HttpClientRequest.post(`${base}/portal?user=${user}`))) as {
+      url: string;
+    };
+    expect(portal.url).toStartWith("https://");
 
     yield* send(HttpClientRequest.delete(`${base}/customer?user=${user}`)).pipe(Effect.ignore);
   }),

@@ -1,12 +1,13 @@
 # Polar usage billing
 
-An API on a Cloudflare Worker, sold with [Polar](https://polar.sh) as a monthly plan: $10 a month plus half a cent per API call, with single sign-on for paying customers. The meter, the benefit and the plan are declared next to the Worker that uses them.
+An AI API on a Cloudflare Worker, sold with [Polar](https://polar.sh): $20 a month with 100,000 tokens included, then $0.00002 a token. The meter, the included credits and the plan are declared next to the Worker that uses them. It is the finished app of the [Polar tutorial](https://alchemy.run/polar/tutorial/part-1).
 
 - `POST /signup?user=…&email=…` creates the Polar customer, keyed by your user id
 - `POST /checkout?user=…` starts a checkout for the plan
-- `POST /call?user=…` reports a billable API call
-- `GET /entitled?user=…` says whether the user has single sign-on
-- `Polar.consumeEvents` logs paid orders and canceled subscriptions
+- `POST /generate?user=…&tokens=…` spends tokens, refused once none are left
+- `GET /usage?user=…` reports tokens used and left
+- `GET /plan?user=…` reads the plan Polar's `customer.state_changed` webhook stored
+- `POST /portal?user=…` opens Polar's customer portal
 
 ```sh
 alchemy profile edit --add Polar   # a sandbox organization access token

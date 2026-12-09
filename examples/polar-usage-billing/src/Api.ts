@@ -6,50 +6,67 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 
 /**
- * An API sold as a monthly plan: $10 a month plus half a cent per call,
- * with single sign-on for paying customers.
+ * An AI API sold as a Polar plan: $20 a month with 100,000 tokens included,
+ * then $0.00002 a token.
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   { main: import.meta.url },
   Effect.gen(function* () {
-    // The catalog, deployed with the Worker.
-    const apiCalls = yield* Polar.Meter("ApiCalls", {
-      name: "API calls",
+    // Part 1: meter the tokens each user spends.
+    const aiTokens = yield* Polar.Meter("AiTokens", {
+      name: "AI tokens",
       filter: {
         conjunction: "and",
-        clauses: [{ property: "name", operator: "eq", value: "api_call" }],
+        clauses: [{ property: "name", operator: "eq", value: "ai_usage" }],
       },
-      aggregation: { func: "count" },
+      aggregation: { func: "sum", property: "total_tokens" },
     });
-    const sso = yield* Polar.Benefit("Sso", {
-      type: "feature_flag",
-      description: "Single sign-on",
+
+    // Part 2: the plan, with 100,000 tokens a month included.
+    const includedTokens = yield* Polar.Benefit("AiTokensMonthly", {
+      type: "meter_credit",
+      description: "100,000 AI tokens per month",
+      meterId: aiTokens.id,
+      units: 100_000,
+      rollover: false,
     });
     const pro = yield* Polar.Product("Pro", {
       name: "Pro",
       recurringInterval: "month",
       prices: [
-        { amountType: "fixed", priceAmount: 1000 },
-        { amountType: "metered_unit", meterId: apiCalls.id, unitAmount: "0.5" },
+        { amountType: "fixed", priceAmount: 2000 },
+        // Cents per token: 0.002¢ is $0.00002.
+        { amountType: "metered_unit", meterId: aiTokens.id, unitAmount: "0.002" },
       ],
-      benefits: [sso.id],
+      benefits: [includedTokens.id],
     });
     const productId = yield* pro.id;
-    const ssoId = yield* sso.id;
+    const meterId = yield* aiTokens.id;
 
-    // What the Worker calls at runtime.
+    // Part 3: customers, checkout and the customer portal.
     const createCustomer = yield* Polar.CreateCustomer();
     const deleteCustomer = yield* Polar.DeleteCustomerByExternalId();
     const createCheckout = yield* Polar.CreateCheckout();
+    const createSession = yield* Polar.CreateCustomerSession();
+
+    // Part 1 and 4: report usage, and gate it on the customer's state.
     const ingest = yield* Polar.IngestEvents();
     const customerState = yield* Polar.GetCustomerStateByExternalId();
 
-    // Polar → app.
+    // Part 4: keep a copy of each user's plan, updated by Polar.
+    const plans = yield* Cloudflare.KV.Namespace("Plans");
+    const kv = yield* Cloudflare.KV.ReadWriteNamespace(plans);
     yield* Polar.consumeEvents(
-      { events: ["order.paid", "subscription.canceled"] },
+      { events: ["customer.state_changed"] },
       Effect.fn(function* (event) {
-        yield* Effect.log(`Polar: ${event.type}`);
+        const state = event.data as {
+          external_id: string | null;
+          active_subscriptions: unknown[];
+        };
+        if (state.external_id === null) return;
+        const plan = state.active_subscriptions.length > 0 ? "pro" : "free";
+        yield* kv.put(`plan:${state.external_id}`, plan).pipe(Effect.orDie);
       }),
     );
 
@@ -59,7 +76,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const url = new URL(request.url, "http://x");
         const user = url.searchParams.get("user") ?? "";
 
-        // POST /signup?user=…&email=… creates the customer, keyed by your user id.
+        // POST /signup?user=…&email=… creates the Polar customer for a user.
         if (url.pathname === "/signup" && request.method === "POST") {
           const customer = yield* createCustomer({
             body: { email: url.searchParams.get("email") ?? "", external_id: user },
@@ -67,29 +84,62 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return yield* HttpServerResponse.json({ id: customer.id }, { status: 201 });
         }
 
-        // POST /checkout?user=… starts a checkout for the plan.
+        // POST /checkout?user=… starts a checkout for the Pro plan.
         if (url.pathname === "/checkout" && request.method === "POST") {
           const checkout = yield* createCheckout({
-            body: { products: [yield* productId], external_customer_id: user },
+            body: {
+              products: [yield* productId],
+              external_customer_id: user,
+              success_url: `${url.origin}/billing?checkout_id={CHECKOUT_ID}`,
+            },
           });
           return yield* HttpServerResponse.json({ url: checkout.url });
         }
 
-        // POST /call?user=… is a billable API call.
-        if (url.pathname === "/call" && request.method === "POST") {
+        // POST /generate?user=…&tokens=… spends tokens, unless none are left.
+        if (url.pathname === "/generate" && request.method === "POST") {
+          const state = yield* customerState({ external_id: user });
+          const id = yield* meterId;
+          const meter = state.active_meters.find((m) => m.meter_id === id);
+          if (meter === undefined || meter.balance <= 0) {
+            return yield* HttpServerResponse.json({ error: "no tokens left" }, { status: 402 });
+          }
+          const tokens = Number(url.searchParams.get("tokens") ?? "0");
           const result = yield* ingest({
-            events: [{ name: "api_call", external_customer_id: user }],
+            events: [
+              {
+                name: "ai_usage",
+                external_customer_id: user,
+                metadata: { model: "my-model", total_tokens: tokens },
+              },
+            ],
           });
           return yield* HttpServerResponse.json({ inserted: result.inserted });
         }
 
-        // GET /entitled?user=… says whether the user has single sign-on.
-        if (url.pathname === "/entitled") {
+        // GET /usage?user=… reports tokens used and left.
+        if (url.pathname === "/usage") {
           const state = yield* customerState({ external_id: user });
-          const id = yield* ssoId;
+          const id = yield* meterId;
+          const meter = state.active_meters.find((m) => m.meter_id === id);
           return yield* HttpServerResponse.json({
-            sso: state.granted_benefits.some((grant) => grant.benefit_id === id),
+            used: meter?.consumed_units ?? 0,
+            left: meter?.balance ?? 0,
           });
+        }
+
+        // GET /plan?user=… reads the plan the webhook stored.
+        if (url.pathname === "/plan") {
+          const plan = yield* kv.get(`plan:${user}`).pipe(Effect.orDie);
+          return yield* HttpServerResponse.json({ plan: plan ?? "free" });
+        }
+
+        // POST /portal?user=… sends the user to Polar's customer portal.
+        if (url.pathname === "/portal" && request.method === "POST") {
+          const session = yield* createSession({
+            body: { external_customer_id: user, return_url: `${url.origin}/billing` },
+          });
+          return yield* HttpServerResponse.json({ url: session.customer_portal_url });
         }
 
         // DELETE /customer?user=… removes the customer.
@@ -104,9 +154,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
+        Cloudflare.KV.ReadWriteNamespaceBinding,
         Polar.CreateCustomerHttp,
         Polar.DeleteCustomerByExternalIdHttp,
         Polar.CreateCheckoutHttp,
+        Polar.CreateCustomerSessionHttp,
         Polar.IngestEventsHttp,
         Polar.GetCustomerStateByExternalIdHttp,
         Polar.ConsumeEventsLive,
