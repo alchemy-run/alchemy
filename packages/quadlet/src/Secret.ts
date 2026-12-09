@@ -16,6 +16,7 @@ import {
 import { physicalNameOf } from "./internal/quadlet.ts";
 import {
   inspectSecret,
+  listOwnedSecrets,
   removeSecret,
   SECRET_INSTANCE_LABEL,
   storeSecret,
@@ -154,7 +155,15 @@ export const SecretProvider = () =>
       });
 
       return Secret.Provider.of({
-        list: () => Effect.succeed([]),
+        // The secrets this machine's Podman holds that Alchemy wrote: how `pnpm nuke` finds a leaked one.
+        list: () =>
+          transports.use(undefined, (transport) =>
+            listOwnedSecrets(transport).pipe(
+              Effect.map((owned) =>
+                owned.map(({ name, stored }) => attributesOf(name, stored, undefined)),
+              ),
+            ),
+          ),
         stables: ["secretName", "host"],
 
         lookup: Effect.fn(function* ({ name, host }) {
@@ -243,7 +252,8 @@ export const SecretProvider = () =>
               // A replacement under the same name rewrote the secret under its own
               // instance: the old generation must not remove it.
               const owner = stored.labels[SECRET_INSTANCE_LABEL];
-              if (owner !== undefined && owner !== instanceId) return;
+              // Nuke passes no instance id: everything it lists is meant to go.
+              if (instanceId !== "" && owner !== undefined && owner !== instanceId) return;
               yield* removeSecret(transport, output.secretName);
             }),
           );

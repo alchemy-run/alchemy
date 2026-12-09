@@ -20,7 +20,13 @@ import {
   type Transport,
 } from "./host.ts";
 import { inspectSecret, removeSecret, SECRET_INSTANCE_LABEL, storeSecret } from "./secret.ts";
-import { removeStaged, stagedExists, type QuadletStageError, type Staged } from "./stage.ts";
+import {
+  removeStaged,
+  stageDirOf,
+  stagedExists,
+  type QuadletStageError,
+  type Staged,
+} from "./stage.ts";
 import {
   makePodman,
   makeSystemctl,
@@ -361,6 +367,12 @@ export const parseMarker = (content: string): Record<string, string> =>
     }),
   );
 
+/**
+ * `pnpm nuke` deletes what `list` found with no state, so it has no instance to
+ * name: it passes an empty id, and every file it lists is meant to go.
+ */
+const isNuke = (instanceId: string) => instanceId === "";
+
 /** The Podman secrets a unit file's header says its resource owns. */
 const ownedSecretNames = (content: string | undefined): string[] =>
   content === undefined
@@ -425,6 +437,11 @@ export interface LifecycleConfig<P extends QuadletProps> {
    * `Image=` at it. `specOf` does not need to render `Image` then.
    */
   readonly companion?: (props: P, name: string) => CompanionConfig | undefined;
+  /**
+   * The name of the companion's file for a resource named `name`, from the name
+   * alone. `list` finds the companion of a file it meets without any props.
+   */
+  readonly companionName?: (name: string) => string;
   /** Reject props that cannot describe a unit, before anything is read or written. */
   readonly validate?: (props: P, name: string) => QuadletImageSourceError | undefined;
   /**
@@ -641,7 +658,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             const stored = yield* inspectSecret(transport, secret);
             if (stored === undefined) return;
             const owner = stored.labels[SECRET_INSTANCE_LABEL];
-            if (owner !== undefined && owner !== instanceId) return;
+            if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return;
             yield* removeSecret(transport, secret);
           }),
         { discard: true },
@@ -661,7 +678,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       Effect.gen(function* () {
         const live = yield* transport.readFileIfPresent(target.path);
         const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
-        if (owner !== undefined && owner !== instanceId) return false;
+        if (!isNuke(instanceId) && owner !== undefined && owner !== instanceId) return false;
         if ((yield* systemctl.show(target.scope, target.unitName)) !== undefined) {
           yield* systemctl.stop(target.scope, target.unitName);
         }
@@ -1043,45 +1060,141 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
     });
 
     /** Observe a file this stack does not manage. Read-only: nothing is written and no state row exists. */
-    const lookup = Effect.fn("quadlet.lookup")(function* (input: QuadletLookup) {
-      const scope = input.scope ?? "system";
-      return yield* transports.use(input.host, (transport) =>
-        Effect.gen(function* () {
-          const file = yield* fileOf(transport, { directory: input.directory, scope }, input.name);
-          const content = yield* transport.readFileIfPresent(file);
-          if (content === undefined) return undefined;
+    /**
+     * What a file on disk says about itself, with no props: its unit, its object, its hash
+     * and what systemd reports. `owned` also looks for what the resource keeps beside it,
+     * a staged directory and a companion build, which only a resource Alchemy wrote has.
+     */
+    const observe = (
+      transport: Transport,
+      where: { directory?: string; scope: UnitScope; host: HostInput | undefined },
+      name: string,
+      kind: Kind,
+      owned: boolean,
+    ) =>
+      Effect.gen(function* () {
+        const props = { directory: where.directory, scope: where.scope };
+        const file = yield* fileOf(transport, props, name, kind);
+        const content = yield* transport.readFileIfPresent(file);
+        if (content === undefined) return undefined;
 
-          const objectKey: string | undefined = KINDS[config.kind].object;
-          const body: Record<string, QuadletValue> = {
-            ServiceName: keyOf(content, "ServiceName") ?? [],
-            ...(objectKey ? { [objectKey]: keyOf(content, objectKey) ?? [] } : {}),
-          };
-          const named = { kind: config.kind, name: input.name, body } satisfies Pick<
-            FileSpec,
-            "kind" | "name" | "body"
-          >;
-          const unitName = unitNameOf(named);
-          const hash = yield* sha256(content);
-          return {
-            path: file,
-            name: input.name,
-            unitName,
-            objectName: objectNameOf(named),
-            ref: `${input.name}.${config.kind}`,
-            scope,
-            host: normalizeHost(input.host),
-            contentHash: hash,
-            observedHash: hash,
-            unitState: yield* makeSystemctl(transport).show(scope, unitName),
-            stagePath: undefined,
-            companion: undefined,
-          } satisfies QuadletAttributes;
-        }),
+        const objectKey: string | undefined = KINDS[kind].object;
+        const body: Record<string, QuadletValue> = {
+          ServiceName: keyOf(content, "ServiceName") ?? [],
+          ...(objectKey ? { [objectKey]: keyOf(content, objectKey) ?? [] } : {}),
+        };
+        const named = { kind, name, body } satisfies Pick<FileSpec, "kind" | "name" | "body">;
+        const unitName = unitNameOf(named);
+        const hash = yield* sha256(content);
+        const systemctl = makeSystemctl(transport);
+
+        // A staged directory sits at `<kind>-<name>` for a resource that stages its own files.
+        let stagePath: string | undefined;
+        let companion: CompanionAttributes | undefined;
+        if (owned) {
+          const dir = yield* stageDirOf(transport, where.scope, kind, name);
+          stagePath = (yield* stagedExists(transport, dir)) ? dir : undefined;
+
+          const companionName = config.companionName?.(name);
+          if (companionName !== undefined) {
+            const companionFile = yield* fileOf(transport, props, companionName, "build");
+            const companionContent = yield* transport.readFileIfPresent(companionFile);
+            if (companionContent !== undefined) {
+              const companionSpec = {
+                kind: "build",
+                name: companionName,
+                body: {
+                  ServiceName: keyOf(companionContent, "ServiceName") ?? [],
+                  ImageTag: keyOf(companionContent, "ImageTag") ?? [],
+                },
+              } satisfies Pick<FileSpec, "kind" | "name" | "body">;
+              const companionStage = yield* stageDirOf(transport, where.scope, kind, name);
+              companion = {
+                path: companionFile,
+                unitName: unitNameOf(companionSpec),
+                objectName: objectNameOf(companionSpec),
+                contentHash: yield* sha256(companionContent),
+                stagePath: (yield* stagedExists(transport, companionStage))
+                  ? companionStage
+                  : undefined,
+              };
+              // The companion's stage is the container's own: it is reported once, on the companion.
+              if (companion.stagePath !== undefined && stagePath === companion.stagePath) {
+                stagePath = undefined;
+              }
+            }
+          }
+        }
+
+        return {
+          path: file,
+          name,
+          unitName,
+          objectName: objectNameOf(named),
+          ref: `${name}.${kind}`,
+          scope: where.scope,
+          host: normalizeHost(where.host),
+          contentHash: hash,
+          observedHash: hash,
+          unitState: yield* systemctl.show(where.scope, unitName),
+          stagePath,
+          companion,
+        } satisfies QuadletAttributes;
+      });
+
+    const lookup = Effect.fn("quadlet.lookup")(function* (input: QuadletLookup) {
+      return yield* transports.use(input.host, (transport) =>
+        observe(
+          transport,
+          { directory: input.directory, scope: input.scope ?? "system", host: input.host },
+          input.name,
+          config.kind,
+          false,
+        ),
       );
     });
 
-    // Nuke has no directory to enumerate: files live wherever `directory` and `host` point.
-    const list = () => Effect.succeed<QuadletAttributes[]>([]);
+    /**
+     * Every file of this kind Alchemy wrote on the machine that runs the deploy, in the
+     * default directory of each scope: how `pnpm nuke` finds a leaked unit, as it has no
+     * state and no props. A `directory` or `host` prop puts a file where this cannot look.
+     */
+    const list = Effect.fn("quadlet.list")(function* () {
+      return yield* transports.use(undefined, (transport) =>
+        Effect.gen(function* () {
+          const found: QuadletAttributes[] = [];
+          for (const scope of ["user", "system"] as const) {
+            const directory = yield* directoryOf(transport, { scope });
+            // A directory that does not exist, or that this user cannot read, has nothing to find.
+            const listed = yield* transport.exec([
+              "sh",
+              "-c",
+              'grep -ls "^# alchemy::instance=" "$1"/*."$2" 2>/dev/null || true',
+              "sh",
+              directory,
+              config.kind,
+            ]);
+            for (const file of listed.stdout.split("\n").filter((line) => line.length > 0)) {
+              const content = yield* transport.readFileIfPresent(file);
+              if (content === undefined) continue;
+              // A container's build is removed with its container, which reports it.
+              if (parseMarker(content)["alchemy::companion-of"] !== undefined) continue;
+              const base = file.slice(file.lastIndexOf("/") + 1);
+              const name = base.slice(0, base.length - config.kind.length - 1);
+              const attributes = yield* observe(
+                transport,
+                { directory, scope, host: undefined },
+                name,
+                config.kind,
+                true,
+              );
+              if (attributes !== undefined) found.push(attributes);
+            }
+          }
+          return found;
+        }),
+      );
+    });
 
     return { list, read, diff, reconcile, delete: remove, lookup };
   });

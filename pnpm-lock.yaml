@@ -13820,6 +13820,9 @@ importers:
       '@alchemy.run/prisma':
         specifier: workspace:*
         version: link:../packages/prisma
+      '@alchemy.run/quadlet':
+        specifier: workspace:*
+        version: link:../packages/quadlet
       '@alchemy.run/railway':
         specifier: workspace:*
         version: link:../packages/railway

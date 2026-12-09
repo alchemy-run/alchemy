@@ -53,6 +53,37 @@ export const inspectSecret = (transport: Transport, name: string) => {
   );
 };
 
+/** Every Podman secret on this machine that carries the label naming the Alchemy instance that wrote it. */
+export const listOwnedSecrets = (transport: Transport) => {
+  const argv = ["podman", "secret", "ls", "--format", "{{.Name}}"];
+  return transport.exec(argv).pipe(
+    Effect.flatMap((result) =>
+      result.exitCode === 0
+        ? Effect.forEach(
+            result.stdout.split("\n").filter((line) => line.trim().length > 0),
+            (name) =>
+              inspectSecret(transport, name.trim()).pipe(
+                Effect.map((stored) => ({ name, stored })),
+              ),
+          )
+        : Effect.fail(
+            new SystemctlError({
+              args: argv,
+              exitCode: result.exitCode,
+              message: `${argv.join(" ")} exited ${result.exitCode}: ${result.stderr.trim()}`,
+            }),
+          ),
+    ),
+    Effect.map((all) =>
+      all.flatMap(({ name, stored }) =>
+        stored !== undefined && SECRET_INSTANCE_LABEL in stored.labels
+          ? [{ name: name.trim(), stored }]
+          : [],
+      ),
+    ),
+  );
+};
+
 /**
  * `podman secret create --replace`: the value goes in on standard input, never
  * on a command line. A rewrite gives the secret a new id, which is how a

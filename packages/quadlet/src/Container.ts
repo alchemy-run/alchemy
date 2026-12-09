@@ -347,6 +347,9 @@ const withPlainEnv = (props: ContainerProps, base: Record<string, string>): Cont
   return { ...props, environment };
 };
 
+/** The `.build` file a container owns beside its own: `<name>-container.build`. */
+const companionNameOf = (name: string) => `${name}-container`;
+
 /** A container runs one image: a registry reference, or the one its own build produces. */
 const validateSource = (props: ContainerProps, name: string) => {
   const fail = (message: string) => new QuadletImageSourceError({ resource: name, message });
@@ -424,6 +427,7 @@ export const ContainerProvider = () =>
       const lifecycle = yield* makeLifecycle<ContainerProps>({
         kind: "container",
         validate: (props, name) => validateSource(props, name),
+        companionName: companionNameOf,
         // A container that builds its image owns a `.build` file; the lifecycle points `Image=` at it.
         companion: (props, name) => {
           if (
@@ -433,7 +437,7 @@ export const ContainerProvider = () =>
           ) {
             return undefined;
           }
-          const companionName = `${name}-container`;
+          const companionName = companionNameOf(name);
           const build: BuildLikeProps = {
             // A bundled program reads its own context; its environment's is read by the bundler's plan.
             context: props.main === undefined ? props.context : undefined,
