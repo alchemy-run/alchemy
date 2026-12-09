@@ -897,6 +897,8 @@ export interface Rule {
   readonly standing: Native.Rule["standing"];
   /** The commands that break it or reach it, and what reacted to each. */
   readonly trace: ReadonlyArray<string>;
+  /** Why it is not proved, where it stands `checked`: see `Native.Rule.unproved`. */
+  readonly unproved?: string;
 }
 
 export interface Report {
@@ -951,6 +953,7 @@ export const report = (
       kind: rule.kind,
       standing: rule.standing,
       trace: rule.trace ?? [],
+      ...(rule.unproved === undefined ? {} : { unproved: rule.unproved }),
     }));
     const unlocked =
       lock === undefined
@@ -1059,6 +1062,9 @@ const renderModel = (report: Report): string => {
     out.push(`  ${mark} ${rule.name}: ${said}`);
     if (rule.standing === "broken" || rule.standing === "reached")
       out.push(...rule.trace.map((step) => `      ${step}`));
+    // A rule searched for and not broken says why no proof was had of it.
+    if (rule.standing === "checked" && rule.unproved !== undefined)
+      out.push(...rule.unproved.split("\n").map((line) => `      ${line}`));
   }
   const search = report.search;
   out.push(

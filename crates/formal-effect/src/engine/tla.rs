@@ -658,7 +658,7 @@ fn shape_of(ty: &Type) -> Option<Shape> {
             serde_json::Value::Bool(_) => Shape::Truth,
             _ => return None,
         },
-        Type::Struct { fields } => {
+        Type::Struct { fields, .. } => {
             let mut made = BTreeMap::new();
             for (key, ty) in fields {
                 made.insert(named(key), shape_of(ty)?);

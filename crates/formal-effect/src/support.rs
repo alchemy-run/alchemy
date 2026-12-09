@@ -5,9 +5,6 @@
 //! by a default. `formal-effect --support` prints the table, and the tests hold every row to
 //! what the real code does (`packages/domain/test/NativeSupport.test.ts`).
 
-use std::collections::HashSet;
-use std::sync::OnceLock;
-
 /// One thing a model's code can be written with.
 pub struct Row {
     /// What kind of thing: `syntax`, `literal`, `binary`, `logical`, `unary`, `method`,
@@ -315,32 +312,6 @@ pub fn row(kind: &str, name: &str) -> Option<&'static Row> {
 /// Whether the reader lowers a form: it has a row, and the row says it is run.
 pub fn runs_form(kind: &str, name: &str) -> bool {
     row(kind, name).is_some_and(|row| row.runs)
-}
-
-/// Whether `Module.member` of the library is run.
-pub fn library(module: &str, member: &str) -> bool {
-    static NAMED: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    static WHOLE: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    let named = NAMED.get_or_init(|| {
-        ROWS.iter()
-            .filter(|row| row.kind == "library" && row.runs && !row.name.ends_with(".*"))
-            .map(|row| row.name)
-            .collect()
-    });
-    let whole = WHOLE.get_or_init(|| {
-        ROWS.iter()
-            .filter(|row| row.kind == "library" && row.runs)
-            .filter_map(|row| row.name.strip_suffix(".*"))
-            .collect()
-    });
-    if whole.contains(module) {
-        return true;
-    }
-    let mut name = String::with_capacity(module.len() + member.len() + 1);
-    name.push_str(module);
-    name.push('.');
-    name.push_str(member);
-    named.contains(name.as_str())
 }
 
 /// The table, as the tests and the docs read it.

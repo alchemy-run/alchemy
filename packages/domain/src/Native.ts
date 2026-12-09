@@ -225,6 +225,12 @@ export interface Rule {
    */
   readonly standing: "broken" | "checked" | "proved" | "reached" | "unreached" | "skipped";
   readonly trace?: ReadonlyArray<string>;
+  /**
+   * Why a rule that stands `checked` is not proved: what could break it from
+   * a state the rules allow, with such a state where the solver gave one, or
+   * what of the model the proof does not follow.
+   */
+  readonly unproved?: string;
 }
 
 export interface Report {

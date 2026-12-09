@@ -455,7 +455,7 @@ fn kept(ty: Option<&Type>, value: S, program: &Program) -> S {
     let names = &program.names;
     match (ty, value) {
         (ty, S::Val(held)) => S::Val(crate::model::kept(ty, &held, names)),
-        (Type::Struct { fields }, S::Obj(obj)) => S::Obj(Arc::new(SObj {
+        (Type::Struct { fields, .. }, S::Obj(obj)) => S::Obj(Arc::new(SObj {
             class: None,
             fields: fields
                 .iter()
@@ -469,7 +469,7 @@ fn kept(ty: Option<&Type>, value: S, program: &Program) -> S {
         (Type::Union { of }, S::Obj(obj)) => {
             let tag = names.find("_tag").and_then(|tag| obj.get(tag).cloned());
             let kind = of.iter().find(|kind| match (kind, &tag) {
-                (Type::Struct { fields }, Some(S::Val(Value::Str(tag)))) => matches!(
+                (Type::Struct { fields, .. }, Some(S::Val(Value::Str(tag)))) => matches!(
                     fields.get("_tag"),
                     Some(Type::Lit { value: serde_json::Value::String(named) }) if **named == **tag
                 ),
@@ -496,7 +496,7 @@ fn finite(ty: &Type) -> bool {
             xmin,
             xmax,
         } => *int || *finite || ((min.is_some() || xmin.is_some()) && (max.is_some() || xmax.is_some())),
-        Type::Struct { fields } => fields.values().all(finite),
+        Type::Struct { fields, .. } => fields.values().all(finite),
         Type::Union { of } => of.iter().all(finite),
         _ => true,
     }
@@ -611,7 +611,7 @@ impl<'m> Run<'m> {
                 }
                 S::Num(name, whole)
             }
-            Type::Struct { fields } => {
+            Type::Struct { fields, .. } => {
                 let mut made = Vec::with_capacity(fields.len());
                 for (key, inner) in fields {
                     let value = self.any(inner, &format!("{hint}.{key}"), checked)?;
@@ -2102,7 +2102,7 @@ impl<'m> Run<'m> {
                 }
                 Ok(Some(goals))
             }
-            Type::Struct { fields } => {
+            Type::Struct { fields, .. } => {
                 if !matches!(value, S::Obj(_) | S::Val(Value::Obj(_))) {
                     return no;
                 }
@@ -5979,7 +5979,7 @@ fn settled_by_kind(
         let kinds: Option<Vec<Arc<str>>> = of
             .iter()
             .map(|kind| match kind {
-                Type::Struct { fields } => match fields.get("_tag") {
+                Type::Struct { fields, .. } => match fields.get("_tag") {
                     Some(Type::Lit {
                         value: serde_json::Value::String(tag),
                     }) => Some(Arc::from(tag.as_str())),
@@ -6769,7 +6769,7 @@ fn kept_each(
             ));
             if let Some(Type::Union { of }) = &aggregate.state {
                 for kind in of {
-                    if let Type::Struct { fields } = kind {
+                    if let Type::Struct { fields, .. } = kind {
                         if let Some(Type::Lit {
                             value: serde_json::Value::String(tag),
                         }) = fields.get("_tag")
@@ -7063,7 +7063,7 @@ fn field_of(at: usize) -> usize {
 /// state's tag names.
 fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap::IndexMap<String, Type>> {
     match ty {
-        Type::Struct { fields } => Some(fields),
+        Type::Struct { fields, .. } => Some(fields),
         Type::Union { of } => {
             let tag = match state {
                 S::Obj(obj) => match obj.get(program.tag) {
@@ -7077,7 +7077,7 @@ fn shape<'a>(program: &Program, ty: &'a Type, state: &S) -> Option<&'a indexmap:
                 _ => return None,
             };
             of.iter().find_map(|inner| match inner {
-                Type::Struct { fields } => match fields.get("_tag") {
+                Type::Struct { fields, .. } => match fields.get("_tag") {
                     Some(Type::Lit {
                         value: serde_json::Value::String(named),
                     }) if **named == *tag => Some(fields),
@@ -7439,11 +7439,11 @@ fn changed(
         }
     };
     match aggregate.state.as_ref().ok_or(No::Unproved)? {
-        Type::Struct { fields } => add(fields),
+        Type::Struct { fields, .. } => add(fields),
         Type::Union { of } => {
             for inner in of {
                 match inner {
-                    Type::Struct { fields } => add(fields),
+                    Type::Struct { fields, .. } => add(fields),
                     _ => return Err(No::Unproved),
                 }
             }
@@ -7865,7 +7865,51 @@ pub fn guarded(model: &Model) -> Vec<Vec<String>> {
 }
 
 /// Ask the solver every question at once: which could be answered no, in order.
+/// What the solver said of each question it was asked, by the question: a proof asks the
+/// same of the same again and again, while it finds which rules hold together.
+static ANSWERED: std::sync::Mutex<Option<rustc_hash::FxHashMap<u128, bool>>> = std::sync::Mutex::new(None);
+
+/// How many questions were asked, and how many of them the solver had not been asked before.
+pub static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static SOLVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A question as two numbers: the same text is the same question.
+fn print_of(text: &str) -> u128 {
+    use std::hash::{Hash, Hasher};
+    let mut first = rustc_hash::FxHasher::default();
+    text.hash(&mut first);
+    let mut second = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut second);
+    (u128::from(first.finish()) << 64) | u128::from(second.finish())
+}
+
 fn answers(solver: &str, queries: &[Query]) -> Option<Vec<bool>> {
+    let prints: Vec<u128> = queries.iter().map(|query| print_of(&query.text)).collect();
+    ASKED.fetch_add(queries.len(), std::sync::atomic::Ordering::Relaxed);
+    // Only what it has not been asked is asked: each of those once.
+    let mut fresh: Vec<&Query> = Vec::new();
+    {
+        let known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut seen = rustc_hash::FxHashSet::default();
+        for (query, print) in queries.iter().zip(&prints) {
+            let answered = known.as_ref().is_some_and(|known| known.contains_key(print));
+            if !answered && seen.insert(*print) {
+                fresh.push(query);
+            }
+        }
+    }
+    SOLVED.fetch_add(fresh.len(), std::sync::atomic::Ordering::Relaxed);
+    let said = asked(solver, &fresh)?;
+    let mut known = ANSWERED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let known = known.get_or_insert_with(Default::default);
+    for (query, no) in fresh.iter().zip(said) {
+        known.insert(print_of(&query.text), no);
+    }
+    prints.iter().map(|print| known.get(print).copied()).collect()
+}
+
+/// Ask the solver each question: whether it said no, for each in order.
+fn asked(solver: &str, queries: &[&Query]) -> Option<Vec<bool>> {
     if queries.is_empty() {
         return Some(Vec::new());
     }
@@ -8330,7 +8374,7 @@ impl Run<'_> {
                         serde_json::Value::Bool(value) => Value::Bool(*value),
                         _ => return Err(No::Unproved),
                     }),
-                    Type::Struct { fields } => S::Obj(Arc::new(SObj {
+                    Type::Struct { fields, .. } => S::Obj(Arc::new(SObj {
                         class: None,
                         fields: fields_of(run, fields, &atom)?,
                     })),
@@ -8341,7 +8385,7 @@ impl Run<'_> {
             Ok(made)
         }
         match ty {
-            Type::Struct { fields } => {
+            Type::Struct { fields, .. } => {
                 let made = fields_of(self, fields, st)?;
                 Ok((
                     S::Obj(Arc::new(SObj {
@@ -8353,7 +8397,7 @@ impl Run<'_> {
             }
             Type::Union { of } => {
                 let picked = self.choose(of.len() as u32) as usize;
-                let Type::Struct { fields } = &of[picked] else {
+                let Type::Struct { fields, .. } = &of[picked] else {
                     return Err(No::Unproved);
                 };
                 let Some(Type::Lit {

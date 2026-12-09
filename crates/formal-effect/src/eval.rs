@@ -103,6 +103,10 @@ pub struct Program {
     /// The class of what the engine itself hands a handler: the time, the instance's id.
     /// A field of it the engine does not give is not `undefined`: it is not run.
     pub given: Sym,
+    /// What of the library the table says is run: a module and one of its members, and the
+    /// modules run whole.
+    library: rustc_hash::FxHashSet<(Sym, Sym)>,
+    modules: rustc_hash::FxHashSet<Sym>,
 }
 
 /// The class of what the engine itself hands a handler, for code that has no program at hand.
@@ -158,6 +162,22 @@ impl Program {
         let length = names.of("length");
         let pipe = names.of("pipe");
         let given = names.of("#given");
+        let mut library = rustc_hash::FxHashSet::default();
+        let mut modules = rustc_hash::FxHashSet::default();
+        for row in crate::support::ROWS {
+            if row.kind != "library" || !row.runs {
+                continue;
+            }
+            match row.name.split_once('.') {
+                Some((module, "*")) => {
+                    modules.insert(names.of(module));
+                }
+                Some((module, member)) => {
+                    library.insert((names.of(module), names.of(member)));
+                }
+                None => {}
+            }
+        }
         GIVEN.store(given.0, std::sync::atomic::Ordering::Relaxed);
         let mut program = Program {
             names,
@@ -168,6 +188,8 @@ impl Program {
             length,
             pipe,
             given,
+            library,
+            modules,
         };
         // The module's own functions see each other, whatever order they are written in.
         let consts: Vec<(Sym, Value)> = program
@@ -575,10 +597,11 @@ impl Program {
         }
         match &**callee {
             Lib::Member(module, member) => {
+                // Nothing of the library is run that the table does not name.
+                let named = self.library.contains(&(*module, *member)) || self.modules.contains(module);
                 let module = self.names.text(*module);
                 let member = self.names.text(*member);
-                // Nothing of the library is run that the table does not name.
-                if !crate::support::library(module, member) {
+                if !named {
                     return unread(
                         line,
                         format!("{module}.{member}, which the engine has no model for"),

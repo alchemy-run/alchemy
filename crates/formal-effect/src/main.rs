@@ -106,6 +106,13 @@ fn main() {
             }
         }
     }
+    if said {
+        eprintln!(
+            "; {} questions, {} of them asked of the solver",
+            prove::ASKED.load(std::sync::atomic::Ordering::Relaxed),
+            prove::SOLVED.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
     lap("proved");
     model.settled = proved.clone();
     let open: Vec<usize> = (0..proved.len()).filter(|at| !proved[*at]).collect();

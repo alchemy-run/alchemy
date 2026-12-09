@@ -137,6 +137,10 @@ pub enum Type {
     },
     Struct {
         fields: indexmap::IndexMap<String, Type>,
+        /// Each field's name as the program knows it, in order: found once, where it is
+        /// first asked for.
+        #[serde(skip)]
+        names: std::sync::OnceLock<Vec<Option<Sym>>>,
     },
     Union {
         of: Vec<Type>,
@@ -760,21 +764,39 @@ fn timed(program: &Program, handler: &Value, from: usize) -> bool {
 /// the order the schema declares them. A shape the schema does not say is left as it is.
 pub fn kept(ty: &Type, value: &Value, names: &Names) -> Value {
     match (ty, value) {
-        (Type::Struct { fields }, Value::Obj(obj)) => Value::Obj(Arc::new(Obj {
-            class: None,
-            fields: fields
-                .iter()
-                .filter_map(|(name, inner)| {
-                    let name = names.find(name)?;
-                    obj.get(name).map(|held| (name, kept(inner, held, names)))
-                })
-                .collect(),
-        })),
+        (Type::Struct { fields, names: known }, Value::Obj(obj)) => {
+            let known = known.get_or_init(|| fields.keys().map(|name| names.find(name)).collect());
+            // A state that is already what its schema keeps is kept as it is.
+            let same = obj.class.is_none()
+                && obj.fields.len() == fields.len()
+                && obj
+                    .fields
+                    .iter()
+                    .zip(known)
+                    .all(|((name, _), known)| Some(*name) == *known)
+                && fields
+                    .values()
+                    .all(|inner| !matches!(inner, Type::Struct { .. } | Type::Union { .. }));
+            if same {
+                return value.clone();
+            }
+            Value::Obj(Arc::new(Obj {
+                class: None,
+                fields: fields
+                    .values()
+                    .zip(known)
+                    .filter_map(|(inner, name)| {
+                        let name = (*name)?;
+                        obj.get(name).map(|held| (name, kept(inner, held, names)))
+                    })
+                    .collect(),
+            }))
+        }
         (Type::Union { of }, Value::Obj(obj)) => {
             // The kind it is of is the one whose tag it carries.
             let tag = names.find("_tag").and_then(|tag| obj.get(tag));
             let kind = of.iter().find(|kind| match (kind, tag) {
-                (Type::Struct { fields }, Some(Value::Str(tag))) => matches!(
+                (Type::Struct { fields, .. }, Some(Value::Str(tag))) => matches!(
                     fields.get("_tag"),
                     Some(Type::Lit { value: serde_json::Value::String(named) }) if **named == **tag
                 ),
@@ -1480,7 +1502,7 @@ impl Model {
             let kinds: Vec<(&str, &indexmap::IndexMap<String, Type>)> = of
                 .iter()
                 .filter_map(|kind| match kind {
-                    Type::Struct { fields } => match fields.get("_tag") {
+                    Type::Struct { fields, .. } => match fields.get("_tag") {
                         Some(Type::Lit {
                             value: serde_json::Value::String(name),
                         }) => Some((name.as_str(), fields)),
