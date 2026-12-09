@@ -448,6 +448,25 @@ const deploymentTriggerUpdate = Query.fn(
 
 const deploymentTriggerDelete = Query.fn((id: string) => Railway.deploymentTriggerDelete({ id }));
 
+class DeploymentTriggerPending extends Data.TaggedError("Railway.DeploymentTriggerPending")<{
+  serviceId: string;
+}> {}
+
+/** Waits a bounded interval for a service's first deployment trigger to list. */
+const awaitDeploymentTrigger = (projectId: string, environmentId: string, serviceId: string) =>
+  listDeploymentTriggers(projectId, environmentId, serviceId).pipe(
+    Effect.flatMap(([trigger]) =>
+      trigger === undefined
+        ? Effect.fail(new DeploymentTriggerPending({ serviceId }))
+        : Effect.succeed(trigger),
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "Railway.DeploymentTriggerPending",
+      times: 6,
+      schedule: Schedule.spaced("5 seconds"),
+    }),
+  );
+
 const syncBranch = Effect.fn(function* (input: {
   projectId: string;
   environmentId: string;
@@ -461,18 +480,28 @@ const syncBranch = Effect.fn(function* (input: {
     input.environmentId,
     input.serviceId,
   );
-  const current = triggers[0];
-  if (current === undefined) {
-    yield* deploymentTriggerCreate({
+  const current =
+    triggers[0] ??
+    (yield* deploymentTriggerCreate({
       branch: input.branch,
       environmentId: input.environmentId,
       projectId: input.projectId,
       provider: "github",
       repository: input.repo,
       serviceId: input.serviceId,
-    });
-    return true;
-  }
+    }).pipe(
+      Effect.as(undefined),
+      // `serviceCreate` with a branch creates the service's trigger itself,
+      // but Railway lists it only after a while and rejects a second one.
+      // Update Railway's trigger once it lists; if none does, the rejection
+      // was about something else.
+      Effect.catchTag("RailwayValidationError", (error) =>
+        awaitDeploymentTrigger(input.projectId, input.environmentId, input.serviceId).pipe(
+          Effect.catchTag("Railway.DeploymentTriggerPending", () => Effect.fail(error)),
+        ),
+      ),
+    ));
+  if (current === undefined) return true;
   const branchChanged = current.branch !== input.branch;
   const repoChanged = current.repository !== input.repo;
   if (!branchChanged && !repoChanged) return false;
