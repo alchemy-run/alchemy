@@ -40,6 +40,12 @@ export interface BundleInput {
   readonly externalPackages?: ReadonlyArray<string>;
   /** The rule of convex 1.51.1 and later for an import of an external package. */
   readonly externalByRealPath?: boolean;
+  /**
+   * Exploration: the folder whose `package.json` and `node_modules` name the
+   * external packages, when it is not `appDir`. With it a listed package
+   * that cannot be external stops the build.
+   */
+  readonly externalPackagesFrom?: string;
   readonly includeSourcesContent?: boolean;
   /** `false` makes one module for each entry point, with no shared chunks. */
   readonly splitting?: boolean;
@@ -96,7 +102,11 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
   const run: RunPromise = Effect.runPromiseWith(
     yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
   );
-  const externalPackages = yield* findExternalPackages(input.appDir, input.externalPackages ?? []);
+  const externalPackages = yield* findExternalPackages(
+    input.externalPackagesFrom ?? input.appDir,
+    input.externalPackages ?? [],
+    input.externalPackagesFrom !== undefined,
+  );
   const imported = new Set<string>();
   const isolate = input.environment === "isolate";
 

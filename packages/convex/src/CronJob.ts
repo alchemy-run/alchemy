@@ -11,14 +11,15 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Args, FunctionDeclaration } from "./Function.ts";
 
-/** One entry of `crons` of `Convex.Functions`: a function that Convex runs on a schedule. */
-export interface CronJob {
-  /** The name of the job. A push takes each name one time. */
-  readonly name: string;
+/**
+ * One entry of `crons` of `Convex.Functions`: a function that Convex runs on
+ * a schedule. Its key in `crons` is the name of the job.
+ */
+export interface CronJob<Path extends string = string> {
   /** A fixed interval, or a cron expression that Convex evaluates in UTC. */
   readonly schedule: Duration.Duration | Cron.Cron;
   /** The declaration of the mutation or action to run. */
-  readonly function: FunctionDeclaration<"mutation" | "action">;
+  readonly function: FunctionDeclaration<"mutation" | "action", Path>;
   /** The arguments, as the declaration's schema decodes them. */
   readonly args: unknown;
 }
@@ -33,16 +34,17 @@ type CronJobArgs<F extends FunctionDeclaration> =
  *
  * **Example:** Every hour, and every Monday at 09:00 UTC
  * ```typescript
- * Convex.cronJob("clear old messages", Duration.hours(1), ClearMessages, { olderThanDays: 30 });
- * Convex.cronJob("weekly digest", Cron.parseUnsafe("0 9 * * 1"), SendDigest);
+ * crons: {
+ *   "clear old messages": Convex.cronJob(Duration.hours(1), ClearMessages, { olderThanDays: 30 }),
+ *   "weekly digest": Convex.cronJob(Cron.parseUnsafe("0 9 * * 1"), SendDigest),
+ * }
  * ```
  */
 export const cronJob = <F extends FunctionDeclaration<"mutation" | "action">>(
-  name: string,
   schedule: Duration.Duration | Cron.Cron,
   fn: F,
   ...args: CronJobArgs<F>
-): CronJob => ({ name, schedule, function: fn, args: args[0] ?? {} });
+): CronJob<F["path"]> => ({ schedule, function: fn, args: args[0] ?? {} });
 
 const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
@@ -120,19 +122,21 @@ export interface CronJobSpec {
 
 /**
  * What Convex makes of `jobs`, as plain data. Throws when Convex refuses a
- * job: a name it has already, an invalid name, arguments that the schema of
- * the function refuses, or a schedule that it cannot run.
+ * job: an invalid name, arguments that the schema of the function refuses,
+ * or a schedule that it cannot run.
  */
-export const cronJobSpecs = (jobs: ReadonlyArray<CronJob>): ReadonlyArray<CronJobSpec> => {
+export const cronJobSpecs = (
+  jobs: Readonly<Record<string, CronJob>>,
+): ReadonlyArray<CronJobSpec> => {
   const crons = cronJobs();
-  for (const job of jobs) {
+  for (const [name, job] of Object.entries(jobs)) {
     const reference = makeFunctionReference<"mutation" | "action">(job.function.path);
     // oxlint-disable-next-line effecttsgo/schema-sync -- Convex's own list of jobs is filled by plain calls
     const args: Record<string, unknown> = Schema.encodeUnknownSync(job.function.args)(job.args);
     if (Cron.isCron(job.schedule)) {
-      crons.cron(job.name, convexCronExpression(job.name, job.schedule), reference, args);
+      crons.cron(name, convexCronExpression(name, job.schedule), reference, args);
     } else {
-      crons.interval(job.name, convexInterval(job.name, job.schedule), reference, args);
+      crons.interval(name, convexInterval(name, job.schedule), reference, args);
     }
   }
   return Object.entries(crons.crons).map(([name, job]) => {

@@ -61,6 +61,12 @@ export interface PushRequestInput {
    * runtime. With them the request is not the one that `convex deploy` builds.
    */
   readonly isolateDefine?: Readonly<Record<string, string>>;
+  /**
+   * Exploration: the folder whose `package.json` and `node_modules` name the
+   * external packages of the Node.js bundle, for a generated app that has no
+   * dependencies of its own.
+   */
+  readonly externalPackagesFrom?: string;
 }
 
 interface Implementation {
@@ -77,6 +83,7 @@ const bundleImplementation = Effect.fn(function* (input: {
   readonly externalPackages: ReadonlyArray<string>;
   readonly includeSourcesContent: boolean;
   readonly isolateDefine: Readonly<Record<string, string>> | undefined;
+  readonly externalPackagesFrom: string | undefined;
 }) {
   const { esbuild } = input.toolchain;
   const { appDir, includeSourcesContent } = input;
@@ -106,6 +113,9 @@ const bundleImplementation = Effect.fn(function* (input: {
       externalPackages: input.externalPackages,
       externalByRealPath: input.toolchain.rules.externalByRealPath,
       includeSourcesContent,
+      ...(input.externalPackagesFrom === undefined
+        ? {}
+        : { externalPackagesFrom: input.externalPackagesFrom }),
     });
     const auth = yield* bundleAuthConfig({ esbuild, appDir, dir });
     functions.push(...node.modules, ...(auth?.modules ?? []));
@@ -166,6 +176,7 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
       externalPackages: config.externalPackages,
       includeSourcesContent: config.includeSourcesContent,
       isolateDefine: input.isolateDefine,
+      externalPackagesFrom: input.externalPackagesFrom,
     });
   const app = yield* implement(root);
   const implementations = new Map<string, Implementation>();

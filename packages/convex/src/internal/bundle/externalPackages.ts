@@ -85,6 +85,8 @@ const findPackageJson = Effect.fn(function* (appDir: string) {
 export const findExternalPackages = Effect.fn(function* (
   appDir: string,
   allowList: ReadonlyArray<string>,
+  /** Exploration: stop for a listed package that cannot be external, where the CLI bundles it. */
+  strict = false,
 ) {
   const externalPackages = new Map<string, string>();
   if (allowList.length === 0) return externalPackages;
@@ -116,6 +118,12 @@ export const findExternalPackages = Effect.fn(function* (
   }
   // The CLI says nothing here, and bundles an import of such a package.
   const bundled = allowList.filter((name) => name !== "*" && !externalPackages.has(name));
+  if (bundled.length > 0 && strict) {
+    return yield* new InvalidConvexProject({
+      path: packageJsonPath,
+      message: `\`node.externalPackages\` lists ${bundled.join(", ")}, which cannot be left out of the bundle. A package is external only when ${packageJsonPath} lists it with a version from a registry, it is installed next to that file, and it is not convex.`,
+    });
+  }
   if (bundled.length > 0) {
     yield* Effect.logWarning(
       `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package is external only when ${packageJsonPath} lists it with a version from a registry, it is installed next to that file, and it is not convex.`,

@@ -38,10 +38,13 @@ import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import {
+  ActionRunner,
   Auth,
   type FunctionDeclaration,
   type FunctionKind,
   type Handler,
+  MutationRunner,
+  QueryRunner,
   Reader,
   Runner,
   Scheduler,
@@ -95,7 +98,7 @@ const servicesOf = (
   kind: FunctionDeclaration["kind"],
   ctx: AnyCtx,
 ): Context.Context<ServicesOf<FunctionKind>> => {
-  const auth = Context.make(Auth, ctx.auth);
+  const auth = Context.make(Auth, ctx.auth).pipe(Context.add(QueryRunner, ctx.runQuery));
   switch (kind) {
     case "query":
       return Context.add(auth, Reader, ctx.db) as Context.Context<ServicesOf<FunctionKind>>;
@@ -104,10 +107,13 @@ const servicesOf = (
         Context.add(Reader, ctx.db),
         Context.add(Writer, ctx.db as GenericMutationCtx<any>["db"]),
         Context.add(Scheduler, ctx.scheduler!),
+        Context.add(MutationRunner, ctx.runMutation!),
       ) as Context.Context<ServicesOf<FunctionKind>>;
     case "action":
       return auth.pipe(
         Context.add(Scheduler, ctx.scheduler!),
+        Context.add(MutationRunner, ctx.runMutation!),
+        Context.add(ActionRunner, ctx.runAction!),
         Context.add(Runner, {
           runQuery: (reference, args) => ctx.runQuery!(reference, args),
           runMutation: (reference, args) => ctx.runMutation!(reference, args),

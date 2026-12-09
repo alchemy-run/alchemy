@@ -72,10 +72,20 @@ export interface ModuleClass<Functions extends Declarations> extends AnyFunction
  * under a name that the paths of its functions do not start with.
  */
 export type ModulesByName<Modules> = {
-  readonly [Name in keyof Modules]: AnyFunctionModule & {
-    readonly functions: ReadonlyArray<{ readonly path: `${Name & string}:${string}` }>;
-  };
+  readonly [Name in keyof Modules]: Modules[Name] &
+    AnyFunctionModule & {
+      readonly functions: ReadonlyArray<{ readonly path: `${Name & string}:${string}` }>;
+    };
 };
+
+/** The path of every function that the classes in `Modules` list. */
+export type FunctionPaths<Modules> = {
+  [Name in keyof Modules]: Modules[Name] extends {
+    readonly functions: ReadonlyArray<{ readonly path: infer Path extends string }>;
+  }
+    ? Path
+    : never;
+}[keyof Modules];
 
 /** What {@link serve} gives for a declaration that is known only at run time. */
 type ServedFunction =

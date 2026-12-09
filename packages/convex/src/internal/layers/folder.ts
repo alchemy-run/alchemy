@@ -9,8 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { buildPushRequest } from "../bundle/pushRequest.ts";
-import { resolveConvexPackage } from "../bundle/toolchain.ts";
-import { type AppSpec, glueOf } from "./modules.ts";
+import { cliRulesOf, resolveConvexPackage } from "../bundle/toolchain.ts";
+import { type AppSpec, glueOf, type NodeOptions } from "./modules.ts";
 
 /** The parts of a hand-written app that a generated folder does not carry over. */
 const UNSUPPORTED = ["convex", "convex.json"];
@@ -86,9 +86,40 @@ export const writeGeneratedFiles = Effect.fn(function* <E, R>(
   return appDir;
 });
 
-/** Writes the generated app for the declarations and the Layer of `spec`. */
-export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: AppSpec }) =>
-  writeGeneratedFiles(input, (functionsDir, path) => {
+/**
+ * Stops for an option of `node` that the app's `convex` version does not
+ * know. Convex's own CLI of that version would leave it out of the request.
+ */
+export const checkNodeOptions = Effect.fn(function* (
+  node: NodeOptions | undefined,
+  convexVersion: string,
+) {
+  if (node?.defaultMemoryMb !== undefined && !cliRulesOf(convexVersion).nodeDefaultMemory) {
+    return yield* new InvalidConvexProject({
+      path: "node.defaultMemoryMb",
+      message: `\`node.defaultMemoryMb\` needs convex 1.51.0 or later, and the app has convex ${convexVersion}. Raise the convex version of the app, or remove the option.`,
+    });
+  }
+});
+
+/** `convex.json` of the generated app: the options of `node` and `bundler`, in Convex's own form. */
+const convexJson = (spec: AppSpec) => {
+  if (!("modules" in spec) || (spec.node === undefined && spec.bundler === undefined)) {
+    return undefined;
+  }
+  return { node: spec.node ?? {}, bundler: spec.bundler ?? {} };
+};
+
+/**
+ * Writes the generated app for the declarations and the Layer of `spec`,
+ * with a `convex.json` when the app has options of `node` or `bundler`.
+ */
+export const writeGeneratedApp = Effect.fn(function* (
+  input: GeneratedAppInput & { readonly spec: AppSpec },
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const appDir = yield* writeGeneratedFiles(input, (functionsDir) => {
     const relative = (module: string, target: string) => {
       const from = path.dirname(path.join(functionsDir, module));
       const specifier = path.relative(from, target).split(path.sep).join("/");
@@ -106,6 +137,15 @@ export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: Ap
       ),
     );
   });
+  const config = convexJson(input.spec);
+  if (config !== undefined) {
+    yield* fs.writeFileString(
+      path.join(appDir, "convex.json"),
+      `${JSON.stringify(config, null, 2)}\n`,
+    );
+  }
+  return appDir;
+});
 
 /**
  * The default runtime throws on `import.meta`, and a module class names its
@@ -118,14 +158,22 @@ export const WITHOUT_IMPORT_META_URL = { "import.meta.url": "undefined" };
  * not the request of `convex deploy`: that one keeps `import.meta.url`, and
  * the backend refuses it.
  */
-export const folderPushRequest = (input: Parameters<typeof writeGeneratedApp>[0]) =>
-  writeGeneratedApp(input).pipe(
-    Effect.flatMap((appDir) =>
-      buildPushRequest(
-        "modules" in input.spec ? { appDir, isolateDefine: WITHOUT_IMPORT_META_URL } : { appDir },
-      ),
-    ),
-  );
+export const folderPushRequest = Effect.fn(function* (
+  input: Parameters<typeof writeGeneratedApp>[0],
+) {
+  const { spec } = input;
+  if (!("modules" in spec)) {
+    return yield* buildPushRequest({ appDir: yield* writeGeneratedApp(input) });
+  }
+  const rootDir = yield* refuseHandWritten(input.rootDir);
+  yield* checkNodeOptions(spec.node, (yield* resolveConvexPackage(rootDir)).version);
+  return yield* buildPushRequest({
+    appDir: yield* writeGeneratedApp(input),
+    isolateDefine: WITHOUT_IMPORT_META_URL,
+    // The generated app has no dependencies of its own: the app's folder names them.
+    externalPackagesFrom: rootDir,
+  });
+});
 
 /**
  * Exploration, for an app whose modules come from another source than

@@ -11,6 +11,8 @@ import { existsSync, realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
+import { type AuthConfig, type AuthValue, isEnvironmentVariable } from "../../AuthConfig.ts";
+import type { Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { AnyHttpModule } from "../../HttpModule.ts";
@@ -50,6 +52,32 @@ export interface HttpSpec {
   readonly name: string;
 }
 
+/** `node` of `Convex.Functions`: the `node` object of Convex's `convex.json`. */
+export interface NodeOptions {
+  /** The Node.js version of the app's Node.js actions, such as `"22"`. */
+  readonly nodeVersion?: string;
+  /** The memory of a Node.js action, in megabytes. It needs convex 1.51.0 or later. */
+  readonly defaultMemoryMb?: number;
+  /**
+   * The packages that the bundle of a Node.js module leaves out, by name.
+   * Convex installs them on the deployment. `"*"` stands for every
+   * dependency of the app's `package.json`.
+   */
+  readonly externalPackages?: ReadonlyArray<string>;
+}
+
+/** `bundler` of `Convex.Functions`: the `bundler` object of Convex's `convex.json`. */
+export interface BundlerOptions {
+  /** Whether the source maps hold the source text. */
+  readonly includeSourcesContent?: boolean;
+}
+
+/** A component that the app mounts: its name and the import specifier of its definition. */
+export interface ComponentSpec {
+  readonly name: string;
+  readonly from: string;
+}
+
 /** What a deploy learns about the app. Plain data, so it can be a resource prop. */
 export interface ModulesSpec {
   readonly modules: ReadonlyArray<ModuleSpec>;
@@ -60,6 +88,10 @@ export interface ModulesSpec {
   };
   readonly crons?: { readonly jobs: ReadonlyArray<CronJobSpec> };
   readonly http?: HttpSpec;
+  readonly auth?: AuthConfig;
+  readonly components?: ReadonlyArray<ComponentSpec>;
+  readonly node?: NodeOptions;
+  readonly bundler?: BundlerOptions;
 }
 
 export interface ModuleInput {
@@ -74,9 +106,20 @@ export interface ModuleInput {
 export interface AppInput {
   readonly modules: ReadonlyArray<ModuleInput>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
-  readonly crons?: ReadonlyArray<CronJob> | undefined;
+  readonly crons?: Readonly<Record<string, CronJob>> | undefined;
   readonly http?: AnyHttpModule | undefined;
+  /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
+  readonly auth?: unknown;
+  readonly components?: Readonly<Record<string, Component<string, unknown>>> | undefined;
+  readonly node?: NodeOptions | undefined;
+  readonly bundler?: BundlerOptions | undefined;
 }
+
+/** The props that need Convex's own bundler, which the generated folder gets. */
+export const folderOnly = (spec: Pick<ModulesSpec, "components" | "node">) => [
+  ...((spec.components ?? []).length > 0 ? ["`components`"] : []),
+  ...((spec.node?.externalPackages ?? []).length > 0 ? ["`node.externalPackages`"] : []),
+];
 
 const fileOf = (main: string) =>
   main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main);
@@ -101,13 +144,11 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
     app.modules.length === 0 &&
-    app.schema === undefined &&
-    app.crons === undefined &&
-    app.http === undefined
+    [app.schema, app.crons, app.http, app.auth, app.components].every((prop) => prop === undefined)
   ) {
     return yield* invalid(
       "modules",
-      "`modules` is empty, and there is no `schema`, `crons` or `http`. Pass at least one `Convex.Module` class.",
+      "`modules` is empty, and there is no `schema`, `crons`, `http`, `auth` or `components`. Pass at least one `Convex.Module` class.",
     );
   }
 
@@ -278,20 +319,21 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
 
   let crons: ModulesSpec["crons"];
   if (app.crons !== undefined) {
-    for (const job of app.crons) {
+    for (const [name, job] of Object.entries(app.crons)) {
       const { path } = job.function;
       const kind = kindOf.get(path);
+      // The types of `crons` say the same when `modules` is written next to it.
       if (kind === undefined) {
         return yield* invalid(
           "crons",
-          `The cron job "${job.name}" runs "${path}", and no module in \`modules\` lists that function. Add the module that serves it to \`modules\`.`,
+          `The cron job "${name}" runs "${path}", and no module in \`modules\` lists that function. Add the module that serves it to \`modules\`.`,
         );
       }
       // The type of `Convex.cronJob` says the same for a declaration.
       if (kind === "query") {
         return yield* invalid(
           "crons",
-          `The cron job "${job.name}" runs "${path}", which is a query. Convex schedules only mutations and actions.`,
+          `The cron job "${name}" runs "${path}", which is a query. Convex schedules only mutations and actions.`,
         );
       }
     }
@@ -305,11 +347,37 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       ? undefined
       : yield* place(app.http, "the HTTP module", false, (other) => other.kind === "http");
 
+  const components: Array<ComponentSpec> = [];
+  for (const [name, component] of Object.entries(app.components ?? {})) {
+    // The types of `components` say the same. A value can reach it by another way.
+    if (component.name !== name) {
+      return yield* invalid(
+        "components",
+        `\`components\` holds under "${name}" the component "${component.name}". The key is the name that the app mounts the component under, and the handlers call it by the name of the value.`,
+      );
+    }
+    if (component.from.startsWith(".") || component.from.startsWith("/")) {
+      return yield* invalid(
+        "components",
+        `The component "${name}" comes from "${component.from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config": a component in a folder of the app is not built yet.`,
+      );
+    }
+    components.push({ name, from: component.from });
+  }
+
+  const memory = app.node?.defaultMemoryMb;
+  if (memory !== undefined && !Number.isInteger(memory)) {
+    return yield* invalid("node", "`node.defaultMemoryMb` must be an integer.");
+  }
+
   const spec: ModulesSpec = {
     modules: specs,
     ...(schema === undefined ? {} : { schema }),
     ...(crons === undefined ? {} : { crons }),
     ...(http === undefined ? {} : { http }),
+    ...(components.length === 0 ? {} : { components }),
+    ...(app.node === undefined ? {} : { node: app.node }),
+    ...(app.bundler === undefined ? {} : { bundler: app.bundler }),
   };
   return spec;
 });
@@ -331,8 +399,90 @@ export const glueOf = (
   importPath: (module: string, target: string) => string,
 ): Effect.Effect<ReadonlyArray<GlueModule>, InvalidConvexProject> =>
   "modules" in spec
-    ? Effect.succeed(moduleGlue(spec, importPath))
+    ? checkAuth(spec.auth).pipe(Effect.map(() => moduleGlue(spec, importPath)))
     : glueModules(spec, (module) => importPath(module, spec.main));
+
+/** The name of a variable, as it can stand after `process.env.` in a module. */
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Checks the values of the auth config. It runs at the push, when an output
+ * of another resource is a value.
+ */
+const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
+  for (const [index, provider] of (auth?.providers ?? []).entries()) {
+    for (const [key, value] of Object.entries(provider)) {
+      const invalid = (message: string) =>
+        new InvalidConvexProject({ path: `auth.providers[${index}].${key}`, message });
+      const checked: unknown = value;
+      if (isEnvironmentVariable(checked)) {
+        if (!VARIABLE_NAME.test(checked.environmentVariable)) {
+          return yield* invalid(
+            `"${checked.environmentVariable}" cannot be the name of an environment variable: use letters, digits and _, and start with a letter or _.`,
+          );
+        }
+      } else if (typeof checked !== "string") {
+        return yield* invalid(
+          `\`${key}\` of the auth provider ${index + 1} is ${JSON.stringify(checked)}. It must be a text, or \`Convex.environmentVariable("NAME")\`.`,
+        );
+      }
+    }
+  }
+});
+
+/**
+ * `auth.config` of the functions folder, from the providers as data. A value
+ * that names a variable becomes `process.env.<name>`, which the backend
+ * evaluates with the variables of the deployment.
+ */
+const authGlue = (auth: AuthConfig): GlueModule => {
+  const text = (value: AuthValue) =>
+    isEnvironmentVariable(value)
+      ? `process.env.${value.environmentVariable}`
+      : JSON.stringify(value);
+  return {
+    module: "auth.config",
+    node: false,
+    text: [
+      `// \`auth.config.ts\` of the app. Alchemy wrote it from \`auth\` of \`Convex.Functions\`.`,
+      `export default {`,
+      `  providers: [`,
+      ...auth.providers.map(
+        (provider) =>
+          `    { ${Object.entries(provider)
+            .map(([key, value]) => `${JSON.stringify(key)}: ${text(value)}`)
+            .join(", ")} },`,
+      ),
+      `  ],`,
+      `};`,
+      ``,
+    ].join("\n"),
+  };
+};
+
+/**
+ * `convex.config` of the functions folder: the app with its components.
+ * Convex finds a component only from a static import in this file.
+ */
+const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
+  module: "convex.config",
+  node: false,
+  text: [
+    `import { defineApp } from "convex/server";`,
+    ...components.map(
+      (component, index) => `import component${index} from ${JSON.stringify(component.from)};`,
+    ),
+    ``,
+    `const app = defineApp();`,
+    ...components.map(
+      (component, index) =>
+        `app.use(component${index}, { name: ${JSON.stringify(component.name)} });`,
+    ),
+    ``,
+    `export default app;`,
+    ``,
+  ].join("\n"),
+});
 
 /** A name for the imported class that no export of the generated module has. */
 const localName = (preferred: string, taken: ReadonlySet<string>) => {
@@ -427,5 +577,7 @@ export function moduleGlue(
     ...(spec.schema === undefined ? [] : [schemaGlue(spec.schema.exported)]),
     ...(spec.crons === undefined ? [] : [cronsGlue(spec.crons.jobs)]),
     ...(spec.http === undefined ? [] : [http(spec.http)]),
+    ...(spec.auth === undefined ? [] : [authGlue(spec.auth)]),
+    ...((spec.components ?? []).length === 0 ? [] : [configGlue(spec.components ?? [])]),
   ];
 }

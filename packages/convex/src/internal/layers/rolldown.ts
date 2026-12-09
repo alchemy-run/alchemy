@@ -15,8 +15,8 @@ import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { Module } from "../bundle/modules.ts";
 import type { PushRequest } from "../bundle/pushRequest.ts";
 import { resolveConvexPackage } from "../bundle/toolchain.ts";
-import { refuseHandWritten, WITHOUT_IMPORT_META_URL } from "./folder.ts";
-import { type AppSpec, glueOf, sourceOf } from "./modules.ts";
+import { checkNodeOptions, refuseHandWritten, WITHOUT_IMPORT_META_URL } from "./folder.ts";
+import { type AppSpec, folderOnly, glueOf, type ModulesSpec, sourceOf } from "./modules.ts";
 
 const GLUE = "\0convex-glue:";
 const ASYNC_HOOKS = "\0convex-async-hooks";
@@ -67,6 +67,8 @@ const bundle = Effect.fn(function* (input: {
   readonly texts: ReadonlyMap<string, string>;
   readonly environment: Environment;
   readonly pure: ReadonlyArray<string>;
+  /** `bundler.includeSourcesContent`: the source maps hold the source text. */
+  readonly sourcesContent: boolean;
 }) {
   const path = yield* Path.Path;
   const isolate = input.environment === "isolate";
@@ -90,10 +92,11 @@ const bundle = Effect.fn(function* (input: {
       format: "esm",
       dir: input.outDir,
       sourcemap: "hidden",
-      // As the Convex CLI: no source text in the maps, short names, and the
-      // code keeps its lines. Alchemy's default (`dce-only`, with comments and
-      // source text) made a request five times as large.
-      sourcemapExcludeSources: true,
+      // As the Convex CLI: no source text in the maps unless the app asks for
+      // it, short names, and the code keeps its lines. Alchemy's default
+      // (`dce-only`, with comments and source text) made a request five times
+      // as large.
+      sourcemapExcludeSources: !input.sourcesContent,
       minify: { compress: true, mangle: true, codegen: { removeWhitespace: false } },
       comments: { legal: true, annotation: false, jsdoc: false },
       entryFileNames: "[name].js",
@@ -137,6 +140,17 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
   const path = yield* Path.Path;
   const rootDir = yield* refuseHandWritten(input.rootDir);
   const { version } = yield* resolveConvexPackage(rootDir);
+  const options: Pick<ModulesSpec, "components" | "node" | "bundler"> =
+    "modules" in input.spec ? input.spec : {};
+  // What only Convex's own bundler does is never left out without a sign.
+  const needsFolder = folderOnly(options);
+  if (needsFolder.length > 0) {
+    return yield* new InvalidConvexProject({
+      path: needsFolder.join(", "),
+      message: `Alchemy's bundler cannot push ${needsFolder.join(" and ")}: only Convex's bundler does that. Remove \`via: "rolldown"\`, and the push goes through a generated folder and Convex's bundler.`,
+    });
+  }
+  yield* checkNodeOptions(options.node, version);
   const modules = yield* glueOf(input.spec, (_module, target) => target);
   const source = sourceOf(input.spec);
   // A copy of what is pushed, to look at. The request is made from memory.
@@ -152,11 +166,14 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
           texts,
           environment,
           pure: input.pure ?? [],
+          sourcesContent: options.bundler?.includeSourcesContent ?? false,
         });
   const textsOf = (keep: (module: (typeof modules)[number]) => boolean) =>
     new Map(modules.filter(keep).map((module) => [module.module, module.text]));
+  /** The modules that the server evaluates each as one file. */
+  const ALONE = ["schema", "auth.config"];
 
-  // The server evaluates the definition and the schema each as one file.
+  // The server evaluates the definition, the schema and the auth config each as one file.
   const single = Effect.fn(function* (name: string, texts: ReadonlyMap<string, string>) {
     const built = yield* part(name, "isolate", texts);
     if (built.length > 1) {
@@ -172,10 +189,14 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
     "schema",
     textsOf((module) => module.module === "schema"),
   );
+  const auth = yield* single(
+    "auth",
+    textsOf((module) => module.module === "auth.config"),
+  );
   const isolate = yield* part(
     "isolate",
     "isolate",
-    textsOf((module) => module.module !== "schema" && !module.node),
+    textsOf((module) => !ALONE.includes(module.module) && !module.node),
   );
   const node = yield* part(
     "node",
@@ -196,12 +217,17 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
       definition,
       dependencies: [],
       schema: schema ?? null,
-      changedModules: [...isolate, ...node],
+      // The order of Convex's own bundler: the auth config comes last.
+      changedModules: [...isolate, ...node, ...(auth === undefined ? [] : [auth])],
       unchangedModuleHashes: [],
       udfServerVersion: version,
     },
     componentDefinitions: [],
     nodeDependencies: [],
+    ...(options.node?.nodeVersion === undefined ? {} : { nodeVersion: options.node.nodeVersion }),
+    ...(options.node?.defaultMemoryMb === undefined
+      ? {}
+      : { nodeDefaultMemoryMb: options.node.defaultMemoryMb }),
     forCodegen: false,
   };
   return request;

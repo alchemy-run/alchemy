@@ -15,7 +15,15 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
-import { Auth, Runner, Scheduler, type ServicesOf } from "./Function.ts";
+import {
+  ActionRunner,
+  Auth,
+  MutationRunner,
+  QueryRunner,
+  Runner,
+  Scheduler,
+  type ServicesOf,
+} from "./Function.ts";
 import { deploymentVariables, runtimeContext } from "./internal/runtime.ts";
 import { type ModuleBase, ModuleTypeId } from "./Module.ts";
 
@@ -50,6 +58,9 @@ const servicesOf = (ctx: GenericActionCtx<any>): Context.Context<HttpServices> =
       runAction: (reference, args) => ctx.runAction(reference, args),
     }),
     Context.add(RuntimeContext, runtimeContext),
+    Context.add(QueryRunner, (reference, ...args) => ctx.runQuery(reference, ...args)),
+    Context.add(MutationRunner, (reference, ...args) => ctx.runMutation(reference, ...args)),
+    Context.add(ActionRunner, (reference, ...args) => ctx.runAction(reference, ...args)),
   );
 
 /**

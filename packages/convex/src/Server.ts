@@ -9,6 +9,8 @@
  * ```
  */
 export * from "./Action.ts";
+export * from "./AuthConfig.ts";
+export * from "./Component.ts";
 export * from "./CronJob.ts";
 export * from "./Function.ts";
 export * from "./HttpModule.ts";
