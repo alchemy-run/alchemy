@@ -5,17 +5,14 @@ import { inMemoryState } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import { expectFound } from "./lookup.ts";
-import { loadState, podmanExists, run, tags, userDirectory } from "./systemd.ts";
+import { loadState, run, tags, userDirectory } from "./systemd.ts";
 
 const { test } = Test.make({ providers: Quadlet.providers(), state: inMemoryState() });
 
 // A registry nothing listens on: the pull fails, and the failure names the pull.
 const UNREACHABLE = "localhost:1/alchemy-test/artifact:1";
-
-// An artifact on a registry the machine can reach, such as one pushed to a local
-// registry with `podman artifact push`. Set it to run the pull end to end.
-const REAL = process.env.QUADLET_TEST_ARTIFACT;
 
 test.provider(
   "generates a unit for an artifact file, and runs its pull",
@@ -61,21 +58,67 @@ test.provider(
   { tags: tags("artifact"), timeout: 120_000 },
 );
 
-test.provider.skipIf(REAL === undefined)(
-  "pulls an artifact and leaves it in the store on destroy",
+test.provider(
+  "pulls an artifact from a registry it can reach and leaves it in the store on destroy",
   (stack) =>
     Effect.gen(function* () {
-      const reference = REAL!;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = `alchemy-test-quadlet-artifact-real-${stack.stage}`.toLowerCase();
       yield* stack.destroy();
+
+      // A registry of our own, on the port Podman picks, so the test needs nothing from the machine.
+      const registryProps: Quadlet.ContainerProps = {
+        name: `${base}-registry`,
+        image: "docker.io/library/registry:2",
+        ports: [{ internal: 5000 }],
+        scope: "user",
+      };
+      const registry = yield* stack.deploy(Quadlet.Container("Registry", registryProps));
+      const port = yield* run(["podman", "port", registry.objectName, "5000"]).pipe(
+        Effect.flatMap((result) => {
+          const found = /:(\d+)\s*$/m.exec(result.stdout)?.[1];
+          return found === undefined
+            ? Effect.fail(new Error(`podman port printed '${result.stdout}'`))
+            : Effect.succeed(found);
+        }),
+      );
+      const reference = `localhost:${port}/alchemy-test/config:1`;
+
+      // Push a file to it, then drop the local copy, so the unit's pull is the only way it gets back.
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "quadlet-artifact-" });
+      const file = path.join(directory, "config.txt");
+      yield* fs.writeFileString(file, "from the registry");
+      expect((yield* run(["podman", "artifact", "add", reference, file])).exitCode).toBe(0);
+      yield* run(["podman", "artifact", "push", "--tls-verify=false", reference]).pipe(
+        Effect.flatMap((result) =>
+          result.exitCode === 0 ? Effect.void : Effect.fail(new Error(result.stdout)),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 20 }),
+      );
+      expect((yield* run(["podman", "artifact", "rm", reference])).exitCode).toBe(0);
+      expect((yield* run(["podman", "artifact", "inspect", reference])).exitCode).not.toBe(0);
+
       const artifact = yield* stack.deploy(
-        Quadlet.Artifact("Config", { artifact: reference, tlsVerify: false, scope: "user" }),
+        Effect.gen(function* () {
+          yield* Quadlet.Container("Registry", registryProps);
+          return yield* Quadlet.Artifact("Config", {
+            name: base,
+            artifact: reference,
+            tlsVerify: false,
+            scope: "user",
+          });
+        }),
       );
       expect(artifact.unitName).toMatch(/-artifact\.service$/);
       expect((yield* run(["podman", "artifact", "inspect", reference])).exitCode).toBe(0);
       yield* expectFound(Quadlet.Artifact.lookup({ name: artifact.name, scope: "user" }), artifact);
+
       yield* stack.destroy();
-      expect(yield* podmanExists("image", reference)).toBe(false);
+      expect(yield* loadState(artifact.unitName)).toBe("not-found");
+      // The unit only pulls, and removing it keeps what it pulled, as it does for an image.
       expect((yield* run(["podman", "artifact", "inspect", reference])).exitCode).toBe(0);
-    }),
-  { tags: tags("artifact"), timeout: 180_000 },
+      yield* run(["podman", "artifact", "rm", reference]);
+    }).pipe(Effect.scoped),
+  { tags: tags("artifact"), timeout: 300_000 },
 );
