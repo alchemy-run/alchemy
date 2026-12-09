@@ -8,6 +8,7 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import { authFileOf, makeStaged, stageDirOf, type RegistryAuth } from "./internal/stage.ts";
 import { mergeSections } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -46,8 +47,14 @@ export interface ImageProps extends QuadletProps {
   /** Delay between retries, such as `10s`. */
   retryDelay?: string;
   /**
+   * Registry credentials for the pull. They are written to a `0600` `auth.json`
+   * beside the unit and passed as `AuthFile=`, so they never reach the unit file.
+   * Wins over `authFile`.
+   */
+  auth?: RegistryAuth;
+  /**
    * Path, on the host, of a registry credentials file (`auth.json`) for the pull.
-   * Keep the credentials out of the stack: the file is read on the host.
+   * Use it when the credentials already live on the host.
    */
   authFile?: string;
   /** Directory, on the host, of registry certificates. */
@@ -91,7 +98,19 @@ export interface Image extends Resource<
  * ```
  *
  * ### Private registries
- * **Example:** Pull with a credentials file on the host
+ * **Example:** Pull with credentials Alchemy stages on the host
+ * ```typescript
+ * const image = yield* Quadlet.Image("Api", {
+ *   image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+ *   auth: {
+ *     registry: "ghcr.io",
+ *     username: "deploy",
+ *     password: Redacted.make(token),
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** Pull with a credentials file already on the host
  * ```typescript
  * const image = yield* Quadlet.Image("Api", {
  *   image: "ghcr.io/acme/api@sha256:0123456789abcdef",
@@ -110,9 +129,19 @@ export const ImageProvider = () =>
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<ImageProps>({
         kind: "image",
-        specOf: (props, name) => ({
+        prepare: (props, name, transport) => {
+          const auth = props.auth;
+          return auth === undefined
+            ? Effect.succeed(undefined)
+            : Effect.gen(function* () {
+                const dir = yield* stageDirOf(transport, props.scope ?? "system", "image", name);
+                return yield* makeStaged(dir, [yield* authFileOf(auth)]);
+              });
+        },
+        specOf: (props, name, staged) => ({
           kind: "image",
           name,
+          inputs: staged?.hash,
           body: mergeSections(
             {
               ...(props.pull ? { Policy: props.pull } : {}),
@@ -124,7 +153,11 @@ export const ImageProvider = () =>
               ...(props.allTags ? { AllTags: "true" } : {}),
               ...(props.retry === undefined ? {} : { Retry: String(props.retry) }),
               ...(props.retryDelay ? { RetryDelay: props.retryDelay } : {}),
-              ...(props.authFile ? { AuthFile: props.authFile } : {}),
+              ...(staged
+                ? { AuthFile: `${staged.dir}/auth.json` }
+                : props.authFile
+                  ? { AuthFile: props.authFile }
+                  : {}),
               ...(props.certDir ? { CertDir: props.certDir } : {}),
             },
             props.options,

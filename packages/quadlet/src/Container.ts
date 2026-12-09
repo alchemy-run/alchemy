@@ -20,15 +20,25 @@ export type RestartPolicy =
   | "on-abort"
   | "always";
 
+/** An image another Quadlet file provides: a `Quadlet.Image` or `Quadlet.Build`. */
+export interface ImageReference {
+  /** How a Quadlet file refers to it: `<name>.image` or `<name>.build`. */
+  readonly ref: string;
+  /** Hash of the file that provides it, which changes when the image does. */
+  readonly contentHash?: string;
+}
+
 export interface ContainerProps extends QuadletProps, TypedContainerProps {
   /**
    * The container image, rendered as `Image=` in `[Container]`: a registry
-   * reference, or the `ref` of a `Quadlet.Image` or `Quadlet.Build` file.
+   * reference, or a `Quadlet.Image` or `Quadlet.Build`.
    *
-   * A tag is resolved once on each host, when the image is first pulled, so
-   * pin a digest (`image@sha256:…`) to control what runs.
+   * Pass the resource itself, not its `ref`, and the container restarts when
+   * the image is pulled or rebuilt: only then does a change to the image reach
+   * this container's file. A tag is resolved once on each host, when the image
+   * is first pulled, so pin a digest (`image@sha256:…`) to control what runs.
    */
-  image: string;
+  image: string | ImageReference;
   /**
    * Further keys of the `[Container]` section, for anything the typed props do
    * not cover. A key set here replaces the typed one of the same name, whole.
@@ -205,7 +215,8 @@ export const ContainerProvider = () =>
           kind: "container",
           name,
           body: mergeSections(renderContainer(props), props.container),
-          first: ["Image", props.image],
+          first: ["Image", typeof props.image === "string" ? props.image : props.image.ref],
+          inputs: typeof props.image === "string" ? undefined : props.image.contentHash,
           unit: props.unit,
           // A container that pulls its image inside its own start would hit systemd's 90s default.
           service: mergeSections(

@@ -101,7 +101,7 @@ export interface Transport {
   /** Run a command. A non-zero exit is a result; only a failure to run it is an error. */
   readonly exec: (
     argv: ReadonlyArray<string>,
-    options?: { readonly stdin?: string },
+    options?: { readonly stdin?: string | Uint8Array },
   ) => Effect.Effect<ExecResult, HostError>;
   readonly readFileIfPresent: (file: string) => Effect.Effect<string | undefined, HostError>;
   /** Write through a temporary file and a rename, creating the directory. */
@@ -139,12 +139,15 @@ export const makeTransports = Effect.gen(function* () {
     host: QuadletHost | undefined,
     bin: string,
     args: ReadonlyArray<string>,
-    stdin: string | undefined,
+    stdin: string | Uint8Array | undefined,
   ): Effect.Effect<ExecResult, HostError> =>
     spawner
       .spawn(
         ChildProcess.make(bin, [...args], {
-          stdin: stdin === undefined ? "ignore" : Stream.make(new TextEncoder().encode(stdin)),
+          stdin:
+            stdin === undefined
+              ? "ignore"
+              : Stream.make(typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin),
           stdout: "pipe",
           stderr: "pipe",
           detached: false,

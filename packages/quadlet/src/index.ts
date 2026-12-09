@@ -1,3 +1,4 @@
+export * from "./Build.ts";
 export * from "./Container.ts";
 export * from "./Image.ts";
 export type { HostInput, QuadletHost } from "./internal/host.ts";
@@ -10,6 +11,7 @@ export {
   type QuadletSection,
   type QuadletValue,
 } from "./internal/quadlet.ts";
+export { QuadletStageError, type BuildSource, type RegistryAuth } from "./internal/stage.ts";
 export type { UnitScope, UnitState } from "./internal/systemctl.ts";
 export type {
   HealthCheck,

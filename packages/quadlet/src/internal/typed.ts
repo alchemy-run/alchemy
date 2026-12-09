@@ -187,6 +187,10 @@ export const renderShared = (props: SharedTypedProps): Record<string, QuadletVal
   return section;
 };
 
+/** `key=value` words for keys systemd splits on whitespace (`Environment=`, `Label=`, `BuildArg=`), sorted by key. */
+export const assignments = (record: Record<string, string> | undefined) =>
+  entries(record).map((entry) => word(literal(entry)));
+
 /** `Label=` is split on whitespace: each `key=value` is one quoted word. */
 export const renderLabels = (labels: Record<string, string> | undefined, extra: string[] = []) =>
   [...entries(labels), ...extra].map((label) => word(literal(label)));
