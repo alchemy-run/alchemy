@@ -113,10 +113,10 @@ export type BackendServiceProps = {
    */
   loadBalancingScheme?: string;
   /**
-   * Backend timeout in seconds. Leave it unset for serverless NEG backends
-   * (Cloud Run, Cloud Functions, App Engine): Google rejects any value there.
-   * Unset, Alchemy sends none and Google applies its default (30 seconds for
-   * other backends); removing it later leaves the current timeout in place.
+   * Backend timeout in seconds. Serverless NEG backends take their
+   * request timeout from the serverless service, so leave this at the
+   * default for them.
+   * @default 30
    */
   timeoutSec?: number;
   /**
@@ -601,9 +601,7 @@ export const BackendServiceProvider = () =>
       const desiredDescription = encodeDescription(news.description, desiredLabels);
       const protocol = news.protocol ?? DEFAULT_PROTOCOL;
       const loadBalancingScheme = news.loadBalancingScheme ?? DEFAULT_SCHEME;
-      // Sent only when set: Google rejects any timeout on a backend service
-      // whose backends are serverless NEGs, the default one included.
-      const timeoutSec = news.timeoutSec;
+      const timeoutSec = news.timeoutSec ?? DEFAULT_TIMEOUT_SEC;
       const enableCDN = news.enableCDN === true;
       const desiredBackends = (news.backends ?? []).map((backend) => ({
         group: backend.group,
@@ -663,8 +661,7 @@ export const BackendServiceProvider = () =>
         return yield* new BackendServiceNotResolved({ resourceName: name });
       }
 
-      const timeoutChanged =
-        timeoutSec !== undefined && (current.timeoutSec ?? DEFAULT_TIMEOUT_SEC) !== timeoutSec;
+      const timeoutChanged = (current.timeoutSec ?? DEFAULT_TIMEOUT_SEC) !== timeoutSec;
       const protocolChanged = (current.protocol ?? DEFAULT_PROTOCOL) !== protocol;
       const descriptionChanged = (current.description ?? "") !== desiredDescription;
       const enableCDNChanged = (current.enableCDN === true) !== enableCDN;
