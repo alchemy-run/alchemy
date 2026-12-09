@@ -812,9 +812,6 @@ const serviceInstanceDeploy = Query.fn((environmentId: string, serviceId: string
   Railway.serviceInstanceDeployV2({ environmentId, serviceId }),
 );
 
-// Railway keeps one service per project with an instance per environment.
-// Scoping by `environmentId` removes only that instance; Railway drops the
-// service once no instances remain. Omitting it deletes every environment.
 // Railway does not fan an existing service out to other environments, so a
 // Service attaching to one in a new environment adds its instance through
 // the environment config, as Railway's own IaC does.
@@ -837,6 +834,9 @@ const ensureInstance = (input: {
     return yield* waitForInstance(input.environmentId, input.serviceId);
   });
 
+// Railway keeps one service per project with an instance per environment.
+// Scoping by `environmentId` removes only that instance; Railway drops the
+// service once no instances remain. Omitting it deletes every environment.
 const serviceDelete = Query.fn((id: string, environmentId: string | undefined) =>
   Railway.serviceDelete({ id, environmentId }),
 );
