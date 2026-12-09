@@ -2,10 +2,10 @@ import type * as customHostnames from "@distilled.cloud/cloudflare/custom-hostna
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
+import type { Attributes } from "../CustomHostname/CustomHostname.ts";
 import type { SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
 import type { Zone } from "../Zone/Zone.ts";
-import type { Attributes } from "../CustomHostname/CustomHostname.ts";
 
 /** Options shared by the `SSL and Certificates` bindings. */
 export interface SslAndCertificatesTokenOptions {
@@ -76,7 +76,10 @@ export interface ReadSslAndCertificatesClient {
 export interface ReadSslAndCertificates extends Binding.Service<
   ReadSslAndCertificates,
   "Cloudflare.Ssl.ReadSslAndCertificates",
-  (zone: Zone, options?: SslAndCertificatesTokenOptions) => Effect.Effect<ReadSslAndCertificatesClient>
+  (
+    zone: Zone,
+    options?: SslAndCertificatesTokenOptions,
+  ) => Effect.Effect<ReadSslAndCertificatesClient>
 > {}
 
 export const ReadSslAndCertificates = Binding.Service<ReadSslAndCertificates>(

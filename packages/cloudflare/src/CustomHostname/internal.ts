@@ -168,4 +168,3 @@ export const buildSslBody = (ssl: Ssl | undefined) => ({
   customCsrId: ssl?.customCsrId,
   settings: ssl?.settings,
 });
-
