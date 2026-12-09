@@ -19,8 +19,8 @@ import R2AccountTokenWorker, {
 import R2AccountWorker from "./fixtures/account-worker.ts";
 
 /**
- * Live tests for the account-level R2 bindings, `WriteWorkersR2Storage` and
- * `ReadWorkersR2Storage`: buckets made, read and deleted at runtime, each binding on
+ * Live tests for the account-level R2 bindings, `WriteR2Storage` and
+ * `ReadR2Storage`: buckets made, read and deleted at runtime, each binding on
  * a token with exactly its one permission group.
  */
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -187,7 +187,7 @@ const create = (url: string) =>
 
 describe.sequential("R2 account binding", () => {
   test(
-    "WriteWorkersR2Storage creates, gets, lists and deletes a bucket",
+    "WriteR2Storage creates, gets, lists and deletes a bucket",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "life");
@@ -210,7 +210,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteWorkersR2Storage createBucket of a taken name fails BucketAlreadyExists",
+    "WriteR2Storage createBucket of a taken name fails BucketAlreadyExists",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "twice");
@@ -225,7 +225,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteWorkersR2Storage makes, finds and deletes a bucket in the EU jurisdiction",
+    "WriteR2Storage makes, finds and deletes a bucket in the EU jurisdiction",
     Effect.gen(function* () {
       const { url, stage } = yield* stack;
       const name = yield* bucketName(stage, "eu");
@@ -247,7 +247,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test.provider(
-    "WriteWorkersR2Storage deleteBucket of a bucket with objects in it fails BucketNotEmpty",
+    "WriteR2Storage deleteBucket of a bucket with objects in it fails BucketNotEmpty",
     () =>
       Effect.gen(function* () {
         const { url, stage } = yield* stack;
@@ -275,7 +275,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteWorkersR2Storage createBucket with a name Cloudflare refuses fails InvalidBucketName",
+    "WriteR2Storage createBucket with a name Cloudflare refuses fails InvalidBucketName",
     Effect.gen(function* () {
       const { url } = yield* stack;
       // R2 takes lowercase letters, digits and hyphens (measured).
@@ -287,7 +287,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "WriteWorkersR2Storage with a token from the Secrets Store creates and deletes a bucket",
+    "WriteR2Storage with a token from the Secrets Store creates and deletes a bucket",
     Effect.gen(function* () {
       const { tokenUrl, stage } = yield* stack;
       const name = yield* bucketName(stage, "token");
@@ -301,7 +301,7 @@ describe.sequential("R2 account binding", () => {
   );
 
   test(
-    "ReadWorkersR2Storage lists and reads buckets",
+    "ReadR2Storage lists and reads buckets",
     Effect.gen(function* () {
       const { tokenUrl, stage } = yield* stack;
       const name = yield* bucketName(stage, "read");
@@ -320,8 +320,8 @@ describe.sequential("R2 account binding", () => {
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
-        // The token Worker's WriteWorkersR2Storage reads its token from the Secrets
-        // Store, so its minted token is for ReadWorkersR2Storage alone.
+        // The token Worker's WriteR2Storage reads its token from the Secrets
+        // Store, so its minted token is for ReadR2Storage alone.
         expect(yield* mintedTokens(stage)).toEqual({
           R2AccountWorkerToken: ["Workers R2 Storage Write"],
           R2AccountTokenWorkerToken: ["Workers R2 Storage Read"],

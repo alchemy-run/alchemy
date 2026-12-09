@@ -10,20 +10,16 @@ import type { Credentials } from "../Credentials.ts";
 import { authorizeWith, retrySecretRead } from "../HttpClientUtils.ts";
 import { ReadSecret, type SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Bucket } from "./Bucket.ts";
-import type {
-  R2BucketInfo,
-  WorkersR2StorageTokenOptions,
-  ReadWorkersR2StorageClient,
-} from "./ReadWorkersR2Storage.ts";
+import type { R2BucketInfo, R2StorageTokenOptions, ReadR2StorageClient } from "./ReadR2Storage.ts";
 
 /**
- * Shared scaffolding for the account-level R2 bindings (`ReadWorkersR2Storage`,
- * `WriteWorkersR2Storage`): each grants exactly one R2 permission group on the
+ * Shared scaffolding for the account-level R2 bindings (`ReadR2Storage`,
+ * `WriteR2Storage`): each grants exactly one R2 permission group on the
  * account.
  *
  * @internal
  */
-export interface WorkersR2StorageAuth {
+export interface R2StorageAuth {
   authorize: <A, E>(
     eff: Effect.Effect<A, E, Credentials | HttpClient.HttpClient>,
   ) => Effect.Effect<A, E | SecretError, RuntimeContext>;
@@ -37,7 +33,7 @@ export interface WorkersR2StorageAuth {
  *
  * @internal
  */
-export const makeWorkersR2StorageAuth = (
+export const makeR2StorageAuth = (
   permissionGroup: "Workers R2 Storage Read" | "Workers R2 Storage Write",
 ) =>
   Effect.gen(function* () {
@@ -45,14 +41,14 @@ export const makeWorkersR2StorageAuth = (
     const readSecret = yield* ReadSecret;
     const self = yield* Self;
 
-    return Effect.fn(function* (options?: WorkersR2StorageTokenOptions) {
+    return Effect.fn(function* (options?: R2StorageTokenOptions) {
       if (options?.token) {
         const secret = options.token;
         const value = yield* readSecret(secret);
         return {
           authorize: authorizeWith({ value: retrySecretRead(value.get()) }),
           accountId: yield* secret.accountId,
-        } satisfies WorkersR2StorageAuth;
+        } satisfies R2StorageAuth;
       }
       const token = yield* Token(`${self.LogicalId}Token`);
       if (!globalThis.__ALCHEMY_RUNTIME__) {
@@ -71,7 +67,7 @@ export const makeWorkersR2StorageAuth = (
       return {
         authorize: authorizeWith({ value: yield* token.value }),
         accountId: yield* token.accountId,
-      } satisfies WorkersR2StorageAuth;
+      } satisfies R2StorageAuth;
     });
   });
 
@@ -86,10 +82,10 @@ export const toR2BucketInfo = (
 });
 
 /** @internal */
-export const makeReadWorkersR2StorageClient = ({
+export const makeReadR2StorageClient = ({
   authorize,
   accountId,
-}: WorkersR2StorageAuth): ReadWorkersR2StorageClient => ({
+}: R2StorageAuth): ReadR2StorageClient => ({
   getBucket: (name, options) =>
     authorize(
       Effect.gen(function* () {

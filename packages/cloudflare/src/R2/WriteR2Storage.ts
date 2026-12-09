@@ -7,18 +7,18 @@ import type { Bucket } from "./Bucket.ts";
 import type {
   R2BucketInfo,
   R2JurisdictionOptions,
-  WorkersR2StorageTokenOptions,
-  ReadWorkersR2StorageClient,
-} from "./ReadWorkersR2Storage.ts";
+  R2StorageTokenOptions,
+  ReadR2StorageClient,
+} from "./ReadR2Storage.ts";
 
-/** Options for {@link WriteWorkersR2StorageClient.createBucket}. */
+/** Options for {@link WriteR2StorageClient.createBucket}. */
 export interface CreateR2BucketOptions extends R2JurisdictionOptions {
   /** Where to place the bucket's data, within its jurisdiction. */
   locationHint?: Bucket.Location;
 }
 
 /** The account-level R2 bucket operations `Workers R2 Storage Write` allows. */
-export interface WriteWorkersR2StorageClient extends ReadWorkersR2StorageClient {
+export interface WriteR2StorageClient extends ReadR2StorageClient {
   /** Make a bucket. A name already taken fails with `BucketAlreadyExists`. */
   createBucket(
     name: string,
@@ -42,39 +42,37 @@ export interface WriteWorkersR2StorageClient extends ReadWorkersR2StorageClient 
  *
  * Cloudflare scopes the group to the whole account (no grant reaches a
  * bucket that doesn't exist yet), so the token can change any bucket on it,
- * and its objects. To only read buckets, use `ReadWorkersR2Storage`.
+ * and its objects. To only read buckets, use `ReadR2Storage`.
  *
  * ### Make a bucket at runtime
  * **Example:** Create and delete a bucket from a Worker
  * ```typescript
  * Effect.gen(function* () {
- *   const r2 = yield* Cloudflare.R2.WriteWorkersR2Storage();
+ *   const r2 = yield* Cloudflare.R2.WriteR2Storage();
  *   return {
  *     fetch: Effect.gen(function* () {
  *       const bucket = yield* r2.createBucket("tenant-acme", { jurisdiction: "eu" });
  *       return HttpServerResponse.text(bucket.name);
  *     }),
  *   };
- * }).pipe(Effect.provide(Cloudflare.R2.WriteWorkersR2StorageHttp));
+ * }).pipe(Effect.provide(Cloudflare.R2.WriteR2StorageHttp));
  * ```
  *
  * ### Use a token made outside the stack
  * **Example:** Read the token from the Secrets Store
  * ```typescript
  * const token = Cloudflare.SecretsStore.Secret.lookup({ storeId, name: "R2_TOKEN" });
- * const r2 = yield* Cloudflare.R2.WriteWorkersR2Storage({ token });
+ * const r2 = yield* Cloudflare.R2.WriteR2Storage({ token });
  * ```
  *
  * @binding
  * @product R2
  * @category Storage
  */
-export interface WriteWorkersR2Storage extends Binding.Service<
-  WriteWorkersR2Storage,
-  "Cloudflare.R2.WriteWorkersR2Storage",
-  (options?: WorkersR2StorageTokenOptions) => Effect.Effect<WriteWorkersR2StorageClient>
+export interface WriteR2Storage extends Binding.Service<
+  WriteR2Storage,
+  "Cloudflare.R2.WriteR2Storage",
+  (options?: R2StorageTokenOptions) => Effect.Effect<WriteR2StorageClient>
 > {}
 
-export const WriteWorkersR2Storage = Binding.Service<WriteWorkersR2Storage>(
-  "Cloudflare.R2.WriteWorkersR2Storage",
-);
+export const WriteR2Storage = Binding.Service<WriteR2Storage>("Cloudflare.R2.WriteR2Storage");

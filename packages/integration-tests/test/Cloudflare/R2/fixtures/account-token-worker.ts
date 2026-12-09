@@ -21,9 +21,9 @@ export const operatorTokenSecretName = Effect.map(
 );
 
 /**
- * A Worker whose `WriteWorkersR2Storage` calls the Cloudflare API with the
+ * A Worker whose `WriteR2Storage` calls the Cloudflare API with the
  * operator's token from the Secrets Store, found with `Secret.lookup` the way
- * a platform finds one made outside its stack, and whose `ReadWorkersR2Storage` has
+ * a platform finds one made outside its stack, and whose `ReadR2Storage` has
  * no `token`, so the deploy mints it one granted `Workers R2 Storage Read`
  * only. Routes: see {@link accountRoutes}.
  */
@@ -36,15 +36,12 @@ export default class R2AccountTokenWorker extends Cloudflare.Worker<R2AccountTok
       storeId: store.storeId,
       name: yield* operatorTokenSecretName,
     });
-    const write = yield* Cloudflare.R2.WriteWorkersR2Storage({ token });
-    const read = yield* Cloudflare.R2.ReadWorkersR2Storage();
+    const write = yield* Cloudflare.R2.WriteR2Storage({ token });
+    const read = yield* Cloudflare.R2.ReadR2Storage();
     return { fetch: accountRoutes({ write, read }) };
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        Cloudflare.R2.WriteWorkersR2StorageHttp,
-        Cloudflare.R2.ReadWorkersR2StorageHttp,
-      ),
+      Layer.mergeAll(Cloudflare.R2.WriteR2StorageHttp, Cloudflare.R2.ReadR2StorageHttp),
     ),
   ),
 ) {}

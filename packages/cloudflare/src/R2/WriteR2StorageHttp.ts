@@ -2,12 +2,8 @@ import * as r2 from "@distilled.cloud/cloudflare/r2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import {
-  makeWorkersR2StorageAuth,
-  makeReadWorkersR2StorageClient,
-  toR2BucketInfo,
-} from "./internal.ts";
-import { WriteWorkersR2Storage } from "./WriteWorkersR2Storage.ts";
+import { makeR2StorageAuth, makeReadR2StorageClient, toR2BucketInfo } from "./internal.ts";
+import { WriteR2Storage } from "./WriteR2Storage.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -16,19 +12,19 @@ import { WriteWorkersR2Storage } from "./WriteWorkersR2Storage.ts";
  * that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.R2.WriteWorkersR2Storage
+ * @provides Cloudflare.R2.WriteR2Storage
  * @product R2
  * @category Storage
  */
-export const WriteWorkersR2StorageHttp = Layer.effect(
-  WriteWorkersR2Storage,
+export const WriteR2StorageHttp = Layer.effect(
+  WriteR2Storage,
   Effect.gen(function* () {
-    const makeAuth = yield* makeWorkersR2StorageAuth("Workers R2 Storage Write");
+    const makeAuth = yield* makeR2StorageAuth("Workers R2 Storage Write");
     return Effect.fn(function* (options) {
       const auth = yield* makeAuth(options);
       const { authorize, accountId } = auth;
       return {
-        ...makeReadWorkersR2StorageClient(auth),
+        ...makeReadR2StorageClient(auth),
         createBucket: (name, createOptions) =>
           authorize(
             Effect.gen(function* () {

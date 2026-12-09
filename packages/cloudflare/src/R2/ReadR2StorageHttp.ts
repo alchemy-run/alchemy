@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import { makeWorkersR2StorageAuth, makeReadWorkersR2StorageClient } from "./internal.ts";
-import { ReadWorkersR2Storage } from "./ReadWorkersR2Storage.ts";
+import { makeR2StorageAuth, makeReadR2StorageClient } from "./internal.ts";
+import { ReadR2Storage } from "./ReadR2Storage.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -11,16 +11,16 @@ import { ReadWorkersR2Storage } from "./ReadWorkersR2Storage.ts";
  * that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.R2.ReadWorkersR2Storage
+ * @provides Cloudflare.R2.ReadR2Storage
  * @product R2
  * @category Storage
  */
-export const ReadWorkersR2StorageHttp = Layer.effect(
-  ReadWorkersR2Storage,
+export const ReadR2StorageHttp = Layer.effect(
+  ReadR2Storage,
   Effect.gen(function* () {
-    const auth = yield* makeWorkersR2StorageAuth("Workers R2 Storage Read");
+    const auth = yield* makeR2StorageAuth("Workers R2 Storage Read");
     return Effect.fn(function* (options) {
-      return makeReadWorkersR2StorageClient(yield* auth(options));
+      return makeReadR2StorageClient(yield* auth(options));
     });
   }),
 ).pipe(Layer.provide(ReadSecretBinding));
