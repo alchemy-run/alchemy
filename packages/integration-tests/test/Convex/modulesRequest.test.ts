@@ -1,6 +1,7 @@
 // Exploration: the push request of an app that `Convex.Functions` gets by
 // name: `modules` with `Convex.Module` classes, one of them a Node.js module,
-// and `schema`, `crons` and `http`. No backend is called here.
+// and `schema`, `crons`, `http`, `auth`, `components`, `node` and `bundler`.
+// No backend is called here.
 import * as Convex from "@alchemy.run/convex";
 import {
   buildPushRequest,
@@ -16,18 +17,23 @@ import {
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
+import { Counter, HitsModule, UntypedCounter } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
+import { IdentityModule } from "./fixtures/effect-modules/src/identity.ts";
 import {
+  BadName,
   BothDays,
+  Ghost,
   HalfSecond,
   QueryJob,
-  SameName,
   UnknownFunction,
   WithSeconds,
   WithZone,
@@ -42,7 +48,8 @@ import {
   NodeWithQuery,
 } from "./fixtures/effect-modules/src/invalid.ts";
 import { MessagesLive, MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
-import { Messages } from "./fixtures/effect-modules/src/messages.ts";
+import { AddMessage, Messages } from "./fixtures/effect-modules/src/messages.ts";
+import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import { HttpInNodeFile, NodeSide } from "./fixtures/effect-modules/src/variants/node-http.ts";
@@ -84,6 +91,22 @@ const specOf = (
   });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
+
+type Refusal = { readonly _tag: string; readonly message: string };
+
+/** The two builders of a push request, as one type. */
+const BUILDERS: ReadonlyArray<
+  (
+    input: Parameters<typeof folderPushRequest>[0],
+  ) => Effect.Effect<PushRequest, Refusal, FileSystem.FileSystem | Path.Path>
+> = [folderPushRequest, rolldownPushRequest];
+
+/** The tag and the message of the error that `effect` fails with. */
+const refusal = <A, E extends Refusal, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => `${error._tag}: ${error.message}`),
+  );
 
 /**
  * What the types of `Convex.Functions` and `Convex.Module` refuse. It is
@@ -144,6 +167,71 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     modules: {
       // @ts-expect-error a table is not a module of functions
       schema: Messages,
+    },
+  }),
+  Convex.Functions("JobForNoModule", {
+    backend,
+    modules: { messages: MessagesModule },
+    crons: {
+      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+      // @ts-expect-error no module in `modules` lists "ghost:run"
+      haunt: Convex.cronJob(Duration.minutes(1), Ghost),
+    },
+  }),
+  Convex.Functions("JobWithoutModules", {
+    backend,
+    crons: {
+      // @ts-expect-error there is no `modules`, so no module lists "messages:add"
+      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+    },
+  }),
+  // A component under its own name, with the type of its package or without.
+  Convex.Functions("ValidComponents", {
+    backend,
+    modules: { hits: HitsModule },
+    components: { shardedCounter: Counter, untypedCounter: UntypedCounter },
+  }),
+  Convex.Functions("ComponentUnderAnotherName", {
+    backend,
+    modules: { hits: HitsModule },
+    components: {
+      // @ts-expect-error the handlers call this component as "shardedCounter"
+      counter: Counter,
+    },
+  }),
+  // The functions of a component have the types of its package.
+  Convex.callMutation(Counter.api.public.add, { name: "hits", count: 1 }),
+  // @ts-expect-error `count` is a number
+  Convex.callMutation(Counter.api.public.add, { name: "hits", count: "1" }),
+  // @ts-expect-error `count` of the component is a query
+  Convex.callMutation(Counter.api.public.count, { name: "hits" }),
+  // @ts-expect-error the component has no such function
+  Counter.api.public.nothing,
+  // Without the type of the package every path is taken, and no argument is checked.
+  Convex.callMutation(UntypedCounter.api.public.add, { anything: true }),
+  Convex.Functions("AuthWithoutIssuer", {
+    backend,
+    modules: { identity: IdentityModule },
+    auth: {
+      providers: [
+        // @ts-expect-error a custom JWT provider names its issuer
+        { type: "customJwt", jwks: "data:text/plain,{}", algorithm: "RS256" },
+      ],
+    },
+  }),
+  Convex.Functions("AuthWithAnotherAlgorithm", {
+    backend,
+    modules: { identity: IdentityModule },
+    auth: {
+      providers: [
+        // @ts-expect-error Convex takes RS256 and ES256
+        {
+          type: "customJwt",
+          issuer: "https://issuer.example",
+          jwks: Convex.environmentVariable("AUTH_JWKS"),
+          algorithm: "HS256",
+        },
+      ],
     },
   }),
   class NoFunctions extends Convex.Module<NoFunctions>()(
@@ -570,13 +658,237 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         expect(yield* refused({ modules: messages, crons: BothDays })).toContain(
           'The cron job "both" limits both the day of the month and the day of the week.',
         );
-        // Convex refuses a name that it has already.
-        const sameName = yield* refused({ modules: messages, crons: SameName });
-        expect(sameName).toContain("`crons` cannot be made:");
+        // Convex refuses a name with a character outside ASCII.
+        const badName = yield* refused({ modules: messages, crons: BadName });
+        expect(badName).toContain("`crons` cannot be made:");
         // The schema of the function refuses the arguments.
         const wrongArgs = yield* refused({ modules: messages, crons: WrongArgs });
         expect(wrongArgs).toContain("`crons` cannot be made:");
-        yield* Effect.sync(() => console.log(`REFUSED ${JSON.stringify({ sameName, wrongArgs })}`));
+        yield* Effect.sync(() => console.log(`REFUSED ${JSON.stringify({ badName, wrongArgs })}`));
+      }),
+    local,
+  );
+
+  it.effect(
+    "the auth config is written from data, a variable of the deployment stays `process.env`, and both builders push it as one module",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const auth: Convex.AuthConfig = {
+          providers: [
+            {
+              type: "customJwt",
+              issuer: "https://issuer.example",
+              jwks: Convex.environmentVariable("AUTH_JWKS"),
+              algorithm: "RS256",
+              applicationID: "app",
+            },
+            { domain: Convex.environmentVariable("AUTH_DOMAIN"), applicationID: "convex" },
+          ],
+        };
+        // `Convex.Functions` adds the config to the spec, where its outputs are resolved.
+        const specWith = (config: Convex.AuthConfig) =>
+          specOf({ modules: { identity: IdentityModule }, auth: config }).pipe(
+            Effect.map((spec): ModulesSpec => ({ ...spec, auth: config })),
+          );
+        const input = { spec: yield* specWith(auth), rootDir: MODULES_DIR, name: "request-auth" };
+        const appDir = yield* writeGeneratedApp(input);
+        expect(yield* fs.readFileString(`${appDir}/convex/auth.config.ts`)).toBe(
+          [
+            "// `auth.config.ts` of the app. Alchemy wrote it from `auth` of `Convex.Functions`.",
+            `export default {`,
+            `  providers: [`,
+            `    { "type": "customJwt", "issuer": "https://issuer.example", "jwks": process.env.AUTH_JWKS, "algorithm": "RS256", "applicationID": "app" },`,
+            `    { "domain": process.env.AUTH_DOMAIN, "applicationID": "convex" },`,
+            `  ],`,
+            `};`,
+            ``,
+          ].join("\n"),
+        );
+        const folder = yield* folderPushRequest(input);
+        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-auth-rolldown" });
+        for (const request of [folder, rolldown]) {
+          expect(modulesOf(request)).toEqual(["isolate auth.config.js", "isolate identity.js"]);
+          // As Convex's bundler: the auth config is the last module.
+          expect(request.appDefinition.changedModules.at(-1)?.path).toBe("auth.config.js");
+          const source = sourceOf(request, "auth.config.js");
+          // The backend reads the variable: the bundle holds its name, and no import.
+          expect(source).toContain("process.env.AUTH_JWKS");
+          expect(source).toContain("https://issuer.example");
+          expect(source).not.toContain("import");
+        }
+        yield* Effect.sync(() =>
+          console.log(`AUTH MODULE ${JSON.stringify(sourceOf(rolldown, "auth.config.js"))}`),
+        );
+
+        // What cannot be written after `process.env.`, and a value that is not a text.
+        const dashed: Convex.AuthConfig = {
+          providers: [{ domain: Convex.environmentVariable("AUTH-DOMAIN"), applicationID: "app" }],
+        };
+        const notText: Convex.AuthConfig = JSON.parse(
+          `{"providers":[{"domain":"https://issuer.example","applicationID":7}]}`,
+        );
+        for (const build of BUILDERS) {
+          const refused = (config: Convex.AuthConfig) =>
+            refusal(specWith(config).pipe(Effect.flatMap((spec) => build({ ...input, spec }))));
+          expect(yield* refused(dashed)).toContain(
+            'InvalidConvexProject: "AUTH-DOMAIN" cannot be the name of an environment variable',
+          );
+          expect(yield* refused(notText)).toContain(
+            '`applicationID` of the auth provider 1 is 7. It must be a text, or `Convex.environmentVariable("NAME")`.',
+          );
+        }
+      }),
+    local,
+  );
+
+  it.effect(
+    "the options of `convex.json`: both builders send what they can, and neither leaves one out without a sign",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const names = { names: NamesModule };
+        const input = (app: App, name: string) =>
+          specOf(app).pipe(Effect.map((spec) => ({ spec, rootDir: MODULES_DIR, name })));
+
+        // The Node.js version and the source text in the maps: both builders.
+        const versioned = yield* input(
+          {
+            modules: { ...names, messages: MessagesModule },
+            node: { nodeVersion: "22" },
+            bundler: { includeSourcesContent: true },
+          },
+          "request-options",
+        );
+        const plain = yield* input({ modules: { messages: MessagesModule } }, "request-plain");
+        expect(yield* fs.readFileString(`${yield* writeGeneratedApp(versioned)}/convex.json`)).toBe(
+          `${JSON.stringify({ node: { nodeVersion: "22" }, bundler: { includeSourcesContent: true } }, null, 2)}\n`,
+        );
+        for (const build of BUILDERS) {
+          const request = yield* build(versioned);
+          expect(request.nodeVersion).toBe("22");
+          expect(request.nodeDependencies).toEqual([]);
+          const map = (from: PushRequest) =>
+            from.appDefinition.changedModules.find((module) => module.path === "messages.js")
+              ?.sourceMap ?? "";
+          expect(map(request)).toContain('"sourcesContent"');
+          const without = yield* build(plain);
+          expect(without.nodeVersion).toBe(undefined);
+          expect(map(without)).not.toContain('"sourcesContent"');
+        }
+
+        // The memory of a Node.js action: the fixture has convex 1.49.0, which does not know it.
+        const memory = yield* input(
+          { modules: names, node: { defaultMemoryMb: 1024 } },
+          "request-memory",
+        );
+        for (const build of BUILDERS) {
+          expect(yield* refusal(build(memory))).toContain(
+            "InvalidConvexProject: `node.defaultMemoryMb` needs convex 1.51.0 or later, and the app has convex 1.49.0.",
+          );
+        }
+        expect(
+          yield* specOf({ modules: names, node: { defaultMemoryMb: 0.5 } }).pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          ),
+        ).toBe("`node.defaultMemoryMb` must be an integer.");
+
+        // A package that the bundle leaves out: only Convex's bundler does it.
+        const external = yield* input(
+          { modules: names, node: { externalPackages: ["camelcase"] } },
+          "request-external",
+        );
+        const left = yield* folderPushRequest(external);
+        expect(left.nodeDependencies).toEqual([{ name: "camelcase", version: "10.0.0" }]);
+        expect(importsOf(left, "node")).toEqual(["camelcase"]);
+        // Without the option the code of the package is in the bundle.
+        const inside = yield* folderPushRequest(yield* input({ modules: names }, "request-inside"));
+        expect(inside.nodeDependencies).toEqual([]);
+        expect(importsOf(inside, "node")).toEqual([]);
+        expect(yield* refusal(rolldownPushRequest(external))).toContain(
+          "InvalidConvexProject: Alchemy's bundler cannot push `node.externalPackages`: only Convex's bundler does that.",
+        );
+        // A package that the app does not depend on cannot be installed by Convex.
+        const stranger = yield* input(
+          { modules: names, node: { externalPackages: ["left-pad"] } },
+          "request-stranger",
+        );
+        const strangerRefused = yield* refusal(folderPushRequest(stranger));
+        expect(strangerRefused).toContain(
+          "`node.externalPackages` lists left-pad, which cannot be left out of the bundle.",
+        );
+        yield* Effect.sync(() =>
+          console.log(
+            `OPTIONS ${JSON.stringify({ strangerRefused, bytes: { external: sizeOf(left).code, inside: sizeOf(inside).code } })}`,
+          ),
+        );
+      }),
+    local,
+  );
+
+  it.effect(
+    "components: the config file is written with a static import of each, Convex's bundler finds them, and Alchemy's bundler stops",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const spec = yield* specOf({
+          modules: { hits: HitsModule },
+          components: { shardedCounter: Counter },
+        });
+        expect(spec.components).toEqual([
+          { name: "shardedCounter", from: "@convex-dev/sharded-counter/convex.config" },
+        ]);
+        const input = { spec, rootDir: MODULES_DIR, name: "request-components" };
+        const appDir = yield* writeGeneratedApp(input);
+        expect(yield* fs.readFileString(`${appDir}/convex/convex.config.ts`)).toBe(
+          [
+            `import { defineApp } from "convex/server";`,
+            `import component0 from "@convex-dev/sharded-counter/convex.config";`,
+            ``,
+            `const app = defineApp();`,
+            `app.use(component0, { name: "shardedCounter" });`,
+            ``,
+            `export default app;`,
+            ``,
+          ].join("\n"),
+        );
+        const request = yield* folderPushRequest(input);
+        expect(modulesOf(request)).toEqual(["isolate hits.js"]);
+        expect(request.componentDefinitions.length).toBe(1);
+        expect(request.appDefinition.dependencies.length).toBe(1);
+        // The module of the app calls the component by reference: it holds no code of it.
+        expect(sourceOf(request, "hits.js")).not.toContain("defineComponent");
+        yield* Effect.sync(() =>
+          console.log(
+            `COMPONENTS ${JSON.stringify({
+              dependencies: request.appDefinition.dependencies,
+              definitions: request.componentDefinitions.map((definition) => ({
+                path: definition.definitionPath,
+                modules: definition.functions.map((module) => module.path),
+                schema: definition.schema?.path ?? null,
+              })),
+            })}`,
+          ),
+        );
+
+        const refused = (app: App) => refusal(specOf(app));
+        expect(yield* refusal(rolldownPushRequest(input))).toContain(
+          "Alchemy's bundler cannot push `components`: only Convex's bundler does that.",
+        );
+        // A component under another key. The types of `components` refuse it first.
+        expect(
+          yield* refused({ modules: { hits: HitsModule }, components: { counter: Counter } }),
+        ).toContain(
+          'InvalidConvexProject: `components` holds under "counter" the component "shardedCounter".',
+        );
+        // A component in a folder of the app.
+        expect(
+          yield* refused({
+            modules: { hits: HitsModule },
+            components: { local: Convex.Component()("local", { from: "./local/convex.config" }) },
+          }),
+        ).toContain("a component in a folder of the app is not built yet");
       }),
     local,
   );

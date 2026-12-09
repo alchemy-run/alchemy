@@ -1,7 +1,8 @@
 // Exploration: `Convex.Functions` deploys an app that it gets by name:
 // `modules` with `Convex.Module` classes, one of the default runtime and one
-// of Node.js, and `schema`, `crons` and `http`, to a self-hosted backend in
-// Docker.
+// of Node.js, and `schema`, `crons`, `http`, `auth`, `components` and `node`,
+// to a self-hosted backend in Docker.
+import { createSign, generateKeyPairSync } from "node:crypto";
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import * as Docker from "@alchemy.run/docker";
@@ -22,11 +23,14 @@ import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
+import { Counter, HitsModule } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
+import { IdentityModule } from "./fixtures/effect-modules/src/identity.ts";
 import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
 import { ImplementsAnotherModule } from "./fixtures/effect-modules/src/invalid.ts";
 import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
+import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
 import { RawModule } from "./fixtures/effect-modules/src/raw.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
@@ -51,7 +55,17 @@ const INSTANCE_SECRET = Redacted.make(
 
 type Push = Pick<
   Convex.FunctionsDeclaration,
-  "modules" | "schema" | "crons" | "http" | "via" | "files" | "rootDir"
+  | "modules"
+  | "schema"
+  | "crons"
+  | "http"
+  | "auth"
+  | "components"
+  | "node"
+  | "env"
+  | "via"
+  | "files"
+  | "rootDir"
 >;
 
 /** A default-runtime module, a Node.js module, a module in a folder, and the table. */
@@ -87,7 +101,12 @@ const makeBackend = Effect.gen(function* () {
   } satisfies Backend;
 });
 
-const app = (suffix: string, backend: Backend, push?: Push) =>
+/** `push` can be made from the id of the container, an output that is known only at deploy. */
+const app = (
+  suffix: string,
+  backend: Backend,
+  push?: Push | ((containerId: Output.Output<string>) => Push),
+) =>
   Effect.gen(function* () {
     const container = yield* Docker.Container("Backend", {
       name: `alchemy-test-convex-push-modules-${suffix}`,
@@ -108,7 +127,7 @@ const app = (suffix: string, backend: Backend, push?: Push) =>
     if (push !== undefined) {
       yield* Convex.Functions(`Functions-${suffix}`, {
         backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
-        ...push,
+        ...(typeof push === "function" ? push(container.id) : push),
       });
     }
   });
@@ -379,14 +398,11 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
+      // Written next to `modules` it is a type error. So the props reach the
+      // resource by a type that does not know the modules.
+      const push: Push = { ...APP, crons: UnknownFunction };
       const exit = yield* stack
-        .deploy(
-          Convex.Functions("Functions-invalid-cron", {
-            backend: NOWHERE,
-            ...APP,
-            crons: UnknownFunction,
-          }),
-        )
+        .deploy(Convex.Functions("Functions-invalid-cron", { backend: NOWHERE, ...push }))
         .pipe(Effect.exit);
       expect(Exit.isFailure(exit)).toBe(true);
       const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
@@ -436,6 +452,219 @@ test.provider(
       expect(Exit.isFailure(routes) ? Cause.pretty(routes.cause) : "").toContain(
         '`modules` holds under "routes" a class that is not made with `Convex.Module`. Pass the HTTP routes as `http`.',
       );
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+/**
+ * A key pair of the test: the public key as a JWKS in a `data:` URI, which
+ * Convex takes in place of an address, and a signer of tokens.
+ */
+const makeKeys = (kid: string) => {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwks = {
+    keys: [{ ...publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid }],
+  };
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return {
+    jwks: `data:text/plain;charset=utf-8;base64,${Buffer.from(JSON.stringify(jwks)).toString("base64")}`,
+    token: (claims: { readonly iss: string; readonly sub: string; readonly aud: string }) => {
+      const seconds = Math.floor(Date.now() / 1000);
+      const head = `${part({ alg: "RS256", typ: "JWT", kid })}.${part({ ...claims, iat: seconds, exp: seconds + 600 })}`;
+      const signature = createSign("RSA-SHA256").update(head).sign(privateKey);
+      return `${head}.${signature.toString("base64url")}`;
+    },
+  };
+};
+
+/** What `identity:whoami` answers for `token`, or the text of the backend's refusal. */
+const whoami = (backend: Backend, token?: string) =>
+  Effect.tryPromise({
+    try: (): Promise<{ readonly subject: string; readonly issuer: string } | null> => {
+      const client = new ConvexHttpClient(backend.url);
+      if (token !== undefined) client.setAuth(token);
+      return client.query(anyApi.identity!.whoami!, {});
+    },
+    catch: (cause) => `refused: ${cause instanceof Error ? cause.message : String(cause)}`,
+  }).pipe(Effect.match({ onFailure: (refused) => refused, onSuccess: (identity) => identity }));
+
+const AUDIENCE = "alchemy-test";
+
+test.provider(
+  "named props: a token of the custom JWT provider in `auth` gives the identity, and no token, another issuer or another key gives none (rolldown and folder)",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("auth", backend));
+      yield* ready(backend);
+      const keys = makeKeys("test-key");
+      const stranger = makeKeys("test-key");
+      const push =
+        (issuer: string, via: "rolldown" | "folder", env: Record<string, string>) =>
+        (containerId: Output.Output<string>): Push => ({
+          modules: { identity: IdentityModule },
+          auth: {
+            providers: [
+              {
+                type: "customJwt",
+                // A value that is known only at deploy, as the output of another resource.
+                issuer: Output.map(containerId, () => issuer),
+                // The backend reads the key set from the deployment's variable.
+                jwks: Convex.environmentVariable("AUTH_JWKS"),
+                algorithm: "RS256",
+                applicationID: AUDIENCE,
+              },
+            ],
+          },
+          env,
+          via,
+        });
+
+      // The backend evaluates `process.env.AUTH_JWKS`. Without the variable it refuses the push.
+      const exit = yield* stack
+        .deploy(app("auth", backend, push("https://none.tokens.example.com", "rolldown", {})))
+        .pipe(Effect.exit);
+      const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
+      yield* Effect.sync(() =>
+        console.log(`AUTH PUSH REFUSED ${JSON.stringify(message.slice(0, 500))}`),
+      );
+      expect(message).toContain("AUTH_JWKS");
+
+      // Each way gets an issuer of its own, so the second push must replace the first config.
+      for (const via of WAYS) {
+        const issuer = `https://${via}.tokens.example.com`;
+        yield* stack.deploy(app("auth", backend, push(issuer, via, { AUTH_JWKS: keys.jwks })));
+        const answers = {
+          noToken: yield* whoami(backend),
+          signed: yield* whoami(backend, keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE })),
+          otherIssuer: yield* whoami(
+            backend,
+            keys.token({ iss: "https://elsewhere.example.com", sub: "user-1", aud: AUDIENCE }),
+          ),
+          otherKey: yield* whoami(
+            backend,
+            stranger.token({ iss: issuer, sub: "user-1", aud: AUDIENCE }),
+          ),
+          otherAudience: yield* whoami(
+            backend,
+            keys.token({ iss: issuer, sub: "user-1", aud: "another-app" }),
+          ),
+        };
+        yield* Effect.sync(() => console.log(`WHOAMI ${via} ${JSON.stringify(answers)}`));
+        expect(answers.noToken).toBe(null);
+        expect(answers.signed).toEqual({ subject: "user-1", issuer });
+        // The backend does not run the query without an identity: it refuses the call.
+        expect(answers.otherIssuer).toContain("NoAuthProvider");
+        expect(answers.otherIssuer).toContain(`CustomJWT(issuer=${issuer}, app_id=${AUDIENCE})`);
+        expect(answers.otherAudience).toContain("NoAuthProvider");
+        expect(answers.otherKey).toContain("InvalidAuthHeader");
+      }
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "named props: a package in `node.externalPackages` stays out of the bundle, and the backend installs it for a Node.js action",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("external", backend));
+      yield* ready(backend);
+      const camelCase = Effect.tryPromise((): Promise<string> =>
+        new ConvexHttpClient(backend.url).action(anyApi.names!.camelCase!, {
+          text: "external packages-work",
+        }),
+      );
+
+      // No `via`: the option needs Convex's bundler, so the push goes through the folder.
+      yield* stack.deploy(
+        app("external", backend, {
+          modules: { names: NamesModule },
+          node: { externalPackages: ["camelcase"] },
+        }),
+      );
+      expect(yield* camelCase).toBe("externalPackagesWork");
+
+      // The Node.js version of `convex.json` reaches the backend with both builders.
+      for (const via of WAYS) {
+        const exit = yield* stack
+          .deploy(
+            app("external", backend, {
+              modules: { names: NamesModule },
+              node: { nodeVersion: "22" },
+              via,
+            }),
+          )
+          .pipe(Effect.exit);
+        const outcome = Exit.isFailure(exit)
+          ? Cause.pretty(exit.cause).slice(0, 500)
+          : yield* camelCase;
+        yield* Effect.sync(() => console.log(`NODE VERSION ${via} ${JSON.stringify(outcome)}`));
+      }
+
+      // Alchemy's bundler does not leave a package out, and says so.
+      const refused = yield* stack
+        .deploy(
+          app("external", backend, {
+            modules: { names: NamesModule },
+            node: { externalPackages: ["camelcase"] },
+            via: "rolldown",
+          }),
+        )
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "").toContain(
+        '`via: "rolldown"` cannot push `node.externalPackages`: only Convex\'s bundler does that.',
+      );
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "named props: a component from npm is mounted by `components`, and a mutation of the app calls its functions",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("components", backend));
+      yield* ready(backend);
+      // No `via`: an app with components goes through the folder and Convex's bundler.
+      yield* stack.deploy(
+        app("components", backend, {
+          modules: { hits: HitsModule },
+          components: { shardedCounter: Counter },
+        }),
+      );
+      const client = new ConvexHttpClient(backend.url);
+      const hit = (name: string) =>
+        Effect.tryPromise({
+          try: (): Promise<number> => client.mutation(anyApi.hits!.hit!, { name }),
+          catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+        });
+      const count = (name: string) =>
+        Effect.tryPromise((): Promise<number> => client.query(anyApi.hits!.count!, { name }));
+
+      // The component keeps the count in tables of its own.
+      expect(yield* count("home")).toBe(0);
+      expect(yield* hit("home")).toBe(1);
+      expect(yield* hit("home")).toBe(2);
+      expect(yield* hit("about")).toBe(1);
+      expect(yield* count("home")).toBe(2);
+      // What the backend says it has mounted.
+      const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
+      yield* Effect.sync(() => console.log(`COMPONENTS ${JSON.stringify(mounted)}`));
+      expect(JSON.stringify(mounted)).toContain("shardedCounter");
+
+      // A push without the component passes: no module says which components
+      // it calls. The function then fails when it is called.
+      yield* stack.deploy(app("components", backend, { modules: { hits: HitsModule } }));
+      const unmounted = yield* hit("home").pipe(Effect.flip);
+      yield* Effect.sync(() => console.log(`WITHOUT COMPONENT ${JSON.stringify(unmounted)}`));
+      expect(unmounted).toContain("shardedCounter");
       yield* stack.destroy();
     }),
   options,
