@@ -230,7 +230,7 @@ pub struct ProjectionRequest {
     pub key: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Serialize, Default)]
 pub struct AnswersRequest {
     #[serde(default)]
     pub success: Vec<serde_json::Value>,

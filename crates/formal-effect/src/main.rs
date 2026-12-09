@@ -64,6 +64,8 @@ fn main() {
             .map(|command| serde_json::json!({ "name": command.name, "fields": command.fields }))
             .collect::<Vec<_>>(),
         "contexts": request.contexts,
+        // What each external system is taken to answer.
+        "externals": request.externals,
     });
     let mut model = match model::Model::load(&request) {
         Ok(model) => model,

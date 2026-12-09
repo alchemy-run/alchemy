@@ -262,6 +262,18 @@ export interface Report {
       readonly fields: Readonly<Record<string, ReadonlyArray<unknown>>>;
     }>;
     readonly contexts: Readonly<Record<string, ReadonlyArray<unknown>>>;
+    /** What each operation of each external system is taken to answer. */
+    readonly externals?: Readonly<
+      Record<
+        string,
+        Readonly<
+          Record<
+            string,
+            { readonly success: ReadonlyArray<unknown>; readonly errors: ReadonlyArray<unknown> }
+          >
+        >
+      >
+    >;
   };
 }
 

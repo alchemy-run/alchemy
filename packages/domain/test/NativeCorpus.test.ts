@@ -3,7 +3,7 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { replay, walks } from "./support/real.ts";
+import { type AnExternal, replay, walks } from "./support/real.ts";
 
 // Every model among the fixtures, checked by the engine and then run for real: in memory,
 // many times over, sending the commands the engine says it sent. What the engine says of a
@@ -17,12 +17,9 @@ const dir = new URL("./fixtures/", import.meta.url);
  * is one the engine's answers are now held against real runs of.
  */
 const notRun: Record<string, string> = {
-  // An external system has to be answered for: a real run has none to ask.
-  "Booking.Booking": "needs alchemy/Domain/ExternalSystem/Numbers",
-  "Booth.Booth": "needs alchemy/Domain/ExternalSystem/Numbers",
-  "Shop.Shop": "needs alchemy/Domain/ExternalSystem/Risk",
-  "Ticket.Tickets": "needs alchemy/Domain/ExternalSystem/Numbers",
+  // A stand-in for an AI process hosted elsewhere: a service nothing in the fixture builds.
   "Concierge.Concierge": "needs Concierge/Helper",
+  // Models written wrong on purpose: neither is one a platform starts.
   "LazyClub.LazyClub":
     "the engine does not read it: Member is declared with something that is no object",
   "Vault.Tampering":
@@ -58,6 +55,24 @@ it.effect(
         .filter((name) => name.endsWith(".model.ts"))
         .sort();
       const out: Array<Judged> = [];
+      // Every external system a fixture declares, by the name a model asks for it by.
+      const systems = new Map<string, AnExternal>();
+      for (const file of files) {
+        const all = (yield* Effect.promise(() => import(new URL(file, dir).pathname))) as Record<
+          string,
+          unknown
+        >;
+        for (const value of Object.values(all)) {
+          if (
+            typeof value === "function" &&
+            (value as { kind?: unknown }).kind === "ExternalSystem"
+          )
+            systems.set(
+              (value as unknown as AnExternal).systemName,
+              value as unknown as AnExternal,
+            );
+        }
+      }
       for (const file of files) {
         const source = new URL(file, dir);
         const module = (yield* Effect.promise(() => import(source.pathname))) as Record<
@@ -78,22 +93,44 @@ it.effect(
           // A model no Api serves is one nothing is sent to.
           if (apis.length === 0) continue;
           const id = `${file.replace(".model.ts", "")}.${name}`;
-          const report = yield* Native.check(model as never, {
-            source,
-            apis: apis as never,
-            limit: 300_000,
-          }).pipe(
-            Effect.catchTag("NativeError", (error) =>
-              Effect.succeed({ failed: `the engine does not read it: ${error.reason}` } as const),
-            ),
-          );
-          if ("failed" in report) {
-            out.push({ model: id, notRun: report.failed, wrong: [], judged: 0, replayed: [] });
+          // A model that asks an external system is checked, and run, with it answered: each
+          // one a run stops for the want of is given, and both are had again.
+          const externals: Array<AnExternal> = [];
+          const judge = () =>
+            Effect.gen(function* () {
+              const report = yield* Native.check(model as never, {
+                source,
+                apis: apis as never,
+                limit: 300_000,
+                externals,
+              }).pipe(
+                Effect.catchTag("NativeError", (error) =>
+                  Effect.succeed({
+                    failed: `the engine does not read it: ${error.reason}`,
+                  } as const),
+                ),
+              );
+              if ("failed" in report) return { failed: report.failed } as const;
+              const real = yield* Effect.promise(() =>
+                walks(module, model, report.tried!, { walks: 40, length: 6, seed: 1, externals }),
+              );
+              return { report, real } as const;
+            });
+          let judged = yield* judge();
+          while (!("failed" in judged) && judged.real.sent === 0) {
+            const asked = /Service not found: alchemy\/Domain\/ExternalSystem\/(\w+)/.exec(
+              judged.real.failures[0] ?? "",
+            )?.[1];
+            const system = asked === undefined ? undefined : systems.get(asked);
+            if (system === undefined || externals.includes(system)) break;
+            externals.push(system);
+            judged = yield* judge();
+          }
+          if ("failed" in judged) {
+            out.push({ model: id, notRun: judged.failed, wrong: [], judged: 0, replayed: [] });
             continue;
           }
-          const real = yield* Effect.promise(() =>
-            walks(module, model, report.tried!, { walks: 40, length: 6, seed: 1 }),
-          );
+          const { report, real } = judged;
           if (real.sent === 0) {
             const why = real.failures[0] ?? "";
             const needs = /Service not found: ([\w/]+)/.exec(why)?.[1];

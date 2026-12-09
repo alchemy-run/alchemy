@@ -21,6 +21,14 @@ interface ACommand {
   readonly tag: string;
   new (input: unknown): { readonly _tag: string };
 }
+/** An external system's class: what `Domain.ExternalSystem` makes. */
+export interface AnExternal {
+  readonly kind: "ExternalSystem";
+  readonly systemName: string;
+  readonly name: string;
+  readonly ops: Readonly<Record<string, { readonly success?: unknown; readonly error?: unknown }>>;
+  toLayer(build: Effect.Effect<Record<string, unknown>>): Layer.Layer<never>;
+}
 interface AModel {
   readonly modelName: string;
   readonly aggregates: ReadonlyArray<AnAggregate>;
@@ -105,7 +113,13 @@ export const walks = async (
   module: Record<string, unknown>,
   model: unknown,
   tried: NonNullable<Native.Report["tried"]>,
-  options: { readonly walks: number; readonly length: number; readonly seed: number },
+  options: {
+    readonly walks: number;
+    readonly length: number;
+    readonly seed: number;
+    /** The external systems the model asks, each answered with what the engine tried. */
+    readonly externals?: ReadonlyArray<AnExternal>;
+  },
 ): Promise<Found> => {
   const given = model as AModel;
   const broken = new Map<string, ReadonlyArray<string>>();
@@ -129,7 +143,41 @@ export const walks = async (
     ]),
   );
   if (commands.length === 0) return { broken, reached, judged, failures, sent };
-  const layer = layerOf(module, given);
+  // An external system answers with one of the answers the engine tried, picked anew each
+  // time it is asked: a success it gives, an error it fails with.
+  let answer: <T>(from: ReadonlyArray<T>) => T = (from) => from[0]!;
+  const systems = (options.externals ?? []).map((system) =>
+    system.toLayer(
+      Effect.succeed(
+        Object.fromEntries(
+          Object.keys(system.ops).map((op) => [
+            op,
+            () =>
+              Effect.suspend((): Effect.Effect<unknown, unknown> => {
+                const tries = tried.externals?.[system.systemName]?.[op];
+                const all: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+                  ...(tries?.success ?? []).map((value) => Effect.succeed(revived(value))),
+                  ...(tries?.errors ?? []).map((value) => Effect.fail(revived(value))),
+                ];
+                return all.length === 0
+                  ? Effect.die(`${system.systemName}.${op} has no answer the engine tried`)
+                  : answer(all);
+              }),
+          ]),
+        ),
+      ),
+    ),
+  );
+  const parts = layerOf(module, given);
+  // What reacts is built with the systems it asks.
+  const asked =
+    systems.length === 0 ? undefined : Layer.mergeAll(...(systems as [Layer.Layer<never>]));
+  const layer =
+    asked === undefined
+      ? parts
+      : parts === undefined
+        ? asked
+        : (Layer.provideMerge(parts, asked) as Layer.Layer<never>);
   const story = Story.make(
     given as never,
     { ...(layer ? { layer } : {}), apart: true } as never,
@@ -139,6 +187,7 @@ export const walks = async (
   for (let walk = 0; walk < options.walks; walk++) {
     const next = seeded(options.seed * 7919 + walk);
     const pick = <T>(from: ReadonlyArray<T>): T => from[Math.floor(next() * from.length)]!;
+    answer = pick;
     const told: Array<string> = [];
     const exit = await Effect.runPromiseExit(
       story(
