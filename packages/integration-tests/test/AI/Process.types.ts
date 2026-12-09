@@ -1,4 +1,5 @@
 import * as AI from "@alchemy.run/ai";
+import * as GitHub from "@alchemy.run/github";
 import type * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -73,4 +74,16 @@ void AI.Process<Engineer>()("Engineer", {})`Do it.`;
 // The default model is one of yours, whose Layer it requires.
 type _TheDefaultModelRequiresItsModel = Assert<
   Equals<ReturnType<typeof AI.DefaultModel<Fast>>, Layer.Layer<AI.DefaultModel, never, Fast>>
+>;
+
+// Mentioning a binding requires its Layer and a sandbox for the session's commands to run in.
+declare const Code: GitHub.Repository;
+class Shipper extends (AI.Process<Shipper>()("Shipper", {
+  description: "Push a branch.",
+})`Push your branch with ${GitHub.PushRepository(Code)}.`) {}
+type _AMentionedBindingIsRequired = Assert<
+  Equals<
+    Effect.Services<typeof Shipper>,
+    AI.Harness | AI.DefaultModel | GitHub.PushRepository | AI.Sandboxes
+  >
 >;

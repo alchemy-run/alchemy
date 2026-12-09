@@ -256,6 +256,56 @@ The Layer's construction runs once and may resolve services, such as a permissio
 
 `validate` runs again on every change while a client watches. When support moves an account to another customer, the old owner's watch ends with `NotOwner` at that change. See the test in [Testing an Api](/domain/testing-apis#test-in-process).
 
+## Read your own write
+
+A read with `atLeast` is judged on the state it finds, and again on the state after the write it waits for. `AccountSummary` holds the account's `customerId` in its own state, and its `validate` judges that field. So a customer whom a command just made the account's owner reads `AccountSummary` with that command's receipt at once.
+
+When `validate` refuses the state the read finds, the read waits only for writes whose receipts the Api signed, and is judged again after them. A receipt the Api didn't sign could name anyone's write, and how long its wait took would tell the caller when that write reached a key it may not read. So with no signed receipt, the refusal comes at once.
+
+Give the Apis a `ReceiptKey` where they're served, and every command's receipt carries a `sig`. Every Api that reads a receipt needs the same key as the one that signed it:
+
+```typescript
+// packages/server/src/Receipts.ts
+/** Made on the first deploy and kept in the Stack's state. */
+export const ReceiptKeyLive = Domain.SecretReceiptKey("ReceiptKey");
+```
+
+`Domain.SecretReceiptKey` signs with HMAC under an `Alchemy.Random` of that name, and never leaves the process to sign or check. Pass a `Redacted` or `Config.Redacted("RECEIPT_KEY")` instead to supply the secret yourself. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+
+### Sign with a cloud key service
+
+To keep the secret out of your Stack's state, sign with keys AWS KMS or Cloud KMS wraps. Each process has the key service make a signing key, signs with it in memory for `keep`, then makes another:
+
+```typescript
+export const Receipts = DomainAWS.KmsReceiptKey(ReceiptRootKey, { keep: "15 minutes" }).pipe(
+  Layer.provide(Layer.mergeAll(AWS.KMS.GenerateDataKeyHttp, AWS.KMS.DecryptHttp)),
+);
+```
+
+A signature carries its key as the service wrapped it, so another process checks it with one call the first time it sees that key. Calls grow with processes and `keep`, not with commands. A longer `keep` calls the service less; a shorter one cuts a process off sooner once its access is revoked. `DomainGCP.KmsReceiptKey` does the same with Cloud KMS.
+
+When the key must never leave the key service, `DomainAWS.KmsMacReceiptKey` and `DomainGCP.KmsMacReceiptKey` sign and check inside it. That is one request per command, and one per signed receipt a refused read passes back.
+
+A read waits up to 10 seconds before it fails with `ConsistencyTimeout`. To give up sooner, bound the read yourself:
+
+```typescript
+const support = yield* SupportApi.client;
+const bank = yield* CustomerApi.client;
+const receipt = yield* support.ChangeOwner({ accountId, customerId });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt }).pipe(
+  Effect.timeout("2 seconds"),
+);
+```
+
+When the read gives up, the server stops waiting for the write too.
+
+The read waits only for the view it reads. A `validate` that looks up access in another view, such as a membership view, sees that view as it is now: the caller is refused until that view has the write. Keep the fact that grants access in the state of the view being read, or send the command with `consistency: "strong"`: it answers once every view it reaches has applied it, the membership view included, so the read after it needs no `atLeast`.
+
+```typescript
+yield* support.ChangeOwner({ accountId, customerId }, { consistency: "strong" });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: [] });
+```
+
 ## Filter only what's allowed
 
 A client's `where` filter narrows a read it's already allowed to make, and never grants one. `validate` doesn't look at filters, so a filter can't widen what someone sees.

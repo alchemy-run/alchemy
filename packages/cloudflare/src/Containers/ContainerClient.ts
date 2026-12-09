@@ -1,6 +1,7 @@
 import type * as cf from "@cloudflare/workers-types";
 import { makeFetchRpcStub } from "alchemy/Rpc";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { type FetcherSource, nativeFetcherOf } from "alchemy/Workers/Workerd/Fetcher";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClientError } from "effect/http/HttpClientError";
@@ -31,6 +32,11 @@ import {
   NoContainerInstanceError,
   type ContainerStartupOptions,
 } from "./Container.ts";
+import {
+  makeContainerSnapshots,
+  type ContainerSnapshotsOptions,
+  type PersistentContainer,
+} from "./ContainerPersistence.ts";
 import { httpSchemePort } from "./ContainerPlatform.ts";
 
 export type ContainerExecOptions = cf.ContainerExecOptions;
@@ -156,6 +162,16 @@ export interface ContainerClient {
   snapshotContainer(
     options?: ContainerSnapshotOptions,
   ): Effect.Effect<ContainerSnapshot, ContainerError, RuntimeContext>;
+  /**
+   * Keep this container's files: save it once it has been idle, and restore
+   * it the next time it starts. Call it once per Durable Object instance, in
+   * the instance's own Effect, and run commands through what it returns.
+   * Provide `Cloudflare.DurableObjectCallbacks` there and the wait survives
+   * an evicted instance; without it, an evicted instance skips that snapshot.
+   */
+  snapshots(
+    options?: ContainerSnapshotsOptions,
+  ): Effect.Effect<PersistentContainer, never, RuntimeContext>;
   /** Set the idle timeout for this Durable Object instance, in milliseconds. */
   setInactivityTimeout(
     durationMs: number | bigint,
@@ -163,14 +179,16 @@ export interface ContainerClient {
   /** Intercept matching outbound HTTP requests. Re-register after each start. */
   interceptOutboundHttp(
     addr: string,
-    binding: Fetcher,
+    binding: Fetcher | FetcherSource,
   ): Effect.Effect<void, ContainerError, RuntimeContext>;
   /** Intercept all outbound HTTP requests. Re-register after each start. */
-  interceptAllOutboundHttp(binding: Fetcher): Effect.Effect<void, ContainerError, RuntimeContext>;
+  interceptAllOutboundHttp(
+    binding: Fetcher | FetcherSource,
+  ): Effect.Effect<void, ContainerError, RuntimeContext>;
   /** Intercept matching outbound HTTPS requests. Re-register after each start. */
   interceptOutboundHttps(
     addr: string,
-    binding: Fetcher,
+    binding: Fetcher | FetcherSource,
   ): Effect.Effect<void, ContainerError, RuntimeContext>;
 }
 
@@ -343,7 +361,7 @@ export const fromContainer = (
   imageKey?: string,
   /** The environment every start of this Container's image receives. */
   getEnv: () => Record<string, string> | undefined = () => undefined,
-): ContainerClient => {
+): Omit<ContainerClient, "snapshots"> => {
   const attached = Effect.suspend(() => {
     const container = getContainer();
     return container
@@ -547,13 +565,20 @@ export const fromContainer = (
     setInactivityTimeout: (durationMs) =>
       callAsync((container) => container.setInactivityTimeout(durationMs)),
     // workerd forwards intercepted requests over RPC and accepts only a
-    // native Fetcher, which every Alchemy Fetcher carries as `raw`.
+    // native Fetcher, which an Alchemy Fetcher carries as `raw` and a typed
+    // entrypoint client under `FetcherSource`.
     interceptOutboundHttp: (addr, binding) =>
-      callAsync((container) => container.interceptOutboundHttp(addr, binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptOutboundHttp(addr, raw)),
+      ),
     interceptAllOutboundHttp: (binding) =>
-      callAsync((container) => container.interceptAllOutboundHttp(binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptAllOutboundHttp(raw)),
+      ),
     interceptOutboundHttps: (addr, binding) =>
-      callAsync((container) => container.interceptOutboundHttps(addr, binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptOutboundHttps(addr, raw)),
+      ),
   };
 };
 
@@ -589,6 +614,11 @@ export const makeContainerHandle = Effect.fnUntraced(function* <R>(
       >;
     },
     baseUrl: "http://container",
-    base: { ...client, "~alchemy/Id": id },
+    base: {
+      ...client,
+      snapshots: (options?: ContainerSnapshotsOptions) =>
+        makeContainerSnapshots(id, client, state, options),
+      "~alchemy/Id": id,
+    },
   });
 });

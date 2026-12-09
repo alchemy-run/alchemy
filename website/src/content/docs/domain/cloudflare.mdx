@@ -73,7 +73,7 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
     // Claims POST /webhooks/stripe and provisions the Stripe webhook endpoint.
     yield* StripeSettlements;
     return {
-      // The foldkit app reaches /api through its own Worker, on its own origin,
+      // The Effect UI app reaches /api through its own Worker, on its own origin,
       // so the session cookie needs no cross-origin allowances.
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
@@ -119,9 +119,9 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const bank = yield* BankWorker;
-    // The foldkit app, built with Vite. Its Worker serves the build and
+    // The Effect UI app, built with Vite. Its Worker serves the build and
     // forwards /api to the bank, so the app and the Api share one origin.
-    const app = yield* Cloudflare.Website.Foldkit("BankApp", {
+    const app = yield* Cloudflare.Website.EffectUI("BankApp", {
       rootDir: "packages/web",
       main: "src/worker.ts",
       env: { BANK: bank },
@@ -169,7 +169,11 @@ Pass a `jurisdiction` to `DomainCloudflare.layerDurableObjects` in `BankLive` to
   ),
 ```
 
-A Durable Object in a jurisdiction is a different object from the one with the same name outside it. A model that already has data starts empty when you add a jurisdiction, and its old objects stay where they were. Other resources the Worker uses, like the ledger's D1 database, take their own `jurisdiction`. `alchemy dev` doesn't emulate jurisdictions: local workerd runs the model unrestricted.
+A Durable Object in a jurisdiction is a different object from the one with the same name outside it. A model that already has data starts empty when you add a jurisdiction, and its old objects stay where they were. Other resources the Worker uses, like the ledger's D1 database, take their own `jurisdiction`.
+
+The model's Workflows run and store their instances in the jurisdiction too: the one that [moves its objects during an upgrade](#upgrade-without-losing-data) handles their ids, and the one that backfills a new view reports the keys it fails on. A Worker has one migration Workflow per jurisdiction its models are in. Cloudflare Workflows have no `"fedramp-high"`, so for such a model they run in `"fedramp"`.
+
+`alchemy dev` doesn't emulate jurisdictions: local workerd runs the model unrestricted.
 
 ## Host several models in one Worker
 

@@ -4,7 +4,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Random from "effect/Random";
-import { ApiAccess, runtimeName, runtimePrefix } from "./ArchilBindings.ts";
+import { ApiAccess, MAX_SANDBOX_NAME, runtimeName, runtimePrefix } from "./ArchilBindings.ts";
 import { makeSandboxHandle, type SandboxHandle } from "./Clients.ts";
 import type { Image } from "./Image.ts";
 import type { ArchilFailed, ArchilNotReady } from "./internal/archil.ts";
@@ -176,7 +176,7 @@ export const CreateSandboxHttp = Layer.effect(
       const isSandbox = (b: Image | Sandbox): b is Sandbox => b.Type === "Archil.Sandbox";
       const source = base !== undefined && isSandbox(base) ? yield* base.sandboxId : undefined;
       const imageId = base !== undefined && !isSandbox(base) ? yield* base.imageId : undefined;
-      const fullName = (name: string) => Effect.succeed(runtimeName(owner, name));
+      const fullName = (name: string) => Effect.succeed(runtimeName(owner, name, MAX_SANDBOX_NAME));
       // Forks carry the same prefix as the sandboxes they come from; an
       // unnamed fork gets a random name.
       const forkName = Effect.fn(function* (name: string | undefined) {

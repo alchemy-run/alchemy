@@ -52,6 +52,13 @@ export type Verdict =
   /** The prover read the code as doing one thing, and the real code does another on the same inputs. */
   | { readonly _tag: "Misread"; readonly reason: string };
 
+/** Inputs on which a command's handler dies, the real one as the prover read it to. */
+export interface Death {
+  readonly counterexample: Counterexample;
+  /** What the real handler threw. */
+  readonly defect: string;
+}
+
 export type Model = ReadonlyMap<string, number | bigint | string | boolean>;
 
 const SAFE = Number.MAX_SAFE_INTEGER;
@@ -547,11 +554,15 @@ export type Agreement =
    * one does not give for the items the solver found.
    */
   | { readonly _tag: "Skipped"; readonly taken: boolean; readonly order?: boolean }
-  | { readonly _tag: "Differs"; readonly reason: string };
+  | { readonly _tag: "Differs"; readonly reason: string }
+  /** The real code dies on the path's inputs, as the prover read it to. */
+  | ({ readonly _tag: "Dies" } & Death);
 
 /** What the prover read a command to do on one path. */
 export type Read =
   | { readonly _tag: "Rejected"; readonly rejection: V }
+  /** The handler died. */
+  | { readonly _tag: "Died" }
   | { readonly _tag: "Unchanged" }
   | { readonly _tag: "Changed"; readonly events: ReadonlyArray<V>; readonly after: V };
 
@@ -587,24 +598,6 @@ export const agree = Effect.fn(function* (
     const built = Symbolic.concretize(value, model, run.lists);
     return "value" in built ? Effect.succeed(built.value) : Effect.fail(skipped);
   };
-  /**
-   * Whether the real hash sets and hash maps give their items in the order
-   * this path read them in. Where one does not, the real code took another
-   * path, which the prover read too.
-   */
-  const ordered = Effect.gen(function* () {
-    for (const order of run.orders) {
-      const read: Array<unknown> = [];
-      for (const item of order.items) read.push(yield* build(item));
-      const real =
-        order.kind === "HashSet"
-          ? [...HashSet.fromIterable(read)]
-          : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
-      if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
-        return false;
-    }
-    return true;
-  });
   const tried = Effect.gen(function* () {
     const definition = aggregate.definition;
     const state = yield* build(inputs.state);
@@ -623,15 +616,45 @@ export const agree = Effect.fn(function* (
     ) => { readonly _tag: string };
     const command = yield* Effect.try(() => new cls(fields)).pipe(Effect.mapError(() => skipped));
     let context = Context.empty() as Context.Context<unknown>;
-    for (const entry of run.contexts.values())
-      context = Context.add(
-        context,
-        entry.tag as Context.Key<unknown, unknown>,
-        yield* build(entry.value),
-      );
+    const shown: Array<{ readonly name: string; readonly value: unknown }> = [];
+    for (const [key, entry] of run.contexts) {
+      const value = yield* build(entry.value);
+      context = Context.add(context, entry.tag as Context.Key<unknown, unknown>, value);
+      shown.push({ name: key.slice(key.lastIndexOf("/") + 1), value });
+    }
     const now = (yield* build(inputs.now)) as DateTime.Utc;
     const version = (yield* build(inputs.version)) as number;
     const commandId = (yield* build(inputs.commandId)) as string;
+    // A handler the prover read to die: the real one throws on the same inputs too.
+    if (read._tag === "Died") {
+      const thrown = yield* Effect.try(() =>
+        Aggregate.predict(aggregate, state, command, {
+          now,
+          version,
+          commandId,
+          context: context as Context.Context<never>,
+        }),
+      ).pipe(
+        // An effect that dies is one `predict` cannot finish: it gives the cause, and does not throw.
+        Effect.map((prediction) =>
+          prediction._tag === "Unpredictable" && Cause.hasDies(prediction.cause)
+            ? Cause.squash(prediction.cause)
+            : undefined,
+        ),
+        Effect.catch((cause) => Effect.succeed(cause.cause)),
+      );
+      if (thrown === undefined)
+        return {
+          _tag: "Differs",
+          reason: `the prover read ${Symbolic.show(command)} on ${Symbolic.show(state)} as dying, and the real code does not`,
+        } as const;
+      return {
+        _tag: "Dies",
+        counterexample: { state, command, context: shown, now, events: [], after: state },
+        // The first line of what it threw, as Effect prints a defect: the error, without its stack.
+        defect: Cause.pretty(Cause.die(thrown)).split("\n")[0]!,
+      } as const;
+    }
     // Real code that throws where the prover read none of that is a difference, not a crash.
     const prediction = yield* Effect.try({
       try: () =>
@@ -683,10 +706,33 @@ export const agree = Effect.fn(function* (
   });
   const agreement = yield* tried.pipe(Effect.catch((agreement) => Effect.succeed(agreement)));
   if (agreement._tag !== "Differs") return agreement;
-  return (yield* ordered.pipe(Effect.orElseSucceed(() => true)))
+  return (yield* inOrder(run, build).pipe(Effect.orElseSucceed(() => true)))
     ? agreement
     : ({ _tag: "Skipped", taken: true, order: true } as const);
 });
+
+/**
+ * Whether the real hash sets and hash maps give their items in the order a
+ * path read them in. Where one does not, the real code took another path,
+ * which the prover read too.
+ */
+const inOrder = <E>(
+  run: Run,
+  build: (value: V) => Effect.Effect<unknown, E>,
+): Effect.Effect<boolean, E> =>
+  Effect.gen(function* () {
+    for (const order of run.orders) {
+      const read: Array<unknown> = [];
+      for (const item of order.items) read.push(yield* build(item));
+      const real =
+        order.kind === "HashSet"
+          ? [...HashSet.fromIterable(read)]
+          : [...HashMap.fromIterable(read as ReadonlyArray<readonly [unknown, unknown]>)];
+      if (real.length !== read.length || real.some((item, i) => canon(item) !== canon(read[i])))
+        return false;
+    }
+    return true;
+  });
 
 /**
  * Whether an invariant, or the state's schema, can be false at the end of one
@@ -709,12 +755,10 @@ const judged = (
   run: Run,
   condition: string,
   replay: (model: Model) => Effect.Effect<Verdict, Verdict>,
-  /** Terms to read back with the inputs, for the replay. */
-  reads: ReadonlyArray<Smt.Term> = [],
 ): Effect.Effect<Verdict, Smt.SolverError> =>
   condition === "true"
     ? Effect.succeed<Verdict>({ _tag: "Proved" })
-    : solve(solver, run, condition, reads).pipe(
+    : solve(solver, run, condition).pipe(
         Effect.flatMap((answer): Effect.Effect<Verdict> =>
           answer._tag === "Unsat"
             ? Effect.succeed({ _tag: "Proved" })
@@ -810,6 +854,91 @@ export const transition = (decision: Decision.Any, name: string): DecisionKept =
   },
 });
 
+/** What a decision's real code is given on one path: the solver's values, built as real ones. */
+interface DecisionInputs {
+  readonly states: Map<string, { readonly state: unknown; readonly version: number }>;
+  /** The stream of each instance the prover gave a state, in the order it read them. */
+  readonly streams: ReadonlyArray<string>;
+  readonly command: { readonly _tag: string };
+  readonly context: Context.Context<never>;
+  /** What each request context the decision read held. */
+  readonly shown: ReadonlyArray<{ readonly name: string; readonly value: unknown }>;
+  readonly now: DateTime.Utc;
+  readonly commandId: string;
+}
+
+/**
+ * Build the states, command and context of one path of a decision from the
+ * solver's answer. Fails with why they are not inputs the real code takes.
+ */
+const decisionInputs = Effect.fn(function* (
+  decision: Decision.Any,
+  /** The aggregate of each instance read, in the order the step read them. */
+  aggregates: ReadonlyArray<Aggregate.Any>,
+  run: Run,
+  step: DecisionStep,
+  model: Model,
+) {
+  const build = (what: string, value: V) => {
+    const built = Symbolic.concretize(value, model, run.lists);
+    return "value" in built
+      ? Effect.succeed(built.value)
+      : Effect.fail(`the solver found inputs, but ${built.reason} (${what})`);
+  };
+  const states = new Map<string, { readonly state: unknown; readonly version: number }>();
+  const streams: Array<string> = [];
+  for (const [index, slot] of step.slots.entries()) {
+    const aggregate = aggregates[index]!;
+    const state = yield* build("state", slot.state);
+    if (!Schema.is(aggregate.definition.state)(state))
+      return yield* Effect.fail(
+        `the solver's state ${Symbolic.show(state)} is not one the schema of ${aggregate.aggregateName} allows`,
+      );
+    const invariants = (aggregate.definition.invariants ?? {}) as unknown as Record<
+      string,
+      (state: unknown) => boolean
+    >;
+    for (const [name, holds] of Object.entries(invariants)) {
+      const kept = yield* Effect.try(() => holds(state)).pipe(
+        Effect.mapError(() => `${name} threw on the solver's state`),
+      );
+      if (!kept)
+        return yield* Effect.fail(
+          `the solver's state ${Symbolic.show(state)} already breaks ${aggregate.aggregateName}.${name}, which the prover could not read`,
+        );
+    }
+    const stream = `${aggregate.aggregateName}/${String(yield* build("id", slot.id))}`;
+    if (states.has(stream))
+      return yield* Effect.fail(`the solver gave two instances the one id ${stream}`);
+    states.set(stream, { state, version: (yield* build("version", slot.version)) as number });
+    streams.push(stream);
+  }
+  const { _tag: tag, ...fields } = (yield* build("command", step.inputs.command)) as {
+    readonly _tag: string;
+  };
+  const cls = decision.command as unknown as new (fields: object) => { readonly _tag: string };
+  const command = yield* Effect.try(() => new cls(fields)).pipe(
+    Effect.mapError(() => `${tag} refuses the solver's input ${Symbolic.show(fields)}`),
+  );
+  let context = Context.empty() as Context.Context<unknown>;
+  const shown: Array<{ name: string; value: unknown }> = [];
+  for (const [key, entry] of run.contexts) {
+    const value = yield* build(key, entry.value);
+    context = Context.add(context, entry.tag as Context.Key<unknown, unknown>, value);
+    shown.push({ name: key.slice(key.lastIndexOf("/") + 1), value });
+  }
+  const made: DecisionInputs = {
+    states,
+    streams,
+    command,
+    context: context as Context.Context<never>,
+    shown,
+    now: (yield* build("now", step.inputs.now)) as DateTime.Utc,
+    commandId: (yield* build("commandId", step.inputs.commandId)) as string,
+  };
+  return made;
+});
+
 /** Build a decision's counterexample as real values, and run the real `decide` and `evolve` on it. */
 const replayDecision = Effect.fn(function* (
   decision: Decision.Any,
@@ -827,58 +956,16 @@ const replayDecision = Effect.fn(function* (
       : Effect.fail(unconfirmed(`the solver found inputs, but ${built.reason} (${what})`));
   };
   const kept = yield* keeping(given, build);
-  const states = new Map<string, { readonly state: unknown; readonly version: number }>();
-  const streams: Array<string> = [];
-  for (const [index, slot] of step.slots.entries()) {
-    const aggregate = aggregates[index]!;
-    const state = yield* build("state", slot.state);
-    if (!Schema.is(aggregate.definition.state)(state))
-      return yield* Effect.fail(
-        unconfirmed(
-          `the solver's state ${Symbolic.show(state)} is not one the schema of ${aggregate.aggregateName} allows`,
-        ),
-      );
-    const invariants = (aggregate.definition.invariants ?? {}) as unknown as Record<
-      string,
-      (state: unknown) => boolean
-    >;
-    for (const [name, holds] of Object.entries(invariants)) {
-      if (!(yield* attempt(`${name} threw on the solver's state`, () => holds(state))))
-        return yield* Effect.fail(
-          unconfirmed(
-            `the solver's state ${Symbolic.show(state)} already breaks ${aggregate.aggregateName}.${name}, which the prover could not read`,
-          ),
-        );
-    }
-    const stream = `${aggregate.aggregateName}/${String(yield* build("id", slot.id))}`;
-    if (states.has(stream))
-      return yield* Effect.fail(unconfirmed(`the solver gave two instances the one id ${stream}`));
-    states.set(stream, { state, version: (yield* build("version", slot.version)) as number });
-    streams.push(stream);
-  }
-  const { _tag: tag, ...fields } = (yield* build("command", step.inputs.command)) as {
-    readonly _tag: string;
-  };
-  const cls = decision.command as unknown as new (fields: object) => { readonly _tag: string };
-  const command = yield* attempt(
-    `${tag} refuses the solver's input ${Symbolic.show(fields)}`,
-    () => new cls(fields),
-  );
-  let context = Context.empty() as Context.Context<unknown>;
-  const read: Array<{ name: string; value: unknown }> = [];
-  for (const [key, entry] of run.contexts) {
-    const value = yield* build(key, entry.value);
-    context = Context.add(context, entry.tag as Context.Key<unknown, unknown>, value);
-    read.push({ name: key.slice(key.lastIndexOf("/") + 1), value });
-  }
-  const now = (yield* build("now", step.inputs.now)) as DateTime.Utc;
-  const commandId = (yield* build("commandId", step.inputs.commandId)) as string;
+  const { states, streams, command, context, shown, now, commandId } = yield* decisionInputs(
+    decision,
+    aggregates,
+    run,
+    step,
+    model,
+  ).pipe(Effect.mapError(unconfirmed));
+  const tag = command._tag;
   const ran = yield* attempt(`${tag} threw`, () =>
-    Decide.run(decision, command, states, {
-      now,
-      commandId,
-      context: context as Context.Context<never>,
-    }),
+    Decide.run(decision, command, states, { now, commandId, context }),
   );
   const before = () =>
     Symbolic.show(Decide.byName(ranStreams(ran, step, streams), (s) => states.get(s)?.state));
@@ -890,12 +977,7 @@ const replayDecision = Effect.fn(function* (
     return unconfirmed(
       `the solver found ${Symbolic.show(command)} on ${before()}, but the real code fails on it: ${Cause.pretty(ran.cause)}`,
     );
-  const moved: DecisionMoved = {
-    ran,
-    streams,
-    command,
-    context: context as Context.Context<never>,
-  };
+  const moved: DecisionMoved = { ran, streams, command, context };
   const holds = yield* attempt(`${kept.what} threw`, () => kept.holds(moved));
   if (holds)
     return unconfirmed(
@@ -907,7 +989,7 @@ const replayDecision = Effect.fn(function* (
     counterexample: {
       state: Decide.byName(ran.streams, (stream) => wrote.get(stream)?.before),
       command,
-      context: read,
+      context: shown,
       now,
       events: ran.events,
       after: Decide.byName(ran.streams, (stream) => wrote.get(stream)?.after),
@@ -923,14 +1005,163 @@ const ranStreams = (
   step: DecisionStep,
   streams: ReadonlyArray<string>,
 ): Readonly<Record<string, string | ReadonlyArray<string>>> =>
-  ran._tag === "Accepted"
-    ? ran.streams
-    : Object.fromEntries(
-        Object.entries(step.names).map(([name, index]) => [
-          name,
-          typeof index === "number" ? streams[index]! : index.map((at) => streams[at]!),
-        ]),
+  ran._tag === "Accepted" ? ran.streams : namedStreams(step, streams);
+
+/** The streams each name in `reads` stands for, as the prover read them. */
+const namedStreams = (
+  step: DecisionStep,
+  streams: ReadonlyArray<string>,
+): Readonly<Record<string, string | ReadonlyArray<string>>> =>
+  Object.fromEntries(
+    Object.entries(step.names).map(([name, index]) => [
+      name,
+      typeof index === "number" ? streams[index]! : index.map((at) => streams[at]!),
+    ]),
+  );
+
+/** What the prover read a decision to do on one path. */
+export type DecisionRead = DecisionStep["applied"];
+
+/**
+ * Pick inputs that take one path through a decision, run its real `decide`
+ * and each instance's real `evolve` on them, and say whether they do what the
+ * prover read: the same rejection, or the same events and the same state of
+ * every instance it read.
+ */
+export const agreeDecision = Effect.fn(function* (
+  solver: Smt.Solver,
+  decision: Decision.Any,
+  /** The aggregate of each instance read, in the order the step read them. */
+  aggregates: ReadonlyArray<Aggregate.Any>,
+  run: Run,
+  step: DecisionStep,
+) {
+  const skipped: Agreement = { _tag: "Skipped", taken: true };
+  const read = step.applied;
+  const after = (index: number): V =>
+    read._tag === "Changed"
+      ? (read.parts.find((part) => part.slot === index)?.state ?? step.slots[index]!.state)
+      : step.slots[index]!.state;
+  const outputs = new Map<string, Smt.Term>();
+  if (read._tag === "Rejected") computed(read.rejection, outputs, run.lists);
+  if (read._tag === "Changed") {
+    for (const part of read.parts) computed(part.state, outputs, run.lists);
+    for (const event of read.events) computed(event, outputs, run.lists);
+  }
+  const answer = yield* solve(
+    solver,
+    run,
+    "false",
+    [...outputs.values()].filter((term) => !run.declarations.has(term.text)),
+  );
+  if (answer._tag !== "Sat") return { _tag: "Skipped", taken: false } as const;
+  const model = answer.model;
+  const build = (value: V) => {
+    const built = Symbolic.concretize(value, model, run.lists);
+    return "value" in built ? Effect.succeed(built.value) : Effect.fail(skipped);
+  };
+  const tried = Effect.gen(function* () {
+    const given = yield* decisionInputs(decision, aggregates, run, step, model).pipe(
+      Effect.mapError(() => skipped),
+    );
+    const { states, streams, command, context, now, commandId } = given;
+    const before = Decide.byName(
+      namedStreams(step, streams),
+      (stream) => states.get(stream)?.state,
+    );
+    const on = `${Symbolic.show(command)} on ${Symbolic.show(before)}`;
+    const ran = () => Decide.run(decision, command, states, { now, commandId, context });
+    // A decision the prover read to die: the real one throws on the same inputs too.
+    if (read._tag === "Rejected" && read.defect) {
+      const thrown = yield* Effect.try(ran).pipe(
+        // An effect that dies is one `Decide.run` cannot finish: it gives the cause, and does not throw.
+        Effect.map((ran) =>
+          ran._tag === "Unpredictable" && Cause.hasDies(ran.cause)
+            ? Cause.squash(ran.cause)
+            : undefined,
+        ),
+        Effect.catch((cause) => Effect.succeed(cause.cause)),
       );
+      if (thrown === undefined)
+        return {
+          _tag: "Differs",
+          reason: `the prover read ${on} as dying, and the real code does not`,
+        } as const;
+      return {
+        _tag: "Dies",
+        counterexample: {
+          state: before,
+          command,
+          context: given.shown,
+          now,
+          events: [],
+          after: before,
+        },
+        // The first line of what it threw, as Effect prints a defect: the error, without its stack.
+        defect: Cause.pretty(Cause.die(thrown)).split("\n")[0]!,
+      } as const;
+    }
+    // Real code that throws where the prover read none of that is a difference, not a crash.
+    const real = yield* Effect.try({
+      try: ran,
+      catch: (cause): Agreement => ({
+        _tag: "Differs",
+        reason: `the prover read ${on}, and the real code threw: ${Cause.pretty(Cause.die(cause)).split("\n")[0]!}`,
+      }),
+    });
+    // A command that fails is one whose fields a schema the prover does not read refuses.
+    if (real._tag === "Unpredictable") return skipped;
+    const wrote = new Map(
+      real._tag === "Accepted" ? real.wrote.map((wrote) => [wrote.stream, wrote]) : [],
+    );
+    const did =
+      real._tag === "Rejected"
+        ? `rejects it with ${Symbolic.show(real.rejection)}`
+        : real.events.length === 0
+          ? "records nothing"
+          : `records ${real.events.map(Symbolic.show).join(", ")} and leaves ${Symbolic.show(
+              Decide.byName(real.streams, (stream) => wrote.get(stream)?.after),
+            )}`;
+    const differs = (what: string): Agreement => ({
+      _tag: "Differs",
+      reason: `the prover read ${on} as ${what}, and the real code ${did}`,
+    });
+    if (read._tag === "Rejected") {
+      const rejection = yield* build(read.rejection);
+      return real._tag === "Rejected" && carries(real.rejection, rejection)
+        ? ({ _tag: "Agreed" } as const)
+        : differs(`rejected with ${Symbolic.show(rejection)}`);
+    }
+    if (read._tag === "Unchanged")
+      return real._tag === "Accepted" && real.events.length === 0
+        ? ({ _tag: "Agreed" } as const)
+        : differs("recording nothing");
+    const events: Array<unknown> = [];
+    for (const event of read.events) events.push(yield* build(event));
+    const left: Array<unknown> = [];
+    for (const index of step.slots.keys()) left.push(yield* build(after(index)));
+    const shownAfter = Decide.byName(
+      namedStreams(step, streams),
+      (stream) => left[streams.indexOf(stream)],
+    );
+    return real._tag === "Accepted" &&
+      real.events.length === events.length &&
+      real.events.every((event, index) => carries(event, events[index])) &&
+      streams.every(
+        (stream, index) =>
+          wrote.has(stream) && canon(wrote.get(stream)!.after) === canon(left[index]),
+      )
+      ? ({ _tag: "Agreed" } as const)
+      : differs(
+          `recording ${events.map(Symbolic.show).join(", ")} and leaving ${Symbolic.show(shownAfter)}`,
+        );
+  });
+  const agreement = yield* tried.pipe(Effect.catch((agreement) => Effect.succeed(agreement)));
+  if (agreement._tag !== "Differs") return agreement;
+  return (yield* inOrder(run, build).pipe(Effect.orElseSucceed(() => true)))
+    ? agreement
+    : ({ _tag: "Skipped", taken: true, order: true } as const);
+});
 
 /**
  * Whether something a decision must keep can be false at the end of one path.
@@ -945,16 +1176,7 @@ export const checkDecision = (
   run: Run,
   step: DecisionStep,
   condition: string,
-): Effect.Effect<Verdict, Smt.SolverError> => {
-  // An id `keyOf` computes is a term of its own, not an input: read it back with the inputs,
-  // so the replay names the stream the real `keyOf` reads.
-  const ids = new Map<string, Smt.Term>();
-  for (const slot of step.slots) computed(slot.id, ids);
-  return judged(
-    solver,
-    run,
-    condition,
-    (model) => replayDecision(decision, aggregates, kept, run, step, model),
-    [...ids.values()].filter((term) => !run.declarations.has(term.text)),
+): Effect.Effect<Verdict, Smt.SolverError> =>
+  judged(solver, run, condition, (model) =>
+    replayDecision(decision, aggregates, kept, run, step, model),
   );
-};

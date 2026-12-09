@@ -53,7 +53,7 @@ export class Engineer extends AI.Process<Engineer>()("Engineer", {
 ` {}
 ```
 
-Mentioning a name requires a Layer for it, so the program does not compile until each one is provided. A harness can be given the names directly too: see [Tools on Pi](/pi/tools) and [Tools on OpenCode](/opencode/tools).
+Mentioning a name requires a Layer for it, so the program does not compile until each one is provided. A harness can be given the names directly too: see [Tools on Pi](/ai/pi#tools) and [Tools on OpenCode](/ai/opencode#tools).
 
 ## Use the harness's own tools
 
@@ -137,4 +137,4 @@ const CodingToolsLive = Layer.mergeAll(
 
 A harness's Layer only works on that harness: `OpenCode.Read` is a reference to a tool inside OpenCode, with nothing Pi could run. Both Layers provide `AI.Read`, so the mix-up compiles. It fails when the harness is yielded, which on Cloudflare is at deploy, with a message naming the Layer to use.
 
-See [Tools on Pi](/pi/tools) and [Tools on OpenCode](/opencode/tools).
+See [Tools on Pi](/ai/pi#tools) and [Tools on OpenCode](/ai/opencode#tools).

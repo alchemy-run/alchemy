@@ -1,5 +1,5 @@
-import * as persistent from "@distilled.cloud/modal/persistent";
 import * as sandbox from "@distilled.cloud/modal/sandbox";
+import * as sx from "@distilled.cloud/modal/sx";
 import * as router from "@distilled.cloud/modal/task_command_router";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Sandbox from "alchemy/Sandbox";
@@ -676,10 +676,10 @@ export const SandboxOps = operations({
   wait: sandbox.sandboxWaitV2,
   terminate: sandbox.sandboxTerminateV2,
   usage: sandbox.sandboxGetTimeRangeStats,
-  createPersistent: persistent.createPersistentSandbox,
-  getPersistent: persistent.getPersistentSandbox,
-  resumePersistent: persistent.resumePersistentSandbox,
-  terminatePersistent: persistent.terminatePersistentSandbox,
+  createPersistent: sx.createSxSandbox,
+  getPersistent: sx.getSxSandbox,
+  resumePersistent: sx.resumeSxSandbox,
+  terminatePersistent: sx.terminateSxSandbox,
   images: ImageBuildOps,
   http: HttpClient.HttpClient,
 });
@@ -1338,6 +1338,7 @@ export interface PersistentSandboxHandleOf<R> {
   session(): Effect.Effect<
     SandboxHandleOf<R>,
     | SandboxOpError<"getPersistent">
+    | SandboxOpError<"wait">
     | SandboxOpError<"resumePersistent">
     | SandboxUnexpectedResponse,
     R
@@ -1345,7 +1346,7 @@ export interface PersistentSandboxHandleOf<R> {
   /** Terminate the box for good. */
   terminate(): Effect.Effect<
     void,
-    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "PersistentSandboxNotFound" }>,
+    Exclude<SandboxOpError<"terminatePersistent">, { readonly _tag: "SxSandboxNotFound" }>,
     R
   >;
 }
@@ -1361,13 +1362,18 @@ export const persistentSandboxHandle = (
 ): RawPersistentSandboxHandle => ({
   persistentSandboxId,
   session: Effect.fn(function* () {
-    const running = yield* ops.getPersistent({ persistentSandboxId });
-    if (running.sandboxId) return sandboxHandle(ops, running.sandboxId, target);
+    const { currentSandboxId } = yield* ops.getPersistent({ sxId: persistentSandboxId });
+    // `currentSandboxId` is the most recent session, running or finished. A
+    // zero-timeout wait reports a result only once that session has ended.
+    if (currentSandboxId) {
+      const { result } = yield* ops.wait({ sandboxId: currentSandboxId, timeout: 0 });
+      if (result === undefined) return sandboxHandle(ops, currentSandboxId, target);
+    }
     // A paused box resumes from its last session's filesystem. Modal answers
     // busy while the previous session is still saving it.
-    const resumed = yield* ops.resumePersistent({ persistentSandboxId }).pipe(
+    const resumed = yield* ops.resumePersistent({ sxId: persistentSandboxId }).pipe(
       Effect.retry({
-        while: (error) => error._tag === "PersistentSandboxBusy",
+        while: (error) => error._tag === "SxSandboxBusy",
         schedule: Schedule.spaced("1 second"),
         times: 60,
       }),
@@ -1381,8 +1387,8 @@ export const persistentSandboxHandle = (
   }),
   terminate: Effect.fn(function* () {
     yield* ops
-      .terminatePersistent({ persistentSandboxId })
-      .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.void));
+      .terminatePersistent({ sxId: persistentSandboxId })
+      .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.void));
   }),
 });
 
@@ -1401,10 +1407,10 @@ export const createPersistentSandbox = Effect.fn(function* (
       yield* modalMountsOf(options.mounts),
     ),
   });
-  if (!created.persistentSandboxId) {
+  if (!created.sxId) {
     return yield* new SandboxUnexpectedResponse({
       message: "Modal returned no persistent sandbox id",
     });
   }
-  return persistentSandboxHandle(ops, created.persistentSandboxId, target);
+  return persistentSandboxHandle(ops, created.sxId, target);
 });

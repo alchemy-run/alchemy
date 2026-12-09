@@ -4,7 +4,6 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as LogLevel from "effect/LogLevel";
-import type { Term } from "../CapabilityGraph.ts";
 import type { ApplyEvent, ApplyStatus } from "../Events.ts";
 import { NonInteractiveTerminal } from "../Interaction.ts";
 import type { ActionApply, ActionDelete, CRUD, Plan } from "../Plan.ts";
@@ -13,7 +12,6 @@ import { canPromptOnStdin } from "../Util/interactive.ts";
 import { formatResourceTag } from "../Util/ResourceOutput.ts";
 import { terminalStyle } from "../Util/Terminal.ts";
 import { theme } from "../Util/Theme.ts";
-import { capabilityGroups } from "./CapabilityRows.ts";
 import {
   actionStyle,
   applyStatusColor,
@@ -89,28 +87,6 @@ const modeSuffix = (options: Parameters<typeof formatModeNote>[0]): string => {
   return note ? ` ${dim(`(${note})`)}` : "";
 };
 
-/**
- * What a runtime runs, each line tagged with the runtime and, for what a
- * Durable Object runs, the object.
- */
-const capabilityLines = (fqn: string, terms: ReadonlyArray<Term>): string[] =>
-  capabilityGroups(terms).flatMap((group) =>
-    group.rows.map((row) => {
-      const at = `${tag(group.host === undefined ? fqn : `${fqn}/${group.host}`)} ${"  ".repeat(row.depth + 1)}`;
-      const detail = row.detail === undefined || row.detail === "" ? "" : dim(` ${row.detail}`);
-      switch (row.kind) {
-        case "Binding":
-          return `${at}${dim("·")} ${cyan(row.label)}${detail}`;
-        case "Reference":
-          return `${at}${dim("→")} ${row.label}${detail}`;
-        case "Reaches":
-          return `${at}${dim("reaches")} ${cyan(row.label)}`;
-        case "Term":
-          return `${at}${dim(row.detail ?? "")} ${bold(row.label)}`;
-      }
-    }),
-  );
-
 /** Exported for unit tests — pure plan-preview rendering. */
 export const formatPlanLines = (plan: Plan, options: PlanDisplayOptions = {}): string[] => {
   const allItems = [...Object.values(plan.resources), ...Object.values(plan.deletions)] as CRUD[];
@@ -156,12 +132,18 @@ export const formatPlanLines = (plan: Plan, options: PlanDisplayOptions = {}): s
         ? ` ${dim(`(renamed from ${item.renamedFrom.join(", ")})`)}`
         : "";
     lines.push(`${tag(item.resource.FQN)} ${action}${mode}${renamed}`);
+    // What an update destroys inside the resource, one line each, marked
+    // like a deletion.
+    if ("deletes" in item) {
+      for (const deleted of item.deletes ?? []) {
+        lines.push(`  ${actionColor.delete(`- ${deleted.name}`)} ${dim(`(${deleted.type})`)}`);
+      }
+    }
     for (const binding of [...item.bindings].sort((a, b) => a.sid.localeCompare(b.sid))) {
       const bindingAction =
         binding.action === "delete" ? dim("unbind") : actionColor[binding.action](binding.action);
       lines.push(`${tag(`${item.resource.FQN}/${binding.sid}`)} ${bindingAction}`);
     }
-    lines.push(...capabilityLines(item.resource.FQN, item.capabilities ?? []));
     if (
       options.detailed &&
       (item.action === "create" ||
@@ -284,7 +266,15 @@ export const LoggingCli = Layer.effect(
           const notes = new Map<string, string>();
           const statusNotes = new Map<string, string>();
           return {
-            setOutput: (value: unknown) => present(inspect(value, { colors: false, depth: null })),
+            setOutput: (value: unknown) =>
+              present(
+                inspect(value, {
+                  colors: false,
+                  depth: null,
+                  maxArrayLength: null,
+                  maxStringLength: null,
+                }),
+              ),
             // Presents the apply events (which are already log records) as
             // lines shaped like log lines, so the plain output reads as one
             // stream.

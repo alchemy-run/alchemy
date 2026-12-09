@@ -109,6 +109,12 @@ export const Uploads = Cloudflare.R2.Bucket("Uploads", {
 });
 ```
 
+## Adopt a Bucket
+
+A Bucket made outside Alchemy is adopted by declaring it under its live
+name. See
+[Migrating from Wrangler](/cloudflare/migrating-from-wrangler#adopt-its-r2-buckets).
+
 ## Delete a Bucket
 
 R2 won't delete a Bucket that has objects in it, so destroying a full Bucket fails and its data stays safe. For a Bucket whose contents you can lose, set `forceDestroy`, and destroy empties it first:

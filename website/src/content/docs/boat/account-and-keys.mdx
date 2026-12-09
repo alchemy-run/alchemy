@@ -34,9 +34,9 @@ Alchemy deploys with the credentials in a [profile](/environments/profiles):
 
 <PackageManagers run="alchemy profile edit --add Boat" />
 
-Pick **Browser sign-in** for most setups. It works with every way you can sign in to Boat: GitHub, Google or an email code. Boat issues an API key that lasts a year, and Alchemy renews it before it runs out.
+Pick **API key** to deploy, and paste an account key with `account.admin`: in the dashboard's **API Keys** tab, switch the organization select to your personal account before creating it. Deploying creates keys for your hosts, and creating keys, webhooks, credential profiles and the AI proxy setting are account settings; an organization's keys cannot change them, whatever actions they have.
 
-Pick **API key** to paste one from the dashboard's **API Keys** tab. Deploying creates keys for your hosts, which takes `account.admin`, so give it the `admin` preset.
+Pick **Browser sign-in** to work with sandboxes and environments only. It works with every way you can sign in to Boat: GitHub, Google or an email code. Boat issues a key that lasts an hour, and Alchemy renews it for 30 days, but Boat never gives a sign-in key `account.admin`.
 
 ## Work in an organization
 

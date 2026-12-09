@@ -44,6 +44,8 @@ examples/prisma-tanstack-start/src/prisma/contract.json
 # Container image contexts COPY these into the image; without the negation
 # a fresh checkout has an empty build context and the container never boots.
 !packages/integration-tests/test/Cloudflare/Container/fixtures/**/*.js
+!packages/integration-tests/test/Azure/Website/fixtures/static-site/src/**/*.js
+!packages/integration-tests/test/Azure/Website/fixtures/ssr-site/client/**/*.js
 *.map
 
 packages/cloudflare-runtime/src/rolldown/.env.test
@@ -60,6 +62,7 @@ packages/cloudflare-runtime/src/rolldown/out/
 .cache
 .turbo
 coverage
+.vitest
 test-results
 .bundle-benchmark
 packages/alchemy/docs
@@ -96,6 +99,7 @@ build:*
 !packages/modal/src/globals.d.ts
 !packages/github/src/globals.d.ts
 !packages/stripe/src/globals.d.ts
+!packages/polar/src/globals.d.ts
 !packages/hetzner/src/globals.d.ts
 !packages/convex/src/globals.d.ts
 !packages/digitalocean/src/globals.d.ts
@@ -103,8 +107,10 @@ build:*
 !packages/boat/src/globals.d.ts
 !packages/neon/src/globals.d.ts
 !packages/railway/src/globals.d.ts
+!packages/azure/src/globals.d.ts
 !packages/daytona/src/globals.d.ts
 
 # pkg pack output (CI artifact hand-off)
 .pkg
-
+# The Domain prover's conformance tests write each table as an aggregate while they run.
+packages/domain/test/conformance/*.generated.aggregate.ts

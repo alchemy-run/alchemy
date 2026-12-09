@@ -3,11 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { Connection, ConnectionOptions } from "mysql2/promise";
 import type { Client, ClientConfig } from "pg";
+import type { ConnectionConfiguration } from "tedious";
 import { importMySql } from "../MySQLDriver.ts";
 import { importPg } from "../PostgresDriver.ts";
+import { importTedious } from "../TsqlDriver.ts";
 import { MigrationError, type MigrationDialect, type SqlExecutor } from "./Format.ts";
 import { makeMySQLMigrationExecutor } from "./MySQLExecutor.ts";
 import { makePgMigrationExecutor } from "./PgExecutor.ts";
+import { makeTsqlMigrationExecutor } from "./TsqlExecutor.ts";
 import { inlineSqlParams } from "./Utils.ts";
 
 const describeCause = (cause: unknown): string => {
@@ -139,6 +142,43 @@ export const withMySqlExecutor = <A, E, R>(
 ): Effect.Effect<A, MigrationError | E, R> =>
   withMySqlConnection(config, (connection) => use(makeMySQLMigrationExecutor(connection)), options);
 
+/**
+ * Open a `tedious` connection to SQL Server or Azure SQL for the scope of
+ * `use` and hand it over as a {@link SqlExecutor}; it always closes
+ * afterwards. `config` goes to `new Connection(config)` with
+ * `rowCollectionOnRequestCompletion` forced on. Authenticate with a SQL
+ * login (`authentication: { type: "default", … }`) or an Entra access token
+ * (`type: "azure-active-directory-access-token"`).
+ */
+export const withTsqlExecutor = <A, E, R>(
+  config: ConnectionConfiguration,
+  use: (executor: SqlExecutor) => Effect.Effect<A, E, R>,
+  options?: ConnectOptions,
+): Effect.Effect<A, MigrationError | E, R> =>
+  Effect.acquireUseRelease(
+    retryingConnect(
+      Effect.tryPromise({
+        try: async () => {
+          const tedious = await importTedious();
+          const connection = new tedious.Connection({
+            ...config,
+            options: { ...config.options, rowCollectionOnRequestCompletion: true },
+          });
+          await new Promise<void>((resolve, reject) => {
+            connection.connect((error) => (error ? reject(error) : resolve()));
+          });
+          return { connection, Request: tedious.Request };
+        },
+        catch: migrationError(
+          `Connecting to SQL Server${config.server ? ` at ${config.server}` : ""}`,
+        ),
+      }),
+      options,
+    ),
+    ({ connection, Request }) => use(makeTsqlMigrationExecutor(connection, Request)),
+    ({ connection }) => Effect.sync(() => connection.close()),
+  );
+
 export type Rows = Array<Record<string, unknown>>;
 
 /** Each statement ends with exactly one `;`, so several share one request. */
@@ -171,7 +211,15 @@ export const makeStatementExecutor = (options: {
     return options
       .execute(
         (options.batch === "transaction"
-          ? [options.dialect === "mysql" ? "START TRANSACTION;" : "BEGIN;", ...body, "COMMIT;"]
+          ? [
+              options.dialect === "mysql"
+                ? "START TRANSACTION;"
+                : options.dialect === "tsql"
+                  ? "BEGIN TRANSACTION;"
+                  : "BEGIN;",
+              ...body,
+              "COMMIT;",
+            ]
           : body
         ).join("\n"),
       )

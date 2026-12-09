@@ -18,6 +18,10 @@ import StorageBindingsHost, {
   SEED_TEXT,
   SignAssets,
   WriteAssets,
+  MOUNT_WRITE_KEY,
+  MOUNT_WRITE_TEXT,
+  MountReadAssets,
+  MountWriteAssets,
 } from "./fixtures/bindings-host.ts";
 
 const testOptions = { providers: GCP.providers() };
@@ -35,6 +39,8 @@ let buckets: {
   put: string;
   delete: string;
   sign: string;
+  mountRead: string;
+  mountWrite: string;
 };
 
 /** Roles the host's service account holds on one bucket's IAM policy. */
@@ -76,6 +82,8 @@ describe(
               put: (yield* PutAssets).bucketName,
               delete: (yield* DeleteAssets).bucketName,
               sign: (yield* SignAssets).bucketName,
+              mountRead: (yield* MountReadAssets).bucketName,
+              mountWrite: (yield* MountWriteAssets).bucketName,
             };
           }),
         );
@@ -90,12 +98,51 @@ describe(
           put: out.put,
           delete: out.delete,
           sign: out.sign,
+          mountRead: out.mountRead,
+          mountWrite: out.mountWrite,
         };
       }),
       { timeout: 900_000 },
     );
 
     afterAll(sharedStack.destroy(), { timeout: 600_000 });
+
+    describe("MountBucket", () => {
+      test.provider(
+        "read-only mount reads objects as files, with objectViewer on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string; writeRefused: boolean }>(
+              baseUrl,
+              "mountBucketRead",
+            );
+            expect(out).toEqual({ text: SEED_TEXT, writeRefused: true });
+            expect(yield* bucketRoles(buckets.mountRead)).toEqual(["roles/storage.objectViewer"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+
+      test.provider(
+        "writable mount writes files as objects, with objectUser on the bucket only",
+        (_stack) =>
+          Effect.gen(function* () {
+            const out = yield* expectProbe<{ text: string }>(baseUrl, "mountBucketWrite");
+            expect(out.text).toEqual(MOUNT_WRITE_TEXT);
+
+            // Out of band: the file landed in the bucket as an object.
+            const object = yield* objectOf(buckets.mountWrite, MOUNT_WRITE_KEY);
+            expect(object?.size).toEqual(String(MOUNT_WRITE_TEXT.length));
+            expect(yield* bucketRoles(buckets.mountWrite)).toEqual(["roles/storage.objectUser"]);
+          }),
+        {
+          tags: ["provider:gcp", "provider:gcp:storage", "live"],
+          timeout: 600_000,
+        },
+      );
+    });
 
     describe("ReadBucket", () => {
       test.provider(

@@ -270,6 +270,15 @@ export interface Push {
 }
 
 /**
+ * A frame as a client receives it: with the cursor it resumes from. A page
+ * of a longer push names its own; every other frame, the push's.
+ */
+export const withCursor = (message: Json, cursor: number): Json => {
+  const own = (message as { readonly cursor?: unknown }).cursor;
+  return { ...(message as object), cursor: typeof own === "number" ? own : cursor };
+};
+
+/**
  * Input to {@link AggregateKit.handle}.
  */
 export interface HandleInput {
@@ -324,6 +333,12 @@ export interface StoredReceipt {
   readonly version: number;
   readonly count: number;
   readonly reply: Json;
+  /**
+   * The SHA-256 of the encoded command with its keys sorted, when the
+   * caller named the command id. A receipt stored without one answers every
+   * resend, as receipts stored before fingerprints do.
+   */
+  readonly fingerprint?: string;
 }
 
 /** What an instance stores under a command id: its rejection, or its receipt. */
@@ -334,10 +349,78 @@ export type StoredResult =
   | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson };
 
 /** The stored form of an accepted command's result. */
-export const storedResult = (version: number, count: number, reply: Json): StoredResult => ({
+export const storedResult = (
+  version: number,
+  count: number,
+  reply: Json,
+  fingerprint?: string,
+): StoredResult => ({
   _tag: "Accepted",
-  stored: { version, count, reply },
+  stored:
+    fingerprint === undefined ? { version, count, reply } : { version, count, reply, fingerprint },
 });
+
+/**
+ * An accepted command's receipt as a row: `v` its version, `n` how many
+ * events it committed, `r` its reply when not `null`, and `f` its
+ * fingerprint in base64url (43 characters, not 64 in hex).
+ */
+export interface ReceiptRow {
+  readonly v: number;
+  readonly n: number;
+  readonly r?: Json;
+  readonly f?: string;
+}
+
+/** What a store keeps under a command id: a {@link ReceiptRow}, or a result in an earlier form. */
+export type StoredResultRow = StoredResult | ReceiptRow;
+
+const HEX_FINGERPRINT = /^[0-9a-f]{64}$/;
+
+const hexToBase64Url = (hex: string) => {
+  let binary = "";
+  for (let i = 0; i < hex.length; i += 2) {
+    binary += String.fromCharCode(Number.parseInt(hex.slice(i, i + 2), 16));
+  }
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+};
+
+const base64UrlToHex = (text: string) => {
+  const binary = atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+  let hex = "";
+  for (let i = 0; i < binary.length; i++) hex += binary.charCodeAt(i).toString(16).padStart(2, "0");
+  return hex;
+};
+
+/** A result as a row. A rejection keeps its form: it is decided again on a resend. */
+export const resultRow = (result: StoredResult): StoredResultRow => {
+  if (result._tag === "Rejected" || "receipt" in result) return result;
+  const { version, count, reply, fingerprint } = result.stored;
+  return {
+    v: version,
+    n: count,
+    ...(reply === null ? {} : { r: reply }),
+    ...(fingerprint === undefined
+      ? {}
+      : { f: HEX_FINGERPRINT.test(fingerprint) ? hexToBase64Url(fingerprint) : fingerprint }),
+  };
+};
+
+/** A row as the result it stores, whichever form it was written in. */
+export const resultOfRow = (row: StoredResultRow): StoredResult =>
+  "_tag" in row ? row : storedResult(row.v, row.n, row.r ?? null, row.f && base64UrlToHex(row.f));
+
+/**
+ * Whether a send reuses the id of a stored result with another command:
+ * both have a fingerprint, and they differ. A rejection is decided again on
+ * a resend, so it never counts.
+ */
+export const reusedBy = (result: StoredResult, meta: Aggregate.SendMeta): boolean =>
+  result._tag === "Accepted" &&
+  "stored" in result &&
+  result.stored.fingerprint !== undefined &&
+  meta.fingerprint !== undefined &&
+  result.stored.fingerprint !== meta.fingerprint;
 
 /**
  * A stored result as `send` answers it: its events are the rows of `events`
@@ -420,7 +503,9 @@ export type RollupResult = SeedResult | undefined;
  */
 export type SendResult =
   | { readonly _tag: "Rejected"; readonly rejection: Json }
-  | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson };
+  | { readonly _tag: "Accepted"; readonly receipt: ReceiptJson }
+  /** The command id was sent before with another command (see {@link reusedBy}): nothing applied. */
+  | { readonly _tag: "Reused"; readonly commandId: string };
 
 /**
  * Result of {@link AggregateStore.import}: the receipt, or the version the
@@ -472,8 +557,11 @@ export interface AggregateKit {
    * route them, without running `decide`: they reach policies like any other.
    */
   readonly record: (input: RecordInput) => Effect.Effect<SeedResult>;
-  /** Route a delivery produced by `handle` to its target's host. */
-  readonly deliver: (delivery: Delivery) => Effect.Effect<void>;
+  /**
+   * Route deliveries produced by `handle` to their targets' hosts, in order
+   * per target. The deliveries a batch holds for one view key reach it in one call.
+   */
+  readonly deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /** The views and projections that consume this aggregate, by `CatchUp.targetId`. */
   readonly targets: ReadonlyArray<string>;
   /** Whether each key of a consumer it feeds hears only from the instance with its own id. */
@@ -1178,8 +1266,8 @@ export interface ViewKit {
     root: string,
     changes: ReadonlyArray<Change<ViewEntry>>,
   ) => Effect.Effect<ReadonlyArray<Delivery>>;
-  /** Route a downstream delivery to its target's host. */
-  readonly deliver: (delivery: Delivery) => Effect.Effect<void>;
+  /** Route downstream deliveries to their targets' hosts, as {@link AggregateKit.deliver}. */
+  readonly deliver: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /** The views and projections that consume this view, by `CatchUp.targetId`. */
   readonly targets: ReadonlyArray<string>;
   /** Whether each key of a consumer it feeds hears only from the instance with its own id. */
@@ -1330,8 +1418,8 @@ export interface PolicyKit {
  * What a platform provides for a policy.
  */
 export interface PolicyStore {
-  /** Run deliveries at least once, in order per key. */
-  readonly receive: (delivery: Delivery) => Effect.Effect<void>;
+  /** Run deliveries at least once, in order per key: the deliveries of one call share a key. */
+  readonly receive: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
 }
 
 /**
@@ -1392,10 +1480,11 @@ export interface ProjectionKit {
  */
 export interface ProjectionStore {
   /**
-   * Accept a delivery into its key's input log (dropping one already
+   * Accept deliveries into their key's input log (dropping any already
    * accepted, by source and `seq`), then process the log in order, in batches.
+   * The deliveries of one call share a key.
    */
-  readonly receive: (delivery: Delivery) => Effect.Effect<void>;
+  readonly receive: (deliveries: ReadonlyArray<Delivery>) => Effect.Effect<void>;
   /**
    * The last processed `seq` per source stream, for one key. Given `sources`,
    * a host may read only theirs: a key can hear from millions of sources.
@@ -1550,11 +1639,12 @@ export interface StreamKit {
  */
 export interface StreamStore {
   /**
-   * Append a write to one key (single writer per key), as the platform's
-   * stream rules decide: a repeat, a write from an older generation, or a rebuilt
-   * writer's replay of a root an earlier generation handled is dropped.
+   * Append writes to one key (single writer per key), in order and at once, as
+   * the platform's stream rules decide for each: a repeat, a write from an older
+   * generation, or a rebuilt writer's replay of a root an earlier generation
+   * handled is dropped.
    */
-  readonly append: (key: string, write: StreamWrite) => Effect.Effect<void>;
+  readonly append: (key: string, writes: ReadonlyArray<StreamWrite>) => Effect.Effect<void>;
   /** Record that the writer handled source events without appending. */
   readonly advance: (key: string, handled: StreamHandled) => Effect.Effect<void>;
   /**

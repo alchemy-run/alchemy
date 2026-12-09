@@ -9,7 +9,7 @@
  *
  * Placement (`slot`):
  * - "start" — always-visible tabs on the left: Alchemy itself (Core, CLI,
- *   Domain), not third-party providers.
+ *   Domain, AI), not third-party providers.
  * - "hub"   — provider hubs, grouped by `category`. Desktop renders one
  *   hover dropdown per category (single-hub categories share a
  *   "More" dropdown); the mobile drawer renders the same groups as
@@ -34,7 +34,6 @@ export interface DocsTab {
 
 /** Hub categories, in header order. */
 export const DOCS_CATEGORIES = [
-  "AI",
   "Clouds",
   "Actors",
   "Containers",
@@ -74,12 +73,16 @@ export const DOCS_TABS: DocsTab[] = [
     prefixes: ["/domain", "/providers/domain"],
     slot: "start",
   },
+  { label: "AI", href: "/ai", prefixes: ["/ai"], slot: "start" },
 
   hub("Cloudflare", "cloudflare", "Clouds", "workers · durable objects · R2 · D1", [
     "/providers/cloudflare",
   ]),
   hub("AWS", "aws", "Clouds", "lambda · ECS · S3 · DynamoDB", ["/providers/aws"]),
   hub("GCP", "gcp", "Clouds", "cloud run · storage · pub/sub", ["/providers/gcp"]),
+  hub("Azure", "azure", "Clouds", "functions · container apps · storage · front door", [
+    "/providers/azure",
+  ]),
   hub("Hetzner", "hetzner", "Clouds", "servers · networks · volumes", ["/providers/hetzner"]),
   hub("Fly", "fly", "Clouds", "apps · machines · volumes", ["/providers/fly"]),
   hub("Railway", "railway", "Clouds", "services · environments · volumes", ["/providers/railway"]),
@@ -104,6 +107,7 @@ export const DOCS_TABS: DocsTab[] = [
     "/providers/betterauth",
   ]),
   hub("Stripe", "stripe", "Payments", "products · prices · webhooks", ["/providers/stripe"]),
+  hub("Polar", "polar", "Payments", "products · meters · usage billing", ["/providers/polar"]),
   hub("Axiom", "axiom", "Observability", "logs · traces · alerts", ["/providers/axiom"]),
   hub("GitHub", "github", "Source & CI", "repos · secrets · events", ["/providers/github"]),
   hub("ACME", "acme", "Certificates", "accounts · DNS-01 · certificate issuance", [
@@ -133,11 +137,8 @@ export const DOCS_TABS: DocsTab[] = [
     hint: "sandboxes · ECS · EKS · EC2",
   },
 
-  hub("AI", "ai", "AI", "models · tools · skills · sandboxes"),
-  hub("Pi", "pi", "AI", "conversations · extensions · code mode"),
-  hub("OpenCode", "opencode", "AI", "sessions · prompts · skills"),
-
   hub("Rivet", "rivet", "Actors", "durable objects · control planes · pools", ["/providers/rivet"]),
+  hub("workerd", "workerd", "Actors", "workers · durable objects · pools", ["/providers/workerd"]),
   hub("Effect Cluster", "cluster", "Actors", "entities · workflows · pools", [
     "/providers/cluster",
   ]),

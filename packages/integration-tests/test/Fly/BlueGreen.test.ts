@@ -7889,7 +7889,7 @@ describe.concurrent("BlueGreen", () => {
     );
 
     test.provider(
-      "exec remains blocked during a native lease even with its nonce and succeeds after observable release",
+      "exec during a native lease runs only with its nonce and runs freely after observable release",
       (stack) =>
         Effect.gen(function* () {
           yield* stack.destroy();
@@ -7961,7 +7961,9 @@ describe.concurrent("BlueGreen", () => {
                       Effect.catchTag("Conflict", () => Effect.succeed("Conflict" as const)),
                     );
                   expect(observed).toBe(true);
-                  expect(outcome).toBe("Conflict");
+                  // Fly honours the lease for exec: the holder's own nonce
+                  // runs (since 2026-11-29), a missing or wrong one is refused.
+                  expect(outcome).toBe(header === "held" ? "accepted" : "Conflict");
                   yield* verifyAuthority;
                 }
               }).pipe(Effect.timeout("90 seconds")),
