@@ -1,5 +1,5 @@
 /**
- * Exploration, approach C: bundle the modules of {@link glueModules} with
+ * Exploration, approach C: bundle the modules of {@link glueOf} with
  * Alchemy's own bundler (rolldown) as virtual modules, and put the output
  * straight into a push request. No file of the app is written, and the
  * Convex CLI's bundler is not used, so the request is not the one that
@@ -15,9 +15,8 @@ import { InvalidConvexProject } from "../bundle/errors.ts";
 import type { Module } from "../bundle/modules.ts";
 import type { PushRequest } from "../bundle/pushRequest.ts";
 import { resolveConvexPackage } from "../bundle/toolchain.ts";
-import type { EntrySpec } from "./entry.ts";
-import { refuseHandWritten } from "./folder.ts";
-import { glueModules } from "./glue.ts";
+import { refuseHandWritten, WITHOUT_IMPORT_META_URL } from "./folder.ts";
+import { type AppSpec, glueOf, sourceOf } from "./modules.ts";
 
 const GLUE = "\0convex-glue:";
 const ASYNC_HOOKS = "\0convex-async-hooks";
@@ -67,6 +66,7 @@ const bundle = Effect.fn(function* (input: {
   /** Module name to text. */
   readonly texts: ReadonlyMap<string, string>;
   readonly environment: Environment;
+  readonly pure: ReadonlyArray<string>;
 }) {
   const path = yield* Path.Path;
   const isolate = input.environment === "isolate";
@@ -79,7 +79,12 @@ const bundle = Effect.fn(function* (input: {
         conditionNames: ["convex", "module", isolate ? "browser" : "node", "default"],
       },
       plugins: [gluePlugin(input.texts, path.join(input.rootDir, "convex-glue.ts"), isolate)],
-      transform: { define: { "process.env.NODE_ENV": '"production"' } },
+      transform: {
+        define: {
+          "process.env.NODE_ENV": '"production"',
+          ...(isolate ? WITHOUT_IMPORT_META_URL : {}),
+        },
+      },
     },
     {
       format: "esm",
@@ -93,8 +98,12 @@ const bundle = Effect.fn(function* (input: {
       comments: { legal: true, annotation: false, jsdoc: false },
       entryFileNames: "[name].js",
       chunkFileNames: isolate ? "_deps/[hash].js" : "_deps/node/[hash].js",
+      // Convex takes letters, digits, `_` and `.` in a module path. The
+      // default hash also has `-`.
+      hashCharacters: "hex",
       keepNames: true,
     },
+    { pure: { packages: input.pure } },
   );
   const texts = new Map(output.files.map((file) => [file.path, textOf(file.content)]));
   const modules: Array<Module> = [];
@@ -113,17 +122,23 @@ const bundle = Effect.fn(function* (input: {
 
 /** The push request for `spec`, bundled with rolldown. */
 export const rolldownPushRequest = Effect.fn(function* (input: {
-  readonly spec: EntrySpec;
+  readonly spec: AppSpec;
   /** The folder with the app's `package.json`. */
   readonly rootDir: string;
   /** A name for the folder that holds a copy of the output, one for each `Convex.Functions`. */
   readonly name: string;
+  /**
+   * More packages whose unused top-level calls the bundler may remove, by
+   * name, such as the app's own package.
+   */
+  readonly pure?: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const rootDir = yield* refuseHandWritten(input.rootDir);
   const { version } = yield* resolveConvexPackage(rootDir);
-  const modules = yield* glueModules(input.spec, () => input.spec.main);
+  const modules = yield* glueOf(input.spec, (_module, target) => target);
+  const source = sourceOf(input.spec);
   // A copy of what is pushed, to look at. The request is made from memory.
   const outDir = path.join(rootDir, ".alchemy", "convex", input.name, "rolldown");
   yield* fs.remove(outDir, { recursive: true, force: true });
@@ -131,7 +146,13 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
   const part = (name: string, environment: Environment, texts: ReadonlyMap<string, string>) =>
     texts.size === 0
       ? Effect.succeed<ReadonlyArray<Module>>([])
-      : bundle({ rootDir, outDir: path.join(outDir, name), texts, environment });
+      : bundle({
+          rootDir,
+          outDir: path.join(outDir, name),
+          texts,
+          environment,
+          pure: input.pure ?? [],
+        });
   const textsOf = (keep: (module: (typeof modules)[number]) => boolean) =>
     new Map(modules.filter(keep).map((module) => [module.module, module.text]));
 
@@ -140,7 +161,7 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
     const built = yield* part(name, "isolate", texts);
     if (built.length > 1) {
       return yield* new InvalidConvexProject({
-        path: input.spec.main,
+        path: source,
         message: `The bundle of ${name} has ${built.length} files, and the server takes one. A dynamic import in the code of ${name} is not supported.`,
       });
     }
@@ -163,7 +184,7 @@ export const rolldownPushRequest = Effect.fn(function* (input: {
   );
   if (definition === undefined) {
     return yield* new InvalidConvexProject({
-      path: input.spec.main,
+      path: source,
       message: "rolldown made no bundle for the app definition.",
     });
   }

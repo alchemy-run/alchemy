@@ -14,13 +14,19 @@ export interface GlueModule {
   readonly text: string;
 }
 
-const SERVER = "@alchemy.run/convex/Server";
+export const SERVER = "@alchemy.run/convex/Server";
 
 /** Module names that Convex gives another meaning, so a function path cannot use them. */
-const RESERVED_MODULES = ["schema", "http", "crons", "auth.config", "convex.config"];
+export const RESERVED_MODULES = ["schema", "http", "crons", "auth.config", "convex.config"];
 
 const MODULE = /^[A-Za-z0-9_]+(\/[A-Za-z0-9_]+)*$/;
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+export const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/** Whether `module` can be the name of a generated module. */
+export const isModuleName = (module: string): boolean =>
+  MODULE.test(module) &&
+  !RESERVED_MODULES.includes(module) &&
+  !module.split("/").some((part) => part === "_generated" || part === "_deps");
 
 /** The reserved words of a module: an export with one of these names is exported by alias. */
 const RESERVED_WORDS = new Set(
@@ -30,9 +36,10 @@ const RESERVED_WORDS = new Set(
 );
 
 /** Whether `name` can be the name of a `const`: an identifier that is not a reserved word. */
-const isBindingName = (name: string): boolean => IDENTIFIER.test(name) && !RESERVED_WORDS.has(name);
+export const isBindingName = (name: string): boolean =>
+  IDENTIFIER.test(name) && !RESERVED_WORDS.has(name);
 
-const splitPath = (path: string) => {
+export const splitPath = (path: string) => {
   const colon = path.lastIndexOf(":");
   return colon === -1
     ? { module: path, name: "default" }
@@ -57,12 +64,7 @@ export const glueModules = Effect.fn(function* (
   const groups = new Map<string, Array<{ readonly name: string; readonly fn: EntryFunction }>>();
   for (const fn of spec.functions) {
     const { module, name } = splitPath(fn.path);
-    if (
-      !MODULE.test(module) ||
-      !IDENTIFIER.test(name) ||
-      RESERVED_MODULES.includes(module) ||
-      module.split("/").some((part) => part === "_generated" || part === "_deps")
-    ) {
+    if (!isModuleName(module) || !IDENTIFIER.test(name)) {
       return yield* invalid(
         `"${fn.path}" cannot be a generated module: the path must be \`<module>:<export>\`, and the module cannot be ${RESERVED_MODULES.join(", ")}, _generated or _deps.`,
       );

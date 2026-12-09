@@ -22,6 +22,7 @@ export * from "./DeployKey.ts";
 export * from "./EnvironmentVariables.ts";
 export * from "./Action.ts";
 export * from "./Function.ts";
+export * from "./Module.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export * from "./Functions.ts";

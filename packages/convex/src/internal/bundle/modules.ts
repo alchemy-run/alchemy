@@ -43,6 +43,11 @@ export interface BundleInput {
   readonly includeSourcesContent?: boolean;
   /** `false` makes one module for each entry point, with no shared chunks. */
   readonly splitting?: boolean;
+  /**
+   * Exploration: more esbuild `define` entries. The CLI has none, so a
+   * bundle made with them is not the one that `convex deploy` makes.
+   */
+  readonly define?: Readonly<Record<string, string>>;
 }
 
 export interface BundleOutput {
@@ -123,7 +128,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
     // The server reads the source maps by line, so the code keeps its lines.
     minifyWhitespace: false,
     keepNames: true,
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', ...input.define },
     metafile: true,
     logLevel: "silent",
   });
@@ -165,7 +170,7 @@ const firstExisting = Effect.fn(function* (candidates: ReadonlyArray<string>) {
 
 /** Bundles `schema.ts` or `schema.js` of the functions folder `dir`, when there is one. */
 export const bundleSchema = Effect.fn(function* (
-  input: Pick<BundleInput, "esbuild" | "appDir" | "dir">,
+  input: Pick<BundleInput, "esbuild" | "appDir" | "dir" | "define">,
 ) {
   const path = yield* Path.Path;
   const schema = yield* firstExisting([

@@ -1,5 +1,5 @@
 /**
- * Exploration, approach A: write the modules of {@link glueModules} into a
+ * Exploration, approach A: write the modules of {@link glueOf} into a
  * folder that Alchemy owns, as a whole Convex app (a `package.json` and a
  * `convex/` folder), and build the push request from it with the builder
  * that is byte-equal to `convex deploy`.
@@ -10,8 +10,7 @@ import * as Path from "effect/Path";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { buildPushRequest } from "../bundle/pushRequest.ts";
 import { resolveConvexPackage } from "../bundle/toolchain.ts";
-import type { EntrySpec } from "./entry.ts";
-import { glueModules } from "./glue.ts";
+import { type AppSpec, glueOf } from "./modules.ts";
 
 /** The parts of a hand-written app that a generated folder does not carry over. */
 const UNSUPPORTED = ["convex", "convex.json"];
@@ -88,23 +87,39 @@ export const writeGeneratedFiles = Effect.fn(function* <E, R>(
 });
 
 /** Writes the generated app for the declarations and the Layer of `spec`. */
-export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: EntrySpec }) =>
+export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: AppSpec }) =>
   writeGeneratedFiles(input, (functionsDir, path) => {
-    const relative = (module: string) => {
+    const relative = (module: string, target: string) => {
       const from = path.dirname(path.join(functionsDir, module));
-      const specifier = path.relative(from, input.spec.main).split(path.sep).join("/");
+      const specifier = path.relative(from, target).split(path.sep).join("/");
       return specifier.startsWith(".") ? specifier : `./${specifier}`;
     };
-    return glueModules(input.spec, relative).pipe(
+    return glueOf(input.spec, relative).pipe(
       Effect.map((modules) =>
         Object.fromEntries(modules.map((module) => [`${module.module}.ts`, module.text])),
       ),
     );
   });
 
-/** The push request of the generated app for `spec`. */
+/**
+ * The default runtime throws on `import.meta`, and a module class names its
+ * file with `main: import.meta.url`. Only a deploy reads it.
+ */
+export const WITHOUT_IMPORT_META_URL = { "import.meta.url": "undefined" };
+
+/**
+ * The push request of the generated app for `spec`. For module classes it is
+ * not the request of `convex deploy`: that one keeps `import.meta.url`, and
+ * the backend refuses it.
+ */
 export const folderPushRequest = (input: Parameters<typeof writeGeneratedApp>[0]) =>
-  writeGeneratedApp(input).pipe(Effect.flatMap((appDir) => buildPushRequest({ appDir })));
+  writeGeneratedApp(input).pipe(
+    Effect.flatMap((appDir) =>
+      buildPushRequest(
+        "modules" in input.spec ? { appDir, isolateDefine: WITHOUT_IMPORT_META_URL } : { appDir },
+      ),
+    ),
+  );
 
 /**
  * Exploration, for an app whose modules come from another source than

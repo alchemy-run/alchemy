@@ -30,20 +30,17 @@ import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
+import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
-import {
-  discover,
-  type EntrySpec,
-  implementedPaths,
-  layerOf,
-  type Lookup,
-} from "./internal/layers/entry.ts";
+import { discover, implementedPaths, layerOf, type Lookup } from "./internal/layers/entry.ts";
 import { filesPushRequest, folderPushRequest } from "./internal/layers/folder.ts";
+import { type AppSpec, describeModules } from "./internal/layers/modules.ts";
 import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
+import type { AnyModule } from "./Module.ts";
 import type { Providers } from "./Providers.ts";
 import type { DeclarationServices } from "./Serve.ts";
 
@@ -131,11 +128,15 @@ export type FunctionsProps = FunctionsTarget & {
   allowUnstagingSchema?: boolean;
   /**
    * Exploration: the functions and tables of an app without a `convex/`
-   * folder, as `main` in {@link FunctionsDeclaration} found them.
+   * folder, as `main` or `modules` in {@link FunctionsDeclaration} found them.
    * @internal
    */
-  entry?: EntrySpec;
-  /** Exploration: how the push request of `entry` is made. See {@link FunctionsDeclaration}. */
+  entry?: AppSpec;
+  /**
+   * Exploration: how the push request of `entry` is made: from a generated
+   * folder with Convex's bundler, or with Alchemy's rolldown bundler.
+   * @default "rolldown" with `modules`, "folder" with `main`
+   */
   via?: "folder" | "rolldown";
   /**
    * Exploration: the functions folder as text, for an app whose modules come
@@ -363,6 +364,14 @@ export type FunctionsDeclaration = Omit<InputProps<FunctionsProps>, "rootDir" | 
   discover?: Lookup;
   /** Exploration: the tables of the schema. Needed with `discover: "registry"`. */
   tables?: ReadonlyArray<{ readonly name: string }>;
+  /**
+   * Exploration: every module of an app without a `convex/` folder, each a
+   * class made with `Convex.Module`. One push takes them all, because a push
+   * replaces every module of the deployment. Alchemy builds the Layer of each
+   * module at deploy, as it does for `functions`, and bundles each module
+   * from the file of its class, for the runtime that the class names.
+   */
+  modules?: ReadonlyArray<AnyModule>;
 };
 
 /** Exploration: the entry module as a real path, and the folder of the nearest `package.json` above it. */
@@ -389,11 +398,11 @@ const fromMain = (id: string, props: FunctionsDeclaration & { main: string }) =>
     // A corner cut: the Layer comes from a dynamic import, so its type is not
     // checked. A Layer that needs a service the stack lacks fails at deploy.
     const layer = functions ?? ((yield* layerOf(file, module, lookup)) as FunctionsLayer);
-    const built = yield* constructed(id, { ...rest, rootDir: rest.rootDir ?? packageDir }, layer);
+    const built = yield* constructed(id, { ...rest, rootDir: rest.rootDir ?? packageDir }, [layer]);
     const entry = yield* discover({
       main: file,
       module,
-      implemented: implementedPaths(built.keys),
+      implemented: implementedPaths(built.keys[0] ?? []),
       lookup,
       tables,
     });
@@ -401,14 +410,51 @@ const fromMain = (id: string, props: FunctionsDeclaration & { main: string }) =>
   }).pipe(Effect.orDie);
 
 /**
- * Run the constructors of `functions` with this resource as their host, and
- * return the props with every variable they bound added to `env`, and the
- * keys of the services that the Layer provides.
+ * Exploration: the props for an app whose modules are `Convex.Module`
+ * classes. Builds the Layer of each module as {@link constructed} does, and
+ * records what the modules serve as the `entry` prop.
+ */
+const fromModules = (
+  id: string,
+  props: FunctionsDeclaration & { modules: ReadonlyArray<AnyModule> },
+) =>
+  Effect.gen(function* () {
+    const { modules, main, discover: lookup, tables, functions, ...rest } = props;
+    const others = Object.entries({ main, discover: lookup, tables, functions, files: rest.files })
+      .filter(([, value]) => value !== undefined)
+      .map(([name]) => `\`${name}\``);
+    if (others.length > 0) {
+      return yield* new InvalidConvexProject({
+        path: "modules",
+        message: `\`modules\` cannot be used with ${others.join(", ")}: each module names its own file, functions, tables and Layer.`,
+      });
+    }
+    const built = yield* constructed(
+      id,
+      rest,
+      modules.map((module) => module.layer),
+    );
+    const entry = yield* describeModules(
+      modules.map((module, index) => ({
+        module,
+        implemented: implementedPaths(built.keys[index] ?? []),
+      })),
+    );
+    const first = entry.modules[0];
+    const rootDir =
+      rest.rootDir ?? (first === undefined ? "." : (yield* locate(first.main)).packageDir);
+    return { ...built.props, rootDir, via: rest.via ?? "rolldown", entry };
+  }).pipe(Effect.orDie);
+
+/**
+ * Run the constructors of each Layer in `functions` with this resource as
+ * their host, and return the props with every variable they bound added to
+ * `env`, and for each Layer the keys of the services that it provides.
  */
 const constructed = (
   id: string,
-  rest: Omit<FunctionsDeclaration, "functions" | "main" | "discover" | "tables">,
-  functions: FunctionsLayer,
+  rest: Omit<FunctionsDeclaration, "functions" | "main" | "discover" | "tables" | "modules">,
+  functions: ReadonlyArray<FunctionsLayer>,
 ) =>
   Effect.gen(function* () {
     const env: Record<string, unknown> = {};
@@ -441,19 +487,21 @@ const constructed = (
     const stack = yield* Stack;
     yield* runtime.set("ALCHEMY_STACK_NAME", Output.literal(stack.name));
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
-    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
-    const build = Layer.build(functions) as Effect.Effect<
-      Context.Context<unknown>,
-      ConfigError,
-      Scope.Scope
-    >;
-    const keys = yield* build.pipe(
-      Effect.map((context) => [...context.mapUnsafe.keys()]),
-      Effect.scoped,
-      Effect.provideService(RuntimeContext, runtime),
-      Effect.provideService(ConfigProvider.ConfigProvider, capturing),
-      Effect.orDie,
-    );
+    const keys = yield* Effect.forEach(functions, (layer) => {
+      // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
+      const build = Layer.build(layer) as Effect.Effect<
+        Context.Context<unknown>,
+        ConfigError,
+        Scope.Scope
+      >;
+      return build.pipe(
+        Effect.map((context) => [...context.mapUnsafe.keys()]),
+        Effect.scoped,
+        Effect.provideService(RuntimeContext, runtime),
+        Effect.provideService(ConfigProvider.ConfigProvider, capturing),
+        Effect.orDie,
+      );
+    });
     return {
       keys,
       props: {
@@ -464,17 +512,19 @@ const constructed = (
   });
 
 export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
-  const { functions, main, discover: _discover, tables: _tables, ...rest } = props;
+  const { functions, main, modules, discover: _discover, tables: _tables, ...rest } = props;
   return FunctionsResource(
     id,
     // A declaration's Layer never reaches state: only its bound variables do.
-    (main !== undefined
-      ? fromMain(id, { ...props, main })
-      : functions === undefined
-        ? rest
-        : constructed(id, rest, functions).pipe(
-            Effect.map((built) => built.props),
-          )) as InputProps<FunctionsProps>,
+    (modules !== undefined
+      ? fromModules(id, { ...props, modules })
+      : main !== undefined
+        ? fromMain(id, { ...props, main })
+        : functions === undefined
+          ? rest
+          : constructed(id, rest, [functions]).pipe(
+              Effect.map((built) => built.props),
+            )) as InputProps<FunctionsProps>,
   );
 }, FunctionsResource) as typeof FunctionsResource &
   (<const Id extends string>(

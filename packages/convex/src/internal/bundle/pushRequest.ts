@@ -56,6 +56,11 @@ export interface PushRequest {
 export interface PushRequestInput {
   /** The folder with the app's `package.json` and `convex.json`: where `convex deploy` runs. */
   readonly appDir: string;
+  /**
+   * Exploration: esbuild `define` entries for the code of the default
+   * runtime. With them the request is not the one that `convex deploy` builds.
+   */
+  readonly isolateDefine?: Readonly<Record<string, string>>;
 }
 
 interface Implementation {
@@ -71,11 +76,13 @@ const bundleImplementation = Effect.fn(function* (input: {
   readonly directory: ComponentDirectory;
   readonly externalPackages: ReadonlyArray<string>;
   readonly includeSourcesContent: boolean;
+  readonly isolateDefine: Readonly<Record<string, string>> | undefined;
 }) {
   const { esbuild } = input.toolchain;
   const { appDir, includeSourcesContent } = input;
   const dir = input.directory.path;
-  const schema = yield* bundleSchema({ esbuild, appDir, dir });
+  const define = input.isolateDefine === undefined ? {} : { define: input.isolateDefine };
+  const schema = yield* bundleSchema({ esbuild, appDir, dir, ...define });
   const entryPoints = yield* findEntryPoints(dir);
   const isolate = yield* bundleModules({
     esbuild,
@@ -84,6 +91,7 @@ const bundleImplementation = Effect.fn(function* (input: {
     entryPoints: entryPoints.isolate,
     environment: "isolate",
     includeSourcesContent,
+    ...define,
   });
   const functions = [...isolate.modules];
   let nodeDependencies: ReadonlyArray<NodeDependency> = [];
@@ -157,6 +165,7 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
       directory,
       externalPackages: config.externalPackages,
       includeSourcesContent: config.includeSourcesContent,
+      isolateDefine: input.isolateDefine,
     });
   const app = yield* implement(root);
   const implementations = new Map<string, Implementation>();
