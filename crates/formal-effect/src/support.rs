@@ -194,6 +194,13 @@ pub const ROWS: &[Row] = &[
     runs("method", "includes", "list.includes(item)"),
     runs("method", "concat", "list.concat(other)"),
     runs("method", "length", "list.length, text.length"),
+    // What a text is asked.
+    runs("method", "startsWith", "text.startsWith(other)"),
+    runs("method", "endsWith", "text.endsWith(other)"),
+    runs("method", "text.includes", "text.includes(other)"),
+    runs("method", "trim", "text.trim(), text.trimStart(), text.trimEnd()"),
+    runs("method", "toLowerCase", "text.toLowerCase()"),
+    runs("method", "toUpperCase", "text.toUpperCase()"),
     // The library.
     runs("library", "Math.abs", ""),
     runs("library", "Math.floor", ""),

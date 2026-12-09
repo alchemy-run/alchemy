@@ -374,6 +374,30 @@ export const cases: ReadonlyArray<Case> = [
     js: "`${s.list.concat([7], 8, [[9]])}` === '3,1,2,7,8,9' && s.list.concat().length === 3",
   },
   {
+    rows: ["method:startsWith"],
+    js: "s.text.startsWith('ab') && !s.text.startsWith('b') && s.text.startsWith('') && !s.empty.startsWith('a')",
+  },
+  {
+    rows: ["method:endsWith"],
+    js: "s.text.endsWith('bc') && !s.text.endsWith('b') && s.empty.endsWith('') && '😀!'.endsWith('!')",
+  },
+  {
+    rows: ["method:text.includes"],
+    js: "s.text.includes('b') && !s.text.includes('d') && s.empty.includes('') && !s.text.includes('ac')",
+  },
+  {
+    rows: ["method:trim"],
+    js: "' a b\\n'.trim() === 'a b' && '\\ufeff\\u00a0x\\u2028'.trim() === 'x' && '\\u0085x'.trim().length === 2 && ' x '.trimStart() === 'x ' && ' x '.trimEnd() === ' x' && s.empty.trim() === ''",
+  },
+  {
+    rows: ["method:toLowerCase"],
+    js: "'AbC'.toLowerCase() === s.text && 'İ'.toLowerCase().length === 2 && 'ΌΣΟΣ'.toLowerCase() === 'όσος' && s.empty.toLowerCase() === ''",
+  },
+  {
+    rows: ["method:toUpperCase"],
+    js: "s.text.toUpperCase() === 'ABC' && 'ß'.toUpperCase() === 'SS' && 'ŉ'.toUpperCase().length === 2 && 'ǆ'.toUpperCase() === 'Ǆ'",
+  },
+  {
     rows: ["method:length"],
     js: "s.list.length === 3 && s.text.length === 3 && s.none.length === 0 && '😀'.length === 2",
   },

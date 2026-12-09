@@ -127,6 +127,27 @@ fn lib(lib: Lib) -> Value {
     Value::Lib(Arc::new(lib))
 }
 
+/// What a text is asked that the engine answers.
+const TEXT: [&str; 8] = [
+    "startsWith",
+    "endsWith",
+    "includes",
+    "trim",
+    "trimStart",
+    "trimEnd",
+    "toLowerCase",
+    "toUpperCase",
+];
+
+/// What JavaScript trims from the ends of a text: its white space and its line ends.
+fn blank(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
 impl Program {
     pub fn new(mut names: Names, module: Module) -> Program {
         let mut globals = FxHashMap::default();
@@ -1128,6 +1149,51 @@ impl Program {
                 ops,
             })));
         }
+        if let Value::Str(text) = receiver {
+            // What it is asked about is a text: JavaScript makes one of anything else.
+            let asked = |args: &[Value]| match args {
+                [Value::Str(other)] => Ok(other.clone()),
+                _ => unread(
+                    line,
+                    format!(".{name} of a text, given something that is not one text"),
+                ),
+            };
+            let nothing = |args: &[Value]| match args {
+                [] => Ok(()),
+                _ => unread(line, format!(".{name} of a text, given something")),
+            };
+            return Ok(match name {
+                "startsWith" => Value::Bool(text.starts_with(&*asked(&args)?)),
+                "endsWith" => Value::Bool(text.ends_with(&*asked(&args)?)),
+                "includes" => Value::Bool(text.contains(&*asked(&args)?)),
+                "trim" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_matches(blank))
+                }
+                "trimStart" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_start_matches(blank))
+                }
+                "trimEnd" => {
+                    nothing(&args)?;
+                    Value::str(text.trim_end_matches(blank))
+                }
+                "toLowerCase" => {
+                    nothing(&args)?;
+                    Value::str(&text.to_lowercase())
+                }
+                "toUpperCase" => {
+                    nothing(&args)?;
+                    Value::str(&text.to_uppercase())
+                }
+                _ => {
+                    return unread(
+                        line,
+                        format!(".{name} of a text, which the engine has no model for"),
+                    )
+                }
+            });
+        }
         let Value::Arr(items) = receiver else {
             return unread(line, format!(".{name} of something that is no list"));
         };
@@ -1703,6 +1769,10 @@ impl Program {
                     Value::Arr(items) if *key == self.length => Value::Num(items.len() as f64),
                     Value::Str(text) if *key == self.length => Value::Num(text.encode_utf16().count() as f64),
                     Value::Arr(_) => lib(Lib::Method(object.clone(), *key)),
+                    // What a text is asked: the rest of what JavaScript has is not there.
+                    Value::Str(_) if TEXT.contains(&self.names.text(*key)) => {
+                        lib(Lib::Method(object.clone(), *key))
+                    }
                     Value::Lib(inner) => match &**inner {
                         Lib::Module(module) => lib(Lib::Member(*module, *key)),
                         Lib::Client(aggregate) if self.names.text(*key) == "send" => {
