@@ -20,7 +20,7 @@ export default class AIHttpWorker extends Cloudflare.Worker<AIHttpWorker>()(
         const url = new URL(request.url, "http://worker");
         if (url.pathname === "/run") {
           return yield* HttpServerResponse.json(
-            yield* ai.run("@cf/meta/llama-3.1-8b-instruct", {
+            yield* ai.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
               prompt: "Reply with the single word: pong",
             }),
           );
