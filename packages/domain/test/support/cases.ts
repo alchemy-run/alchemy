@@ -416,11 +416,11 @@ export const cases: ReadonlyArray<Case> = [
   { rows: ["library:Math.trunc"], js: "Math.trunc(-1.9) === -1 && Math.trunc(1.9) === 1" },
   {
     rows: ["library:Math.max"],
-    js: "Math.max(s.one, s.two, s.less) === 2 && Math.max() === -1 / 0 && same(Math.max(1, 0 / 0), 0 / 0)",
+    js: "Math.max(s.one, s.two, s.less) === 2 && Math.max() === -1 / 0 && same(Math.max(1, 0 / 0), 0 / 0) && 1 / Math.max(0, 0 * -1) === 1 / 0 && 1 / Math.max(0 * -1, 0) === 1 / 0 && 1 / Math.max(0 * -1, 0 * -1) === -1 / 0",
   },
   {
     rows: ["library:Math.min"],
-    js: "Math.min(s.one, s.two, s.less) === -1 && Math.min() === 1 / 0",
+    js: "Math.min(s.one, s.two, s.less) === -1 && Math.min() === 1 / 0 && same(Math.min(1, 0 / 0), 0 / 0) && 1 / Math.min(0, 0 * -1) === -1 / 0 && 1 / Math.min(0 * -1, 0) === -1 / 0 && 1 / Math.min(0, 0) === 1 / 0",
   },
   {
     rows: ["library:Object.keys"],

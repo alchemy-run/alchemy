@@ -285,3 +285,41 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
+
+it.effect(
+  "the day a time falls on is the day JavaScript says it is, at the edges of the calendar",
+  () =>
+    Effect.gen(function* () {
+      const { Calendar, CalendarApi, days } = yield* Effect.promise(
+        () => import("./fixtures/Calendar.days.ts"),
+      );
+      // JavaScript first: each day listed is the day that many days after the first of 2026,
+      // at its first moment and at its last.
+      const start = Date.parse("2026-01-01T00:00:00Z");
+      for (const [after, day] of days) {
+        expect(new Date(start + after * 86_400_000).toISOString().slice(0, 10)).toBe(day);
+        expect(new Date(start + (after + 1) * 86_400_000 - 1).toISOString().slice(0, 10)).toBe(day);
+      }
+      // The engine, with the clock at each: a page turned then holds that day. The last
+      // moment of a day is still that day, and the next is not.
+      for (const within of ["0 millis", "86399999 millis"] as const) {
+        const report = yield* Native.check(Calendar, {
+          source: new URL("./fixtures/Calendar.days.ts", import.meta.url),
+          apis: [CalendarApi],
+          depth: 1,
+          scope: {
+            ids: ["a"],
+            times: days.map(
+              ([after]) =>
+                `${after * 86_400_000 + (within === "0 millis" ? 0 : 86_399_999)} millis`,
+            ) as never,
+          },
+        });
+        expect(report.unread ?? []).toEqual([]);
+        expect(report.rules.map((rule) => [rule.name, rule.standing])).toEqual(
+          days.map(([, day]) => [`Turns${day.replaceAll("-", "")}`, "reached"]),
+        );
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);

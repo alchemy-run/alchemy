@@ -972,11 +972,6 @@ impl Program {
                         _ => receiver.clone(),
                     });
                 }
-                // `slot.record(event)` in a decision: the event, with the instance it is recorded on.
-                Lib::Slot(slot) if name == "record" => {
-                    let event = args.first().cloned().unwrap_or(Value::Undef);
-                    return Ok(Value::Arr(Arc::new(vec![Value::Num(*slot as f64), event])));
-                }
                 // An operation of an external system: what it answers is not the model's to say.
                 Lib::System(system) => {
                     let operation = self.names.find(name).unwrap_or(*system);
