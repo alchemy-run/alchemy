@@ -86,7 +86,37 @@ export interface EnvironmentVariableAuth {
   injectionLocation?: { header?: boolean; body?: boolean };
 }
 
-export type VaultCredentialAuth = StaticBearerAuth | McpOAuthAuth | EnvironmentVariableAuth;
+/**
+ * A workload authorization grant: the agent reaches the MCP server under its
+ * own identity. Each time a session needs a token, the platform signs a
+ * short-lived grant naming the agent and exchanges it at the server's
+ * authorization server. There is no secret to store or rotate. Every field
+ * is fixed at creation; changing one replaces the credential.
+ *
+ * In beta, by request: an organization without access gets a 400.
+ */
+export interface WorkloadGrantAuth {
+  type: "wag";
+  /** The MCP server's `https` URL, as declared on the agent. */
+  mcpServerUrl: string;
+  /**
+   * The OAuth scopes to request, separated by spaces. The authorization
+   * server decides which to grant; without any it applies its default.
+   */
+  scope?: string;
+  /**
+   * The identifier of your account on the authorization server, such as
+   * `acme-prod`. Set it when the server asks for one, typically because
+   * you have several accounts behind one MCP server URL.
+   */
+  audTenant?: string;
+}
+
+export type VaultCredentialAuth =
+  | StaticBearerAuth
+  | McpOAuthAuth
+  | EnvironmentVariableAuth
+  | WorkloadGrantAuth;
 
 export interface VaultCredentialProps {
   /** Id of the vault that holds the credential (`vlt_…`). Changing it replaces the credential. */
@@ -118,6 +148,13 @@ export interface VaultCredentialAttributes {
   metadata: Record<string, string>;
   /** When the credential was created, RFC 3339. */
   createdAt: string;
+  /**
+   * For a `wag` credential, the issuer URL that names your organization in
+   * every grant (`https://identity.anthropic.com/issuers/iss_…`). Every
+   * `wag` credential of the organization has the same one. The MCP
+   * server's authorization server trusts grants by it.
+   */
+  issuer: string | undefined;
 }
 
 export interface VaultCredential extends Resource<
@@ -192,6 +229,35 @@ export interface VaultCredential extends Resource<
  * });
  * ```
  *
+ * ### Workload authorization grants
+ * The agent signs in to the MCP server as itself, with no secret in the
+ * vault. Register `issuer` with the server's authorization server, and
+ * narrow what it accepts to the agent's id.
+ *
+ * **Example:** An agent that reaches an MCP server under its own identity
+ * ```typescript
+ * const agent = yield* Anthropic.Agent("Triage", {
+ *   model: "claude-opus-5-5",
+ *   mcpServers: [{ type: "url", name: "tickets", url: "https://mcp.example.com/mcp" }],
+ *   tools: [{ type: "mcp_toolset", mcpServerName: "tickets" }],
+ * });
+ * const vault = yield* Anthropic.Vault("ServiceAccounts", {});
+ * const tickets = yield* Anthropic.VaultCredential("Tickets", {
+ *   vault: vault.vaultId,
+ *   auth: { type: "wag", mcpServerUrl: "https://mcp.example.com/mcp", scope: "tickets:read" },
+ * });
+ * // What the authorization server needs to trust this one agent:
+ * return { issuer: tickets.issuer, agentId: agent.agentId };
+ * ```
+ *
+ * **Example:** One credential per account on the same server
+ * ```typescript
+ * yield* Anthropic.VaultCredential("TicketsProd", {
+ *   vault: prod.vaultId,
+ *   auth: { type: "wag", mcpServerUrl: "https://mcp.example.com/mcp", audTenant: "acme-prod" },
+ * });
+ * ```
+ *
  * @resource
  * @product Vault
  */
@@ -206,6 +272,7 @@ const toAttributes = (
   type: credential.auth.type as VaultCredentialAuth["type"],
   metadata: userMetadata(credential.metadata),
   createdAt: credential.created_at,
+  issuer: "issuer" in credential.auth ? credential.auth.issuer : undefined,
 });
 
 /** The parts of `auth` the API fixes at creation. */
@@ -229,11 +296,20 @@ const immutableAuth = (auth: VaultCredentialAuth) => {
       };
     case "environment_variable":
       return { type: auth.type, secretName: auth.secretName };
+    case "wag":
+      return {
+        type: auth.type,
+        mcpServerUrl: auth.mcpServerUrl,
+        scope: auth.scope ?? null,
+        audTenant: auth.audTenant ?? null,
+      };
   }
 };
 
-/** The update that writes every mutable part of `auth`. */
-const authUpdate = (auth: VaultCredentialAuth): vaults.BetaManagedAgentsCredentialUpdateAuth => {
+/** The update that writes every mutable part of `auth`; `undefined` when it has none. */
+const authUpdate = (
+  auth: VaultCredentialAuth,
+): vaults.BetaManagedAgentsCredentialUpdateAuth | undefined => {
   switch (auth.type) {
     case "static_bearer":
       return { type: auth.type, token: auth.token };
@@ -267,6 +343,8 @@ const authUpdate = (auth: VaultCredentialAuth): vaults.BetaManagedAgentsCredenti
           body: auth.injectionLocation?.body ?? true,
         },
       };
+    case "wag":
+      return undefined;
   }
 };
 
@@ -357,14 +435,15 @@ export const VaultCredentialProvider = () =>
           const patch = metadataPatch(credential.metadata, metadata);
           const authChanged =
             olds === undefined || !jsonEqual(revealed(olds.auth), revealed(news.auth));
-          if (credential.display_name !== name || patch !== undefined || authChanged) {
+          const auth = authChanged ? authUpdate(news.auth) : undefined;
+          if (credential.display_name !== name || patch !== undefined || auth !== undefined) {
             credential = yield* vaults.updateCredential({
               anthropicBeta: MANAGED_AGENTS_BETA,
               vault_id: credential.vault_id,
               credential_id: credential.id,
               display_name: name,
               metadata: patch,
-              auth: authChanged ? authUpdate(news.auth) : undefined,
+              auth,
             });
           }
           return toAttributes(credential);

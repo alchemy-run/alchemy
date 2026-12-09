@@ -113,3 +113,72 @@ test.provider(
     }),
   { tags: ["provider:anthropic", "provider:anthropic:vault-credential", "live"], timeout: 120_000 },
 );
+
+// Workload authorization grants are in beta by request. Set
+// ANTHROPIC_TEST_WAG=1 for an organization that has access.
+const hasWorkloadGrants = !!process.env.ANTHROPIC_TEST_WAG;
+
+test.provider.skipIf(hasWorkloadGrants)(
+  "a wag credential is refused for an organization without access",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { vaultId } = yield* stack.deploy(Anthropic.Vault("Grants", {}));
+      const refused = yield* vaults
+        .createCredential({
+          anthropicBeta,
+          vault_id: vaultId,
+          auth: { type: "wag", mcp_server_url: "https://mcp.example.com/mcp" },
+        })
+        .pipe(Effect.flip);
+      expect(refused._tag).toBe("BadRequest");
+      expect(refused.message).toContain("auth.wag");
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:anthropic", "provider:anthropic:vault-credential", "live"], timeout: 60_000 },
+);
+
+test.provider.skipIf(!hasWorkloadGrants)(
+  "create, re-scope by replacement and delete a wag credential",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (scope: string) =>
+        Effect.gen(function* () {
+          const vault = yield* Anthropic.Vault("Grants", {});
+          const tickets = yield* Anthropic.VaultCredential("Tickets", {
+            vault: vault.vaultId,
+            auth: { type: "wag", mcpServerUrl: "https://mcp.example.com/mcp", scope },
+          });
+          return { vault, tickets };
+        });
+
+      const created = yield* stack.deploy(program("tickets:read"));
+      const { vaultId } = created.vault;
+      expect(created.tickets.type).toBe("wag");
+      expect(created.tickets.issuer).toMatch(/^https:\/\/identity\.anthropic\.com\/issuers\/iss_/);
+      const live = yield* getCredential(vaultId, created.tickets.credentialId);
+      expect(live?.auth).toMatchObject({
+        type: "wag",
+        mcp_server_url: "https://mcp.example.com/mcp",
+        scope: "tickets:read",
+        issuer: created.tickets.issuer,
+      });
+
+      const plan = yield* stack.plan(program("tickets:read"));
+      expect(plan.resources.Tickets.action).toBe("noop");
+
+      // Nothing in a wag credential can change in place.
+      const replaced = yield* stack.deploy(program("tickets:read tickets:write"));
+      expect(replaced.tickets.credentialId).not.toBe(created.tickets.credentialId);
+      expect(replaced.tickets.issuer).toBe(created.tickets.issuer);
+      expect(yield* getCredential(vaultId, created.tickets.credentialId)).toBeUndefined();
+
+      yield* stack.destroy();
+      expect(yield* getCredential(vaultId, replaced.tickets.credentialId)).toBeUndefined();
+    }),
+  { tags: ["provider:anthropic", "provider:anthropic:vault-credential", "live"], timeout: 120_000 },
+);
