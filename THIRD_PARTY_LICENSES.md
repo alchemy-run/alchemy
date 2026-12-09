@@ -124,10 +124,11 @@ been dedicated to the public domain. See <https://www.sqlite.org/copyright.html>
 
 Seven files in `packages/convex/src/internal/bundle` (`components.ts`,
 `entryPoints.ts`, `externalPackages.ts`, `modules.ts`, `plugins.ts`,
-`projectConfig.ts` and `pushRequest.ts`) are ports of the bundler and the
-command-line interface of the `convex` npm package v1.48.0, rewritten with
-Effect. The first comment of each file names the upstream files it was ported
-from.
+`projectConfig.ts` and `pushRequest.ts`) and
+`packages/convex/src/internal/schemaChecks.ts` are ports of the bundler and
+the command-line interface of the `convex` npm package v1.48.0, rewritten
+with Effect. The first comment of each file names the upstream files it was
+ported from.
 
 Copyright 2026 Convex, Inc.
 

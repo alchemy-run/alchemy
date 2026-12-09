@@ -46,14 +46,12 @@ export interface BundleInput {
 export interface BundleOutput {
   readonly modules: ReadonlyArray<Module>;
   readonly nodeDependencies: ReadonlyArray<NodeDependency>;
-  /** Keys of esbuild's `metafile.inputs`: paths relative to the app folder. */
-  readonly inputs: ReadonlyArray<string>;
 }
 
 /** Bundles entry points of one environment into the modules that the server stores. */
 export const bundleModules = Effect.fn(function* (input: BundleInput) {
   if (input.entryPoints.length === 0) {
-    const empty: BundleOutput = { modules: [], nodeDependencies: [], inputs: [] };
+    const empty: BundleOutput = { modules: [], nodeDependencies: [] };
     return empty;
   }
   const path = yield* Path.Path;
@@ -64,7 +62,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
   const imported = new Set<string>();
   const isolate = input.environment === "isolate";
 
-  const { outputFiles, inputs } = yield* runBuild(input.esbuild, {
+  const { outputFiles } = yield* runBuild(input.esbuild, {
     absWorkingDir: input.appDir,
     entryPoints: input.entryPoints,
     bundle: true,
@@ -119,7 +117,6 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
   const output: BundleOutput = {
     modules,
     nodeDependencies: yield* externalPackageVersions(externalPackages, imported),
-    inputs: Object.keys(inputs),
   };
   return output;
 });

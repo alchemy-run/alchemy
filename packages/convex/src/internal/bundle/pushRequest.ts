@@ -12,7 +12,6 @@ import {
 } from "./components.ts";
 import { findEntryPoints } from "./entryPoints.ts";
 import { InvalidConvexProject } from "./errors.ts";
-import { inputFile } from "./esbuild.ts";
 import type { NodeDependency } from "./externalPackages.ts";
 import { bundleAuthConfig, bundleModules, bundleSchema, type Module } from "./modules.ts";
 import { readProjectConfig } from "./projectConfig.ts";
@@ -42,7 +41,7 @@ export interface ComponentDefinition {
  * is the text that the app's `convex deploy --push-all-modules` sends.
  */
 export interface PushRequest {
-  readonly dryRun: boolean;
+  readonly dryRun: false;
   readonly functions: string;
   readonly appDefinition: AppDefinition;
   readonly componentDefinitions: ReadonlyArray<ComponentDefinition>;
@@ -54,21 +53,12 @@ export interface PushRequest {
 export interface PushRequestInput {
   /** The folder with the app's `package.json` and `convex.json`: where `convex deploy` runs. */
   readonly appDir: string;
-  /** Makes the server check the push and change nothing. */
-  readonly dryRun?: boolean;
-}
-
-export interface PushRequestOutput {
-  readonly request: PushRequest;
-  /** Absolute paths of the files that the request was built from, sorted. */
-  readonly inputs: ReadonlyArray<string>;
 }
 
 interface Implementation {
   readonly schema: Module | null;
   readonly functions: ReadonlyArray<Module>;
   readonly nodeDependencies: ReadonlyArray<NodeDependency>;
-  readonly inputs: ReadonlyArray<string>;
 }
 
 /** Bundles the schema and the functions of the app or of one component. */
@@ -92,7 +82,6 @@ const bundleImplementation = Effect.fn(function* (input: {
     environment: "isolate",
     includeSourcesContent,
   });
-  const bundles = [...(schema === undefined ? [] : [schema]), isolate];
   const functions = [...isolate.modules];
   let nodeDependencies: ReadonlyArray<NodeDependency> = [];
 
@@ -107,7 +96,6 @@ const bundleImplementation = Effect.fn(function* (input: {
       includeSourcesContent,
     });
     const auth = yield* bundleAuthConfig({ esbuild, appDir, dir });
-    bundles.push(node, ...(auth === undefined ? [] : [auth]));
     functions.push(...node.modules, ...(auth?.modules ?? []));
     nodeDependencies = node.nodeDependencies;
   } else if (entryPoints.node.length > 0) {
@@ -120,7 +108,6 @@ const bundleImplementation = Effect.fn(function* (input: {
     schema: schema?.modules[0] ?? null,
     functions,
     nodeDependencies,
-    inputs: bundles.flatMap((bundle) => bundle.inputs),
   };
   return implementation;
 });
@@ -195,7 +182,7 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
 
   // The key order is the CLI's, so that the JSON text is equal.
   const request: PushRequest = {
-    dryRun: input.dryRun ?? false,
+    dryRun: false,
     functions: config.functions,
     appDefinition: {
       definition: definitions.app.definition,
@@ -210,25 +197,5 @@ export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
     ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
     forCodegen: false,
   };
-
-  const configFiles: Array<string> = [];
-  for (const file of [path.join(appDir, "convex.json"), path.join(appDir, "package.json")]) {
-    if (yield* fs.exists(file)) configFiles.push(file);
-  }
-  const bundled = [
-    ...graph.inputs,
-    ...definitions.inputs,
-    ...app.inputs,
-    ...[...implementations.values()].flatMap((implementation) => implementation.inputs),
-  ].flatMap((key) => {
-    const file = inputFile(key);
-    return file === undefined ? [] : [path.resolve(appDir, file)];
-  });
-  const output: PushRequestOutput = {
-    request,
-    inputs: [...new Set([...configFiles, ...bundled])].toSorted((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    ),
-  };
-  return output;
+  return request;
 });

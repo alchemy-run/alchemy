@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "../Credentials.ts";
 import { buildPushRequest, type PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
+import { checkSchema } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
 export type PushTarget =
@@ -36,10 +37,9 @@ export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFa
   readonly componentPath: string;
 }> {}
 
-/** Another push changed the schema during every attempt. Nothing was committed. */
+/** Another push or a change of a variable ran at the same time. Nothing was committed. */
 export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
   readonly message: string;
-  readonly attempts: number;
 }> {}
 
 /** The commit was sent and no clear answer came back, so the new code may be live. */
@@ -48,7 +48,6 @@ export class PushOutcomeUnknown extends Data.TaggedError("PushOutcomeUnknown")<{
   readonly url: string;
 }> {}
 
-const MAX_ATTEMPTS = 3;
 const MIN_SECRET_LENGTH = 8;
 
 /** Answers of `finishPush` that say the deployment committed nothing. */
@@ -71,11 +70,8 @@ const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
   "InvalidInput",
 ]);
 
-const refused = (error: Push.FinishPushError) =>
-  REFUSALS.has(error._tag) ||
-  (error._tag === "UnknownConvexError" && error.status >= 400 && error.status < 500);
-
-const startPushBody = (
+/** The body of `startPush` and of `evaluateSchema`. */
+export const pushBody = (
   adminKey: Redacted.Redacted<string>,
   request: PushRequest,
 ): Push.StartPushRequest => ({
@@ -108,6 +104,8 @@ export const pushCode = <R>(input: {
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */
   readonly secrets: ReadonlyArray<string>;
+  readonly skipLargeIndexesCheck: boolean;
+  readonly allowUnstagingSchema: boolean;
   readonly undo: Effect.Effect<void, never, R>;
 }) => {
   const { url } = input.target;
@@ -127,57 +125,85 @@ export const pushCode = <R>(input: {
         code: error._tag,
         message: redact(`${step} failed on ${url} with ${error._tag}: ${error.message}`),
       });
+  // No retry, as in the CLI: a repeat could commit this code with the
+  // variable values of the other deploy.
+  const concurrent = (answer: string) =>
+    new ConcurrentPush({
+      message: redact(
+        `Another push or a change of a variable ran on ${url} at the same time (${answer}). Nothing was committed. Deploy again.`,
+      ),
+    });
 
   // The key travels in each body, so the credentials hold only the address.
   const onTarget = Effect.provide(fromDeployment({ url }));
 
   // Nothing here is committed: startPush saves the schemas as pending.
   const prepare = Effect.gen(function* () {
-    const { request } = yield* buildPushRequest({ appDir: input.rootDir });
-    const body = startPushBody(adminKey, request);
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-      const started = yield* Push.startPush(body).pipe(
+    const body = pushBody(adminKey, yield* buildPushRequest({ appDir: input.rootDir }));
+    if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
+      // As in the CLI, the checks are advisory: a failed evaluation skips them.
+      const evaluation = yield* Push.evaluateSchema(body).pipe(
         onTarget,
-        Effect.mapError(failed("startPush")),
-      );
-      const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
-        onTarget,
-        Effect.mapError(failed("waitForSchema")),
-      );
-      let schema = yield* wait;
-      while (schema.type === "inProgress") schema = yield* wait;
-      if (schema.type === "complete") return started;
-      if (schema.type === "failed") {
-        return yield* new SchemaValidationFailed({
-          tableName: schema.tableName ?? undefined,
-          componentPath: schema.componentPath,
-          message: redact(
-            `The documents on ${url} do not match the new schema. ${schema.error}\nChange the schema or the documents, then deploy again.`,
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logDebug(
+              `Skipped the schema checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
+            ),
+            undefined,
           ),
+        ),
+      );
+      if (evaluation !== undefined) {
+        yield* checkSchema(evaluation, {
+          url,
+          skipLargeIndexesCheck: input.skipLargeIndexesCheck,
+          allowUnstagingSchema: input.allowUnstagingSchema,
         });
       }
-      // raceDetected: another push replaced the pending schemas, so start again.
     }
-    return yield* new ConcurrentPush({
-      attempts: MAX_ATTEMPTS,
-      message: `Another push changed the schema of ${url} during each of ${MAX_ATTEMPTS} attempts. Wait for the other push to finish, then deploy again.`,
-    });
+    const started = yield* Push.startPush(body).pipe(
+      onTarget,
+      Effect.mapError(failed("startPush")),
+    );
+    const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
+      onTarget,
+      Effect.mapError(failed("waitForSchema")),
+    );
+    let schema = yield* wait;
+    while (schema.type === "inProgress") schema = yield* wait;
+    if (schema.type === "failed") {
+      return yield* new SchemaValidationFailed({
+        tableName: schema.tableName ?? undefined,
+        componentPath: schema.componentPath,
+        message: redact(
+          `The documents on ${url} do not match the new schema. ${schema.error}\nChange the schema or the documents, then deploy again.`,
+        ),
+      });
+    }
+    if (schema.type === "raceDetected") {
+      return yield* concurrent("the schema of this push was replaced by another push");
+    }
+    return started;
   });
 
   const commit = (started: Push.StartPushResponse) =>
     Push.finishPush({ adminKey, startPush: started, dryRun: false }).pipe(
-      // Sent once: after a lost answer, a repeat could be refused and hide a commit.
+      // Repeated only when the deployment throttled the request, and a
+      // throttled request did nothing. After a lost answer, a repeat could
+      // be refused and hide a commit.
       Retry.policy(createPolicy),
       onTarget,
       Effect.mapError((error) =>
-        refused(error)
-          ? failed("finishPush")(error)
-          : new PushOutcomeUnknown({
-              url,
-              message: redact(
-                `The push to ${url} may have been applied: finishPush gave no clear answer (${error._tag}: ${error.message}). The environment variables were not put back. Deploy again.`,
-              ),
-            }),
+        error._tag === "SchemaAlreadyOverwritten" || error._tag === "RaceDetected"
+          ? concurrent(error.message)
+          : REFUSALS.has(error._tag)
+            ? failed("finishPush")(error)
+            : new PushOutcomeUnknown({
+                url,
+                message: redact(
+                  `The push to ${url} may have been applied: finishPush gave no clear answer (${error._tag}: ${error.message}). The environment variables were not put back. Deploy again.`,
+                ),
+              }),
       ),
       Effect.tapError((error) => (error._tag === "PushOutcomeUnknown" ? Effect.void : input.undo)),
     );

@@ -47,6 +47,11 @@ export {
   PushOutcomeUnknown,
   SchemaValidationFailed,
 } from "./internal/push.ts";
+export {
+  LargeIndexBackfill,
+  LargeIndexDeletion,
+  StagedValidatorDeletion,
+} from "./internal/schemaChecks.ts";
 
 /** How long the key minted for one push works. Long enough for a slow push with index backfills. */
 export const PUSH_KEY_LIFETIME_MS = 2 * 60 * 60 * 1000;
@@ -94,6 +99,21 @@ export type FunctionsProps = FunctionsTarget & {
    * @default true
    */
   memo?: MemoOptions | boolean;
+  /**
+   * Push when it drops an index of a table with 100,000 documents or more,
+   * or adds one that is not staged to such a table. Without it the deploy
+   * fails before the push, as `convex deploy` does without
+   * `--skip-large-indexes-check`.
+   * @default false
+   */
+  skipLargeIndexesCheck?: boolean;
+  /**
+   * Push when it discards the validation of a staged validator. Without it
+   * the deploy fails before the push, as `convex deploy` does without
+   * `--allow-unstaging-schema`.
+   * @default false
+   */
+  allowUnstagingSchema?: boolean;
 };
 
 export interface FunctionsAttributes {
@@ -139,9 +159,16 @@ export type Functions = Resource<
  * `CONVEX_*` variable, a Convex login or `.env.local` on the deploying
  * machine has no effect on it.
  *
- * The push does not generate code and does not check types. If the app
- * imports from `convex/_generated`, run `convex codegen` before the deploy,
- * or the push fails with `GeneratedCodeMissing`.
+ * The push differs from `convex deploy` in these points:
+ * - It does not generate code. If the app imports from `convex/_generated`,
+ *   run `convex codegen` before the deploy, or the push fails with
+ *   `GeneratedCodeMissing`.
+ * - It does not check types.
+ * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` is ignored.
+ * - It sends all modules in one plain JSON request.
+ *
+ * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
+ * `UnsupportedConvexVersion`.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
@@ -162,10 +189,36 @@ export type Functions = Resource<
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
  * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
- * match the new schema, or `ConcurrentPush`, leaves the earlier code running
- * and puts the variables back. If that last request gets no clear answer,
- * the deploy fails with `PushOutcomeUnknown`: the new code may be live, so
- * the variables stay as they are. Deploy again.
+ * match the new schema, or `ConcurrentPush` when another push ran at the
+ * same time, leaves the earlier code running and puts the variables back.
+ * If that last request gets no clear answer, the deploy fails with
+ * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
+ * they are. Deploy again.
+ *
+ * ### Checks Before the Push
+ * As `convex deploy` without a terminal, the deploy stops before the push
+ * when the push drops an index of a table with 100,000 documents or more
+ * (`LargeIndexDeletion`), adds an index that is not staged to such a table
+ * and would wait for its backfill (`LargeIndexBackfill`), or discards the
+ * validation of a staged validator (`StagedValidatorDeletion`).
+ *
+ * **Example:** Allow a push that changes indexes of large tables
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   rootDir: ".",
+ *   skipLargeIndexesCheck: true,
+ * });
+ * ```
+ *
+ * **Example:** Allow a push that discards staged validation
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   rootDir: ".",
+ *   allowUnstagingSchema: true,
+ * });
+ * ```
  *
  * ### Variables Set by Hand
  * A name in `env` that already holds a different value, set by someone else,
@@ -425,6 +478,9 @@ export const FunctionsProvider = () =>
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
           const desired = plain(news.env);
+          // Hashed before the push: a file that changes while the push runs
+          // makes the next plan push again.
+          const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
 
           const url = yield* withTarget(news, (target) =>
             Effect.gen(function* () {
@@ -469,6 +525,8 @@ export const FunctionsProvider = () =>
                 rootDir: news.rootDir,
                 target,
                 secrets: secretsOf(news.env),
+                skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
+                allowUnstagingSchema: news.allowUnstagingSchema ?? false,
                 // Keep the deployment in step with state: the push error is
                 // the one to report, so a failed undo is only logged.
                 undo:
@@ -493,8 +551,6 @@ export const FunctionsProvider = () =>
             }),
           );
 
-          // The push writes no file, so this is the content that was pushed.
-          const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
           return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
         }),
         // Variables live on their deployment and go with it.

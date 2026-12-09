@@ -163,12 +163,3 @@ export const runBuild = Effect.fn(function* (esbuild: Esbuild, options: BuildOpt
     inputs: result.metafile?.inputs ?? {},
   };
 });
-
-/**
- * The file that a key of esbuild's `metafile.inputs` names, or `undefined` for
- * a module that a plugin made. A `.wasm` file that a plugin read counts as a file.
- */
-export const inputFile = (key: string): string | undefined => {
-  if (key.startsWith("wasm-binary:")) return key.slice("wasm-binary:".length);
-  return /^[\w()-]{2,}:/.test(key) ? undefined : key;
-};

@@ -198,8 +198,6 @@ export interface ComponentGraph {
   readonly components: ReadonlyArray<ComponentDirectory>;
   /** Pairs of a definition and a component that it uses. */
   readonly uses: ReadonlyArray<readonly [ComponentDirectory, ComponentDirectory]>;
-  /** Keys of esbuild's `metafile.inputs`: paths relative to the app folder. */
-  readonly inputs: ReadonlyArray<string>;
 }
 
 /** Finds the app's components, and the components of those, from the imports of the definition files. */
@@ -208,7 +206,7 @@ export const findComponents = Effect.fn(function* (
   root: ComponentDirectory,
 ) {
   if (!root.hasConfig) {
-    const graph: ComponentGraph = { components: [root], uses: [], inputs: [] };
+    const graph: ComponentGraph = { components: [root], uses: [] };
     return graph;
   }
   const path = yield* Path.Path;
@@ -247,11 +245,7 @@ export const findComponents = Effect.fn(function* (
     }
   }
   const byFolder = new Map([...byFile.values()].map((component) => [component.path, component]));
-  const graph: ComponentGraph = {
-    components: [...byFolder.values()],
-    uses,
-    inputs: Object.keys(inputs),
-  };
+  const graph: ComponentGraph = { components: [...byFolder.values()], uses };
   return graph;
 });
 
@@ -278,7 +272,7 @@ export const bundleDefinitions = Effect.fn(function* (
   const entryPoints = graph.components.map((directory) =>
     qualifiedDefinitionPath(path, input.appDir, directory),
   );
-  const { outputFiles, inputs } = yield* runBuild(input.esbuild, {
+  const { outputFiles } = yield* runBuild(input.esbuild, {
     ...definitionBuildOptions(path, input.appDir),
     entryPoints,
     plugins: [
@@ -325,6 +319,5 @@ export const bundleDefinitions = Effect.fn(function* (
   return {
     app: appDefinition,
     components: definitions.filter((definition) => definition.definitionPath !== ""),
-    inputs: Object.keys(inputs),
   };
 });
