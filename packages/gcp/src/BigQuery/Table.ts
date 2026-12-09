@@ -29,6 +29,29 @@ const TYPE_ALIASES: Record<string, string> = {
   STRUCT: "RECORD",
 };
 
+/** Where a BigLake Iceberg table keeps its files. */
+export type TableBigLakeConfiguration = {
+  /**
+   * The Cloud resource connection BigQuery reads and writes the files
+   * through, as `{project}.{location}.{connection}` or its full resource
+   * name. The connection's service account needs
+   * `roles/storage.objectAdmin` on the bucket.
+   */
+  connectionId: string;
+  /** The folder the table's files are kept in, as `gs://bucket/path/`. */
+  storageUri: string;
+  /**
+   * The format of the data files.
+   * @default "PARQUET"
+   */
+  fileFormat?: string;
+  /**
+   * The format of the table's metadata.
+   * @default "ICEBERG"
+   */
+  tableFormat?: string;
+};
+
 export type TableField = {
   /** Field name. Letters, numbers, underscores; max 300 characters. */
   name: string;
@@ -168,6 +191,13 @@ export type TableProps = {
    */
   clustering?: TableClustering;
   /**
+   * Keep the table's data as Iceberg files in Cloud Storage (a BigLake
+   * Iceberg table in BigQuery): BigQuery reads and writes it as it does any
+   * table, and other engines read the same files. Changing it replaces the
+   * table.
+   */
+  biglakeConfiguration?: TableBigLakeConfiguration;
+  /**
    * Require a partition filter in queries that can be used for partition
    * elimination.
    * @default false
@@ -227,6 +257,8 @@ export type Table = Resource<
     timePartitioning: TableTimePartitioning | undefined;
     /** Clustering, if configured. */
     clustering: TableClustering | undefined;
+    /** Where the table's Iceberg files are kept, if it is a BigLake Iceberg table. */
+    biglakeConfiguration: TableBigLakeConfiguration | undefined;
     /** Whether queries must specify a partition filter. */
     requirePartitionFilter: boolean;
     /** CMEK key, if set. */
@@ -475,6 +507,18 @@ const timePartitioningOf = (
   };
 };
 
+const bigLakeOf = (
+  value: bigquery.BigLakeConfiguration | undefined,
+): TableBigLakeConfiguration | undefined =>
+  value?.connectionId === undefined || value.storageUri === undefined
+    ? undefined
+    : {
+        connectionId: value.connectionId,
+        storageUri: value.storageUri,
+        ...(value.fileFormat ? { fileFormat: value.fileFormat } : {}),
+        ...(value.tableFormat ? { tableFormat: value.tableFormat } : {}),
+      };
+
 const clusteringOf = (value: bigquery.Clustering | undefined): TableClustering | undefined => {
   const fields = (value?.fields ?? []).filter(
     (field): field is string => field !== undefined && field.length > 0,
@@ -586,6 +630,7 @@ const toAttrs = (table: bigquery.Table | bigquery.TableListTablesItem, project: 
     location: full.location,
     timePartitioning: timePartitioningOf(table.timePartitioning),
     clustering: clusteringOf(table.clustering),
+    biglakeConfiguration: bigLakeOf(full.biglakeConfiguration),
     requirePartitionFilter: table.requirePartitionFilter === true,
     kmsKeyName: full.encryptionConfiguration?.kmsKeyName,
     view: viewOf(full.view),
@@ -634,6 +679,14 @@ const toTableBody = (
   }
   if (news.clustering !== undefined) {
     body.clustering = news.clustering;
+  }
+  if (news.biglakeConfiguration !== undefined) {
+    body.biglakeConfiguration = {
+      connectionId: news.biglakeConfiguration.connectionId,
+      storageUri: news.biglakeConfiguration.storageUri,
+      fileFormat: news.biglakeConfiguration.fileFormat ?? "PARQUET",
+      tableFormat: news.biglakeConfiguration.tableFormat ?? "ICEBERG",
+    };
   }
   if (news.requirePartitionFilter !== undefined) {
     body.requirePartitionFilter = news.requirePartitionFilter;
@@ -689,7 +742,12 @@ export const TableProvider = () =>
       const kmsChanged = previousKms !== nextKms;
 
       const previousKind = olds !== undefined ? kindOf(olds) : output?.type;
-      const kindChanged = previousKind !== undefined && previousKind !== kindOf(news);
+      const previousStorage =
+        (olds?.biglakeConfiguration ?? output?.biglakeConfiguration)?.storageUri ?? "";
+      const kindChanged =
+        (previousKind !== undefined && previousKind !== kindOf(news)) ||
+        ((olds !== undefined || output !== undefined) &&
+          previousStorage !== (news.biglakeConfiguration?.storageUri ?? ""));
 
       if (!tableIdChanged && !datasetChanged && !partitionChanged && !kmsChanged && !kindChanged) {
         return undefined;

@@ -1,0 +1,128 @@
+---
+title: Data lake
+description: Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+
+A data lake is tables of files in object storage, in an open format such as Iceberg, read by whatever query engine you point at them. Its tables are appended to, never updated.
+
+So an ontology's lake is one table with a row per statement, and the tables and class views a [relational database](/ontology/relational-database) has are views over it. Nothing is overwritten: what a balance has been is still there.
+
+## Know the table
+
+Every row is one statement about one individual.
+
+<Records
+  title="facts"
+  columns={["term", "subject", "op", "integer", "text", "seq"]}
+  keys={2}
+  rows={[
+    ["Balance", "a-1", "assert", "-20", "", "3"],
+    ["Balance", "a-1", "assert", "30", "", "4"],
+    ["HeldBy", "a-1", "assert", "", "sam", "1"],
+    ["HeldBy", "a-2", "assert", "", "sam", "2"],
+    ["HeldBy", "a-2", "retract", "", "", "5"],
+  ]}
+  query={{ label: "SELECT id, balance, held_by FROM account", rows: [1, 2] }}
+  caption="The account view keeps the latest statement of each property: a-1 has a balance of 30 and is held by sam, and a-2 is held by nobody."
+/>
+
+`assert` gives a property a value, and `retract` takes one back. `declare` and `undeclare` say an individual is, or is no longer, of a named class. The value is in the one column of its type (`text`, `integer`, `decimal`, `boolean`) and `seq` orders the rows of one term and subject.
+
+## Write the model's events to it
+
+`Lake.toLayer` is the Layer of a `Facts.Projection` that writes rows instead of updating a store:
+
+```typescript title="src/AccountHistory.projection.ts"
+import * as Lake from "@alchemy.run/ontology/Lake";
+
+export class AccountHistory extends Facts.Projection("AccountHistory", {
+  from: Account,
+  properties: [HeldBy, Balance],
+}) {}
+
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology);
+```
+
+It needs a `Lake.Writer`: what appends rows to the table. There is one for S3 Tables on [AWS](/ontology/data-lake-aws) and one for R2 Data Catalog on [Cloudflare](/ontology/data-lake-cloudflare). On Google Cloud the lake is a BigQuery table, kept as Iceberg files in Cloud Storage if you ask: see [Data warehouse](/ontology/bigquery).
+
+A projection delivers a row at least once, and the views read a row written twice as one.
+
+## Read the views
+
+The views are the tables a SQL store keeps, by the same names:
+
+```sql
+SELECT id, balance, held_by FROM account; -- the values as they stand
+SELECT id FROM overdrawn;                 -- the same class view
+```
+
+And the history is a query over the table:
+
+```sql
+SELECT "integer" FROM facts WHERE term = 'Balance' AND subject = 'a-1' ORDER BY seq;
+-- -20, 30
+```
+
+## Make the views
+
+`Lake.ddl` gives the statements for the engine that reads the lake. `trino` is the SQL Athena and Trino speak.
+
+```typescript title="src/views.ts"
+Lake.ddl(BankOntology, "trino", { from: `"lake"."bank"."facts"` });
+// CREATE OR REPLACE VIEW "account" AS SELECT …
+// CREATE OR REPLACE VIEW "overdrawn" AS SELECT …
+```
+
+`from` is the table as the engine names it, when that is more than `facts`.
+
+## Ask the lake from your program
+
+`Lake.EngineStore` is an ontology's store over a lake: every read is a query the lake's own engine runs over the views.
+
+```typescript title="src/BankLake.ts"
+export const BankLake = Lake.EngineStore(BankOntology);
+```
+
+It needs a `Lake.Engine`: what runs a statement and gives back its rows. See [Data lake on AWS](/ontology/data-lake-aws#ask-athena-what-the-lake-holds) for Athena. `OntologyTrino.Engine` is the one for Trino and Starburst: see [Data lake on Cloudflare](/ontology/data-lake-cloudflare#read-it-with-trino).
+
+## Keep the events too
+
+The facts say what is so. Whoever analyses the business often wants what happened: every deposit, in order. `Lake.Events` keeps an aggregate's events in the same table, as they were recorded.
+
+```typescript title="src/AccountEvents.projection.ts"
+export class AccountEvents extends Lake.Events("AccountEvents", { from: Account }) {}
+
+export const AccountEventsLive = Lake.eventsToLayer(AccountEvents);
+```
+
+List it in the model's `projections` like any other. Name it in the lake's `events`, and each kind of event is a view with a column per field:
+
+```typescript title="src/BankLake.ts"
+export const BankLake = Lake.EngineStore(BankOntology, { events: [AccountEvents] });
+```
+
+```sql
+SELECT subject, amount, balance_after FROM money_moved ORDER BY seq;
+```
+
+`subject` is the aggregate instance the event was recorded on, `seq` its place among that instance's events, and `at` when it was recorded. A field that is not a text, a number or a boolean is a column of JSON text.
+
+## Add a property later
+
+A property added later is new rows and a new view. The table never changes.
+
+## Keep the layout in a SQL database
+
+Where there is no lake, as in a test, `Lake.SqlWriter` appends to a table of Postgres, MySQL or SQLite, and `Lake.Store` reads it:
+
+```typescript title="test/Bank.test.ts"
+const BankInLake = Layer.mergeAll(Lake.SqlWriter(), Lake.Store(BankOntology)).pipe(
+  Layer.provideMerge(LibsqlClient.layer({ url: ":memory:" })),
+);
+```
+
+## What a lake's engine cannot answer
+
+Trino and Athena have no recursion to a fixpoint. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its lake store is built, with a `NotCompilable` that names the property.

@@ -1,0 +1,93 @@
+---
+title: Reading and access rules
+description: Read an ontology on behalf of whoever is calling. A rule per kind of thing says which individuals a caller may read, and it is applied inside the query.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A store's own reads see every fact. A program that answers a person or an agent needs to answer with what that caller may see. `Ontology.members`, `has`, `values` and `subjects` are the same reads with the ontology's **readable** rules applied.
+
+## Say who may read a kind of thing
+
+A rule is a class expression: the individuals of a kind the caller may read. It is an Effect, so it can ask who is calling.
+
+```typescript title="src/Account.readable.ts"
+export const AccountReadable = Ontology.readable(
+  Account,
+  Effect.gen(function* () {
+    const actor = yield* CurrentActor;
+    return actor._tag === "Customer" ? Ontology.value(HeldBy, actor.customerId) : Account;
+  }),
+);
+```
+
+A customer reads the accounts they hold. Anyone else who gets this far, a bank agent, reads any account.
+
+List the rules on the ontology:
+
+```typescript title="src/BankOntology.ts"
+export class BankOntology extends Ontology.Graph("Bank", {
+  classes: [Overdrawn, PremiumCustomer],
+  properties: [HeldBy, Balance],
+  readable: [AccountReadable, CustomerReadable],
+}) {}
+```
+
+A kind of thing with no rule is read by nobody.
+
+## List what the caller may read
+
+```typescript title="src/overdrawn.ts"
+const mine = yield* Ontology.members(Overdrawn, BankOntology);
+```
+
+<DAG
+  nodes={[
+    { id: "ask", label: "members(Overdrawn)", type: "asked by sam", layer: 0 },
+    { id: "query", label: "Overdrawn and HeldBy sam", type: "what the store is asked", layer: 1, tone: "accent" },
+    { id: "answer", label: "a-1", type: "sam's overdrawn account", layer: 2 },
+  ]}
+  edges={[
+    { from: "ask", to: "query", label: "rule" },
+    { from: "query", to: "answer" },
+  ]}
+  caption="The rule joins the expression before the store sees it, so the store never returns what the caller may not read."
+/>
+
+The class means the same to every caller: it is computed over all the facts. The rule decides which of its members come back.
+
+## Tell "not yours" from "no"
+
+`has` fails with `NotReadable` when the caller may not read the individual. It never answers `false` for someone else's account.
+
+```typescript title="src/overdrawn.ts"
+const overdrawn = yield* Ontology.has(Overdrawn, accountId, BankOntology).pipe(
+  Effect.catchTag("NotReadable", () => Effect.succeed(false)),
+);
+```
+
+## Follow a property
+
+`values` needs the caller to be allowed to read the subject. Values that are individuals are left out unless they may be read too.
+
+```typescript title="src/holder.ts"
+const holder = yield* Ontology.values(HeldBy, accountId, BankOntology);
+```
+
+`subjects` returns, among the subjects with that value, the ones the caller may read:
+
+```typescript title="src/holder.ts"
+const accounts = yield* Ontology.subjects(HeldBy, customerId, BankOntology);
+```
+
+## Provide what a rule asks for
+
+A rule that yields a service makes every guarded read require it. Provide it where the caller is known:
+
+```typescript title="src/api.ts"
+const mine = yield* Ontology.members(Overdrawn, BankOntology).pipe(
+  Effect.provideService(CurrentActor, { _tag: "Customer", customerId }),
+);
+```
+
+An ontology with no `readable` rules has no such requirement, and its guarded reads fail with `NotReadable` for every kind. Use the store's own reads for work that acts as nobody, such as a projection or an audit.

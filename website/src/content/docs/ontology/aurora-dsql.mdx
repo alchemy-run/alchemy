@@ -1,0 +1,36 @@
+---
+title: Aurora DSQL
+description: Keep an ontology's facts in Amazon Aurora DSQL. A Function signs in with its IAM identity, and the store asks for its indexes the way DSQL makes them.
+---
+
+Aurora DSQL is a serverless database that speaks Postgres and has no password: a Function signs in with its IAM identity. An ontology's [relational store](/ontology/relational-database) runs on it as it runs on Postgres.
+
+## Declare the cluster
+
+```typescript title="alchemy.run.ts"
+const cluster = yield* AWS.DSQL.Cluster("Bank", {});
+```
+
+## Provide the store
+
+`AWS.DSQL.Connect` gives the Function a connection whose password is a token it signs itself. Each request signs a fresh one:
+
+```typescript title="src/BankStore.ts"
+import * as OntologySql from "@alchemy.run/ontology/Sql";
+import * as SQL from "@alchemy.run/sql/Postgres";
+
+const connect = yield* AWS.DSQL.Connect(cluster, { admin: true });
+
+export const BankStore = OntologySql.Store(BankOntology).pipe(
+  Layer.provide(SQL.PostgresLayer({ url: Effect.map(connect, (info) => info.url) })),
+  Layer.provide(AWS.DSQL.ConnectHttp),
+);
+```
+
+`admin: true` signs in as the cluster's `admin` role, which may make tables. Leave it out to sign in as a role you created.
+
+## Know how DSQL makes indexes
+
+DSQL builds an index in the background, with `CREATE INDEX ASYNC`. The store knows a DSQL cluster when it sees one and asks for its indexes that way, so there is nothing to set.
+
+See [how the ontology is laid out](/ontology/relational-database#know-how-the-ontology-is-laid-out).

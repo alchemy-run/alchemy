@@ -1,4 +1,6 @@
 export * from "./Database.ts";
+export * from "./ExecuteDml.ts";
+export * from "./ExecuteDmlHttp.ts";
 export * from "./ExecuteSql.ts";
 export * from "./ExecuteSqlHttp.ts";
 export * from "./GetDdl.ts";
@@ -10,3 +12,5 @@ export * from "./InstanceConfig.ts";
 export * from "./InstancesBackup.ts";
 export * from "./InstancesDatabasesBackupSchedule.ts";
 export * from "./InstancesInstancePartition.ts";
+export * from "./UpdateDdl.ts";
+export * from "./UpdateDdlHttp.ts";

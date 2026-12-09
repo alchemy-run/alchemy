@@ -1,0 +1,130 @@
+---
+title: Facts
+description: State an ontology's properties from a Domain model's events. A Facts.Projection writes each property as its events arrive, reads what only a view can add up, and backfills from history.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A **fact** is one statement of a property: `a-1` has a balance of -20. In a [Domain](/domain) model, facts come from events. A property names the events that state it, and a projection writes them to the ontology's store.
+
+<DAG
+  nodes={[
+    { id: "account", label: "Account", type: "aggregate", kind: "aggregate", layer: 0 },
+    { id: "event", label: "MoneyMoved", type: "event", kind: "event", layer: 1 },
+    { id: "projection", label: "AccountFacts", type: "projection", kind: "projection", layer: 2 },
+    { id: "store", label: "BankOntology.Store", type: "Balance a-1 = -20", layer: 3 },
+  ]}
+  edges={[
+    { from: "account", to: "event" },
+    { from: "event", to: "projection", dashed: true },
+    { from: "projection", to: "store" },
+  ]}
+  caption="The projection runs shortly after an event is recorded, and states what the event says."
+/>
+
+## Say which events state a property
+
+`on` names an event of the property's aggregate and the value it gives:
+
+```typescript title="src/Balance.property.ts"
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+  Ontology.on(MoneyMoved, (event) => event.balanceAfter),
+) {}
+```
+
+The subject is the aggregate instance the event was recorded on. The value's type is checked against the property's range.
+
+## Take a value back
+
+Return `undefined` and the subject has no value:
+
+```typescript title="src/HeldBy.property.ts"
+export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
+  Ontology.functional,
+  Ontology.on(AccountOpened, (event) => event.customerId),
+  Ontology.on(AccountClosed, () => undefined),
+) {}
+```
+
+## Read what only a view can add up
+
+An event carries what happened once. A total needs every event so far, which is what a [view](/domain/view) keeps. `Facts.readFrom` states a property from a view's state:
+
+```typescript title="src/TotalOutflow.property.ts"
+import * as Facts from "@alchemy.run/ontology/Facts";
+
+export class TotalOutflow extends Ontology.Property("TotalOutflow", Account, Cents).pipe(
+  Ontology.functional,
+  Facts.readFrom(Outflow, (state) => state.total),
+) {}
+```
+
+After each event the view emits, the view's key has the value the function returns.
+
+## Declare the projection
+
+A `Facts.Projection` keeps properties up to date from one aggregate or one view. It is a [Domain projection](/domain/projection), listed in the model like any other.
+
+```typescript title="src/AccountFacts.projection.ts"
+export class AccountFacts extends Facts.Projection("AccountFacts", {
+  from: Account,
+  properties: [HeldBy, Balance],
+}) {}
+
+export class OutflowFacts extends Facts.Projection("OutflowFacts", {
+  from: Outflow,
+  properties: [TotalOutflow],
+}) {}
+```
+
+```typescript title="src/Bank.model.ts"
+export class Bank extends Domain.Model("Bank", {
+  aggregates: [Customer, Account],
+  views: [Outflow],
+  projections: [AccountFacts, OutflowFacts],
+}) {}
+```
+
+## Provide its Layer
+
+`Facts.toLayer` is the projection's implementation. It writes to the ontology's store, so it requires one:
+
+```typescript title="src/Bank.live.ts"
+export const BankLive = Bank.layer(
+  Layer.mergeAll(
+    Facts.toLayer(AccountFacts, BankOntology),
+    Facts.toLayer(OutflowFacts, BankOntology),
+  ),
+).pipe(Layer.provideMerge(Layer.mergeAll(InMemory, Ontology.MemoryStore(BankOntology))));
+```
+
+Swap `Ontology.MemoryStore` for another store's Layer and the same projection fills a SQL database or a graph.
+
+## Wait for a fact
+
+A projection runs shortly after the event. `caughtUp` waits until it has written what a command's receipt covers:
+
+```typescript title="test/Bank.test.ts"
+const receipt = yield* accounts.send(new MoveMoney({ accountId, amount: -20 }));
+yield* AccountFacts.caughtUp(receipt);
+
+const store = yield* BankOntology.Store;
+expect(yield* store.members(Overdrawn)).toEqual([accountId]);
+```
+
+## Add a property later
+
+A projection added to a running model is backfilled from history, like any other. See [Backfill](/domain/backfill).
+
+## State a fact by hand
+
+A store's writes are plain calls, for a test or a correction:
+
+```typescript title="test/Overdrawn.test.ts"
+const store = yield* BankOntology.Store;
+yield* store.assert(Balance, accountId, -20);
+yield* store.retract(Balance, accountId);
+```
+
+See [Store](/ontology/store).
