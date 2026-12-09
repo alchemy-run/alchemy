@@ -3,6 +3,7 @@ import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { Self } from "alchemy/Self";
 import { sha256 } from "alchemy/Util/sha256";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -83,9 +84,7 @@ const send = (
     const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
     const code = xmlText(body, "Code") ?? `HTTP ${response.status}`;
     const message = xmlText(body, "Message") ?? body.slice(0, 200);
-    return yield* Effect.fail(
-      new R2Error({ message: `${code}: ${message}`, cause: new Error(body || code) }),
-    );
+    return yield* new R2Error({ message: `${code}: ${message}`, cause: new Error(body || code) });
   }).pipe(
     Effect.mapError((error) => (error._tag === "R2Error" ? error : toR2Error(error))),
     Effect.provide(FetchHttpClient.layer),
@@ -145,7 +144,7 @@ const objectOf = (key: string, response: HttpClientResponse.HttpClientResponse):
 const objectBodyOf = (key: string, response: HttpClientResponse.HttpClientResponse) => {
   // The body is a single-consumption stream: the caller may read it once,
   // through `body` or one of the buffering accessors.
-  const consume = <A>(read: Effect.Effect<A, unknown>) => read.pipe(Effect.mapError(toR2Error));
+  const consume = <A, E>(read: Effect.Effect<A, E>) => read.pipe(Effect.mapError(toR2Error));
   return {
     ...objectOf(key, response),
     body: response.stream.pipe(Stream.mapError(toR2Error)),
@@ -153,7 +152,7 @@ const objectBodyOf = (key: string, response: HttpClientResponse.HttpClientRespon
     arrayBuffer: () => consume(response.arrayBuffer),
     bytes: () => consume(Effect.map(response.arrayBuffer, (buffer) => new Uint8Array(buffer))),
     text: () => consume(response.text),
-    json: <T>() => consume(response.json as Effect.Effect<T, unknown>),
+    json: <T>() => consume(Effect.map(response.json, (json) => json as T)),
     blob: () => consume(Effect.map(response.arrayBuffer, (buffer) => new Blob([buffer]))),
   };
 };
@@ -294,7 +293,7 @@ export const makeWriteS3Client = (credentials: Credentials): WriteBucketClient =
           size: contentLength ?? bytes.byteLength,
           customMetadata: custom,
           storageClass,
-          uploaded: new Date(),
+          uploaded: DateTime.toDateUtc(yield* DateTime.now),
         });
       })) as WriteBucketClient["put"],
     delete: (keys: string | string[]) =>
@@ -351,7 +350,7 @@ export const makeS3BucketBinding = <Client>(
             bucketName: yield* bucketName,
             region: "auto",
             accessKeyId: yield* tokenId,
-            secretAccessKey: yield* sha256(Redacted.value(yield* value)),
+            secretAccessKey: yield* (yield* value).pipe(Redacted.value, sha256),
           } satisfies S3CredentialsValue;
         }),
       );
