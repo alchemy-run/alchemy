@@ -168,6 +168,41 @@ export interface RepositoryProps {
   topics?: string[];
 
   /**
+   * Security and analysis features GitHub toggles through the repository
+   * settings (`security_and_analysis`). Each feature is applied only when set
+   * and only when it differs from the live setting; an omitted feature keeps
+   * GitHub's current value.
+   *
+   * Some features depend on the plan: secret scanning and push protection
+   * are free on public repositories but need GitHub Secret Protection (or
+   * Advanced Security) on private ones, and GitHub rejects the change with
+   * `UnprocessableEntity` when the repository isn't entitled.
+   */
+  securityAndAnalysis?: RepositorySecurityAndAnalysis;
+
+  /**
+   * Whether Dependabot alerts (and the dependency graph) are enabled.
+   * Applied only when set and only when it differs from the live setting.
+   * Turning it off also turns off Dependabot security updates.
+   */
+  vulnerabilityAlerts?: boolean;
+
+  /**
+   * Whether Dependabot security updates are enabled: Dependabot opens pull
+   * requests that bump vulnerable dependencies. Requires Dependabot alerts,
+   * so set `vulnerabilityAlerts: true` with it (alerts are applied first).
+   * Applied only when set and only when it differs from the live setting.
+   */
+  automatedSecurityFixes?: boolean;
+
+  /**
+   * Whether private vulnerability reporting is enabled, letting anyone
+   * report a vulnerability to the maintainers privately. Applied only when
+   * set and only when it differs from the live setting.
+   */
+  privateVulnerabilityReporting?: boolean;
+
+  /**
    * Initialize the repository with an empty README on creation. Only used at
    * create time — ignored on subsequent updates.
    * @default false
@@ -195,6 +230,94 @@ export interface RepositoryProps {
    */
   baseUrl?: string;
 }
+
+/**
+ * The repository's `security_and_analysis` features. `true` enables a
+ * feature, `false` disables it, and an omitted feature is left alone.
+ */
+export interface RepositorySecurityAndAnalysis {
+  /**
+   * GitHub Advanced Security. Only for organizations on the Advanced
+   * Security product; not usable with standalone Code Security or Secret
+   * Protection.
+   */
+  advancedSecurity?: boolean;
+
+  /**
+   * GitHub Code Security (code scanning and its related features).
+   */
+  codeSecurity?: boolean;
+
+  /**
+   * Secret scanning: GitHub scans the repository for leaked credentials.
+   */
+  secretScanning?: boolean;
+
+  /**
+   * Secret scanning push protection: pushes that contain a detected secret
+   * are blocked. Requires `secretScanning`.
+   */
+  secretScanningPushProtection?: boolean;
+
+  /**
+   * Secret scanning AI detection of generic secrets such as passwords.
+   */
+  secretScanningAiDetection?: boolean;
+
+  /**
+   * Secret scanning of non-provider patterns (private keys, connection
+   * strings, and other generic secrets).
+   */
+  secretScanningNonProviderPatterns?: boolean;
+
+  /**
+   * Delegated alert dismissal: closing a secret scanning alert needs a
+   * reviewer's approval.
+   */
+  secretScanningDelegatedAlertDismissal?: boolean;
+
+  /**
+   * Delegated bypass: bypassing push protection needs a reviewer's approval.
+   */
+  secretScanningDelegatedBypass?: boolean;
+}
+
+/** Each `RepositorySecurityAndAnalysis` prop and the GitHub field it sets. */
+const securityFeatures = {
+  advancedSecurity: "advanced_security",
+  codeSecurity: "code_security",
+  secretScanning: "secret_scanning",
+  secretScanningPushProtection: "secret_scanning_push_protection",
+  secretScanningAiDetection: "secret_scanning_ai_detection",
+  secretScanningNonProviderPatterns: "secret_scanning_non_provider_patterns",
+  secretScanningDelegatedAlertDismissal: "secret_scanning_delegated_alert_dismissal",
+  secretScanningDelegatedBypass: "secret_scanning_delegated_bypass",
+} as const satisfies Record<
+  keyof RepositorySecurityAndAnalysis,
+  keyof Repos.UpdateRequestSecurityAndAnalysis & keyof Repos.SecurityAndAnalysis
+>;
+
+/**
+ * The `security_and_analysis` PATCH body for the features whose desired
+ * value differs from the observed one, or `undefined` when nothing changes.
+ */
+const securityAndAnalysisDelta = (
+  desired: RepositorySecurityAndAnalysis | undefined,
+  observed: Repos.SecurityAndAnalysis | null | undefined,
+): Repos.UpdateRequestSecurityAndAnalysis | undefined => {
+  const delta: Repos.UpdateRequestSecurityAndAnalysis = {};
+  let changed = false;
+  for (const prop of Object.keys(securityFeatures) as Array<keyof typeof securityFeatures>) {
+    const enabled = desired?.[prop];
+    if (enabled === undefined) continue;
+    const field = securityFeatures[prop];
+    const status = enabled ? "enabled" : "disabled";
+    if (observed?.[field]?.status === status) continue;
+    delta[field] = { status };
+    changed = true;
+  }
+  return changed ? delta : undefined;
+};
 
 export interface Repository extends Resource<
   "GitHub.Repository",
@@ -352,6 +475,41 @@ export interface RepositoryLookup {
  *   allowSquashMerge: true,
  *   squashMergeCommitTitle: "PR_TITLE",
  *   squashMergeCommitMessage: "BLANK",
+ * });
+ * ```
+ *
+ * ### Security and Analysis
+ * The `security_and_analysis` toggles (secret scanning, push protection,
+ * Advanced Security, ...) live under `securityAndAnalysis`, as they do in
+ * GitHub's API. Dependabot alerts, Dependabot security updates, and private
+ * vulnerability reporting have their own endpoints and their own props.
+ * Every security setting is applied only when set, so an omitted one keeps
+ * whatever GitHub has.
+ *
+ * **Example:** Secret Scanning with Push Protection
+ * Secret scanning is free on public repositories; private repositories need
+ * GitHub Secret Protection.
+ * ```typescript
+ * yield* GitHub.Repository("api", {
+ *   owner: "my-org",
+ *   name: "api",
+ *   visibility: "public",
+ *   securityAndAnalysis: {
+ *     secretScanning: true,
+ *     secretScanningPushProtection: true,
+ *   },
+ * });
+ * ```
+ *
+ * **Example:** Dependabot Alerts, Security Updates, and Private Reporting
+ * Dependabot security updates need Dependabot alerts, so set both.
+ * ```typescript
+ * yield* GitHub.Repository("api", {
+ *   owner: "my-org",
+ *   name: "api",
+ *   vulnerabilityAlerts: true,
+ *   automatedSecurityFixes: true,
+ *   privateVulnerabilityReporting: true,
  * });
  * ```
  *
@@ -593,6 +751,12 @@ export const RepositoryProvider = () =>
             news.defaultBranch !== undefined && observed.default_branch !== news.defaultBranch
               ? news.defaultBranch
               : undefined,
+          // Only the security features that are set and differ from the live
+          // repository; omitted entirely when none do.
+          security_and_analysis: securityAndAnalysisDelta(
+            news.securityAndAnalysis,
+            observed.security_and_analysis,
+          ),
         };
 
         const updated = yield* Repos.update(updateInput).pipe(
@@ -605,6 +769,43 @@ export const RepositoryProvider = () =>
             return Repos.update(withoutBranch);
           }),
         );
+
+        // Sync — Dependabot alerts, Dependabot security updates, and private
+        // vulnerability reporting have their own endpoints. Each is applied
+        // only when set and only when the live value differs, and before
+        // `archived`, because an archived repository rejects the changes.
+        // Security updates need alerts on: enable alerts before syncing
+        // updates, and disable alerts only after updates are off.
+        const repo = { owner: news.owner, repo: updated.name };
+        const vulnerabilityAlertsEnabled = Repos.checkVulnerabilityAlerts(repo).pipe(
+          Effect.as(true),
+          Effect.catchTag("NotFound", () => Effect.succeed(false)),
+        );
+        if (news.vulnerabilityAlerts === true && !(yield* vulnerabilityAlertsEnabled)) {
+          yield* Repos.enableVulnerabilityAlerts(repo);
+        }
+        if (news.automatedSecurityFixes !== undefined) {
+          const fixes = yield* Repos.checkAutomatedSecurityFixes2(repo).pipe(
+            Effect.map(({ enabled }) => enabled),
+            Effect.catchTag("NotFound", () => Effect.succeed(false)),
+          );
+          if (fixes !== news.automatedSecurityFixes) {
+            yield* news.automatedSecurityFixes
+              ? Repos.enableAutomatedSecurityFixes(repo)
+              : Repos.disableAutomatedSecurityFixes(repo);
+          }
+        }
+        if (news.vulnerabilityAlerts === false && (yield* vulnerabilityAlertsEnabled)) {
+          yield* Repos.disableVulnerabilityAlerts(repo);
+        }
+        if (news.privateVulnerabilityReporting !== undefined) {
+          const { enabled } = yield* Repos.checkPrivateVulnerabilityReporting(repo);
+          if (enabled !== news.privateVulnerabilityReporting) {
+            yield* news.privateVulnerabilityReporting
+              ? Repos.enablePrivateVulnerabilityReporting(repo)
+              : Repos.disablePrivateVulnerabilityReporting(repo);
+          }
+        }
 
         // Sync — apply `archived` in its own PATCH. Use the confirmed
         // post-rename name from the first update so the call targets the right
