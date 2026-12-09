@@ -136,14 +136,25 @@ export type Systemctl = ReturnType<typeof makeSystemctl>;
 /** The `podman` object kinds a Quadlet file creates. */
 export type PodmanKind = "volume" | "network" | "pod" | "image" | "artifact";
 
+/**
+ * Whether a failed `podman <kind> exists` (or `artifact inspect`) means "missing".
+ * `exists` exits 1 for a missing object; an artifact has no `exists`, so `inspect`
+ * exits 125 and says it does not exist. Any other failure is a real error.
+ */
+const isMissing = (kind: PodmanKind, result: ExecResult) =>
+  kind === "artifact"
+    ? result.exitCode === 125 && /does not exist|no such/i.test(result.stderr)
+    : result.exitCode === 1;
+
 /** `podman <kind> exists`, for the object a Quadlet unit created. An artifact has no `exists`: `inspect` fails when it is missing. */
 export const makePodman = (transport: Transport) => {
   const argv = (...args: ReadonlyArray<string>) => ["podman", ...args];
   return {
+    /** `false` only when Podman says the object is missing: a storage or permission failure is a {@link QuadletCommandError}. */
     exists: (kind: PodmanKind, name: string) =>
-      transport
-        .exec(argv(kind, kind === "artifact" ? "inspect" : "exists", name))
-        .pipe(Effect.map((result) => result.exitCode === 0)),
+      command(transport, argv(kind, kind === "artifact" ? "inspect" : "exists", name), {
+        accept: (result) => isMissing(kind, result),
+      }).pipe(Effect.map((result) => result.exitCode === 0)),
     /** Remove an object. Never forced: that would remove the containers using it. A missing object is not an error. */
     remove: (kind: PodmanKind, name: string) =>
       command(transport, argv(kind, "rm", name), {

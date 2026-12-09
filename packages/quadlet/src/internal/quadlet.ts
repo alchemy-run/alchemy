@@ -338,10 +338,10 @@ const renderSection = (
 ) => [
   `[${name}]`,
   ...(first ? renderValue(first[0], first[1]) : []),
-  ...Object.keys(entries)
-    .filter((key) => key !== first?.[0])
-    .sort()
-    .flatMap((key) => renderValue(key, entries[key]!)),
+  ...Object.entries(entries)
+    .filter(([key]) => key !== first?.[0])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .flatMap(([key, value]) => renderValue(key, value)),
 ];
 
 /** The ownership header: INI comments, which Quadlet and systemd ignore. */
@@ -438,8 +438,11 @@ export const physicalNameOf = (
 /** Last `key=` value in a file: how `lookup` recovers `ServiceName=` and the object name without the props. */
 const keyOf = (content: string, key: string) => {
   const prefix = `${key}=`;
-  const lines = content.split("\n").filter((line) => line.startsWith(prefix));
-  return lines.length === 0 ? undefined : lines[lines.length - 1]!.slice(prefix.length).trim();
+  return content
+    .split("\n")
+    .filter((line) => line.startsWith(prefix))
+    .map((line) => line.slice(prefix.length).trim())
+    .at(-1);
 };
 
 const posixJoin = (...parts: string[]) => parts.join("/").replace(/\/{2,}/g, "/");
@@ -1028,7 +1031,10 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           const active = before.activeState === "active";
           // A deploy is an explicit request to run the unit: clear the start-rate counters
           // first, so a few quick redeploys are not refused as "attempted too often".
-          const fresh = systemctl.resetFailed(spec.scope, unitName).pipe(Effect.ignore);
+          // Best effort: `reset-failed` may refuse a unit that never failed. A host or SSH failure still fails the deploy.
+          const fresh = systemctl
+            .resetFailed(spec.scope, unitName)
+            .pipe(Effect.catchTag("QuadletCommandError", () => Effect.void));
           if (config.mode === "object" && podmanKind !== undefined) {
             // Restart, not start: a network's service stays active after its object was removed.
             // A changed file runs the unit again too: a rebuilt image is a new image.

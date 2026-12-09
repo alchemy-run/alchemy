@@ -301,10 +301,11 @@ export const Container: Platform<
   ContainerRuntimeContext
 > &
   LookupMethod<Container> = Platform("Quadlet.Container", {
-  createRuntimeContext: ((id: string) => {
+  createRuntimeContext: (id: string): ContainerRuntimeContext => {
     const base = createContainerRuntimeContext("Quadlet.Container")(id);
     return {
       ...base,
+      Type: "Quadlet.Container",
       // A Redacted stays Redacted, so the provider keeps it in a Podman secret, not the unit file.
       set: (bindingId: string, output: Output.Output) =>
         Effect.sync(() => {
@@ -313,16 +314,16 @@ export const Container: Platform<
           return key;
         }),
     };
-  }) as (id: string) => ContainerRuntimeContext,
+  },
 });
 
 /** Podman secret names allow `[a-zA-Z0-9_.-]`. */
 const envSecretName = (name: string, key: string) =>
   `${name}-env-${key}`.replaceAll(/[^a-zA-Z0-9_.-]/g, "_");
 
-/** A `Redacted` value: it is a credential for Podman's secret store, never for the unit file. */
+/** A `Redacted` string: it is a credential for Podman's secret store, never for the unit file. */
 const isRedactedString = (value: unknown): value is Redacted.Redacted<string> =>
-  Redacted.isRedacted(value);
+  Redacted.isRedacted(value) && typeof Redacted.value(value) === "string";
 
 /** The `Redacted` entries of `env`: each becomes a Podman secret the unit reads as `KEY`. */
 const ownedSecretsOf = (props: ContainerProps, name: string): OwnedSecret[] =>

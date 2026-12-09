@@ -145,19 +145,23 @@ const shellWord = (value: string) =>
 export const shellLine = (value: string | readonly string[]) =>
   typeof value === "string" ? value : literal(value.map(shellWord).join(" "));
 
-const entries = (record: Record<string, string> | undefined) =>
-  Object.keys(record ?? {})
-    .sort()
-    .map((key) => `${key}=${record![key]}`);
+/** Sort `[key, value]` pairs by key, the order a Quadlet file is rendered in. */
+const byKey = ([a]: readonly [string, unknown], [b]: readonly [string, unknown]) =>
+  a < b ? -1 : a > b ? 1 : 0;
 
-const put = (
-  section: Record<string, QuadletValue>,
-  key: string,
-  value: QuadletValue | undefined,
-) => {
-  if (value === undefined || (typeof value !== "string" && value.length === 0)) return;
-  section[key] = value;
-};
+const entries = (record: Record<string, string> | undefined) =>
+  Object.entries(record ?? {})
+    .sort(byKey)
+    .map(([key, value]) => `${key}=${value}`);
+
+/** A section from the keys that are set: `undefined` and empty lists are left out. */
+const compact = (keys: Record<string, QuadletValue | undefined>): Record<string, QuadletValue> =>
+  Object.fromEntries(
+    Object.entries(keys).filter(
+      (entry): entry is [string, QuadletValue] =>
+        entry[1] !== undefined && (typeof entry[1] === "string" || entry[1].length > 0),
+    ),
+  );
 
 const portOf = (port: PortMapping) => {
   const protocol = port.protocol && port.protocol !== "tcp" ? `/${port.protocol}` : "";
@@ -185,15 +189,14 @@ const networkOf = (entry: QuadletRef | NetworkAttachment) => {
 };
 
 /** The keys a container and a pod share. */
-export const renderShared = (props: SharedTypedProps): Record<string, QuadletValue> => {
-  const section: Record<string, QuadletValue> = {};
-  put(section, "PublishPort", props.ports?.map(portOf));
-  put(section, "Network", props.networks?.map(networkOf));
-  put(section, "Volume", props.volumes?.map(volumeOf));
-  put(section, "HostName", props.hostname);
-  put(section, "DNS", props.dns);
-  return section;
-};
+export const renderShared = (props: SharedTypedProps): Record<string, QuadletValue> =>
+  compact({
+    PublishPort: props.ports?.map(portOf),
+    Network: props.networks?.map(networkOf),
+    Volume: props.volumes?.map(volumeOf),
+    HostName: props.hostname,
+    DNS: props.dns,
+  });
 
 /** `key=value` words for keys systemd splits on whitespace (`Environment=`, `Label=`, `BuildArg=`), sorted by key. */
 export const assignments = (record: Record<string, string> | undefined) =>
@@ -267,72 +270,63 @@ const secretVersions = (secrets: TypedContainerProps["secrets"]) =>
       : [`alchemy::secret::${ref.secretName}=${ref.secretId}`];
   });
 
-/** The keys of a `[Container]` section the typed props describe. */
-export const renderContainer = (props: TypedContainerProps): Record<string, QuadletValue> => {
-  const section = renderShared(props);
-  put(section, "Exec", props.exec === undefined ? undefined : commandLine(props.exec));
-  put(
-    section,
-    "Entrypoint",
-    props.entrypoint === undefined ? undefined : commandLine(props.entrypoint),
-  );
-  put(
-    section,
-    "Environment",
-    entries(props.environment).map((entry) => word(literal(entry))),
-  );
-  put(section, "EnvironmentFile", props.environmentFiles);
-  put(section, "Secret", props.secrets?.map(secretOf));
-  put(section, "Pod", props.pod === undefined ? undefined : refOf(props.pod));
-  put(section, "User", props.user);
-  put(section, "Group", props.group);
-  put(section, "WorkingDir", props.workdir);
-  put(
-    section,
-    "Tmpfs",
-    props.tmpfs?.map((mount) => {
-      const options = [
-        ...(mount.size ? [`size=${mount.size}`] : []),
-        ...(mount.mode ? [`mode=${mount.mode}`] : []),
-      ];
-      return `${mount.path}${options.length ? `:${options.join(",")}` : ""}`;
-    }),
-  );
-  if (props.readOnly) section.ReadOnly = "true";
-  put(section, "AddDevice", props.devices);
-  put(section, "AddCapability", props.capabilities?.add);
-  put(section, "DropCapability", props.capabilities?.drop);
-  put(section, "Memory", props.memory);
-  put(section, "Label", renderLabels(props.labels, secretVersions(props.secrets)));
-  if (props.healthCheck) {
-    const check = props.healthCheck;
-    section.HealthCmd = shellLine(check.command);
-    put(section, "HealthInterval", check.interval);
-    put(section, "HealthTimeout", check.timeout);
-    put(section, "HealthStartPeriod", check.startPeriod);
-    if (check.retries !== undefined) section.HealthRetries = String(check.retries);
-    put(section, "HealthOnFailure", check.onFailure);
-  }
-  put(section, "AutoUpdate", props.autoUpdate);
-  return section;
+const tmpfsOf = (mount: TmpfsMount) => {
+  const options = [
+    ...(mount.size ? [`size=${mount.size}`] : []),
+    ...(mount.mode ? [`mode=${mount.mode}`] : []),
+  ];
+  return `${mount.path}${options.length ? `:${options.join(",")}` : ""}`;
 };
 
+const renderHealthCheck = (check: HealthCheck | undefined) =>
+  check === undefined
+    ? {}
+    : compact({
+        HealthCmd: shellLine(check.command),
+        HealthInterval: check.interval,
+        HealthTimeout: check.timeout,
+        HealthStartPeriod: check.startPeriod,
+        HealthRetries: check.retries === undefined ? undefined : String(check.retries),
+        HealthOnFailure: check.onFailure,
+      });
+
+/** The keys of a `[Container]` section the typed props describe. */
+export const renderContainer = (props: TypedContainerProps): Record<string, QuadletValue> => ({
+  ...renderShared(props),
+  ...compact({
+    Exec: props.exec === undefined ? undefined : commandLine(props.exec),
+    Entrypoint: props.entrypoint === undefined ? undefined : commandLine(props.entrypoint),
+    Environment: entries(props.environment).map((entry) => word(literal(entry))),
+    EnvironmentFile: props.environmentFiles,
+    Secret: props.secrets?.map(secretOf),
+    Pod: props.pod === undefined ? undefined : refOf(props.pod),
+    User: props.user,
+    Group: props.group,
+    WorkingDir: props.workdir,
+    Tmpfs: props.tmpfs?.map(tmpfsOf),
+    ReadOnly: props.readOnly ? "true" : undefined,
+    AddDevice: props.devices,
+    AddCapability: props.capabilities?.add,
+    DropCapability: props.capabilities?.drop,
+    Memory: props.memory,
+    Label: renderLabels(props.labels, secretVersions(props.secrets)),
+    AutoUpdate: props.autoUpdate,
+  }),
+  ...renderHealthCheck(props.healthCheck),
+});
+
 /** The keys of a `[Pod]` section the typed props describe. */
-export const renderPod = (props: SharedTypedProps): Record<string, QuadletValue> => {
-  const section = renderShared(props);
-  put(section, "Label", renderLabels(props.labels));
-  return section;
-};
+export const renderPod = (props: SharedTypedProps): Record<string, QuadletValue> => ({
+  ...renderShared(props),
+  ...compact({ Label: renderLabels(props.labels) }),
+});
 
 /** The keys of a `[Kube]` section the typed props describe: only ports and networks are shared with containers. */
 export const renderKube = (
   props: Pick<SharedTypedProps, "ports" | "networks">,
 ): Record<string, QuadletValue> => {
   const { PublishPort, Network } = renderShared(props);
-  const section: Record<string, QuadletValue> = {};
-  put(section, "PublishPort", PublishPort);
-  put(section, "Network", Network);
-  return section;
+  return compact({ PublishPort, Network });
 };
 
 /** Typed keys first, the raw section on top: a key set in both is the raw one, whole. */

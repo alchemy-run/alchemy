@@ -46,9 +46,7 @@ export interface Volume extends Resource<
  * const db = yield* Quadlet.Container("Postgres", {
  *   name: "postgres",
  *   image: "docker.io/library/postgres:17",
- *   container: {
- *     Volume: [Output.interpolate`${data.ref}:/var/lib/postgresql/data`],
- *   },
+ *   volumes: [{ source: data, target: "/var/lib/postgresql/data" }],
  * });
  * ```
  *

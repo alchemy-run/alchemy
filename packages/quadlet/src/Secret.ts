@@ -108,9 +108,7 @@ export interface Secret extends Resource<
  * });
  * const db = yield* Quadlet.Container("Postgres", {
  *   image: "docker.io/library/postgres:17",
- *   container: {
- *     Secret: [Output.interpolate`${password.secretName},type=env,target=POSTGRES_PASSWORD`],
- *   },
+ *   secrets: [{ secret: password, type: "env", target: "POSTGRES_PASSWORD" }],
  * });
  * ```
  *
