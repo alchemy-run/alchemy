@@ -172,6 +172,9 @@ describe("Proton Pass offline", { tags: ["unit", "local"] }, () => {
           for (const reference of [
             "pass://vault/item",
             "pass://vault/item/",
+            // `?` and `#` end the path, so these name no field either.
+            "pass://vault/item?x=/field",
+            "pass://vault/item#/field",
             "op://vault/item/f",
           ]) {
             const result = yield* runStack(

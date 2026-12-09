@@ -88,7 +88,15 @@ const messagesOf = (stderr: string) =>
   stderr.split(/\r?\n/).map((line) => line.replace(/^\s*(?:Error: |\d+: )?/, ""));
 
 const notLoggedIn = (stderr: string) =>
-  /requires an authenticated client|there is no session|not logged in/i.test(stderr);
+  /requires an authenticated client|there is no session|not logged in|session has been invalidated/i.test(
+    stderr,
+  );
+
+/** The CLI wraps a refused token in this context; anything else is not the token's fault. */
+const tokenRejected = (stderr: string) =>
+  messagesOf(stderr).some((message) =>
+    /^(error in personal access token login flow|invalid personal access token)\b/i.test(message),
+  );
 
 /** Classify a failed read by the CLI's fixed phrases; the message itself is dropped. */
 const referenceErrorType = (stderr: string): ProtonPassReferenceErrorType | undefined => {
@@ -105,8 +113,8 @@ const referenceErrorType = (stderr: string): ProtonPassReferenceErrorType | unde
           : undefined;
 };
 
-/** `item view` ends a field value with one newline of its own. */
-const stripTrailingNewline = (value: string) => value.replace(/\r?\n$/, "");
+/** `item view` ends a field value with one `\n` of its own (`println!`, on every platform). */
+const stripTrailingNewline = (value: string) => value.replace(/\n$/, "");
 
 /**
  * A personal access token logs in to a throwaway session directory, so the
@@ -121,14 +129,27 @@ const sessionEnv = Effect.fn("proton-pass.session")(function* (
   const directory = yield* fs
     .makeTempDirectoryScoped({ prefix: "alchemy-proton-pass-" })
     .pipe(Effect.mapError(() => new ProtonPassCliError({ operation: "login" })));
-  const env = { PROTON_PASS_SESSION_DIR: directory, PROTON_PASS_KEY_PROVIDER: "fs" };
+  // The session is encrypted with a key that lives only in this process and the
+  // CLI's environment, so a directory left behind by a killed process can't be read.
+  const random = yield* SecureRandom.SecureRandom;
+  const env = {
+    PROTON_PASS_SESSION_DIR: directory,
+    PROTON_PASS_KEY_PROVIDER: "env",
+    PROTON_PASS_ENCRYPTION_KEY: `${yield* random.uuidV4()}${yield* random.uuidV4()}`,
+  };
+  // Registered before login: the server can hold a session even when login
+  // fails or is interrupted after creating it. Logging out revokes it; a
+  // failure there loses nothing. It runs before the directory is removed.
+  yield* Effect.addFinalizer(() => run("logout", ["logout"], env).pipe(Effect.ignore));
   const login = yield* run("login", ["login"], {
     ...env,
     PROTON_PASS_PERSONAL_ACCESS_TOKEN: Redacted.value(credentials.token),
   });
-  if (login.exitCode !== 0) return yield* new ProtonPassAuthError();
-  // Logging out revokes the session server-side; a failure there loses nothing.
-  yield* Effect.addFinalizer(() => run("logout", ["logout"], env).pipe(Effect.ignore));
+  if (login.exitCode !== 0) {
+    return yield* tokenRejected(login.stderr)
+      ? new ProtonPassAuthError()
+      : new ProtonPassCliError({ operation: "login", exitCode: login.exitCode });
+  }
   return env;
 });
 
@@ -148,8 +169,12 @@ const readError = <E>(
     : new ProtonPassCliError({ operation: "read", exitCode: result.exitCode });
 };
 
-/** `pass://vault/item/field`: without a field the CLI prints the whole item. */
-const hasField = (reference: string) => /^pass:\/\/[^/]+\/[^/]+\/./.test(reference);
+/**
+ * `pass://vault/item/field`: without a field the CLI prints the whole item. A
+ * `?` or `#` ends the path, so a field after one is no field at all.
+ */
+const hasField = (reference: string) =>
+  /^pass:\/\/[^/?#]+\/[^/?#]+\/+[^/?#]/.test(reference.trim());
 
 /**
  * A template ends a reference at `}` and trims it, so a reference it can't
@@ -268,12 +293,23 @@ interface ItemView {
   };
 }
 
+/**
+ * Custom fields live in `extra_fields`, in a variant's `sections` (custom
+ * items) and, for identities, in `extra_*_details` and `extra_sections`.
+ */
 const fieldsOf = (view: ItemView): ReadonlyArray<ItemField> => {
   const fields: ItemField[] = [...(view.item.content.extra_fields ?? [])];
   for (const variant of Object.values(view.item.content.content)) {
-    if (!Predicate.hasProperty(variant, "sections") || !Array.isArray(variant.sections)) continue;
-    for (const section of variant.sections as ReadonlyArray<{ section_fields?: ItemField[] }>) {
-      fields.push(...(section.section_fields ?? []));
+    if (!Predicate.isObject(variant)) continue;
+    for (const [key, value] of Object.entries(variant)) {
+      if (!Array.isArray(value)) continue;
+      if (/^extra_\w+_details$/.test(key)) {
+        fields.push(...(value as ReadonlyArray<ItemField>));
+      } else if (key === "sections" || key === "extra_sections") {
+        for (const section of value as ReadonlyArray<{ section_fields?: ItemField[] }>) {
+          fields.push(...(section.section_fields ?? []));
+        }
+      }
     }
   }
   return fields;
@@ -296,7 +332,14 @@ export const readItem = Effect.fn("proton-pass.readItem")(function* (
   const env = yield* sessionEnv(credentials);
   const result = yield* run(
     "read",
-    ["item", "view", `pass://${source.vault}/${source.item}`, "--output", "json"],
+    [
+      "item",
+      "view",
+      // Names may hold `/`, `?`, `#` or `%`; the CLI percent-decodes each part.
+      `pass://${encodeURIComponent(source.vault)}/${encodeURIComponent(source.item)}`,
+      "--output",
+      "json",
+    ],
     env,
   );
   if (result.exitCode !== 0) {
