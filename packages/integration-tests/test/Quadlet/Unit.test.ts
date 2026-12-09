@@ -2,9 +2,9 @@ import * as Quadlet from "@alchemy.run/quadlet";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { inMemoryState } from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -28,11 +28,15 @@ const loadState = (unit: string) =>
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const output = yield* spawner
       .spawn(
-        ChildProcess.make("systemctl", ["--user", "show", unit, "--property=LoadState", "--value"], {
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
+        ChildProcess.make(
+          "systemctl",
+          ["--user", "show", unit, "--property=LoadState", "--value"],
+          {
+            stdin: "ignore",
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        ),
       )
       .pipe(
         Effect.flatMap((child) => child.stdout.pipe(Stream.decodeText, Stream.mkString)),
@@ -117,7 +121,7 @@ test.provider(
       yield* fs.writeFileString(file, foreign);
       yield* Effect.addFinalizer(() => fs.remove(file, { force: true }).pipe(Effect.ignore));
 
-      const exit = yield* stack
+      const refusal = yield* stack
         .deploy(
           Quadlet.Unit("foreign", {
             name,
@@ -126,9 +130,13 @@ test.provider(
             running: false,
           }),
         )
-        .pipe(Effect.exit);
+        .pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+        );
 
-      expect(Exit.isFailure(exit)).toBe(true);
+      // Refused for the right reason, not for some unrelated failure.
+      expect(refusal).toContain("OwnedBySomeoneElse");
       expect(yield* fs.readFileString(file)).toBe(foreign);
     }),
   { tags, timeout: 60_000 },
