@@ -32,6 +32,8 @@ export * from "./Snapshot.ts";
 export * from "./Subnet.ts";
 export * from "./DedicatedHost.ts";
 export * from "./SecondaryNetwork.ts";
+export * from "./SecondaryNetworkAcl.ts";
+export * from "./SecondaryNetworkAclAssociation.ts";
 export * from "./SecondarySubnet.ts";
 export * from "./VirtualEdgeGateway.ts";
 export * from "./VirtualEdgeAdvertisement.ts";

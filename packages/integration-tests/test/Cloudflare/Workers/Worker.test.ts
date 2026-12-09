@@ -1450,6 +1450,111 @@ export default { fetch() { return new Response("adopted"); } };
       { tags: ["live"], timeout: 180_000 },
     );
 
+    // Cloudflare's settings read drops service-binding `props` and the Durable
+    // Object declarations, so a dispatch-namespace Worker records what it
+    // uploaded, and the hash Cloudflare computed for its code.
+    test.provider(
+      "a dispatch-namespace Worker records the metadata it uploaded and its code's etag",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+          const namespaceName = scriptName(stack, "rec-ns");
+          const name = scriptName(stack, "rec-user");
+          const script = (version: string) => `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch() { return new Response("${version}"); } };
+`;
+          const program = (version: string, label: string) =>
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "RecordNamespace",
+                { name: namespaceName },
+              );
+              const target = yield* Cloudflare.Worker("RecordTarget", {
+                main,
+                workersDev: false,
+              });
+              const user = yield* Cloudflare.Worker("RecordUser", {
+                name,
+                namespace,
+                script: script(version),
+                env: {
+                  TARGET: Cloudflare.WorkerEntrypoint(target, { props: { owner: "acme" } }),
+                  Counter: Cloudflare.DurableObject("Counter"),
+                  LABEL: label,
+                  RECORD_SECRET: Redacted.make("record-secret-value"),
+                },
+              });
+              const plain = yield* Cloudflare.Worker("RecordPlain", {
+                main,
+                workersDev: false,
+              });
+              return { user, plain };
+            });
+          const liveEtag = wfp
+            .getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: name,
+            })
+            .pipe(Effect.map(({ script }) => script?.etag ?? undefined));
+
+          const first = (yield* stack.deploy(program("one", "a"))).user;
+          expect(first.uploadMetadata?.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "service",
+              name: "TARGET",
+              props: { owner: "acme" },
+            }),
+          );
+          expect(first.uploadMetadata?.exports).toHaveProperty("Counter");
+          expect(first.etag).toBeDefined();
+          expect(first.etag).toBe(yield* liveEtag);
+
+          // A secret is uploaded, but its value must not land in the attribute.
+          expect(first.uploadMetadata?.bindings).toBeDefined();
+          expect(
+            first.uploadMetadata?.bindings?.filter(
+              (binding) =>
+                binding.type === "secret_text" ||
+                binding.type === "secret_key" ||
+                binding.name === "RECORD_SECRET",
+            ),
+          ).toEqual([]);
+
+          // The premise: Cloudflare's reads give back no service-binding props.
+          const at = { accountId, dispatchNamespace: namespaceName, scriptName: name };
+          const settings = yield* wfp.getDispatchNamespaceScriptSetting(at);
+          const bindings = yield* wfp.getDispatchNamespaceScriptBinding(at);
+          for (const read of [settings.bindings ?? [], bindings.result]) {
+            const target = read.find((binding) => binding.name === "TARGET");
+            expect(target).toMatchObject({ type: "service" });
+            expect((target as { props?: unknown } | undefined)?.props).toBeUndefined();
+          }
+
+          // Other code is another hash, and the attribute follows it.
+          const second = (yield* stack.deploy(program("two", "a"))).user;
+          expect(second.etag).not.toBe(first.etag);
+          expect(second.etag).toBe(yield* liveEtag);
+
+          // A binding change leaves the code, so the hash.
+          const third = (yield* stack.deploy(program("two", "b"))).user;
+          expect(third.etag).toBe(second.etag);
+          expect(third.uploadMetadata?.bindings).toContainEqual(
+            expect.objectContaining({ type: "plain_text", name: "LABEL", text: "b" }),
+          );
+
+          // Outside a namespace neither attribute is recorded.
+          const { plain } = yield* stack.deploy(program("two", "b"));
+          expect(plain.uploadMetadata).toBeUndefined();
+          expect(plain.etag).toBeUndefined();
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
+    );
+
     // #2540: a cyclic Worker whose namespace is still unresolved precreates a
     // stub that claims nothing. Its script must be checked once the namespace
     // resolves, before reconcile uploads over a foreign script there.
