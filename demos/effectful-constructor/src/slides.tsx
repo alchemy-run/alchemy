@@ -208,6 +208,15 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "layers",
+    title: "A service, in three layers",
+    heading: "A service, in three layers",
+    notes:
+      "Here's what we're going to build. A whole service, in three layers. Infrastructure at the bottom: resources and the bindings between them, on any cloud. The domain in the middle: the rules and behaviour of the business, which doesn't know what cloud it's on. And AI on top: agentic processes that work across both. Three layers, and one pattern builds all of them. So first, the pattern.",
+    build: "Stack the platforms from the bottom up.",
+    body: () => <Layers active="all" />,
+  },
+  {
     id: "class",
     act: "The pattern",
     title: "An effectful constructor is a class, written as an Effect",
@@ -666,7 +675,7 @@ export const slides: Slide[] = [
     title: "The bottom layer: infrastructure",
     heading: "The bottom layer: infrastructure",
     notes:
-      "Now, I've been saying Layer a lot, with a capital L. There's another kind of layer in this talk. A service is built in layers too. Infrastructure at the bottom. The business on top of that. AI on top of that. I'm going to build one from the bottom up, and at every level it's the pattern you just saw. Start at the bottom: infrastructure.",
+      "So that's the pattern, and what Alchemy adds to it. Back to the three layers. I've been saying Layer with a capital L, and here's the other kind. We'll build this service from the bottom up, and at every level it's the pattern you just saw. Start at the bottom: infrastructure.",
     build: "Raise and light the active platform; the others stay dim.",
     body: () => <Layers active="infra" />,
   },
