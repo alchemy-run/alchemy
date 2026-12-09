@@ -357,8 +357,10 @@ export const SslCertProvider = () =>
             ),
             Effect.retry({
               while: (error) => error._tag === "Conflict",
-              times: 8,
-              schedule: Schedule.spaced("5 seconds"),
+              // An instance runs one operation at a time; an export, backup or
+              // restart holds it for minutes.
+              times: 40,
+              schedule: Schedule.spaced("15 seconds"),
             }),
           );
 
@@ -417,8 +419,10 @@ export const SslCertProvider = () =>
           recoverIfInstanceMissing(project, instance, () => undefined),
           Effect.retry({
             while: (error) => error._tag === "Conflict",
-            times: 8,
-            schedule: Schedule.spaced("5 seconds"),
+            // An instance runs one operation at a time; an export, backup or
+            // restart holds it for minutes.
+            times: 40,
+            schedule: Schedule.spaced("15 seconds"),
           }),
         );
       yield* waitUntilGone(project, instance, sha1Fingerprint);

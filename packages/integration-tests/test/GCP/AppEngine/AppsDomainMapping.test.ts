@@ -50,7 +50,7 @@ test.provider(
           domainMappingsId: "alchemy-missing.example.com",
         }),
       );
-      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
+      expect(error._tag).toEqual("NotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),
@@ -71,7 +71,7 @@ test.provider.skipIf(runLifecycle)(
           appsId: project,
         }),
       );
-      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
+      expect(error._tag).toEqual("NotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),

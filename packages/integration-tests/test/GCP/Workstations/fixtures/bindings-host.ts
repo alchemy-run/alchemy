@@ -2,11 +2,12 @@ import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
+import { CAPACITY_REGION } from "../../zones.ts";
 
 /** Cluster → config → workstation, on the project's `default` network. */
 export const Dev = Effect.gen(function* () {
   const cluster = yield* GCP.Workstations.WorkstationCluster("Dev", {
-    location: "us-central1",
+    location: CAPACITY_REGION,
     network: "default",
     subnetwork: "default",
     labels: { env: "test" },

@@ -51,7 +51,7 @@ test.provider(
           versionsId: "alchemy-missing",
         }),
       );
-      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
+      expect(error._tag).toEqual("NotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),
@@ -73,7 +73,7 @@ test.provider.skipIf(runLifecycle)(
           servicesId: "default",
         }),
       );
-      expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
+      expect(error._tag).toEqual("NotFound");
 
       yield* stack.destroy();
     }).pipe(logLevel),

@@ -1,0 +1,13 @@
+{
+  "discovery": "firebasedatabase-v1beta",
+  "module": "firebasedatabase_v1beta",
+  "unstable": true,
+  "resources": {},
+  "probes": {
+    "resources": {},
+    "enable": ["firebasedatabase.googleapis.com"],
+    "untestable": {
+      "project": "needs a Firebase project: the testing project answers NotFound \"Project does not exist.\""
+    }
+  }
+}
