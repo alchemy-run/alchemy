@@ -89,6 +89,19 @@ export const SmartLive = AIAnthropic.Model(Smart, {
 });
 ```
 
+### Cache the prompt
+
+A harness sends the whole conversation to the model on every round: the instructions, the tools, and every message so far. Set `cache_control` in `parameters`, and Anthropic caches the request up to its last block, so the next round reads that prefix from the cache instead of paying for it again:
+
+```typescript title="src/models.ts"
+export const SmartLive = AIAnthropic.Model(Smart, {
+  model: "claude-opus-5-5",
+  parameters: { cache_control: { type: "ephemeral" } },
+});
+```
+
+A cache entry lives for 5 minutes after its last read. Pass `{ type: "ephemeral", ttl: "1h" }` for a conversation that waits longer between rounds. See Anthropic's [prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+
 ## Use OpenAI
 
 `AIOpenAI.Model` backs a model with one of OpenAI's, through Effect AI's `@effect/ai-openai`:
