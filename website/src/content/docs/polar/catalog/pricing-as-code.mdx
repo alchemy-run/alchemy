@@ -1,0 +1,52 @@
+---
+title: Pricing as Code and Alchemy
+description: How Polar's own Pricing as Code (polar.config.ts and catalog versions) relates to declaring your catalog with Alchemy, and why one organization uses one or the other.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Polar has its own way to keep the catalog in your repository: **Pricing as Code**, in beta. A `polar.config.ts` (or `polar.config.json`) declares events, meters, benefits, products and custom fields, and Polar's CLI turns changes into **catalog versions**: `polar config draft` stages them, and `polar config publish` makes the draft the live catalog. New checkouts sell the live version, while existing customers keep the version they bought.
+
+Once Pricing as Code is on, the config becomes the only way to change catalog objects: the dashboard and the API are read-only for products, benefits, meters and custom fields. Alchemy declares the same objects through that API, so an organization uses one or the other for its catalog.
+
+<Tree
+  nodes={[
+    { id: "cli", label: "polar config publish", type: "Pricing as Code", icon: "square-terminal" },
+    { id: "alchemy", label: "alchemy deploy", type: "Alchemy Stack", icon: "square-terminal" },
+    { id: "org", label: "acme", type: "Polar organization", icon: "brand:polar", areas: ["catalog", "links"], phoneAreas: ["catalog links"] },
+    { id: "catalog", label: "catalog", type: "meters · benefits · products", parent: "org", specs: [["with Pricing as Code", "API read-only"]] },
+    { id: "links", label: "checkout links", type: "discounts · webhooks", parent: "org" },
+  ]}
+  areas={["cli org", "alchemy org"]}
+  phoneAreas={["cli alchemy", "org org"]}
+  colGap={4}
+  links={[
+    { from: "cli", to: "catalog", label: "publishes" },
+    { from: "alchemy", to: "links", label: "deploys" },
+  ]}
+  caption="With Pricing as Code on, only the CLI changes the catalog. Checkout links, discounts and webhook endpoints aren't part of the config, so an Alchemy Stack can still manage them."
+/>
+
+## Which to use
+
+**Declare the catalog with Alchemy** when your products, meters and benefits belong with the rest of the app. They deploy with the Worker that sells them, per [stage](/environments/stages), and their ids flow straight into the runtime as outputs. A change to a price archives the old price, and existing subscribers keep theirs.
+
+**Use Pricing as Code** when you want Polar's catalog versions: publishing a whole catalog at once, plan changes only to current products, and Polar's typed `@polar-sh/config` definitions. Polar's CLI can validate the plan in CI and comment it on the pull request.
+
+## Both in one app
+
+With Pricing as Code on, keep the catalog in `polar.config.ts` and let the Stack manage everything the config doesn't cover: checkout links, discounts, webhook endpoints, embed hosts and domains, plus the runtime's bindings. Look catalog objects up rather than declaring them:
+
+```typescript
+const pro = Polar.Product.lookup({ externalId: "pro" });
+
+const buy = yield* Polar.CheckoutLink("BuyPro", {
+  products: [pro.id],
+});
+```
+
+In Pricing as Code, each object's key in the config (`pro`) is its external id. It stays the same across catalog versions while the Polar id changes, so look objects up by external id.
+
+## Turning it off
+
+Polar's `polar config disable` works only until a publish replaces the live catalog; after that, Pricing as Code stays on. Try it in the sandbox first.
