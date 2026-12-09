@@ -7,17 +7,17 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
  * Routes over the account-level R2 bindings, shared by the fixtures. Each
  * takes `?jurisdiction=<j>`:
  *
- * - `POST /buckets/:name`: `WriteR2Storage.createBucket`.
- * - `DELETE /buckets/:name`: `WriteR2Storage.deleteBucket`.
- * - `GET /buckets?nameContains=<s>` and `GET /buckets/:name`: `WriteR2Storage`'s reads.
- * - `GET /storage?nameContains=<s>` and `GET /storage/:name`: `ReadR2Storage`'s.
+ * - `POST /buckets/:name`: `WriteStorage.createBucket`.
+ * - `DELETE /buckets/:name`: `WriteStorage.deleteBucket`.
+ * - `GET /buckets?nameContains=<s>` and `GET /buckets/:name`: `WriteStorage`'s reads.
+ * - `GET /storage?nameContains=<s>` and `GET /storage/:name`: `ReadStorage`'s.
  *
  * `getBucket` answers `null` when missing. A failure answers 500 with its
  * `_tag` and `message`.
  */
 export const accountRoutes = (clients: {
-  write: Cloudflare.R2.WriteR2StorageClient;
-  read?: Cloudflare.R2.ReadR2StorageClient;
+  write: Cloudflare.R2.WriteStorageClient;
+  read?: Cloudflare.R2.ReadStorageClient;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;

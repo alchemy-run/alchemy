@@ -38,7 +38,7 @@ export interface R2StorageTokenOptions {
 }
 
 /** The account-level R2 bucket reads `Workers R2 Storage Read` allows. */
-export interface ReadR2StorageClient {
+export interface ReadStorageClient {
   /** Read a bucket by name; `undefined` when the jurisdiction has none with that name. */
   getBucket(
     name: string,
@@ -65,24 +65,24 @@ export interface ReadR2StorageClient {
  * **Example:** List the account's buckets from a Worker
  * ```typescript
  * Effect.gen(function* () {
- *   const r2 = yield* Cloudflare.R2.ReadR2Storage();
+ *   const r2 = yield* Cloudflare.R2.ReadStorage();
  *   return {
  *     fetch: Effect.gen(function* () {
  *       const buckets = yield* r2.listBuckets({ nameContains: "tenant-" });
  *       return yield* HttpServerResponse.json(buckets);
  *     }),
  *   };
- * }).pipe(Effect.provide(Cloudflare.R2.ReadR2StorageHttp));
+ * }).pipe(Effect.provide(Cloudflare.R2.ReadStorageHttp));
  * ```
  *
  * @binding
  * @product R2
  * @category Storage
  */
-export interface ReadR2Storage extends Binding.Service<
-  ReadR2Storage,
-  "Cloudflare.R2.ReadR2Storage",
-  (options?: R2StorageTokenOptions) => Effect.Effect<ReadR2StorageClient>
+export interface ReadStorage extends Binding.Service<
+  ReadStorage,
+  "Cloudflare.R2.ReadStorage",
+  (options?: R2StorageTokenOptions) => Effect.Effect<ReadStorageClient>
 > {}
 
-export const ReadR2Storage = Binding.Service<ReadR2Storage>("Cloudflare.R2.ReadR2Storage");
+export const ReadStorage = Binding.Service<ReadStorage>("Cloudflare.R2.ReadStorage");

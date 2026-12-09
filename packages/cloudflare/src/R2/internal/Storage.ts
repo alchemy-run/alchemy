@@ -4,17 +4,17 @@ import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Stream from "effect/Stream";
-import { AccountApiToken } from "../ApiToken/AccountApiToken.ts";
-import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import type { Credentials } from "../Credentials.ts";
-import { authorizeWith, retrySecretRead } from "../HttpClientUtils.ts";
-import { ReadSecret, type SecretError } from "../SecretsStore/ReadSecret.ts";
-import type { Bucket } from "./Bucket.ts";
-import type { R2BucketInfo, R2StorageTokenOptions, ReadR2StorageClient } from "./ReadR2Storage.ts";
+import { AccountApiToken } from "../../ApiToken/AccountApiToken.ts";
+import { CloudflareEnvironment } from "../../CloudflareEnvironment.ts";
+import type { Credentials } from "../../Credentials.ts";
+import { authorizeWith, retrySecretRead } from "../../HttpClientUtils.ts";
+import { ReadSecret, type SecretError } from "../../SecretsStore/ReadSecret.ts";
+import type { Bucket } from "../Bucket.ts";
+import type { R2BucketInfo, R2StorageTokenOptions, ReadStorageClient } from "../ReadStorage.ts";
 
 /**
- * Shared scaffolding for the account-level R2 bindings (`ReadR2Storage`,
- * `WriteR2Storage`): each grants exactly one R2 permission group on the
+ * Shared scaffolding for the account-level R2 bindings (`ReadStorage`,
+ * `WriteStorage`): each grants exactly one R2 permission group on the
  * account.
  *
  * @internal
@@ -82,10 +82,10 @@ export const toR2BucketInfo = (
 });
 
 /** @internal */
-export const makeReadR2StorageClient = ({
+export const makeReadStorageClient = ({
   authorize,
   accountId,
-}: R2StorageAuth): ReadR2StorageClient => ({
+}: R2StorageAuth): ReadStorageClient => ({
   getBucket: (name, options) =>
     authorize(
       Effect.gen(function* () {
