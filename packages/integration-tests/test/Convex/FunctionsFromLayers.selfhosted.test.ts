@@ -17,6 +17,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
+import { files as catalogFiles } from "./fixtures/command-catalog/src/files.ts";
 import { Messages } from "./fixtures/effect/src/messages.ts";
 
 const { test } = Test.make({
@@ -41,6 +42,7 @@ const LAYERS_DIR = `${import.meta.dirname}/fixtures/effect-layers`;
  * the bundler split shared code into `_deps/` chunks.
  */
 const MAIN = `${LAYERS_DIR}/src/app-with-stats.ts`;
+const CATALOG_DIR = `${import.meta.dirname}/fixtures/command-catalog`;
 
 interface Backend {
   readonly url: string;
@@ -159,6 +161,61 @@ test.provider(
         .pipe(Effect.flip);
       expect(failed).toMatchObject({ _tag: "CodePushFailed" });
       expect(String(failed)).toContain("Unsupported scheme (node) in node:");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "the functions of a command catalog, in a component, are pushed from text and answer",
+  (stack) =>
+    Effect.gen(function* () {
+      const catalog = (backend: Backend, push: boolean) =>
+        Effect.gen(function* () {
+          const container = yield* Docker.Container("Backend", {
+            name: "alchemy-test-convex-push-layers-catalog",
+            image: BACKEND_IMAGE,
+            environment: { INSTANCE_NAME, INSTANCE_SECRET },
+            ports: [{ external: backend.port, internal: 3210 }],
+            start: true,
+          });
+          if (push) {
+            yield* Convex.Functions("Functions-catalog", {
+              backend: {
+                url: Output.map(container.id, () => backend.url),
+                adminKey: backend.adminKey,
+              },
+              rootDir: CATALOG_DIR,
+              // No module of the catalog's Convex host is a file of the app.
+              files: catalogFiles(),
+            });
+          }
+        });
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(catalog(backend, false));
+      yield* ready(backend);
+      yield* stack.deploy(catalog(backend, true));
+
+      const client = new ConvexHttpClient(backend.url);
+      const note = { channel: "general", body: "hello" };
+      const id: string = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.probe!.notes_add!, { args: note }),
+      );
+      expect(typeof id).toBe("string");
+      const notes: ReadonlyArray<unknown> = yield* Effect.tryPromise(() =>
+        client.query(anyApi.probe!.notes_list!, { args: { channel: "general" } }),
+      );
+      expect(notes).toEqual([note]);
+      const count: number = yield* Effect.tryPromise(() =>
+        client.query(anyApi.probe!.stats_count!, { args: { channel: "general" } }),
+      );
+      expect(count).toBe(1);
+      // Each command is its own function, so Convex checks its arguments.
+      const refused = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.probe!.notes_add!, { args: { channel: 1 } }),
+      ).pipe(Effect.flip);
+      expect(String(refused.cause)).toContain("ArgumentValidationError");
       yield* stack.destroy();
     }),
   options,

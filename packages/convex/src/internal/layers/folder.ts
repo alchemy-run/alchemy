@@ -37,29 +37,33 @@ export const refuseHandWritten = Effect.fn(function* (rootDir: string) {
   return real;
 });
 
-/**
- * Writes the generated app for `spec` to `<rootDir>/.alchemy/convex/<name>/app`
- * and returns that folder. The folder is removed first, so it never holds a
- * module of an earlier deploy.
- */
-export const writeGeneratedApp = Effect.fn(function* (input: {
-  readonly spec: EntrySpec;
+export interface GeneratedAppInput {
   /** The folder with the app's `package.json`. */
   readonly rootDir: string;
   /** A name for the folder, one for each `Convex.Functions`. */
   readonly name: string;
-}) {
+}
+
+/**
+ * Writes `files` as a whole Convex app to `<rootDir>/.alchemy/convex/<name>/app`
+ * and returns that folder: a `package.json` that lists `convex`, and each
+ * file below `convex/`. `files` gets the functions folder, so a text can
+ * import the app's code by a relative path. The app folder is removed first,
+ * so it never holds a module of an earlier deploy.
+ */
+export const writeGeneratedFiles = Effect.fn(function* <E, R>(
+  input: GeneratedAppInput,
+  files: (
+    functionsDir: string,
+    path: Path.Path,
+  ) => Effect.Effect<Readonly<Record<string, string>>, E, R>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const rootDir = yield* refuseHandWritten(input.rootDir);
   const appDir = path.join(rootDir, ".alchemy", "convex", input.name, "app");
   const functionsDir = path.join(appDir, "convex");
-  const relative = (module: string) => {
-    const from = path.dirname(path.join(functionsDir, module));
-    const specifier = path.relative(from, input.spec.main).split(path.sep).join("/");
-    return specifier.startsWith(".") ? specifier : `./${specifier}`;
-  };
-  const modules = yield* glueModules(input.spec, relative);
+  const texts = yield* files(functionsDir, path);
   const { version } = yield* resolveConvexPackage(rootDir);
 
   yield* fs.remove(appDir, { recursive: true, force: true });
@@ -69,14 +73,49 @@ export const writeGeneratedApp = Effect.fn(function* (input: {
     path.join(appDir, "package.json"),
     `${JSON.stringify({ private: true, type: "module", dependencies: { convex: version } }, null, 2)}\n`,
   );
-  for (const module of modules) {
-    const file = path.join(functionsDir, `${module.module}.ts`);
+  for (const [name, text] of Object.entries(texts)) {
+    const file = path.resolve(functionsDir, name);
+    if (path.isAbsolute(name) || !file.startsWith(`${functionsDir}${path.sep}`)) {
+      return yield* new InvalidConvexProject({
+        path: name,
+        message: `The generated file "${name}" must be a path below the functions folder.`,
+      });
+    }
     yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-    yield* fs.writeFileString(file, module.text);
+    yield* fs.writeFileString(file, text);
   }
   return appDir;
 });
 
+/** Writes the generated app for the declarations and the Layer of `spec`. */
+export const writeGeneratedApp = (input: GeneratedAppInput & { readonly spec: EntrySpec }) =>
+  writeGeneratedFiles(input, (functionsDir, path) => {
+    const relative = (module: string) => {
+      const from = path.dirname(path.join(functionsDir, module));
+      const specifier = path.relative(from, input.spec.main).split(path.sep).join("/");
+      return specifier.startsWith(".") ? specifier : `./${specifier}`;
+    };
+    return glueModules(input.spec, relative).pipe(
+      Effect.map((modules) =>
+        Object.fromEntries(modules.map((module) => [`${module.module}.ts`, module.text])),
+      ),
+    );
+  });
+
 /** The push request of the generated app for `spec`. */
 export const folderPushRequest = (input: Parameters<typeof writeGeneratedApp>[0]) =>
   writeGeneratedApp(input).pipe(Effect.flatMap((appDir) => buildPushRequest({ appDir })));
+
+/**
+ * Exploration, for an app whose modules come from another source than
+ * Alchemy's declarations, such as a command catalog: the push request of the
+ * app whose functions folder holds `files`, each a path below `convex/` and
+ * its text. A component is a `convex.config.ts` among them, as in a
+ * hand-written folder.
+ */
+export const filesPushRequest = (
+  input: GeneratedAppInput & { readonly files: Readonly<Record<string, string>> },
+) =>
+  writeGeneratedFiles(input, () => Effect.succeed(input.files)).pipe(
+    Effect.flatMap((appDir) => buildPushRequest({ appDir })),
+  );

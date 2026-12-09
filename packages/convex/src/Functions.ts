@@ -30,6 +30,7 @@ import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
+import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
 import {
@@ -39,7 +40,7 @@ import {
   layerOf,
   type Lookup,
 } from "./internal/layers/entry.ts";
-import { folderPushRequest } from "./internal/layers/folder.ts";
+import { filesPushRequest, folderPushRequest } from "./internal/layers/folder.ts";
 import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
@@ -136,6 +137,16 @@ export type FunctionsProps = FunctionsTarget & {
   entry?: EntrySpec;
   /** Exploration: how the push request of `entry` is made. See {@link FunctionsDeclaration}. */
   via?: "folder" | "rolldown";
+  /**
+   * Exploration: the functions folder as text, for an app whose modules come
+   * from another source than Alchemy's declarations, such as a command
+   * catalog. Each key is a path below `convex/`, each value the file's text.
+   * Alchemy writes them to `<rootDir>/.alchemy/convex/<id>/app` and pushes
+   * that folder as a hand-written one. A text imports the app's code by a
+   * package name, or by a relative path: the functions folder is five
+   * folders below `rootDir`.
+   */
+  files?: Record<string, string>;
 };
 
 export interface FunctionsAttributes {
@@ -504,6 +515,7 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           env: envHash(plain(props.env), Redacted.value(salt)),
           entry: props.entry,
           via: props.via,
+          generatedFiles: props.files,
         }),
       )
       .digest("hex"),
@@ -632,24 +644,21 @@ export const FunctionsProvider = () =>
 
               yield* session.note("Pushing functions...");
               // Exploration: an app without a `convex/` folder gets its request from the entry.
-              const generated =
-                news.entry === undefined
-                  ? undefined
-                  : {
-                      spec: news.entry,
-                      rootDir: news.rootDir,
-                      name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
-                    };
+              const { entry, files } = news;
+              const folder = {
+                rootDir: news.rootDir,
+                name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
+              };
               yield* pushCode({
                 rootDir: news.rootDir,
-                request:
-                  generated === undefined
-                    ? undefined
-                    : Effect.gen(function* () {
-                        return news.via === "rolldown"
-                          ? yield* rolldownPushRequest(generated)
-                          : yield* folderPushRequest(generated);
-                      }),
+                request: Effect.gen(function* () {
+                  if (files !== undefined) return yield* filesPushRequest({ ...folder, files });
+                  if (entry === undefined) return yield* buildPushRequest({ appDir: news.rootDir });
+                  const generated = { ...folder, spec: entry };
+                  return news.via === "rolldown"
+                    ? yield* rolldownPushRequest(generated)
+                    : yield* folderPushRequest(generated);
+                }),
                 target,
                 secrets: secretsOf(news.env),
                 skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,

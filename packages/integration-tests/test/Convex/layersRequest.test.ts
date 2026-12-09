@@ -6,7 +6,12 @@ import {
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { discover, type EntrySpec, type Lookup } from "@alchemy.run/convex/internal/layers/entry";
-import { folderPushRequest, writeGeneratedApp } from "@alchemy.run/convex/internal/layers/folder";
+import {
+  filesPushRequest,
+  folderPushRequest,
+  writeGeneratedApp,
+  writeGeneratedFiles,
+} from "@alchemy.run/convex/internal/layers/folder";
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
@@ -16,6 +21,7 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
+import { files as catalogFiles } from "./fixtures/command-catalog/src/files.ts";
 import * as BindingsApp from "./fixtures/effect-bindings-layers/src/app.ts";
 import * as AppWithStats from "./fixtures/effect-layers/src/app-with-stats.ts";
 import * as App from "./fixtures/effect-layers/src/app.ts";
@@ -26,6 +32,7 @@ const local = { tags: ["provider:convex", "local"], timeout: 180_000 };
 
 const LAYERS_DIR = `${import.meta.dirname}/fixtures/effect-layers`;
 const BINDINGS_LAYERS_DIR = `${import.meta.dirname}/fixtures/effect-bindings-layers`;
+const CATALOG_DIR = `${import.meta.dirname}/fixtures/command-catalog`;
 
 /** Every path that the fixture's Layer implements. The self-hosted test finds them by building the Layer. */
 const IMPLEMENTED = [
@@ -306,6 +313,35 @@ layer(PlatformServices)("convex push request from declarations and a Layer", (it
           expect(error._tag).toBe("InvalidConvexProject");
           expect(error.message).toContain("convex");
         }
+      }),
+    local,
+  );
+
+  it.effect(
+    "approach D: the files of a command catalog, with a component, give the request that convex deploy builds from them",
+    () =>
+      Effect.gen(function* () {
+        const input = { rootDir: CATALOG_DIR, name: "request-catalog" };
+        const appDir = yield* writeGeneratedFiles(input, () => Effect.succeed(catalogFiles()));
+        const request = yield* buildPushRequest({ appDir });
+        expect(textOf(request) === (yield* requestFromCli(appDir))).toBe(true);
+        // The app has only the module that calls the component.
+        expect(modulesOf(request)).toEqual(["isolate probe.js"]);
+        expect(request.appDefinition.schema).toBeNull();
+        expect(request.appDefinition.dependencies).toEqual(["catalog"]);
+        const [component] = request.componentDefinitions;
+        expect(request.componentDefinitions).toHaveLength(1);
+        expect(component?.definitionPath).toBe("catalog");
+        expect(component?.schema?.path).toBe("schema.js");
+        expect(
+          component?.functions
+            .map((module) => module.path)
+            .filter((path) => !path.startsWith("_deps/"))
+            .toSorted(),
+        ).toEqual(["notes.js", "stats.js"]);
+        // The same record through the entry that `Convex.Functions` calls.
+        const again = yield* filesPushRequest({ ...input, files: catalogFiles() });
+        expect(textOf(again) === textOf(request)).toBe(true);
       }),
     local,
   );
