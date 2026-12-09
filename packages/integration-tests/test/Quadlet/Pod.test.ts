@@ -34,11 +34,14 @@ test.provider(
       const directory = yield* userDirectory;
       const base = `alchemy-test-quadlet-objects-${stack.stage}`.toLowerCase();
 
-      const deploy = (options: { subnet: string; label: string }) =>
+      const deploy = (options: { subnet: string; label: string; volumeName?: string }) =>
         Effect.gen(function* () {
           const data = yield* Quadlet.Volume("Data", {
             name: `${base}-data`,
-            volume: { Label: options.label },
+            volume: {
+              Label: options.label,
+              ...(options.volumeName ? { VolumeName: options.volumeName } : {}),
+            },
             scope: "user",
           });
           const net = yield* Quadlet.Network("Net", {
@@ -70,6 +73,12 @@ test.provider(
       const refusal = yield* refusedWith(stack.plan(deploy({ ...initial, label: "stage=two" })));
       expect(refusal).toContain("a replacement would delete its data");
       expect(refusal).toContain("Rename the volume");
+
+      // The way out the error names works: a new VolumeName is a new volume, so the plan replaces.
+      expect(
+        (yield* stack.plan(deploy({ ...initial, volumeName: `${base}-renamed` }))).resources.Data
+          ?.action,
+      ).toBe("replace");
 
       yield* stack.destroy();
       expect(yield* podmanExists("volume", data.objectName)).toBe(false);

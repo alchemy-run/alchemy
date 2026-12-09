@@ -307,12 +307,16 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
     }) {
       const { id, instanceId, olds, news, output } = input;
       if (!isResolved(news)) return undefined;
+      // A different file, machine, unit or Podman object is a different physical
+      // thing: `ServiceName=` and `VolumeName=` rename them without renaming the file.
       if (
         olds &&
         (olds.name !== news.name ||
           (olds.scope ?? "system") !== (news.scope ?? "system") ||
           olds.directory !== news.directory ||
-          hostIdentity(olds.host) !== hostIdentity(news.host))
+          hostIdentity(olds.host) !== hostIdentity(news.host) ||
+          unitNameOf(config.specOf(olds)) !== unitNameOf(config.specOf(news)) ||
+          objectNameOf(config.specOf(olds)) !== objectNameOf(config.specOf(news)))
       ) {
         return { action: "replace", deleteFirst: true } as const;
       }
