@@ -488,6 +488,12 @@ const findByHostname = (zoneId: string, hostname: string) =>
 // Body construction + drift detection
 // ---------------------------------------------------------------------------
 
+/**
+ * Compare desired SSL config against observed cloud state, considering
+ * only fields the user actually set (Cloudflare echoes more fields than
+ * we manage, with defaults we should not fight). Returns `true` when no
+ * patch is needed.
+ */
 const sslEqualsObserved = (desired: Ssl, observed: ObservedSsl | undefined): boolean => {
   if (observed === undefined) return false;
   if (desired.method !== undefined && desired.method !== observed.method) {

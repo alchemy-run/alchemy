@@ -23,8 +23,8 @@ import HostnameTokenWorker, {
 import HostnameWorker, { ZONE_NAME } from "./fixtures/hostname-worker.ts";
 
 /**
- * Live tests for the zone-level custom-hostname bindings,
- * `WriteCustomHostnames` and `ReadCustomHostnames`: a zone's custom hostnames
+ * Live tests for the zone-level `SSL and Certificates` bindings,
+ * `WriteSslAndCertificates` and `ReadSslAndCertificates`: a zone's custom hostnames
  * added, read and removed at runtime, each binding on a token with exactly
  * its one permission group, on the zone alone.
  *
@@ -43,7 +43,7 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   state: Cloudflare.state(),
 });
 
-const tags = ["provider:cloudflare", "provider:cloudflare:customhostname", "live"];
+const tags = ["provider:cloudflare", "provider:cloudflare:ssl", "live"];
 
 const SAAS_ENABLED = !!process.env.CLOUDFLARE_SAAS_ENABLED;
 
@@ -54,7 +54,7 @@ const PREFIX = process.env.CLOUDFLARE_TEST_HOSTNAME_PREFIX ?? "alchemy-ch";
 const host = (base: string) => `${PREFIX}-${base}-${stageSuffix()}.${ZONE_NAME}`;
 
 const Stack = Alchemy.Stack(
-  "CustomHostnameBindingsStack",
+  "SslAndCertificatesBindingsStack",
   { providers: Cloudflare.providers(), state: Cloudflare.state() },
   Effect.gen(function* () {
     const worker = yield* HostnameWorker;
@@ -74,7 +74,7 @@ const Stack = Alchemy.Stack(
  * `Secret.lookup`.
  */
 const OperatorStack = Alchemy.Stack(
-  "CustomHostnameBindingsOperatorStack",
+  "SslAndCertificatesBindingsOperatorStack",
   { providers: Cloudflare.providers(), state: Cloudflare.state() },
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
@@ -121,7 +121,7 @@ afterAll.skipIf(!SAAS_ENABLED || !!process.env.NO_DESTROY)(
  */
 const mintedTokens = (stage: string) =>
   Effect.gen(function* () {
-    const where = { stack: "CustomHostnameBindingsStack", stage };
+    const where = { stack: "SslAndCertificatesBindingsStack", stage };
     const state = yield* yield* State;
     const rows = yield* Effect.forEach(yield* state.list(where), (fqn) =>
       state.get({ ...where, fqn }),
@@ -238,9 +238,9 @@ const ours = (id: string) =>
       .filter((h) => h.startsWith(`${PREFIX}-`)),
   );
 
-describe.sequential("CustomHostname bindings", () => {
+describe.sequential("SSL and Certificates bindings", () => {
   test.provider.skipIf(!SAAS_ENABLED)(
-    "WriteCustomHostnames creates, gets, lists and deletes a custom hostname",
+    "WriteSslAndCertificates creates, gets, lists and deletes a custom hostname",
     () =>
       leavesZoneAsFound(
         Effect.gen(function* () {
@@ -275,7 +275,7 @@ describe.sequential("CustomHostname bindings", () => {
   );
 
   test.provider.skipIf(!SAAS_ENABLED)(
-    "WriteCustomHostnames createCustomHostname of an existing hostname fails CustomHostnameAlreadyExists",
+    "WriteSslAndCertificates createCustomHostname of an existing hostname fails CustomHostnameAlreadyExists",
     () =>
       leavesZoneAsFound(
         Effect.gen(function* () {
@@ -293,7 +293,7 @@ describe.sequential("CustomHostname bindings", () => {
   );
 
   test.provider.skipIf(!SAAS_ENABLED)(
-    "WriteCustomHostnames createCustomHostname of a name nobody can own fails InvalidCustomHostname",
+    "WriteSslAndCertificates createCustomHostname of a name nobody can own fails InvalidCustomHostname",
     () =>
       leavesZoneAsFound(
         Effect.gen(function* () {
@@ -336,7 +336,7 @@ describe.sequential("CustomHostname bindings", () => {
   );
 
   test.provider.skipIf(!SAAS_ENABLED)(
-    "WriteCustomHostnames with a token from the Secrets Store, and ReadCustomHostnames, read and write",
+    "WriteSslAndCertificates with a token from the Secrets Store, and ReadSslAndCertificates, read and write",
     () =>
       leavesZoneAsFound(
         Effect.gen(function* () {
@@ -362,8 +362,8 @@ describe.sequential("CustomHostname bindings", () => {
     () =>
       Effect.gen(function* () {
         const { stage } = yield* stack;
-        // The token Worker's WriteCustomHostnames reads its token from the
-        // Secrets Store, so its minted token is for ReadCustomHostnames alone.
+        // The token Worker's WriteSslAndCertificates reads its token from the
+        // Secrets Store, so its minted token is for ReadSslAndCertificates alone.
         expect(yield* mintedTokens(stage)).toEqual({
           HostnameWorkerToken: ["SSL and Certificates Write"],
           HostnameTokenWorkerToken: ["SSL and Certificates Read"],

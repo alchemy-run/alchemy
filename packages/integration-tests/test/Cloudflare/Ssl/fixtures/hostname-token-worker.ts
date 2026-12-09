@@ -22,10 +22,10 @@ export const operatorTokenSecretName = Effect.map(
 );
 
 /**
- * A Worker whose `WriteCustomHostnames` calls the Cloudflare API with the
+ * A Worker whose `WriteSslAndCertificates` calls the Cloudflare API with the
  * operator's token from the Secrets Store, found with `Secret.lookup` the way
  * a platform finds one made outside its stack, and whose
- * `ReadCustomHostnames` has no `token`, so the deploy mints it one granted
+ * `ReadSslAndCertificates` has no `token`, so the deploy mints it one granted
  * `SSL and Certificates Read` only. Routes: see {@link hostnameRoutes}.
  */
 export default class HostnameTokenWorker extends Cloudflare.Worker<HostnameTokenWorker>()(
@@ -38,14 +38,14 @@ export default class HostnameTokenWorker extends Cloudflare.Worker<HostnameToken
       storeId: store.storeId,
       name: yield* operatorTokenSecretName,
     });
-    const write = yield* Cloudflare.CustomHostname.WriteCustomHostnames(zone, { token });
-    const read = yield* Cloudflare.CustomHostname.ReadCustomHostnames(zone);
+    const write = yield* Cloudflare.Ssl.WriteSslAndCertificates(zone, { token });
+    const read = yield* Cloudflare.Ssl.ReadSslAndCertificates(zone);
     return { fetch: hostnameRoutes({ write, read }) };
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Cloudflare.CustomHostname.WriteCustomHostnamesHttp,
-        Cloudflare.CustomHostname.ReadCustomHostnamesHttp,
+        Cloudflare.Ssl.WriteSslAndCertificatesHttp,
+        Cloudflare.Ssl.ReadSslAndCertificatesHttp,
       ),
     ),
   ),

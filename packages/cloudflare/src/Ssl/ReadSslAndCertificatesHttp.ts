@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import { makeCustomHostnameAuth, makeReadCustomHostnamesClient } from "./internal.ts";
-import { ReadCustomHostnames } from "./ReadCustomHostnames.ts";
+import { makeSslAndCertificatesAuth, makeReadSslAndCertificatesClient } from "./internal.ts";
+import { ReadSslAndCertificates } from "./ReadSslAndCertificates.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -11,16 +11,16 @@ import { ReadCustomHostnames } from "./ReadCustomHostnames.ts";
  * holding one; then it reads that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.CustomHostname.ReadCustomHostnames
+ * @provides Cloudflare.Ssl.ReadSslAndCertificates
  * @product SSL/TLS
  * @category Networking
  */
-export const ReadCustomHostnamesHttp = Layer.effect(
-  ReadCustomHostnames,
+export const ReadSslAndCertificatesHttp = Layer.effect(
+  ReadSslAndCertificates,
   Effect.gen(function* () {
-    const auth = yield* makeCustomHostnameAuth("SSL and Certificates Read");
+    const auth = yield* makeSslAndCertificatesAuth("SSL and Certificates Read");
     return Effect.fn(function* (zone, options) {
-      return makeReadCustomHostnamesClient(yield* auth(zone, options));
+      return makeReadSslAndCertificatesClient(yield* auth(zone, options));
     });
   }),
 ).pipe(Layer.provide(ReadSecretBinding));

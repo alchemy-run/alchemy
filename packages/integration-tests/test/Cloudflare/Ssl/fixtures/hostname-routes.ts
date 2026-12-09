@@ -4,23 +4,23 @@ import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 /**
- * Routes over the custom-hostname bindings, shared by the fixtures. A
+ * Routes over the `SSL and Certificates` bindings, shared by the fixtures. A
  * hostname is found with `listCustomHostnames({ hostname })`, then addressed
  * by its id:
  *
- * - `POST /hostnames/:hostname`: `WriteCustomHostnames.createCustomHostname`.
+ * - `POST /hostnames/:hostname`: `WriteSslAndCertificates.createCustomHostname`.
  * - `DELETE /hostnames/:hostname`: `deleteCustomHostname`, by the found id.
  * - `GET /hostnames/:hostname`: the found hostname (`null` when missing).
  * - `GET /hostnames`: `listCustomHostnames`.
  * - `GET /ids/:id`: `getCustomHostname` (`null` when missing).
  * - `GET /read/:hostname` and `GET /read`: the same reads through
- *   `ReadCustomHostnames`.
+ *   `ReadSslAndCertificates`.
  *
  * A failure answers 500 with its `_tag` and `message`.
  */
 export const hostnameRoutes = (clients: {
-  write: Cloudflare.CustomHostname.WriteCustomHostnamesClient;
-  read?: Cloudflare.CustomHostname.ReadCustomHostnamesClient;
+  write: Cloudflare.Ssl.WriteSslAndCertificatesClient;
+  read?: Cloudflare.Ssl.ReadSslAndCertificatesClient;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;

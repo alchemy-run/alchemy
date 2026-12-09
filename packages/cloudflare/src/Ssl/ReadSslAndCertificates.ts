@@ -5,10 +5,10 @@ import type * as Effect from "effect/Effect";
 import type { SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
 import type { Zone } from "../Zone/Zone.ts";
-import type { Attributes } from "./CustomHostname.ts";
+import type { Attributes } from "../CustomHostname/CustomHostname.ts";
 
-/** Options shared by the custom-hostname bindings. */
-export interface CustomHostnameTokenOptions {
+/** Options shared by the `SSL and Certificates` bindings. */
+export interface SslAndCertificatesTokenOptions {
   /**
    * A Secrets Store secret holding an API token with the binding's
    * permission group on the zone. Bind one made outside the stack with
@@ -22,7 +22,8 @@ export interface CustomHostnameTokenOptions {
   token?: Secret;
 }
 
-export interface ReadCustomHostnamesClient {
+/** The zone's reads `SSL and Certificates Read` allows. */
+export interface ReadSslAndCertificatesClient {
   /**
    * Read a custom hostname by id: its status, its certificate's status and
    * the records that validate it, as the `CustomHostname` resource's
@@ -49,35 +50,35 @@ export interface ReadCustomHostnamesClient {
 }
 
 /**
- * Read a zone's custom hostnames (Cloudflare for SaaS) at runtime, such as a
- * hostname's status while its owner adds the validation records. Grants the
- * `SSL and Certificates Read` permission group on the bound zone and nothing
- * more.
+ * Read a zone's SSL and certificates at runtime, such as a custom hostname's
+ * status (Cloudflare for SaaS) while its owner adds the validation records.
+ * Grants the `SSL and Certificates Read` permission group on the bound zone
+ * and nothing more.
  *
- * ### Poll a hostname until it is active
+ * ### Read a custom hostname's status
  * **Example:** Read a custom hostname from a Worker
  * ```typescript
  * Effect.gen(function* () {
- *   const hostnames = yield* Cloudflare.CustomHostname.ReadCustomHostnames(zone);
+ *   const ssl = yield* Cloudflare.Ssl.ReadSslAndCertificates(zone);
  *   return {
  *     fetch: Effect.gen(function* () {
- *       const [found] = yield* hostnames.listCustomHostnames({ hostname: "shop.acme.com" });
+ *       const [found] = yield* ssl.listCustomHostnames({ hostname: "shop.acme.com" });
  *       return yield* HttpServerResponse.json({ status: found?.status });
  *     }),
  *   };
- * }).pipe(Effect.provide(Cloudflare.CustomHostname.ReadCustomHostnamesHttp));
+ * }).pipe(Effect.provide(Cloudflare.Ssl.ReadSslAndCertificatesHttp));
  * ```
  *
  * @binding
  * @product SSL/TLS
  * @category Networking
  */
-export interface ReadCustomHostnames extends Binding.Service<
-  ReadCustomHostnames,
-  "Cloudflare.CustomHostname.ReadCustomHostnames",
-  (zone: Zone, options?: CustomHostnameTokenOptions) => Effect.Effect<ReadCustomHostnamesClient>
+export interface ReadSslAndCertificates extends Binding.Service<
+  ReadSslAndCertificates,
+  "Cloudflare.Ssl.ReadSslAndCertificates",
+  (zone: Zone, options?: SslAndCertificatesTokenOptions) => Effect.Effect<ReadSslAndCertificatesClient>
 > {}
 
-export const ReadCustomHostnames = Binding.Service<ReadCustomHostnames>(
-  "Cloudflare.CustomHostname.ReadCustomHostnames",
+export const ReadSslAndCertificates = Binding.Service<ReadSslAndCertificates>(
+  "Cloudflare.Ssl.ReadSslAndCertificates",
 );

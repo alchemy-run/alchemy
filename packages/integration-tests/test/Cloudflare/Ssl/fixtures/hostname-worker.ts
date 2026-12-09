@@ -20,7 +20,7 @@ export const zoneName = Config.String("CLOUDFLARE_TEST_DNS_ZONE_NAME").pipe(
 );
 
 /**
- * A Worker with `WriteCustomHostnames` on a token the deploy mints, granted
+ * A Worker with `WriteSslAndCertificates` on a token the deploy mints, granted
  * `SSL and Certificates Write` on the zone only. Routes: see
  * {@link hostnameRoutes}.
  */
@@ -29,7 +29,7 @@ export default class HostnameWorker extends Cloudflare.Worker<HostnameWorker>()(
   { main: import.meta.filename, workersDev: true },
   Effect.gen(function* () {
     const zone = Cloudflare.Zone.Zone.lookup({ name: yield* zoneName });
-    const write = yield* Cloudflare.CustomHostname.WriteCustomHostnames(zone);
+    const write = yield* Cloudflare.Ssl.WriteSslAndCertificates(zone);
     return { fetch: hostnameRoutes({ write }) };
-  }).pipe(Effect.provide(Cloudflare.CustomHostname.WriteCustomHostnamesHttp)),
+  }).pipe(Effect.provide(Cloudflare.Ssl.WriteSslAndCertificatesHttp)),
 ) {}

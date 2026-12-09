@@ -1,15 +1,10 @@
 import * as customHostnames from "@distilled.cloud/cloudflare/custom-hostnames";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { buildSslBody, narrowHostname, toAttributes } from "../CustomHostname/internal.ts";
 import { ReadSecretBinding } from "../SecretsStore/ReadSecretBinding.ts";
-import {
-  buildSslBody,
-  makeCustomHostnameAuth,
-  makeReadCustomHostnamesClient,
-  narrowHostname,
-  toAttributes,
-} from "./internal.ts";
-import { WriteCustomHostnames } from "./WriteCustomHostnames.ts";
+import { makeReadSslAndCertificatesClient, makeSslAndCertificatesAuth } from "./internal.ts";
+import { WriteSslAndCertificates } from "./WriteSslAndCertificates.ts";
 
 /**
  * Implementation over the Cloudflare API, usable from any Worker. The host
@@ -18,19 +13,19 @@ import { WriteCustomHostnames } from "./WriteCustomHostnames.ts";
  * holding one; then it reads that secret and the deploy creates no token.
  *
  * @layer
- * @provides Cloudflare.CustomHostname.WriteCustomHostnames
+ * @provides Cloudflare.Ssl.WriteSslAndCertificates
  * @product SSL/TLS
  * @category Networking
  */
-export const WriteCustomHostnamesHttp = Layer.effect(
-  WriteCustomHostnames,
+export const WriteSslAndCertificatesHttp = Layer.effect(
+  WriteSslAndCertificates,
   Effect.gen(function* () {
-    const makeAuth = yield* makeCustomHostnameAuth("SSL and Certificates Write");
+    const makeAuth = yield* makeSslAndCertificatesAuth("SSL and Certificates Write");
     return Effect.fn(function* (zone, options) {
       const auth = yield* makeAuth(zone, options);
       const { authorize, zoneId } = auth;
       return {
-        ...makeReadCustomHostnamesClient(auth),
+        ...makeReadSslAndCertificatesClient(auth),
         createCustomHostname: (hostname, createOptions) =>
           authorize(
             Effect.gen(function* () {
