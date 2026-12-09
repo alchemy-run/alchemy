@@ -1,4 +1,5 @@
 // Ported from convex 1.48.0, src/bundler/index.ts (walkDir, entryPoints, determineEnvironment).
+// This code is the same in convex 1.51.1.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

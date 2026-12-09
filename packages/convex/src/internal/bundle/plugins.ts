@@ -1,5 +1,6 @@
 // Ported from convex 1.48.0, src/bundler/debugBundle.ts (async_hooks shim),
 // src/bundler/serverOnly.ts, src/bundler/wasm.ts and src/bundler/external.ts (createExternalPlugin).
+// The first three are the same in convex 1.51.1; the change of external.ts in 1.51.1 is ported.
 // The text of each generated module is the CLI's text: its source map depends on it.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

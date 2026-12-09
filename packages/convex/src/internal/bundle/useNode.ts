@@ -1,7 +1,7 @@
 /**
  * Finds the `"use node"` directive that makes a Convex module run in Node.js.
  *
- * The CLI (convex 1.48.0, src/bundler/index.ts, hasUseNodeDirective) reads the
+ * The CLI (convex 1.48.0 to 1.51.1, src/bundler/index.ts, hasUseNodeDirective) reads the
  * directives with `@babel/parser`, which is compiled into the CLI and cannot
  * be loaded from the app. This scanner reads the directive prologue itself:
  * the string literal statements before the first other statement.

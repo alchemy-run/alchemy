@@ -144,7 +144,7 @@ const failure = (errors: ReadonlyArray<string>) =>
   errors.some((error) => GENERATED_IMPORT.test(error))
     ? new GeneratedCodeMissing({
         errors,
-        message: `The code imports a file in _generated that does not exist. Run \`convex codegen\` in the app folder, then try again.\n${errors.join("\n")}`,
+        message: `The code imports a file in a _generated folder that does not exist. Run the codegen that writes that folder (\`convex codegen\` for convex/_generated), then try again.\n${errors.join("\n")}`,
       })
     : new BundleFailed({ errors, message: `esbuild failed:\n${errors.join("\n")}` });
 
