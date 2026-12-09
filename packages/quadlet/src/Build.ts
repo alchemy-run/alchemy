@@ -2,6 +2,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { PullPolicy } from "./Image.ts";
+import { buildSpecOf, prepareBuild } from "./internal/build.ts";
 import {
   makeLifecycle,
   type QuadletAttributes,
@@ -9,16 +10,7 @@ import {
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
-import {
-  authFileOf,
-  makeStaged,
-  readBuildSource,
-  stageDirOf,
-  type BuildSource,
-  type RegistryAuth,
-  type StageFile,
-} from "./internal/stage.ts";
-import { assignments, mergeSections } from "./internal/typed.ts";
+import type { BuildSource, RegistryAuth } from "./internal/stage.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface BuildProps extends QuadletProps, BuildSource {
@@ -126,48 +118,8 @@ export const BuildProvider = () =>
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<BuildProps>({
         kind: "build",
-        prepare: (props, name, transport) =>
-          Effect.gen(function* () {
-            const source = yield* readBuildSource(props);
-            const dir = yield* stageDirOf(transport, props.scope ?? "system", "build", name);
-            const files: StageFile[] = [
-              { path: "context", mode: 0o755, bytes: undefined },
-              ...source.files.map((file) => ({ ...file, path: `context/${file.path}` })),
-              { path: "Dockerfile", mode: 0o644, bytes: source.dockerfile },
-              ...(props.auth ? [yield* authFileOf(props.auth)] : []),
-            ];
-            return yield* makeStaged(dir, files);
-          }),
-        specOf: (props, name, staged) => ({
-          kind: "build",
-          name,
-          inputs: staged?.hash,
-          first: ["ImageTag", props.tag ?? `localhost/${name}:latest`],
-          body: mergeSections(
-            {
-              ...(staged
-                ? { File: `${staged.dir}/Dockerfile`, SetWorkingDirectory: `${staged.dir}/context` }
-                : {}),
-              ...(props.auth && staged ? { AuthFile: `${staged.dir}/auth.json` } : {}),
-              ...(props.buildArgs && Object.keys(props.buildArgs).length > 0
-                ? { BuildArg: assignments(props.buildArgs) }
-                : {}),
-              ...(props.target ? { Target: props.target } : {}),
-              ...(props.pull ? { Pull: props.pull } : {}),
-              ...(props.arch ? { Arch: props.arch } : {}),
-              ...(props.os ? { OS: props.os } : {}),
-              ...(props.variant ? { Variant: props.variant } : {}),
-              ...(props.labels && Object.keys(props.labels).length > 0
-                ? { Label: assignments(props.labels) }
-                : {}),
-            },
-            props.build,
-          ),
-          unit: props.unit,
-          service: props.service,
-          install: false,
-          scope: props.scope ?? "system",
-        }),
+        prepare: (props, name, transport) => prepareBuild(props, "build", name, transport),
+        specOf: (props, name, staged) => buildSpecOf(props, name, staged),
         mode: "object",
         running: () => true,
         restartOnChange: true,

@@ -5,8 +5,10 @@ export * from "./Kube.ts";
 export * from "./Image.ts";
 export type { HostInput, QuadletHost } from "./internal/host.ts";
 export {
+  QuadletImageSourceError,
   QuadletUnitError,
   QuadletVolumeChangeError,
+  type CompanionAttributes,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,

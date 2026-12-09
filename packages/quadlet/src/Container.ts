@@ -1,13 +1,17 @@
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type { PullPolicy } from "./Image.ts";
+import { buildSpecOf, prepareBuild, type BuildLikeProps } from "./internal/build.ts";
 import {
   makeLifecycle,
+  QuadletImageSourceError,
   type QuadletAttributes,
   type QuadletLookup,
   type QuadletProps,
   type QuadletSection,
 } from "./internal/quadlet.ts";
+import type { BuildSource, RegistryAuth } from "./internal/stage.ts";
 import { mergeSections, renderContainer, type TypedContainerProps } from "./internal/typed.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -28,17 +32,44 @@ export interface ImageReference {
   readonly contentHash?: string;
 }
 
-export interface ContainerProps extends QuadletProps, TypedContainerProps {
+/** Options for the image a container builds from `context` or `dockerfile`. */
+export interface ContainerBuild {
+  /** Build arguments, as `--build-arg`. They are part of the image's hash, so changing one rebuilds it. */
+  args?: Record<string, string>;
+  /** Build only this stage of a multi-stage Dockerfile. */
+  target?: string;
+  /** When to contact the registry for base images. @default "missing" */
+  pull?: PullPolicy;
+  /**
+   * Registry credentials for pulling base images. They are written to a `0600`
+   * `auth.json` beside the build and never reach a unit file.
+   */
+  auth?: RegistryAuth;
+}
+
+export interface ContainerProps extends QuadletProps, TypedContainerProps, BuildSource {
   /**
    * The container image, rendered as `Image=` in `[Container]`: a registry
-   * reference, or a `Quadlet.Image` or `Quadlet.Build`.
+   * reference, or a `Quadlet.Image` or `Quadlet.Build`. Exactly one of `image`
+   * and `context` / `dockerfile` is set.
    *
    * Pass the resource itself, not its `ref`, and the container restarts when
    * the image is pulled or rebuilt: only then does a change to the image reach
    * this container's file. A tag is resolved once on each host, when the image
    * is first pulled, so pin a digest (`image@sha256:…`) to control what runs.
    */
-  image: string | ImageReference;
+  image?: string | ImageReference;
+  /**
+   * Options for the build that `context` or `dockerfile` asks for. Setting
+   * them beside `image` is an error: nothing builds that image.
+   *
+   * A `.container` file cannot build, so Alchemy writes a `.build` file beside
+   * it, `<name>-container.build`, copies the context to the host, and points
+   * `Image=` at it. A change to any file the build reads rebuilds the image and
+   * restarts the container. The built image stays in Podman's store when the
+   * container is destroyed.
+   */
+  build?: ContainerBuild;
   /**
    * Further keys of the `[Container]` section, for anything the typed props do
    * not cover. A key set here replaces the typed one of the same name, whole.
@@ -205,18 +236,74 @@ export interface Container extends Resource<
  */
 export const Container = Resource<Container>("Quadlet.Container");
 
+/** A container runs one image: a registry reference, or the one its own build produces. */
+const validateSource = (props: ContainerProps, name: string) => {
+  const fail = (message: string) => new QuadletImageSourceError({ resource: name, message });
+  const builds = props.context !== undefined || props.dockerfile !== undefined;
+  if (props.image === undefined && !builds) {
+    return fail(
+      `Container '${name}' has no image source: set 'image', or 'context' and/or 'dockerfile' to build one.`,
+    );
+  }
+  if (props.image !== undefined && builds) {
+    return fail(
+      `Container '${name}' sets both 'image' and 'context' / 'dockerfile': declare exactly one image source.`,
+    );
+  }
+  if (typeof props.dockerfile === "object" && props.context !== undefined) {
+    return fail(
+      `Container '${name}' sets an inline 'dockerfile' and 'context': inline content builds in an empty context, so drop 'context' or pass a Dockerfile path.`,
+    );
+  }
+  if (props.image !== undefined && props.build !== undefined) {
+    return fail(
+      `Container '${name}' sets 'build' beside 'image': build options apply to an image Alchemy builds from 'context' / 'dockerfile'.`,
+    );
+  }
+  return undefined;
+};
+
 export const ContainerProvider = () =>
   Provider.effect(
     Container,
     Effect.gen(function* () {
       const lifecycle = yield* makeLifecycle<ContainerProps>({
         kind: "container",
+        validate: (props, name) => validateSource(props, name),
+        // A container that builds its image owns a `.build` file; the lifecycle points `Image=` at it.
+        companion: (props, name) => {
+          if (props.context === undefined && props.dockerfile === undefined) return undefined;
+          const companionName = `${name}-container`;
+          const build: BuildLikeProps = {
+            context: props.context,
+            dockerfile: props.dockerfile,
+            buildArgs: props.build?.args,
+            target: props.build?.target,
+            pull: props.build?.pull,
+            auth: props.build?.auth,
+            scope: props.scope,
+            // The unit is a oneshot that does not stay active, so every start of the container
+            // runs it again as a dependency. A cached build is idempotent: do not let systemd's
+            // start limit (5 starts in 10 seconds) refuse a deploy that restarts it in a row.
+            unit: { StartLimitIntervalSec: "0" },
+            // A build pulls its base images and runs its steps inside this start.
+            service: { TimeoutStartSec: "900" },
+          };
+          return {
+            name: companionName,
+            prepare: (transport) => prepareBuild(build, "container", name, transport),
+            specOf: (staged) => buildSpecOf(build, companionName, staged),
+          };
+        },
         specOf: (props, name) => ({
           kind: "container",
           name,
           body: mergeSections(renderContainer(props), props.container),
-          first: ["Image", typeof props.image === "string" ? props.image : props.image.ref],
-          inputs: typeof props.image === "string" ? undefined : props.image.contentHash,
+          first:
+            props.image === undefined
+              ? undefined
+              : ["Image", typeof props.image === "string" ? props.image : props.image.ref],
+          inputs: typeof props.image === "object" ? props.image.contentHash : undefined,
           unit: props.unit,
           // A container that pulls its image inside its own start would hit systemd's 90s default.
           service: mergeSections(

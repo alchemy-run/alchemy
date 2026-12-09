@@ -100,6 +100,26 @@ export interface QuadletAttributes {
    * when it needs none. It is removed with the resource.
    */
   stagePath: string | undefined;
+  /**
+   * The `.build` file a container owns beside its own when it builds its image
+   * from `context` or `dockerfile`. `undefined` when it runs a registry image.
+   * `lookup` does not report it.
+   */
+  companion: CompanionAttributes | undefined;
+}
+
+/** A file a resource owns beside its own, and the unit it generates. */
+export interface CompanionAttributes {
+  /** Absolute path of the file, on the resource's host. */
+  path: string;
+  /** The generated systemd unit. */
+  unitName: string;
+  /** The Podman object the unit creates: the image tag of a build. */
+  objectName: string;
+  /** SHA-256 of the file Alchemy last wrote. */
+  contentHash: string;
+  /** Directory of the files the unit reads: the staged build context. */
+  stagePath: string | undefined;
 }
 
 /** Props for `lookup`: find a Quadlet file this stack does not manage by its name. */
@@ -123,6 +143,13 @@ export class QuadletUnitError extends Data.TaggedError("QuadletUnitError")<{
 /** A volume's options changed, which Quadlet cannot apply to the volume that exists. */
 export class QuadletVolumeChangeError extends Data.TaggedError("QuadletVolumeChangeError")<{
   readonly name: string;
+  readonly message: string;
+}> {}
+
+/** A container's image source is missing, ambiguous or inconsistent. */
+export class QuadletImageSourceError extends Data.TaggedError("QuadletImageSourceError")<{
+  /** The container's file name. Not `name`: that would shadow the error's own. */
+  readonly resource: string;
   readonly message: string;
 }> {}
 
@@ -237,6 +264,26 @@ export interface FileSpec {
   readonly inputs?: string;
 }
 
+/**
+ * A `.build` file a resource owns beside its own: a container that builds its
+ * image from a context. The container's file names it as `Image=<name>.build`
+ * and carries its hash, so a rebuilt image restarts the container.
+ */
+export interface CompanionConfig {
+  /** Name of the file, without its extension: `<name>.build`. */
+  readonly name: string;
+  /** Describe the files the build reads on the host. Writes nothing. */
+  readonly prepare: (
+    transport: Transport,
+  ) => Effect.Effect<
+    Staged | undefined,
+    HostError | QuadletStageError,
+    FileSystem.FileSystem | Path.Path
+  >;
+  /** The `.build` file. `staged` is `undefined` when only names are needed. */
+  readonly specOf: (staged: Staged | undefined) => FileSpec;
+}
+
 const SYSTEM_DIRECTORY = "/etc/containers/systemd";
 const MARKER_PREFIX = "# alchemy::";
 
@@ -340,6 +387,14 @@ export interface LifecycleConfig<P extends QuadletProps> {
   readonly kind: Kind;
   readonly specOf: (props: P, name: string, staged: Staged | undefined) => FileSpec;
   /**
+   * The `.build` file the resource owns beside its own, when its props ask for
+   * one. The lifecycle writes it first, runs it, and points the main file's
+   * `Image=` at it. `specOf` does not need to render `Image` then.
+   */
+  readonly companion?: (props: P, name: string) => CompanionConfig | undefined;
+  /** Reject props that cannot describe a unit, before anything is read or written. */
+  readonly validate?: (props: P, name: string) => QuadletImageSourceError | undefined;
+  /**
    * Describe the files the unit needs on its host beside its own, when it needs
    * any. Runs in `diff` and `reconcile` and writes nothing; `reconcile` writes
    * them before it starts the unit. `specOf` must also work without them, since
@@ -402,9 +457,10 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       transport: Transport,
       props: Pick<QuadletProps, "directory" | "scope">,
       name: string,
+      kind: Kind = config.kind,
     ) =>
       directoryOf(transport, props).pipe(
-        Effect.map((directory) => posixJoin(directory, `${name}.${config.kind}`)),
+        Effect.map((directory) => posixJoin(directory, `${name}.${kind}`)),
       );
 
     const attributesOf = (
@@ -414,6 +470,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       hashes: { contentHash: string; observedHash: string },
       unitState: UnitState | undefined,
       stagePath: string | undefined,
+      companion: CompanionAttributes | undefined,
     ): QuadletAttributes => ({
       path: file,
       name: spec.name,
@@ -425,7 +482,95 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       ...hashes,
       unitState,
       stagePath,
+      companion,
     });
+
+    /**
+     * Everything a unit's files will contain: the main file, its staged files
+     * and its companion. Diff and reconcile both call it, so what a plan
+     * compares is what a deploy writes.
+     */
+    const desiredOf = Effect.fn("quadlet.desired")(function* (
+      id: string,
+      instanceId: string,
+      props: P,
+      name: string,
+      transport: Transport,
+    ) {
+      const marker = renderMarker(yield* createInternalTags(id), instanceId);
+      const staged = config.prepare
+        ? yield* withFiles(config.prepare(props, name, transport))
+        : undefined;
+
+      const companionConfig = config.companion?.(props, name);
+      let companion:
+        | {
+            readonly config: CompanionConfig;
+            readonly staged: Staged | undefined;
+            readonly spec: FileSpec;
+            readonly file: string;
+            readonly content: string;
+            readonly hash: string;
+          }
+        | undefined;
+      if (companionConfig) {
+        const companionStaged = yield* withFiles(companionConfig.prepare(transport));
+        const companionSpec = companionConfig.specOf(companionStaged);
+        const content = renderFile(
+          companionSpec,
+          `${marker}\n# alchemy::companion-of=${name}.${config.kind}`,
+        );
+        companion = {
+          config: companionConfig,
+          staged: companionStaged,
+          spec: companionSpec,
+          file: yield* fileOf(transport, props, companionConfig.name, "build"),
+          content,
+          hash: yield* sha256(content),
+        };
+      }
+
+      const base = config.specOf(props, name, staged);
+      // The container runs the image its companion builds, and restarts when that build's file changes.
+      const spec: FileSpec = companion
+        ? { ...base, first: ["Image", `${companion.config.name}.build`], inputs: companion.hash }
+        : base;
+      const content = renderFile(spec, marker);
+      return { spec, staged, content, hash: yield* sha256(content), marker, companion };
+    });
+
+    type Desired = Effect.Success<ReturnType<typeof desiredOf>>;
+
+    const companionAttributes = (desired: Desired): CompanionAttributes | undefined =>
+      desired.companion && {
+        path: desired.companion.file,
+        unitName: unitNameOf(desired.companion.spec),
+        objectName: objectNameOf(desired.companion.spec),
+        contentHash: desired.companion.hash,
+        stagePath: desired.companion.staged?.dir,
+      };
+
+    /**
+     * Stop a unit and remove its file, unless a replacement under the same name
+     * rewrote the file under its own instance: the old generation must not
+     * touch that. Returns whether the file is gone.
+     */
+    const removeUnitFile = (
+      transport: Transport,
+      systemctl: ReturnType<typeof makeSystemctl>,
+      target: { path: string; unitName: string; scope: UnitScope },
+      instanceId: string,
+    ) =>
+      Effect.gen(function* () {
+        const live = yield* transport.readFileIfPresent(target.path);
+        const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
+        if (owner !== undefined && owner !== instanceId) return false;
+        if ((yield* systemctl.show(target.scope, target.unitName)) !== undefined) {
+          yield* systemctl.stop(target.scope, target.unitName);
+        }
+        yield* transport.remove(target.path);
+        return true;
+      });
 
     /** Whether the section this kind owns differs between two generations of the props. */
     const sectionChanged = (olds: P, news: P, name: string) => {
@@ -454,6 +599,27 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           if (content === undefined) return undefined;
 
           const observedHash = yield* sha256(content);
+
+          // The companion build file is observed the same way: its hash is what we last wrote.
+          const companionConfig = config.companion?.(olds, name);
+          let companion: CompanionAttributes | undefined;
+          if (companionConfig) {
+            const companionSpec = companionConfig.specOf(undefined);
+            const companionFile =
+              output?.companion?.path ??
+              (yield* fileOf(transport, olds, companionConfig.name, "build"));
+            const companionContent = yield* transport.readFileIfPresent(companionFile);
+            if (companionContent !== undefined) {
+              companion = {
+                path: companionFile,
+                unitName: unitNameOf(companionSpec),
+                objectName: objectNameOf(companionSpec),
+                contentHash: output?.companion?.contentHash ?? (yield* sha256(companionContent)),
+                stagePath: output?.companion?.stagePath,
+              };
+            }
+          }
+
           const attrs = attributesOf(
             spec,
             olds,
@@ -461,6 +627,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             { contentHash: output?.contentHash ?? observedHash, observedHash },
             yield* systemctl.show(spec.scope, unitNameOf(spec)),
             output?.stagePath,
+            companion,
           );
           if (output) return attrs;
 
@@ -481,6 +648,9 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       const { id, instanceId, olds, news, output } = input;
       if (!isResolved(news)) return undefined;
       const name = yield* physicalNameOf(id, news, instanceId);
+      // Before the greenfield early return below, so a first plan is checked too.
+      const invalid = config.validate?.(news, name);
+      if (invalid) return yield* invalid;
       // A different file, machine, unit or Podman object is a different physical
       // thing: `ServiceName=` and `VolumeName=` rename them without renaming the file.
       if (olds) {
@@ -500,32 +670,28 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       }
       if (!output || !olds) return undefined;
 
-      // Read what the unit needs beside its file: a changed build context changes the file.
-      const prepare = config.prepare;
-      const staged = prepare
-        ? yield* transports.use(news.host, (transport) => withFiles(prepare(news, name, transport)))
-        : undefined;
-      const spec = config.specOf(news, name, staged);
-      const marker = renderMarker(yield* createInternalTags(id), instanceId);
-      const desiredHash = yield* sha256(renderFile(spec, marker));
-      if (desiredHash !== output.contentHash) {
-        if (config.onSectionChange !== "update" && sectionChanged(olds, news, name)) {
-          if (config.onSectionChange === "replace") {
-            return { action: "replace", deleteFirst: true } as const;
-          }
-          return yield* new QuadletVolumeChangeError({
-            name,
-            message:
-              `The options of volume '${name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
-              "Rename the volume, or set VolumeName to a new name, to get a new one; or remove the volume first.",
-          });
-        }
-        return { action: "update" } as const;
-      }
-
-      // The props did not change, but the file or the unit may have, out of band.
       return yield* transports.use(news.host, (transport) =>
         Effect.gen(function* () {
+          // Read what the unit needs beside its file: a changed build context changes the file,
+          // and a changed companion changes the main file through its hash.
+          const desired = yield* desiredOf(id, instanceId, news, name, transport);
+          const { spec } = desired;
+          if (desired.hash !== output.contentHash) {
+            if (config.onSectionChange !== "update" && sectionChanged(olds, news, name)) {
+              if (config.onSectionChange === "replace") {
+                return { action: "replace", deleteFirst: true } as const;
+              }
+              return yield* new QuadletVolumeChangeError({
+                name,
+                message:
+                  `The options of volume '${name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
+                  "Rename the volume, or set VolumeName to a new name, to get a new one; or remove the volume first.",
+              });
+            }
+            return { action: "update" } as const;
+          }
+
+          // The props did not change, but the file or the unit may have, out of band.
           const live = yield* transport.readFileIfPresent(output.path);
           if (live === undefined || (yield* sha256(live)) !== output.contentHash) {
             return { action: "update" } as const;
@@ -535,6 +701,20 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             !(yield* stagedExists(transport, output.stagePath))
           ) {
             return { action: "update" } as const;
+          }
+          if (desired.companion) {
+            const owned = output.companion;
+            if (owned === undefined) return { action: "update" } as const;
+            const companionLive = yield* transport.readFileIfPresent(owned.path);
+            if (
+              companionLive === undefined ||
+              (yield* sha256(companionLive)) !== owned.contentHash ||
+              (owned.stagePath !== undefined &&
+                !(yield* stagedExists(transport, owned.stagePath))) ||
+              !(yield* makePodman(transport).exists("image", owned.objectName))
+            ) {
+              return { action: "update" } as const;
+            }
           }
           if (config.mode === "object" && podmanKind !== undefined) {
             const exists = yield* makePodman(transport).exists(podmanKind, objectNameOf(spec));
@@ -552,25 +732,37 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
       id: string;
       instanceId: string;
       news: P;
+      output?: QuadletAttributes | undefined;
       session: { note: (message: string) => Effect.Effect<void> };
     }) {
-      const { id, instanceId, news, session } = input;
+      const { id, instanceId, news, output, session } = input;
+      const name = yield* physicalNameOf(id, news, instanceId);
+      const invalid = config.validate?.(news, name);
+      if (invalid) return yield* invalid;
       return yield* transports.use(news.host, (transport) =>
         Effect.gen(function* () {
           const systemctl = makeSystemctl(transport);
-          const name = yield* physicalNameOf(id, news, instanceId);
-          const staged = config.prepare
-            ? yield* withFiles(config.prepare(news, name, transport))
-            : undefined;
-          const spec = config.specOf(news, name, staged);
+          const desired = yield* desiredOf(id, instanceId, news, name, transport);
+          const { spec, staged, companion } = desired;
           const unitName = unitNameOf(spec);
           const file = yield* fileOf(transport, news, name);
-          const desired = renderFile(spec, renderMarker(yield* createInternalTags(id), instanceId));
-          const desiredHash = yield* sha256(desired);
+          const where = describeHost(normalizeHost(news.host));
 
           // Observe
           const live = yield* transport.readFileIfPresent(file);
-          const changed = live === undefined || (yield* sha256(live)) !== desiredHash;
+          const changed = live === undefined || (yield* sha256(live)) !== desired.hash;
+          const companionLive = companion
+            ? yield* transport.readFileIfPresent(companion.file)
+            : undefined;
+          const companionChanged =
+            companion !== undefined &&
+            (companionLive === undefined || (yield* sha256(companionLive)) !== companion.hash);
+          // The previous generation built its image; this one runs a registry image or another build.
+          const stale =
+            output?.companion !== undefined &&
+            (companion === undefined || output.companion.path !== companion.file)
+              ? output.companion
+              : undefined;
 
           // A user manager that stops with its last session takes the unit with it.
           if (spec.scope === "user") yield* ensureLinger(transport, systemctl, news, file, session);
@@ -578,17 +770,36 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
           // The files the unit reads must be on the host before it starts.
           if (staged) {
             yield* withFiles(staged.write(transport));
-            yield* session.note(
-              `Staged files in ${describeHost(normalizeHost(news.host))}:${staged.dir}`,
-            );
+            yield* session.note(`Staged files in ${where}:${staged.dir}`);
+          }
+          if (companion?.staged) {
+            yield* withFiles(companion.staged.write(transport));
+            yield* session.note(`Staged files in ${where}:${companion.staged.dir}`);
           }
 
-          // Ensure the file, then make systemd regenerate the unit from it.
-          if (changed) {
-            yield* transport.writeFileAtomic(file, desired, 0o644);
-            yield* session.note(`Wrote ${describeHost(normalizeHost(news.host))}:${file}`);
-            yield* systemctl.daemonReload(spec.scope);
+          // Ensure the files, the build before the unit that names it, then make
+          // systemd regenerate the units from them.
+          if (companion && companionChanged) {
+            yield* transport.writeFileAtomic(companion.file, companion.content, 0o644);
+            yield* session.note(`Wrote ${where}:${companion.file}`);
           }
+          if (changed) {
+            yield* transport.writeFileAtomic(file, desired.content, 0o644);
+            yield* session.note(`Wrote ${where}:${file}`);
+          }
+          // The main file no longer names it, so the previous build can go.
+          if (stale) {
+            const removed = yield* removeUnitFile(
+              transport,
+              systemctl,
+              { ...stale, scope: spec.scope },
+              instanceId,
+            );
+            if (removed && stale.stagePath !== undefined) {
+              yield* removeStaged(transport, stale.stagePath);
+            }
+          }
+          if (changed || companionChanged || stale) yield* systemctl.daemonReload(spec.scope);
 
           // The generator drops a file it cannot parse without failing the reload.
           const before = yield* systemctl.show(spec.scope, unitName);
@@ -602,20 +813,50 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             });
           }
 
+          // Build the image the container runs, when its file or its image is missing.
+          if (companion) {
+            const buildUnit = unitNameOf(companion.spec);
+            const buildState = yield* systemctl.show(spec.scope, buildUnit);
+            if (buildState === undefined) {
+              return yield* new QuadletUnitError({
+                path: companion.file,
+                message: `systemd did not generate '${buildUnit}' from '${companion.file}'.`,
+              });
+            }
+            const built = yield* makePodman(transport).exists(
+              "image",
+              objectNameOf(companion.spec),
+            );
+            if (!built || companionChanged) {
+              // A build does not stay active, so `start` runs it again. `restart` would also
+              // restart the container through `Requires=`, which the sync below does once.
+              yield* buildState.activeState === "active"
+                ? systemctl.restart(spec.scope, buildUnit)
+                : systemctl.start(spec.scope, buildUnit);
+              yield* session.note(`Built ${objectNameOf(companion.spec)} on ${where}`);
+            }
+          }
+
           // Sync the run state.
           const active = before.activeState === "active";
+          // A deploy is an explicit request to run the unit: clear the start-rate counters
+          // first, so a few quick redeploys are not refused as "attempted too often".
+          const fresh = systemctl.resetFailed(spec.scope, unitName).pipe(Effect.ignore);
           if (config.mode === "object" && podmanKind !== undefined) {
             // Restart, not start: a network's service stays active after its object was removed.
             // A changed file runs the unit again too: a rebuilt image is a new image.
             const exists = yield* makePodman(transport).exists(podmanKind, objectNameOf(spec));
             if (!exists || (changed && config.restartOnChange)) {
+              yield* fresh;
               yield* systemctl.restart(spec.scope, unitName);
             }
           } else if (config.running(news) === false) {
             if (active) yield* systemctl.stop(spec.scope, unitName);
           } else if (!active) {
+            yield* fresh;
             yield* systemctl.start(spec.scope, unitName);
           } else if (changed && config.restartOnChange) {
+            yield* fresh;
             yield* systemctl.restart(spec.scope, unitName);
           }
 
@@ -623,9 +864,10 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             spec,
             news,
             file,
-            { contentHash: desiredHash, observedHash: desiredHash },
+            { contentHash: desired.hash, observedHash: desired.hash },
             yield* systemctl.show(spec.scope, unitName),
             staged?.dir,
+            companionAttributes(desired),
           );
         }),
       );
@@ -642,14 +884,18 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
 
           // A replacement under the same name rewrote the file under its own
           // instance: the old generation must not stop or remove it.
-          const live = yield* transport.readFileIfPresent(output.path);
-          const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
-          if (owner !== undefined && owner !== instanceId) return;
+          if (!(yield* removeUnitFile(transport, systemctl, output, instanceId))) return;
 
-          if ((yield* systemctl.show(output.scope, output.unitName)) !== undefined) {
-            yield* systemctl.stop(output.scope, output.unitName);
-          }
-          yield* transport.remove(output.path);
+          // The container is gone, so the build it ran from can go too. Its image stays in the store.
+          const companion = output.companion;
+          const companionRemoved =
+            companion !== undefined &&
+            (yield* removeUnitFile(
+              transport,
+              systemctl,
+              { ...companion, scope: output.scope },
+              instanceId,
+            ));
           yield* systemctl.daemonReload(output.scope);
 
           // The generated unit only creates the object, and stopping it keeps it.
@@ -659,6 +905,9 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
 
           // Nothing reads the staged files once the unit is gone.
           if (output.stagePath !== undefined) yield* removeStaged(transport, output.stagePath);
+          if (companionRemoved && companion.stagePath !== undefined) {
+            yield* removeStaged(transport, companion.stagePath);
+          }
         }),
       );
     });
@@ -695,6 +944,7 @@ export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>
             observedHash: hash,
             unitState: yield* makeSystemctl(transport).show(scope, unitName),
             stagePath: undefined,
+            companion: undefined,
           } satisfies QuadletAttributes;
         }),
       );

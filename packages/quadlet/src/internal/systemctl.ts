@@ -80,6 +80,8 @@ export const makeSystemctl = (transport: Transport) => {
     daemonReload: (scope: UnitScope) => ok(scope, ["daemon-reload"]),
     start: (scope: UnitScope, unit: string) => ok(scope, ["start", unit]),
     restart: (scope: UnitScope, unit: string) => ok(scope, ["restart", unit]),
+    /** Clear a unit's failed state and its start-rate counters, so an explicit start is not refused as "too often". */
+    resetFailed: (scope: UnitScope, unit: string) => ok(scope, ["reset-failed", unit]),
     stop: (scope: UnitScope, unit: string) => ok(scope, ["stop", unit]),
     show,
     /** Whether `loginctl` reports the user as lingering: a user manager that outlives their sessions. */
