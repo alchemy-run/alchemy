@@ -1,0 +1,191 @@
+import * as Quadlet from "@alchemy.run/quadlet";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Output from "alchemy/Output";
+import { inMemoryState } from "alchemy/State";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import {
+  activeState,
+  LONG_RUNNING,
+  loadState,
+  podmanExists,
+  run,
+  tags,
+  userDirectory,
+} from "./systemd.ts";
+
+const { test } = Test.make({ providers: Quadlet.providers(), state: inMemoryState() });
+
+const refusedWith = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.as(undefined),
+    Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+  );
+
+test.provider(
+  "creates a volume and a network, replaces the network on a change, refuses a volume change, and removes both",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* userDirectory;
+      const base = `alchemy-test-quadlet-objects-${stack.stage}`.toLowerCase();
+
+      const deploy = (options: { subnet: string; label: string }) =>
+        Effect.gen(function* () {
+          const data = yield* Quadlet.Volume("Data", {
+            name: `${base}-data`,
+            volume: { Label: options.label },
+            scope: "user",
+          });
+          const net = yield* Quadlet.Network("Net", {
+            name: `${base}-net`,
+            network: { Subnet: options.subnet },
+            scope: "user",
+          });
+          return { data, net };
+        });
+      const initial = { subnet: "10.89.77.0/24", label: "stage=one" };
+
+      yield* stack.destroy();
+
+      const { data, net } = yield* stack.deploy(deploy(initial));
+      expect(data.ref).toBe(`${base}-data.volume`);
+      expect(data.unitName).toBe(`${base}-data-volume.service`);
+      expect(net.unitName).toBe(`${base}-net-network.service`);
+      // A volume's service ends `inactive` once it has run: the object is what matters.
+      expect(yield* podmanExists("volume", data.objectName)).toBe(true);
+      expect(yield* podmanExists("network", net.objectName)).toBe(true);
+      expect((yield* stack.plan(deploy(initial))).resources.Net?.action).toBe("noop");
+
+      // A network's options cannot be applied to the network that exists: it is replaced.
+      expect(
+        (yield* stack.plan(deploy({ ...initial, subnet: "10.89.78.0/24" }))).resources.Net?.action,
+      ).toBe("replace");
+
+      // A volume's options would need its data deleted: the plan fails and says why.
+      const refusal = yield* refusedWith(stack.plan(deploy({ ...initial, label: "stage=two" })));
+      expect(refusal).toContain("a replacement would delete its data");
+      expect(refusal).toContain("Rename the volume");
+
+      yield* stack.destroy();
+      expect(yield* podmanExists("volume", data.objectName)).toBe(false);
+      expect(yield* podmanExists("network", net.objectName)).toBe(false);
+      expect(yield* fs.exists(path.join(directory, `${base}-data.volume`))).toBe(false);
+      expect(yield* fs.exists(path.join(directory, `${base}-net.network`))).toBe(false);
+      expect(yield* loadState(data.unitName)).toBe("not-found");
+    }),
+  { tags: tags("network"), timeout: 120_000 },
+);
+
+test.provider(
+  "joins containers to a pod and mounts a volume by reference, and tears them all down",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* userDirectory;
+      const base = `alchemy-test-quadlet-pod-${stack.stage}`.toLowerCase();
+
+      const deploy = Effect.gen(function* () {
+        const data = yield* Quadlet.Volume("Data", { name: `${base}-data`, scope: "user" });
+        const pod = yield* Quadlet.Pod("Pod", { name: `${base}-pod`, scope: "user" });
+        const app = yield* Quadlet.Container("App", {
+          name: `${base}-app`,
+          image: "docker.io/library/alpine:3",
+          container: {
+            Exec: LONG_RUNNING,
+            Pod: pod.ref,
+            Volume: [Output.interpolate`${data.ref}:/data`],
+          },
+          service: { TimeoutStartSec: "120" },
+          scope: "user",
+        });
+        return { data, pod, app };
+      });
+
+      yield* stack.destroy();
+
+      const { data, pod, app } = yield* stack.deploy(deploy);
+      for (const unit of [pod.unitName, app.unitName]) {
+        expect(yield* activeState(unit)).toBe("active");
+      }
+      expect(pod.unitName).toBe(`${base}-pod-pod.service`);
+      expect(yield* podmanExists("volume", data.objectName)).toBe(true);
+      expect(yield* podmanExists("pod", pod.objectName)).toBe(true);
+      expect(yield* podmanExists("container", app.objectName)).toBe(true);
+
+      // The container joined the pod, and its file refers to the others by name.
+      const members = yield* run([
+        "podman",
+        "pod",
+        "inspect",
+        "--format",
+        "{{range .Containers}}{{.Name}} {{end}}",
+        pod.objectName,
+      ]);
+      expect(members.stdout).toContain(app.objectName);
+      const file = yield* fs.readFileString(path.join(directory, `${base}-app.container`));
+      expect(file).toContain(`Pod=${base}-pod.pod`);
+      expect(file).toContain(`Volume=${base}-data.volume:/data`);
+      expect((yield* stack.plan(deploy)).resources.App?.action).toBe("noop");
+
+      yield* stack.destroy();
+      expect(yield* podmanExists("container", app.objectName)).toBe(false);
+      expect(yield* podmanExists("pod", pod.objectName)).toBe(false);
+      expect(yield* podmanExists("volume", data.objectName)).toBe(false);
+      expect(yield* loadState(app.unitName)).toBe("not-found");
+    }),
+  { tags: tags("pod"), timeout: 180_000 },
+);
+
+// Attaching a container to a custom bridge network makes netavark create a veth
+// pair, which needs the `veth` kernel module (`modprobe veth`) on the host.
+test.provider(
+  "starts a pod on a network it refers to by name",
+  (stack) =>
+    Effect.gen(function* () {
+      const base = `alchemy-test-quadlet-attached-${stack.stage}`.toLowerCase();
+
+      const deploy = Effect.gen(function* () {
+        const net = yield* Quadlet.Network("Net", { name: `${base}-net`, scope: "user" });
+        const pod = yield* Quadlet.Pod("Pod", {
+          name: `${base}-pod`,
+          pod: { Network: net.ref },
+          scope: "user",
+        });
+        const app = yield* Quadlet.Container("App", {
+          name: `${base}-app`,
+          image: "docker.io/library/alpine:3",
+          container: { Exec: LONG_RUNNING, Pod: pod.ref },
+          service: { TimeoutStartSec: "120" },
+          scope: "user",
+        });
+        return { net, pod, app };
+      });
+
+      yield* stack.destroy();
+
+      const { net, pod, app } = yield* stack.deploy(deploy);
+      for (const unit of [pod.unitName, app.unitName]) {
+        expect(yield* activeState(unit)).toBe("active");
+      }
+      const networks = yield* run([
+        "podman",
+        "pod",
+        "inspect",
+        "--format",
+        "{{range .InfraConfig.Networks}}{{.}} {{end}}",
+        pod.objectName,
+      ]);
+      expect(networks.stdout).toContain(net.objectName);
+
+      yield* stack.destroy();
+      expect(yield* podmanExists("network", net.objectName)).toBe(false);
+      expect(yield* podmanExists("pod", pod.objectName)).toBe(false);
+    }),
+  { tags: tags("network"), timeout: 180_000 },
+);

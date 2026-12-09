@@ -1,16 +1,14 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Stream from "effect/Stream";
+import type { HostError, Transport } from "./host.ts";
 
 /** Which systemd manager a unit belongs to. */
 export type UnitScope = "system" | "user";
 
-/** `systemctl` could not be run, or exited non-zero. */
+/** `systemctl` or `podman` exited non-zero. */
 export class SystemctlError extends Data.TaggedError("QuadletSystemctlError")<{
   readonly args: ReadonlyArray<string>;
-  readonly exitCode: number | undefined;
+  readonly exitCode: number;
   readonly message: string;
 }> {}
 
@@ -24,73 +22,35 @@ export interface UnitState {
   unitFileState: string;
 }
 
-interface SystemctlResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-/**
- * A thin `systemctl` runner. Every call goes through the platform's
- * `ChildProcessSpawner`, so it is traced, interruptible and testable.
- */
-export const makeSystemctl = Effect.gen(function* () {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const run = (scope: UnitScope, args: ReadonlyArray<string>) => {
-    const full = scope === "user" ? ["--user", ...args] : [...args];
-    return spawner
-      .spawn(
-        ChildProcess.make("systemctl", full, {
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-          detached: false,
-          extendEnv: true,
-        }),
-      )
-      .pipe(
-        Effect.flatMap((child) =>
-          Effect.all(
-            {
-              exitCode: child.exitCode,
-              stdout: child.stdout.pipe(Stream.decodeText, Stream.mkString),
-              stderr: child.stderr.pipe(Stream.decodeText, Stream.mkString),
-            },
-            { concurrency: "unbounded" },
-          ),
-        ),
-        Effect.mapError(
-          (error) =>
+/** Run a command that must succeed. */
+export const succeeds = (
+  transport: Transport,
+  argv: ReadonlyArray<string>,
+): Effect.Effect<string, HostError | SystemctlError> =>
+  transport.exec(argv).pipe(
+    Effect.flatMap((result) =>
+      result.exitCode === 0
+        ? Effect.succeed(result.stdout.trim())
+        : Effect.fail(
             new SystemctlError({
-              args: full,
-              exitCode: undefined,
-              message: `Failed to run \`systemctl\`; is systemd available on this host? ${String(error)}`,
+              args: argv,
+              exitCode: result.exitCode,
+              message: `${argv.join(" ")} exited ${result.exitCode}: ${result.stderr.trim() || result.stdout.trim() || "no output"}`,
             }),
-        ),
-        Effect.scoped,
-        Effect.map((result): SystemctlResult => ({
-          exitCode: Number(result.exitCode),
-          stdout: result.stdout.trim(),
-          stderr: result.stderr.trim(),
-        })),
-      );
-  };
+          ),
+    ),
+  );
 
-  /** Run a command that must succeed. */
+const systemctlArgs = (scope: UnitScope, args: ReadonlyArray<string>) => [
+  "systemctl",
+  ...(scope === "user" ? ["--user"] : []),
+  ...args,
+];
+
+/** A thin `systemctl` runner over a {@link Transport}, so it works on any host. */
+export const makeSystemctl = (transport: Transport) => {
   const ok = (scope: UnitScope, args: ReadonlyArray<string>) =>
-    run(scope, args).pipe(
-      Effect.flatMap((result) =>
-        result.exitCode === 0
-          ? Effect.succeed(result)
-          : Effect.fail(
-              new SystemctlError({
-                args,
-                exitCode: result.exitCode,
-                message: `systemctl ${args.join(" ")} exited ${result.exitCode}: ${result.stderr || result.stdout}`,
-              }),
-            ),
-      ),
-    );
+    succeeds(transport, systemctlArgs(scope, args));
 
   /**
    * Observe a unit. `undefined` when systemd does not know it (the generator
@@ -99,9 +59,9 @@ export const makeSystemctl = Effect.gen(function* () {
    */
   const show = (scope: UnitScope, unit: string) =>
     ok(scope, ["show", unit, "--property=LoadState,ActiveState,UnitFileState"]).pipe(
-      Effect.map((result): UnitState | undefined => {
+      Effect.map((stdout): UnitState | undefined => {
         const values = Object.fromEntries(
-          result.stdout.split("\n").flatMap((line) => {
+          stdout.split("\n").flatMap((line) => {
             const at = line.indexOf("=");
             return at < 0 ? [] : [[line.slice(0, at), line.slice(at + 1)] as const];
           }),
@@ -122,5 +82,41 @@ export const makeSystemctl = Effect.gen(function* () {
     restart: (scope: UnitScope, unit: string) => ok(scope, ["restart", unit]),
     stop: (scope: UnitScope, unit: string) => ok(scope, ["stop", unit]),
     show,
+    /** Whether `loginctl` reports the user as lingering: a user manager that outlives their sessions. */
+    lingers: (user: string) =>
+      succeeds(transport, ["loginctl", "show-user", user, "--property=Linger", "--value"]).pipe(
+        Effect.map((stdout) => stdout === "yes"),
+      ),
   };
-});
+};
+
+export type Systemctl = ReturnType<typeof makeSystemctl>;
+
+/** The `podman` object kinds a Quadlet file creates. */
+export type PodmanKind = "volume" | "network" | "pod";
+
+/** `podman <kind> exists`, for the object a Quadlet unit created. */
+export const makePodman = (transport: Transport) => {
+  const argv = (...args: ReadonlyArray<string>) => ["podman", ...args];
+  return {
+    exists: (kind: PodmanKind, name: string) =>
+      transport
+        .exec(argv(kind, "exists", name))
+        .pipe(Effect.map((result) => result.exitCode === 0)),
+    /** Remove an object. Never forced: that would remove the containers using it. A missing object is not an error. */
+    remove: (kind: PodmanKind, name: string) =>
+      transport.exec(argv(kind, "rm", name)).pipe(
+        Effect.flatMap((result) =>
+          result.exitCode === 0 || /no such|not found|does not exist/i.test(result.stderr)
+            ? Effect.void
+            : Effect.fail(
+                new SystemctlError({
+                  args: argv(kind, "rm", name),
+                  exitCode: result.exitCode,
+                  message: `podman ${kind} rm ${name} exited ${result.exitCode}: ${result.stderr.trim()}`,
+                }),
+              ),
+        ),
+      ),
+  };
+};

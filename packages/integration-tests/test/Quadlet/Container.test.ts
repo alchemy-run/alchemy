@@ -3,50 +3,22 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { inMemoryState } from "alchemy/State";
 import * as Cause from "effect/Cause";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Stream from "effect/Stream";
+import {
+  activeState,
+  LONG_RUNNING,
+  loadState,
+  podmanExists,
+  tags,
+  userDirectory,
+} from "./systemd.ts";
 
 const { test } = Test.make({ providers: Quadlet.providers(), state: inMemoryState() });
 
-const tags = ["provider:quadlet", "provider:quadlet:unit", "local"];
-
-/** The user's Quadlet directory: these tests drive `systemctl --user`, never the machine's units. */
-const userDirectory = Effect.gen(function* () {
-  const path = yield* Path.Path;
-  const home = yield* Config.String("HOME");
-  return path.join(home, ".config", "containers", "systemd");
-});
-
-/** What systemd itself reports for a user unit, read out of band. */
-const loadState = (unit: string) =>
-  Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const output = yield* spawner
-      .spawn(
-        ChildProcess.make(
-          "systemctl",
-          ["--user", "show", unit, "--property=LoadState", "--value"],
-          {
-            stdin: "ignore",
-            stdout: "pipe",
-            stderr: "pipe",
-          },
-        ),
-      )
-      .pipe(
-        Effect.flatMap((child) => child.stdout.pipe(Stream.decodeText, Stream.mkString)),
-        Effect.scoped,
-      );
-    return output.trim();
-  });
-
 test.provider(
-  "writes the unit, reloads systemd, detects out-of-band edits, replaces on rename and removes it on destroy",
+  "writes the container, reloads systemd, detects out-of-band edits, replaces on rename and removes it on destroy",
   (stack) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -56,7 +28,7 @@ test.provider(
       const file = path.join(directory, `${name}.container`);
 
       const deploy = (unitName: string, environment: string) =>
-        Quadlet.Unit("web", {
+        Quadlet.Container("web", {
           name: unitName,
           image: "docker.io/library/alpine:3",
           container: { Exec: "sleep 300", Environment: [environment] },
@@ -68,6 +40,7 @@ test.provider(
 
       const first = yield* stack.deploy(deploy(name, "MODE=one"));
       expect(first.unitName).toBe(`${name}.service`);
+      expect(first.ref).toBe(`${name}.container`);
       expect(first.path).toBe(file);
       const written = yield* fs.readFileString(file);
       expect(written).toContain("Image=docker.io/library/alpine:3");
@@ -102,11 +75,48 @@ test.provider(
       expect(yield* fs.exists(path.join(directory, `${renamed}.container`))).toBe(false);
       expect(yield* loadState(`${renamed}.service`)).toBe("not-found");
     }),
-  { tags, timeout: 120_000 },
+  { tags: tags("container"), timeout: 120_000 },
 );
 
 test.provider(
-  "refuses to take over a unit file it did not write",
+  "runs the container while running is true and stops it when it is turned off",
+  (stack) =>
+    Effect.gen(function* () {
+      const name = `alchemy-test-quadlet-run-${stack.stage}`.toLowerCase();
+      const unit = `${name}.service`;
+
+      const deploy = (running: boolean) =>
+        Quadlet.Container("job", {
+          name,
+          image: "docker.io/library/alpine:3",
+          container: { Exec: LONG_RUNNING, ContainerName: name },
+          service: { TimeoutStartSec: "120" },
+          scope: "user",
+          running,
+        });
+
+      yield* stack.destroy();
+
+      const started = yield* stack.deploy(deploy(true));
+      expect(started.objectName).toBe(name);
+      expect(yield* activeState(unit)).toBe("active");
+      expect(yield* podmanExists("container", name)).toBe(true);
+      expect((yield* stack.plan(deploy(true))).resources.job?.action).toBe("noop");
+
+      // A unit stopped out of band is drift the plan sees.
+      expect((yield* stack.plan(deploy(false))).resources.job?.action).toBe("update");
+      yield* stack.deploy(deploy(false));
+      expect(yield* activeState(unit)).toBe("inactive");
+      expect(yield* podmanExists("container", name)).toBe(false);
+
+      yield* stack.destroy();
+      expect(yield* loadState(unit)).toBe("not-found");
+    }),
+  { tags: tags("container"), timeout: 180_000 },
+);
+
+test.provider(
+  "refuses to take over a container file it did not write",
   (stack) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -123,7 +133,7 @@ test.provider(
 
       const refusal = yield* stack
         .deploy(
-          Quadlet.Unit("foreign", {
+          Quadlet.Container("foreign", {
             name,
             image: "docker.io/library/alpine:3",
             scope: "user",
@@ -139,5 +149,5 @@ test.provider(
       expect(refusal).toContain("OwnedBySomeoneElse");
       expect(yield* fs.readFileString(file)).toBe(foreign);
     }),
-  { tags, timeout: 60_000 },
+  { tags: tags("container"), timeout: 60_000 },
 );

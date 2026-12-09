@@ -1,6 +1,9 @@
 import * as Provider from "alchemy/Provider";
 import * as Layer from "effect/Layer";
-import { Unit, UnitProvider } from "./Unit.ts";
+import { Container, ContainerProvider } from "./Container.ts";
+import { Network, NetworkProvider } from "./Network.ts";
+import { Pod, PodProvider } from "./Pod.ts";
+import { Volume, VolumeProvider } from "./Volume.ts";
 
 export class Providers extends Provider.ProviderCollection<Providers>()("Quadlet") {}
 
@@ -9,11 +12,16 @@ export type ProviderRequirements = Layer.Services<ReturnType<typeof providers>>;
 /**
  * Registers the Quadlet resource providers.
  *
- * Units are written to, and observed on, the machine that runs the deploy.
+ * Files are written to, and observed on, the machine each resource's `host`
+ * names, and on the machine that runs the deploy when it has none.
  *
  * ```typescript
  * providers: Quadlet.providers(),
  * ```
  */
 export const providers = () =>
-  Layer.effect(Providers, Provider.collection([Unit])).pipe(Layer.provide(UnitProvider()));
+  Layer.effect(Providers, Provider.collection([Container, Pod, Network, Volume])).pipe(
+    Layer.provide(
+      Layer.mergeAll(ContainerProvider(), PodProvider(), NetworkProvider(), VolumeProvider()),
+    ),
+  );

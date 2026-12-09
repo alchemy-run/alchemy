@@ -1,0 +1,496 @@
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
+import { deepEqual, isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
+import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sha256 } from "alchemy/Util/sha256";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import {
+  describeHost,
+  hostIdentity,
+  makeTransports,
+  normalizeHost,
+  type HostError,
+  type HostInput,
+  type QuadletHost,
+  type Transport,
+} from "./host.ts";
+import {
+  makePodman,
+  makeSystemctl,
+  type PodmanKind,
+  type SystemctlError,
+  type UnitScope,
+  type UnitState,
+} from "./systemctl.ts";
+
+/** A Quadlet key's value. An array renders the key once per entry, as `Environment=` and `PublishPort=` allow. */
+export type QuadletValue = string | ReadonlyArray<string>;
+
+/** Keys of one Quadlet section, rendered in sorted order. */
+export type QuadletSection = Record<string, QuadletValue>;
+
+/** Props every Quadlet file shares. */
+export interface QuadletProps {
+  /**
+   * Name of the file, without its extension. The file is `<name>.<kind>` and
+   * changing it replaces the resource.
+   */
+  name: string;
+  /** Keys of the `[Unit]` section, such as `After` and `Requires`. */
+  unit?: QuadletSection;
+  /** Keys of the `[Service]` section, such as `Restart` and `TimeoutStartSec`. */
+  service?: QuadletSection;
+  /**
+   * `system` manages the machine's units and `user` the login user's, with
+   * `systemctl --user`. A user manager needs a login session or lingering.
+   * @default "system"
+   */
+  scope?: UnitScope;
+  /**
+   * Directory the file lives in.
+   * @default "/etc/containers/systemd" for `system`, `~/.config/containers/systemd` for `user`.
+   */
+  directory?: string;
+  /**
+   * The machine the file is written to: `ssh://user@host:port`, `user@host`, or
+   * an object. Leave it out for the machine that runs the deploy. Changing it
+   * replaces the resource.
+   */
+  host?: HostInput;
+  /**
+   * Keep the login user's systemd manager running when they have no session
+   * (`loginctl enable-linger`). A `user` unit on a remote host stops when the
+   * deploy's SSH session closes, and never starts at boot, unless it lingers.
+   * It is not undone when the resource is destroyed, since other units share it.
+   */
+  linger?: boolean;
+}
+
+/** What every Quadlet resource reports. */
+export interface QuadletAttributes {
+  /** Absolute path of the file this resource owns, on its host. */
+  path: string;
+  /** The name, as in `<name>.<kind>`. */
+  name: string;
+  /** The generated systemd unit. */
+  unitName: string;
+  /** The Podman object the unit creates: `ContainerName=`, `PodName=`, `NetworkName=` or `VolumeName=`, else `systemd-<name>`. */
+  objectName: string;
+  /** How another Quadlet file refers to this one: `<name>.<kind>`. */
+  ref: string;
+  /** The systemd manager the unit belongs to. */
+  scope: UnitScope;
+  /** The machine the file is on, `undefined` for the one that runs the deploy. */
+  host: QuadletHost | undefined;
+  /** SHA-256 of the file Alchemy last wrote. */
+  contentHash: string;
+  /** SHA-256 of the file on disk when last observed. It differs from `contentHash` after an out-of-band edit. */
+  observedHash: string;
+  /** What systemd reports about the unit. */
+  unitState: UnitState | undefined;
+}
+
+/** A unit's file could not be turned into a running unit. */
+export class QuadletUnitError extends Data.TaggedError("QuadletUnitError")<{
+  readonly path: string;
+  readonly message: string;
+}> {}
+
+/** A volume's options changed, which Quadlet cannot apply to the volume that exists. */
+export class QuadletVolumeChangeError extends Data.TaggedError("QuadletVolumeChangeError")<{
+  readonly name: string;
+  readonly message: string;
+}> {}
+
+export type Kind = "container" | "pod" | "network" | "volume";
+
+const KINDS = {
+  container: { section: "Container", suffix: "", object: "ContainerName", podman: undefined },
+  pod: { section: "Pod", suffix: "-pod", object: "PodName", podman: "pod" },
+  network: { section: "Network", suffix: "-network", object: "NetworkName", podman: "network" },
+  volume: { section: "Volume", suffix: "-volume", object: "VolumeName", podman: "volume" },
+} as const satisfies Record<
+  Kind,
+  { section: string; suffix: string; object: string; podman: PodmanKind | undefined }
+>;
+
+/** What a resource contributes to the file: its own section, and whether systemd starts it at boot. */
+export interface FileSpec {
+  readonly kind: Kind;
+  readonly name: string;
+  readonly body: QuadletSection;
+  /** A key rendered first in the section, such as `Image`. */
+  readonly first?: readonly [string, QuadletValue];
+  readonly unit?: QuadletSection;
+  readonly service?: QuadletSection;
+  readonly install: boolean;
+  readonly scope: UnitScope;
+}
+
+const SYSTEM_DIRECTORY = "/etc/containers/systemd";
+const MARKER_PREFIX = "# alchemy::";
+
+const lastOf = (value: QuadletValue | undefined) =>
+  value === undefined ? undefined : typeof value === "string" ? value : value[value.length - 1];
+
+const renderValue = (key: string, value: QuadletValue): string[] =>
+  typeof value === "string" ? [`${key}=${value}`] : value.map((entry) => `${key}=${entry}`);
+
+const renderSection = (
+  name: string,
+  entries: QuadletSection,
+  first?: readonly [string, QuadletValue],
+) => [
+  `[${name}]`,
+  ...(first ? renderValue(first[0], first[1]) : []),
+  ...Object.keys(entries)
+    .filter((key) => key !== first?.[0])
+    .sort()
+    .flatMap((key) => renderValue(key, entries[key]!)),
+];
+
+/** The ownership header: INI comments, which Quadlet and systemd ignore. */
+export const renderMarker = (tags: Record<string, string>, instanceId: string) =>
+  [
+    "# Managed by Alchemy. Edits are reverted on the next deploy.",
+    ...Object.entries({ ...tags, "alchemy::instance": instanceId }).map(
+      ([key, value]) => `# ${key}=${value}`,
+    ),
+  ].join("\n");
+
+/** The file content: a pure function of the spec and the marker, never of the clock. */
+export const renderFile = (spec: FileSpec, marker: string) => {
+  const { section } = KINDS[spec.kind];
+  const sections = [
+    ...(spec.unit && Object.keys(spec.unit).length > 0 ? [renderSection("Unit", spec.unit)] : []),
+    renderSection(section, spec.body, spec.first),
+    ...(spec.service && Object.keys(spec.service).length > 0
+      ? [renderSection("Service", spec.service)]
+      : []),
+    ...(spec.install
+      ? [
+          renderSection("Install", {
+            WantedBy: spec.scope === "user" ? "default.target" : "multi-user.target",
+          }),
+        ]
+      : []),
+  ];
+  return `${marker}\n\n${sections.map((lines) => lines.join("\n")).join("\n\n")}\n`;
+};
+
+/** Read the `# alchemy::key=value` lines of a file. */
+export const parseMarker = (content: string): Record<string, string> =>
+  Object.fromEntries(
+    content.split("\n").flatMap((line) => {
+      if (!line.startsWith(MARKER_PREFIX)) return [];
+      const at = line.indexOf("=");
+      return at < 0 ? [] : [[line.slice(2, at), line.slice(at + 1)] as const];
+    }),
+  );
+
+/** `ServiceName=` renames the unit; otherwise `<name>.service`, or `<name>-<kind>.service`. */
+export const unitNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
+  `${lastOf(spec.body.ServiceName) ?? `${spec.name}${KINDS[spec.kind].suffix}`}.service`;
+
+/** The Podman object the unit creates. */
+export const objectNameOf = (spec: Pick<FileSpec, "kind" | "name" | "body">) =>
+  lastOf(spec.body[KINDS[spec.kind].object]) ?? `systemd-${spec.name}`;
+
+const posixJoin = (...parts: string[]) => parts.join("/").replace(/\/{2,}/g, "/");
+
+export interface LifecycleConfig<P extends QuadletProps> {
+  readonly kind: Kind;
+  readonly specOf: (props: P) => FileSpec;
+  /**
+   * What "in sync" means for the unit. `service`: it runs, or is stopped when
+   * `running` is `false`. `object`: it is a oneshot that creates a Podman
+   * volume or network, so the object must exist. Its unit state says nothing:
+   * a volume's service ends `inactive` once it has run.
+   */
+  readonly mode: "service" | "object";
+  /** Whether the unit should be running, in `service` mode. `undefined` means yes. */
+  readonly running: (props: P) => boolean | undefined;
+  /** Restart a running unit when its file changes, in `service` mode. */
+  readonly restartOnChange: boolean;
+  /**
+   * What a change to the kind's own section means for the object that exists.
+   * Quadlet creates volumes and networks with `--ignore`, so rewriting the
+   * file alone would silently change nothing.
+   */
+  readonly onSectionChange: "update" | "replace" | "refuse";
+}
+
+/** The provider lifecycle every Quadlet kind shares. A kind supplies how its props become a file. */
+export const makeLifecycle = <P extends QuadletProps>(config: LifecycleConfig<P>) =>
+  Effect.gen(function* () {
+    const transports = yield* makeTransports;
+    const podmanKind = KINDS[config.kind].podman;
+
+    const directoryOf = (transport: Transport, props: Pick<QuadletProps, "directory" | "scope">) =>
+      props.directory !== undefined
+        ? Effect.succeed(props.directory)
+        : props.scope === "user"
+          ? transport.home.pipe(Effect.map((home) => posixJoin(home, ".config/containers/systemd")))
+          : Effect.succeed(SYSTEM_DIRECTORY);
+
+    const fileOf = (transport: Transport, props: P) =>
+      directoryOf(transport, props).pipe(
+        Effect.map((directory) => posixJoin(directory, `${props.name}.${config.kind}`)),
+      );
+
+    const attributesOf = (
+      spec: FileSpec,
+      props: Pick<QuadletProps, "host">,
+      file: string,
+      hashes: { contentHash: string; observedHash: string },
+      unitState: UnitState | undefined,
+    ): QuadletAttributes => ({
+      path: file,
+      name: spec.name,
+      unitName: unitNameOf(spec),
+      objectName: objectNameOf(spec),
+      ref: `${spec.name}.${config.kind}`,
+      scope: spec.scope,
+      host: normalizeHost(props.host),
+      ...hashes,
+      unitState,
+    });
+
+    /** Whether the section this kind owns differs between two generations of the props. */
+    const sectionChanged = (olds: P, news: P) => {
+      const before = config.specOf(olds);
+      const after = config.specOf(news);
+      return !deepEqual([before.first, before.body], [after.first, after.body]);
+    };
+
+    const read = Effect.fn("quadlet.read")(function* (input: {
+      id: string;
+      olds: P;
+      output: QuadletAttributes | undefined;
+      previous?: QuadletAttributes;
+    }) {
+      const { id, olds, output, previous } = input;
+      // An interrupted create leaves no attributes: locate the file from the props alone.
+      if (olds?.name === undefined) return undefined;
+      return yield* transports.use(olds.host, (transport) =>
+        Effect.gen(function* () {
+          const systemctl = makeSystemctl(transport);
+          const spec = config.specOf(olds);
+          const file = output?.path ?? (yield* fileOf(transport, olds));
+          const content = yield* transport.readFileIfPresent(file);
+          if (content === undefined) return undefined;
+
+          const observedHash = yield* sha256(content);
+          const attrs = attributesOf(
+            spec,
+            olds,
+            file,
+            { contentHash: output?.contentHash ?? observedHash, observedHash },
+            yield* systemctl.show(spec.scope, unitNameOf(spec)),
+          );
+          if (output) return attrs;
+
+          // Without prior state, adopt only a file that carries our branding.
+          const owned = yield* hasAlchemyTags(id, parseMarker(content));
+          return owned ? attrs : unownedUnlessPrevious(attrs, previous, "path");
+        }),
+      );
+    });
+
+    const diff = Effect.fn("quadlet.diff")(function* (input: {
+      id: string;
+      instanceId: string;
+      olds: P;
+      news: Input<P>;
+      output: QuadletAttributes | undefined;
+    }) {
+      const { id, instanceId, olds, news, output } = input;
+      if (!isResolved(news)) return undefined;
+      if (
+        olds &&
+        (olds.name !== news.name ||
+          (olds.scope ?? "system") !== (news.scope ?? "system") ||
+          olds.directory !== news.directory ||
+          hostIdentity(olds.host) !== hostIdentity(news.host))
+      ) {
+        return { action: "replace", deleteFirst: true } as const;
+      }
+      if (!output || !olds) return undefined;
+
+      const spec = config.specOf(news);
+      const marker = renderMarker(yield* createInternalTags(id), instanceId);
+      const desiredHash = yield* sha256(renderFile(spec, marker));
+      if (desiredHash !== output.contentHash) {
+        if (config.onSectionChange !== "update" && sectionChanged(olds, news)) {
+          if (config.onSectionChange === "replace") {
+            return { action: "replace", deleteFirst: true } as const;
+          }
+          return yield* new QuadletVolumeChangeError({
+            name: news.name,
+            message:
+              `The options of volume '${news.name}' changed, but Podman keeps the volume that exists and a replacement would delete its data. ` +
+              "Rename the volume, or set VolumeName to a new name, to get a new one; or remove the volume first.",
+          });
+        }
+        return { action: "update" } as const;
+      }
+
+      // The props did not change, but the file or the unit may have, out of band.
+      return yield* transports.use(news.host, (transport) =>
+        Effect.gen(function* () {
+          const live = yield* transport.readFileIfPresent(output.path);
+          if (live === undefined || (yield* sha256(live)) !== output.contentHash) {
+            return { action: "update" } as const;
+          }
+          if (config.mode === "object" && podmanKind !== undefined) {
+            const exists = yield* makePodman(transport).exists(podmanKind, objectNameOf(spec));
+            return exists ? undefined : ({ action: "update" } as const);
+          }
+          const state = yield* makeSystemctl(transport).show(spec.scope, unitNameOf(spec));
+          const active = state?.activeState === "active";
+          if ((config.running(news) !== false) !== active) return { action: "update" } as const;
+          return undefined;
+        }),
+      );
+    });
+
+    const reconcile = Effect.fn("quadlet.reconcile")(function* (input: {
+      id: string;
+      instanceId: string;
+      news: P;
+      session: { note: (message: string) => Effect.Effect<void> };
+    }) {
+      const { id, instanceId, news, session } = input;
+      return yield* transports.use(news.host, (transport) =>
+        Effect.gen(function* () {
+          const systemctl = makeSystemctl(transport);
+          const spec = config.specOf(news);
+          const unitName = unitNameOf(spec);
+          const file = yield* fileOf(transport, news);
+          const desired = renderFile(spec, renderMarker(yield* createInternalTags(id), instanceId));
+          const desiredHash = yield* sha256(desired);
+
+          // Observe
+          const live = yield* transport.readFileIfPresent(file);
+          const changed = live === undefined || (yield* sha256(live)) !== desiredHash;
+
+          // A user manager that stops with its last session takes the unit with it.
+          if (spec.scope === "user") yield* ensureLinger(transport, systemctl, news, session);
+
+          // Ensure the file, then make systemd regenerate the unit from it.
+          if (changed) {
+            yield* transport.writeFileAtomic(file, desired, 0o644);
+            yield* session.note(`Wrote ${describeHost(normalizeHost(news.host))}:${file}`);
+            yield* systemctl.daemonReload(spec.scope);
+          }
+
+          // The generator drops a file it cannot parse without failing the reload.
+          const before = yield* systemctl.show(spec.scope, unitName);
+          if (before === undefined) {
+            return yield* new QuadletUnitError({
+              path: file,
+              message:
+                `systemd did not generate '${unitName}' from '${file}'. ` +
+                "Check the file's syntax with `podman-system-generator --dryrun` " +
+                `${spec.scope === "user" ? "--user " : ""}and that Podman's Quadlet generator is installed.`,
+            });
+          }
+
+          // Sync the run state.
+          const active = before.activeState === "active";
+          if (config.mode === "object" && podmanKind !== undefined) {
+            // Restart, not start: a network's service stays active after its object was removed.
+            const exists = yield* makePodman(transport).exists(podmanKind, objectNameOf(spec));
+            if (!exists) yield* systemctl.restart(spec.scope, unitName);
+          } else if (config.running(news) === false) {
+            if (active) yield* systemctl.stop(spec.scope, unitName);
+          } else if (!active) {
+            yield* systemctl.start(spec.scope, unitName);
+          } else if (changed && config.restartOnChange) {
+            yield* systemctl.restart(spec.scope, unitName);
+          }
+
+          return attributesOf(
+            spec,
+            news,
+            file,
+            { contentHash: desiredHash, observedHash: desiredHash },
+            yield* systemctl.show(spec.scope, unitName),
+          );
+        }),
+      );
+    });
+
+    const remove = Effect.fn("quadlet.delete")(function* (input: {
+      instanceId: string;
+      output: QuadletAttributes;
+    }) {
+      const { instanceId, output } = input;
+      return yield* transports.use(output.host, (transport) =>
+        Effect.gen(function* () {
+          const systemctl = makeSystemctl(transport);
+
+          // A replacement under the same name rewrote the file under its own
+          // instance: the old generation must not stop or remove it.
+          const live = yield* transport.readFileIfPresent(output.path);
+          const owner = live === undefined ? undefined : parseMarker(live)["alchemy::instance"];
+          if (owner !== undefined && owner !== instanceId) return;
+
+          if ((yield* systemctl.show(output.scope, output.unitName)) !== undefined) {
+            yield* systemctl.stop(output.scope, output.unitName);
+          }
+          yield* transport.remove(output.path);
+          yield* systemctl.daemonReload(output.scope);
+
+          // The generated unit only creates the object, and stopping it keeps it.
+          if (podmanKind !== undefined) {
+            yield* makePodman(transport).remove(podmanKind, output.objectName);
+          }
+        }),
+      );
+    });
+
+    return { read, diff, reconcile, delete: remove };
+  });
+
+/**
+ * A remote `user` unit lives only as long as its user manager. Without
+ * lingering that is the deploy's own SSH session, so enable it on request and
+ * refuse to deploy a unit that would die when the connection closes.
+ */
+const ensureLinger = (
+  transport: Transport,
+  systemctl: ReturnType<typeof makeSystemctl>,
+  props: QuadletProps,
+  session: { note: (message: string) => Effect.Effect<void> },
+): Effect.Effect<void, HostError | SystemctlError | QuadletUnitError> =>
+  Effect.gen(function* () {
+    const user = yield* transport.user;
+    if (yield* systemctl.lingers(user)) return;
+    if (props.linger === true) {
+      yield* transport.exec(["loginctl", "enable-linger", user]).pipe(
+        Effect.flatMap((result) =>
+          result.exitCode === 0
+            ? Effect.void
+            : Effect.fail(
+                new QuadletUnitError({
+                  path: props.name,
+                  message: `loginctl enable-linger ${user} exited ${result.exitCode}: ${result.stderr.trim()}`,
+                }),
+              ),
+        ),
+      );
+      yield* session.note(`Enabled lingering for ${user}`);
+      return;
+    }
+    const message =
+      `'${user}' does not linger, so their user units stop when the last session ends and do not start at boot. ` +
+      "Set `linger: true` on the resource, or run `loginctl enable-linger " +
+      `${user}\` on the host.`;
+    if (transport.host === undefined) {
+      yield* session.note(`Warning: ${message}`);
+      return;
+    }
+    return yield* new QuadletUnitError({ path: props.name, message });
+  });
