@@ -139,16 +139,23 @@ const breakApp = Effect.fn(function* (rootDir: string) {
 });
 
 const FINISH_PUSH = "/api/deploy2/finish_push";
+const EVALUATE_SCHEMA = "/api/deploy2/evaluate_schema";
 
 /**
  * A proxy in front of the backend. After `loseCommitAnswer`, it still passes
  * the commit of a push on, but answers 502 in place of the backend's answer.
  * After `changeVariableBeforeCommit`, it sets a variable on the backend
- * before it passes the commit on, as another deploy could.
+ * before it passes the commit on, as another deploy could. After
+ * `refuseSchemaEvaluation`, it answers 404 to a schema evaluation, as a
+ * backend without that route does.
  */
 const lossyProxy = (backend: Backend) =>
   Effect.gen(function* () {
-    const state = { loseCommitAnswer: false, changeVariableBeforeCommit: false };
+    const state = {
+      loseCommitAnswer: false,
+      changeVariableBeforeCommit: false,
+      refuseSchemaEvaluation: false,
+    };
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({
@@ -156,6 +163,9 @@ const lossyProxy = (backend: Backend) =>
           hostname: "127.0.0.1",
           fetch: async (request) => {
             const { pathname, search } = new URL(request.url);
+            if (state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA) {
+              return new Response("not found", { status: 404 });
+            }
             const headers = new Headers();
             for (const name of ["content-type", "authorization"]) {
               const value = request.headers.get(name);
@@ -195,6 +205,9 @@ const lossyProxy = (backend: Backend) =>
       }),
       changeVariableBeforeCommit: Effect.sync(() => {
         state.changeVariableBeforeCommit = true;
+      }),
+      refuseSchemaEvaluation: Effect.sync(() => {
+        state.refuseSchemaEvaluation = true;
       }),
     };
   });
@@ -284,8 +297,10 @@ test.provider(
       const path = yield* Path.Path;
       yield* startBackend(stack, "schema", backend);
       yield* stack.deploy(app("schema", backend, { rootDir, env: { MODE: "one" } }));
+      // The backend's answer quotes the document that does not match.
+      const secret = "s3cr3t-value-456";
       yield* Effect.tryPromise(() =>
-        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: secret }),
       );
 
       const schema = path.join(rootDir, "convex/schema.ts");
@@ -293,14 +308,15 @@ test.provider(
         schema,
         (yield* fs.readFileString(schema)).replace("body: v.string()", "body: v.number()"),
       );
-      const secret = "s3cr3t-value-456";
       const failed = yield* stack
         .deploy(
           app("schema", backend, { rootDir, env: { MODE: "two", TOKEN: Redacted.make(secret) } }),
         )
         .pipe(Effect.flip);
       expect(failed).toMatchObject({ _tag: "SchemaValidationFailed", tableName: "messages" });
-      expect(`${String(failed)} ${JSON.stringify(failed)}`).not.toContain(secret);
+      const text = `${String(failed)} ${JSON.stringify(failed)}`;
+      expect(text).not.toContain(secret);
+      expect(text).toContain(`Value: "[REDACTED]"`);
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
@@ -412,6 +428,61 @@ test.provider(
       expect(blockingIndexes(evaluation, 2)).toEqual([]);
       // With the real size, the deploy runs the same checks and pushes.
       yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "without a schema evaluation, a push that drops an index stops until it is confirmed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-unsized");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      const schema = path.join(rootDir, "convex/schema.ts");
+      const file = path.join(rootDir, "convex/hello.ts");
+      const say = Effect.fn(function* (from: string, to: string) {
+        yield* fs.writeFileString(file, (yield* fs.readFileString(file)).replace(from, to));
+      });
+      const deploy = (mode: string, skipLargeIndexesCheck?: boolean) =>
+        stack.deploy(
+          app("unsized", backend, {
+            rootDir,
+            env: { MODE: mode },
+            url: proxy.url,
+            skipLargeIndexesCheck,
+          }),
+        );
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* startBackend(stack, "unsized", backend);
+      yield* proxy.refuseSchemaEvaluation;
+      // No index is dropped, so the push goes on.
+      yield* deploy("one");
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+      );
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      yield* say("hello from the fixture", "hello again");
+      const failed = yield* deploy("two").pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "LargeIndexDeletion",
+        indexes: [{ componentPath: "", name: "messages.by_body" }],
+      });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      expect((yield* variables(backend)).MODE).toBe("one");
+
+      yield* deploy("two", true);
+      expect(yield* hello(backend)).toBe("hello again");
+      expect((yield* variables(backend)).MODE).toBe("two");
+
+      yield* say("hello again", "hello once more");
+      yield* deploy("three");
+      expect(yield* hello(backend)).toBe("hello once more");
       yield* stack.destroy();
     }),
   options,
@@ -598,6 +669,14 @@ test.provider(
       const fromCli = yield* deployed(viaCli);
       expect(fromCli.moduleHashes.map((module) => module.path)).toContain("nodeTools.js");
       expect(yield* deployed(viaResource)).toEqual(fromCli);
+
+      // The hashes cover only the app's modules, so one call goes through the components.
+      const measured = (backend: Backend) =>
+        Effect.tryPromise(() =>
+          new ConvexHttpClient(backend.url).mutation(anyApi.notes!.measured!, { name: "four" }),
+        );
+      expect(yield* measured(viaCli)).toBe(4);
+      expect(yield* measured(viaResource)).toBe(4);
       yield* stack.destroy();
     }),
   options,

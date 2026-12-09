@@ -1,6 +1,17 @@
-import { mutationGeneric, queryGeneric } from "convex/server";
+import { componentsGeneric, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { shout } from "./shared/text";
+
+const components = componentsGeneric();
+
+// Answers through the component `counter`, and through the component that it uses.
+export const measured = mutationGeneric({
+  args: { name: v.string() },
+  handler: async (ctx, { name }) => {
+    await ctx.runMutation(components.counter.counts.measure, { name });
+    return await ctx.runQuery(components.counter.counts.read, { name });
+  },
+});
 
 export const titles = queryGeneric({
   args: {},
