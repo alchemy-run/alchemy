@@ -129,6 +129,21 @@ export interface Secret extends Resource<
  * });
  * ```
  *
+ * ### Choosing where a secret is stored
+ * **Example:** A secret kept outside Podman's own store by the `shell` driver
+ * ```typescript
+ * const token = yield* Quadlet.Secret("ApiToken", {
+ *   value: Redacted.make("s3cret"),
+ *   driver: "shell",
+ *   driverOptions: {
+ *     list: "/opt/secrets/list",
+ *     lookup: "/opt/secrets/lookup",
+ *     store: "/opt/secrets/store",
+ *     delete: "/opt/secrets/delete",
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up a secret
  * **Example:** Use a secret created by hand
  * ```typescript

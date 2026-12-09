@@ -278,6 +278,42 @@ export interface Container extends Resource<
  * });
  * ```
  *
+ * **Example:** Report ready to systemd only once the container is healthy
+ * ```typescript
+ * const api = yield* Quadlet.Container("Api", {
+ *   image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+ *   notify: "healthy",
+ *   healthCheck: {
+ *     command: ["curl", "-f", "http://localhost:8080/health"],
+ *     startup: { command: ["curl", "-f", "http://localhost:8080/ready"], interval: "2s", retries: 30 },
+ *   },
+ * });
+ * ```
+ *
+ * ### Stopping and limits
+ * **Example:** A graceful stop, resource limits and logging
+ * ```typescript
+ * const worker = yield* Quadlet.Container("Worker", {
+ *   image: "ghcr.io/acme/worker@sha256:0123456789abcdef",
+ *   stopSignal: "SIGINT",
+ *   stopTimeout: 30,
+ *   pidsLimit: 256,
+ *   shmSize: "128m",
+ *   ulimits: { nofile: "4096:8192" },
+ *   logDriver: "journald",
+ * });
+ * ```
+ *
+ * ### Starting at boot
+ * **Example:** Start with a target other than the default, and skip the wait for the network
+ * ```typescript
+ * const agent = yield* Quadlet.Container("Agent", {
+ *   image: "ghcr.io/acme/agent@sha256:0123456789abcdef",
+ *   install: { wantedBy: ["multi-user.target"], alias: ["agent.service"] },
+ *   quadlet: { defaultDependencies: false },
+ * });
+ * ```
+ *
  * ### Remote hosts
  * **Example:** Run the container on another machine over SSH
  * ```typescript

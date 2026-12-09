@@ -54,6 +54,19 @@ export interface Volume extends Resource<
  * });
  * ```
  *
+ * **Example:** A volume mounted from a device, with an owner
+ * ```typescript
+ * const scratch = yield* Quadlet.Volume("Scratch", {
+ *   name: "scratch",
+ *   driver: "local",
+ *   type: "tmpfs",
+ *   device: "tmpfs",
+ *   mountOptions: "size=64m",
+ *   uid: 1000,
+ *   labels: { purpose: "cache" },
+ * });
+ * ```
+ *
  * @resource
  * @product Volume
  */

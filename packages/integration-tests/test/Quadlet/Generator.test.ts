@@ -308,7 +308,9 @@ const EXPECTED = [
   "--secret id=token,env=TOKEN",
   "--os=linux",
   "--ignorefile /srv/.containerignore",
-  "--retry 2 --retry-delay 5s",
+  // Podman writes a build's flags in an order that varies from run to run, so each is its own entry.
+  "--retry 2",
+  "--retry-delay 5s",
   "--force-rm",
   // image and artifact
   "--decryption-key /etc/keys/image.pem",

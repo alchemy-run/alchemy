@@ -42,16 +42,16 @@ export interface Network extends Resource<
  * into a `<name>-network.service`. Containers join it with
  * `Network=<name>.network`, which also orders them after it.
  *
- * Quadlet creates the network with `--ignore`, so a change to its options
- * cannot be applied in place: the network is replaced, and it can only be
- * removed once no container uses it.
+ * Quadlet creates the network with `--ignore`, so a change to any of its
+ * options, a label included, cannot be applied in place: the network is
+ * replaced, and it can only be removed once no container uses it.
  *
  * ### Creating a network
  * **Example:** A network with a subnet
  * ```typescript
  * const net = yield* Quadlet.Network("Backend", {
  *   name: "backend",
- *   network: { Subnet: "10.89.0.0/24", Gateway: "10.89.0.1" },
+ *   subnets: [{ subnet: "10.89.0.0/24", gateway: "10.89.0.1" }],
  * });
  * const db = yield* Quadlet.Container("Postgres", {
  *   name: "postgres",
@@ -59,6 +59,20 @@ export interface Network extends Resource<
  *   networks: [net],
  * });
  * ```
+ *
+ * **Example:** An internal dual-stack network with its own DNS
+ * ```typescript
+ * const net = yield* Quadlet.Network("Private", {
+ *   internal: true,
+ *   ipv6: true,
+ *   subnets: [{ subnet: "10.89.1.0/24" }, { subnet: "fd00:89::/64" }],
+ *   dns: ["10.89.1.2"],
+ *   labels: { tier: "private" },
+ * });
+ * ```
+ *
+ * Podman pairs repeated `Subnet=`, `Gateway=` and `IPRange=` lines by
+ * position, so set `gateway` (and `ipRange`) on every subnet or on none.
  *
  * @resource
  * @product Network
