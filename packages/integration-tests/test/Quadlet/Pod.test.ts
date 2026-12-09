@@ -157,7 +157,8 @@ test.provider(
   "starts a pod on a network it refers to by name",
   (stack) =>
     Effect.gen(function* () {
-      const base = `alchemy-test-quadlet-attached-${stack.stage}`.toLowerCase();
+      // The pod name becomes its hostname (`systemd-<name>`), which Linux caps at 64 characters.
+      const base = `aqd-attached-${stack.stage}`.toLowerCase();
 
       const deploy = Effect.gen(function* () {
         const net = yield* Quadlet.Network("Net", { name: `${base}-net`, scope: "user" });
