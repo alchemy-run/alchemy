@@ -4,7 +4,6 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as accounts from "@distilled.cloud/cloudflare/accounts";
-import * as kv from "@distilled.cloud/cloudflare/kv";
 import * as Alchemy from "alchemy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
 import * as Data from "effect/Data";
@@ -169,21 +168,6 @@ const ok = (method: "GET" | "POST" | "DELETE", url: string) =>
   );
 
 /**
- * Delete, through the Worker, any database left under `name` by an
- * interrupted run, so each case starts from none.
- */
-const deleteNamed = (url: string, name: string) =>
-  Effect.gen(function* () {
-    const found: { id: string; name: string }[] = yield* ok(
-      "GET",
-      `${url}/databases?name=${encodeURIComponent(name)}`,
-    );
-    for (const db of found.filter((db) => db.name === name)) {
-      yield* ok("DELETE", `${url}/databases/${db.id}`);
-    }
-  });
-
-/**
  * Delete, through the Worker, any namespace left under `title` by an
  * interrupted run, so each case starts from none.
  */
@@ -258,25 +242,20 @@ describe.sequential("KV account bindings", () => {
     { tags, timeout: 180_000 },
   );
 
-  test.provider(
+  test(
     "ReadKVMetadata lists and reads namespaces",
-    () =>
-      Effect.gen(function* () {
-        const { tokenUrl, stage } = yield* stack;
-        const { accountId } = yield* yield* CloudflareEnvironment;
-        const title = yield* namespaceTitle(stage, "meta");
-        yield* deleteTitled(tokenUrl, title);
-        const made = yield* kv.createNamespace({ accountId, title });
-        expect(
-          (yield* ok("GET", `${tokenUrl}/metadata`)).map((ns: { id: string }) => ns.id),
-        ).toContain(made.id);
-        expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toEqual({
-          id: made.id,
-          title,
-        });
-        yield* kv.deleteNamespace({ accountId, namespaceId: made.id });
-        expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toBeNull();
-      }),
+    Effect.gen(function* () {
+      const { tokenUrl, stage } = yield* stack;
+      const title = yield* namespaceTitle(stage, "meta");
+      yield* deleteTitled(tokenUrl, title);
+      const made = yield* ok("POST", `${tokenUrl}/namespaces/${title}`);
+      expect(
+        (yield* ok("GET", `${tokenUrl}/metadata`)).map((ns: { id: string }) => ns.id),
+      ).toContain(made.id);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toEqual(made);
+      yield* ok("DELETE", `${tokenUrl}/namespaces/${made.id}`);
+      expect(yield* ok("GET", `${tokenUrl}/metadata/${made.id}`)).toBeNull();
+    }),
     { tags, timeout: 180_000 },
   );
 
