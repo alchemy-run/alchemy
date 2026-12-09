@@ -430,7 +430,7 @@ const routes = {
     const { sessionId } = await acquire(env.MYBROWSER);
     const base = "https://localhost/v1/devtools/browser/" + sessionId;
     const targets = await env.MYBROWSER.fetch(base + "/json/list").then((r) => r.json());
-    const targetId = targets[0].id;
+    const targetId = targets.find((t) => t.type === "page").id;
     const { webSocket: ws } = await env.MYBROWSER.fetch(base + "/page/" + targetId, {
       headers: { Upgrade: "websocket" },
     });
@@ -477,9 +477,10 @@ const routes = {
 
     // Connect page-level WebSocket
     const targets = await env.MYBROWSER.fetch(base + "/json/list").then((r) => r.json());
-    const { webSocket: pageWs } = await env.MYBROWSER.fetch(base + "/page/" + targets[0].id, {
-      headers: { Upgrade: "websocket" },
-    });
+    const { webSocket: pageWs } = await env.MYBROWSER.fetch(
+      base + "/page/" + targets.find((t) => t.type === "page").id,
+      { headers: { Upgrade: "websocket" } },
+    );
     pageWs.accept();
 
     // Listen before the DELETE: the closes arrive while it waits for Chrome
@@ -763,10 +764,13 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Browser Rendering bindi
         expect(Array.isArray(list)).toBe(true);
         // The page title for about:blank can change between sequential
         // requests (from "" to "about:blank"), so strip the volatile `title`
-        // field before comparing the two alias endpoints.
-        const stripTitle = (arr: Array<Record<string, unknown>>) =>
-          arr.map(({ title: _title, ...rest }) => rest);
-        expect(stripTitle(list)).toEqual(stripTitle(listAlias));
+        // field before comparing the two alias endpoints. Chrome also adds and
+        // reorders its own targets, such as browser UI and extension service
+        // workers, so compare only the pages.
+        const pages = (arr: Array<Record<string, unknown>>) =>
+          arr.filter(({ type }) => type === "page").map(({ title: _title, ...rest }) => rest);
+        expect(pages(list)).toHaveLength(1);
+        expect(pages(list)).toEqual(pages(listAlias));
       }),
     { timeout: 60_000 },
   );

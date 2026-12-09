@@ -352,7 +352,7 @@ export async function launchBrowser({ headful }: { headful?: boolean }): Promise
     );
     // Chrome may print the DevTools URL slightly before its listening socket is
     // fully ready to accept connections (particularly on Windows). Probe the
-    // HTTP /json/version endpoint before declaring the browser ready so
+    // HTTP /json/list endpoint before declaring the browser ready so
     // subsequent fetches from workerd don't race the OS.
     await waitForBrowserReady(wsEndpoint);
   } catch (error) {
@@ -507,13 +507,17 @@ async function installWithCorruptedCacheRecovery(
  * Probe Chrome's HTTP DevTools endpoint until it accepts connections. Without
  * this, the first request from workerd to Chrome can fail with a connection
  * refusal even though Chrome is otherwise healthy.
+ *
+ * Chrome can also answer before it has opened its initial `about:blank` page,
+ * so wait until `/json/list` includes a page target. Otherwise a client that
+ * lists targets straight after acquiring a session can find no page.
  */
 async function waitForBrowserReady(wsEndpoint: string): Promise<void> {
   const timeoutMs = 5000;
   const initialDelayMs = 25;
   const maxDelayMs = 250;
   const perRequestTimeoutMs = 500;
-  const probeUrl = `${new URL(wsEndpoint.replace("ws://", "http://")).origin}/json/version`;
+  const probeUrl = `${new URL(wsEndpoint.replace("ws://", "http://")).origin}/json/list`;
   const deadline = Date.now() + timeoutMs;
   let attempt = 0;
   let lastError: unknown;
@@ -522,12 +526,19 @@ async function waitForBrowserReady(wsEndpoint: string): Promise<void> {
       const response = await fetch(probeUrl, {
         signal: AbortSignal.timeout(perRequestTimeoutMs),
       });
-      // Drain the body so the connection can be reused/closed cleanly.
-      await response.arrayBuffer();
-      if (response.ok) {
+      const targets: unknown = await response.json().catch(() => null);
+      if (
+        response.ok &&
+        Array.isArray(targets) &&
+        targets.some((target) => target?.type === "page")
+      ) {
         return;
       }
-      lastError = new Error(`Chrome readiness probe got status ${response.status}`);
+      lastError = new Error(
+        response.ok
+          ? "Chrome has not opened a page yet"
+          : `Chrome readiness probe got status ${response.status}`,
+      );
     } catch (e) {
       lastError = e;
     }
