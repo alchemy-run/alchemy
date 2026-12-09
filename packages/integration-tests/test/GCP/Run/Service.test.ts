@@ -19,6 +19,7 @@ import { expectFound } from "../lookup.ts";
 import { DataBucket, Tweets } from "./fixtures/bound-resources.ts";
 import Worker from "./fixtures/container-worker.ts";
 import EffectApiCaller from "./fixtures/effect-apis/caller.ts";
+import BaseImageService from "./fixtures/service-base-image.ts";
 import BoundContainerService from "./fixtures/service-bound-container.ts";
 import ExtraFilesService from "./fixtures/service-extra-files.ts";
 import PublishOnlyService from "./fixtures/service-publish-only.ts";
@@ -764,6 +765,29 @@ test.provider(
 
       const body = yield* fetchJson<{ public: string; root: string }>(out.uri!);
       expect(body).toEqual({ public: "hello from public", root: "hello from root" });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(out.name)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 420_000 },
+);
+
+test.provider(
+  "effect-native Function runs on its baseImage",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const service = yield* BaseImageService;
+          return { uri: service.uri, name: service.name };
+        }),
+      );
+
+      // The Node runtime's default image is node:26-slim.
+      const body = yield* fetchJson<{ node: string }>(out.uri!);
+      expect(body.node).toMatch(/^v24\./);
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(out.name)).toEqual("gone");
