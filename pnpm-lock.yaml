@@ -408,7 +408,7 @@ catalogs:
       version: 1.170.46
     '@tanstack/react-router-devtools':
       specifier: latest
-      version: 1.167.4
+      version: 1.167.5
     '@tanstack/react-start':
       specifier: ^1.169.4
       version: 1.169.4
@@ -8786,6 +8786,37 @@ importers:
         specifier: 'catalog:'
         version: 8.3.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  examples/polar-usage-billing:
+    dependencies:
+      '@alchemy.run/cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/cloudflare
+      '@alchemy.run/polar':
+        specifier: workspace:*
+        version: link:../../packages/polar
+      '@cloudflare/workers-types':
+        specifier: 5.20261117.1
+        version: 5.20261117.1
+      '@distilled.cloud/polar':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/polar
+      '@effect/platform-bun':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@alchemy.run/test':
+        specifier: workspace:*
+        version: link:../../packages/alchemy-test
+
   examples/prisma-compute-effect:
     dependencies:
       '@alchemy.run/cloudflare':
@@ -12115,7 +12146,7 @@ importers:
         version: 1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router-devtools':
         specifier: 'catalog:'
-        version: 1.167.4(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.171.39)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.167.5(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.172.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-start':
         specifier: 'catalog:'
         version: 1.169.4(@vitejs/plugin-rsc@0.5.38(react-dom@19.3.1(react@19.3.1))(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.105.0(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)))(react@19.3.1)(vite@8.3.5(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)))(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.16)(rollup@4.65.1)(supports-color@10.2.2)(vite-plugin-solid@2.11.14(solid-js@1.9.17)(supports-color@10.2.2)(vite@8.3.5(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.3.5(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.105.0(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31))
@@ -12616,6 +12647,9 @@ importers:
       '@alchemy.run/planetscale':
         specifier: workspace:*
         version: link:../planetscale
+      '@alchemy.run/polar':
+        specifier: workspace:*
+        version: link:../polar
       '@alchemy.run/prisma':
         specifier: workspace:*
         version: link:../prisma
@@ -12721,6 +12755,9 @@ importers:
       '@distilled.cloud/planetscale':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/planetscale
+      '@distilled.cloud/polar':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/polar
       '@distilled.cloud/prisma':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/prisma
@@ -12840,7 +12877,7 @@ importers:
         version: 1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router-devtools':
         specifier: 'catalog:'
-        version: 1.167.4(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.171.39)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.167.5(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.172.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-start':
         specifier: 'catalog:'
         version: 1.169.4(@vitejs/plugin-rsc@0.5.38(react-dom@19.3.1(react@19.3.1))(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.105.0(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)))(react@19.3.1)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)))(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.16)(rollup@4.65.1)(supports-color@10.2.2)(vite-plugin-solid@2.11.14(solid-js@1.9.17)(supports-color@10.2.2)(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.105.0(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31))
@@ -13288,6 +13325,28 @@ importers:
         specifier: 'catalog:'
         version: 7.1.0-beta
 
+  packages/polar:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/polar':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/polar
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
+
   packages/prisma:
     dependencies:
       '@distilled.cloud/aws':
@@ -13680,6 +13739,9 @@ importers:
       '@alchemy.run/planetscale':
         specifier: workspace:*
         version: link:../packages/planetscale
+      '@alchemy.run/polar':
+        specifier: workspace:*
+        version: link:../packages/polar
       '@alchemy.run/prisma':
         specifier: workspace:*
         version: link:../packages/prisma
@@ -14837,6 +14899,22 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
+  submodules/distilled/packages/mcp-registry:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+
   submodules/distilled/packages/meilisearch:
     dependencies:
       '@distilled.cloud/core':
@@ -15005,6 +15083,25 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.5
+
+  submodules/distilled/packages/multica:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@distilled.cloud/dev':
+        specifier: workspace:*
+        version: link:../dev
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.5
+      oxc-parser:
+        specifier: 'catalog:'
+        version: 0.141.0
 
   submodules/distilled/packages/mux:
     dependencies:
@@ -15414,7 +15511,7 @@ importers:
         specifier: 'catalog:'
         version: 26.6.5
 
-  submodules/distilled/packages/reddit-ads:
+  submodules/distilled/packages/reddit:
     dependencies:
       '@distilled.cloud/core':
         specifier: workspace:*
@@ -24569,12 +24666,12 @@ packages:
     peerDependencies:
       react: ^18 || ^19
 
-  '@tanstack/react-router-devtools@1.167.4':
-    resolution: {integrity: sha512-dKK0Jq3WZgFQX9CglJTfDf9M6prQV9t1ryXMybxzvDSOkEqddn0qoQdTtm2Mba1Mcss3c6WWs5Bu972sfWQcqw==}
+  '@tanstack/react-router-devtools@1.167.5':
+    resolution: {integrity: sha512-holkDVY2mdkxHFFTQZnQFi5qwN17RRZWX0806N1lzLzF7k/IYM+GtIQeIjQZlqpm+s3+nf4HxVfs89M5tr5yoQ==}
     engines: {node: '>=20.19'}
     peerDependencies:
-      '@tanstack/react-router': ^1.170.46
-      '@tanstack/router-core': ^1.171.39
+      '@tanstack/react-router': ^1.171.0
+      '@tanstack/router-core': ^1.172.0
       react: '>=18.0.0 || >=19.0.0'
       react-dom: '>=18.0.0 || >=19.0.0'
     peerDependenciesMeta:
@@ -24652,11 +24749,15 @@ packages:
     resolution: {integrity: sha512-qUhoJ0meuSUqGYQbHbcJYdASr06YtK+bulbj6vtrhKYFkLgkSsZ6tXmMyym7sFxiSJSPYgasgozrL01LyyR/6A==}
     engines: {node: '>=20.19'}
 
-  '@tanstack/router-devtools-core@1.168.4':
-    resolution: {integrity: sha512-n1QXJohfsgRK4798lO5X8V00vnbKE5LzKj60mXWrR4pL94HZB7IBr+4BCDDAciUoaIya6pi40zdAAxLfyFc4gw==}
+  '@tanstack/router-core@1.172.0':
+    resolution: {integrity: sha512-FtYbpkQYB3EK2TMe2gu/4vz5FM1YCSWmLj8f41+sx6I3RGk/KelZ2ZfmXrTtqkRvz5GG+/gQerAMe2CdzAD0Cg==}
+    engines: {node: '>=20.19'}
+
+  '@tanstack/router-devtools-core@1.168.5':
+    resolution: {integrity: sha512-EfWRt1AQy5Xo3iol96UICKsno7DWa+X22zODnIe8ilPJWALWRKQuXlHA2UIGUyJG4qhmOsGlQp9SkIcKRlzI1Q==}
     engines: {node: '>=20.19'}
     peerDependencies:
-      '@tanstack/router-core': ^1.171.39
+      '@tanstack/router-core': ^1.172.0
       csstype: ^3.0.10
     peerDependenciesMeta:
       csstype:
@@ -43305,7 +43406,6 @@ snapshots:
 
   '@radix-ui/react-use-effect-event@0.0.5(@types/react@19.3.0)(react@19.3.1)':
     dependencies:
-      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.0)(react@19.3.1)
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0
@@ -46054,14 +46154,14 @@ snapshots:
       '@tanstack/query-core': 5.103.1
       react: 19.3.1
 
-  '@tanstack/react-router-devtools@1.167.4(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.171.39)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@tanstack/react-router-devtools@1.167.5(@tanstack/react-router@1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/router-core@1.172.0)(csstype@3.2.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@tanstack/react-router': 1.170.46(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@tanstack/router-devtools-core': 1.168.4(@tanstack/router-core@1.171.39)(csstype@3.2.3)
+      '@tanstack/router-devtools-core': 1.168.5(@tanstack/router-core@1.172.0)(csstype@3.2.3)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     optionalDependencies:
-      '@tanstack/router-core': 1.171.39
+      '@tanstack/router-core': 1.172.0
     transitivePeerDependencies:
       - csstype
 
@@ -46222,9 +46322,16 @@ snapshots:
       seroval: 1.7.2
       seroval-plugins: 1.7.2(seroval@1.7.2)
 
-  '@tanstack/router-devtools-core@1.168.4(@tanstack/router-core@1.171.39)(csstype@3.2.3)':
+  '@tanstack/router-core@1.172.0':
     dependencies:
-      '@tanstack/router-core': 1.171.39
+      '@tanstack/history': 1.162.5
+      cookie-es: 3.1.1
+      seroval: 1.7.2
+      seroval-plugins: 1.7.2(seroval@1.7.2)
+
+  '@tanstack/router-devtools-core@1.168.5(@tanstack/router-core@1.172.0)(csstype@3.2.3)':
+    dependencies:
+      '@tanstack/router-core': 1.172.0
     optionalDependencies:
       csstype: 3.2.3
 

@@ -7,7 +7,9 @@ import * as Provider from "alchemy/Provider";
 import { poll } from "alchemy/Util/poll";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { testName } from "../../names.ts";
@@ -164,6 +166,136 @@ test.provider(
   {
     tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
     timeout: 120_000,
+  },
+);
+
+const secretsNamespaceName = testName("alchemy-wfp-secrets-test-ns");
+
+// Cloudflare keeps a `secret_text` binding that a script upload omits, so a
+// secret removed from a user Worker's `env` stayed bound. As for an account
+// Worker, the cleanup must not touch a secret set outside Alchemy.
+test.provider(
+  "a namespaced worker's secret removed from env is unbound; one set outside Alchemy is kept",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const program = (env: Record<string, Redacted.Redacted<string>>) =>
+        Effect.gen(function* () {
+          const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace("SecretsNs", {
+            name: secretsNamespaceName,
+          });
+          return yield* Cloudflare.Worker("RemovedSecretUserWorker", {
+            namespace,
+            script: `export default { fetch: () => new Response("ok") };`,
+            env,
+          });
+        });
+      const secretBindings = (scriptName: string) =>
+        wfp
+          .getDispatchNamespaceScriptSetting({
+            accountId,
+            dispatchNamespace: secretsNamespaceName,
+            scriptName,
+          })
+          .pipe(
+            Effect.map((settings) =>
+              (settings.bindings ?? [])
+                .filter((binding) => binding.type === "secret_text")
+                .map((binding) => binding.name)
+                .sort(),
+            ),
+          );
+
+      const v1 = yield* stack.deploy(
+        program({ DROPPED: Redacted.make("dropped"), KEPT: Redacted.make("kept") }),
+      );
+      expect(yield* secretBindings(v1.workerName)).toEqual(["DROPPED", "KEPT"]);
+      yield* wfp.putDispatchNamespaceScriptSecret({
+        accountId,
+        dispatchNamespace: secretsNamespaceName,
+        scriptName: v1.workerName,
+        name: "OUTSIDE",
+        text: "set-outside-alchemy",
+        type: "secret_text",
+      });
+
+      const v2 = yield* stack.deploy(program({ KEPT: Redacted.make("kept") }));
+      // The settings read can still list a secret for a moment after its delete
+      // returns (measured: once, a second later); read until it settles.
+      const settled = yield* secretBindings(v2.workerName).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (names) => !names.includes("DROPPED"),
+          times: 15,
+        }),
+      );
+      expect(settled).toEqual(["KEPT", "OUTSIDE"]);
+      expect(v2.secretNames).toEqual(["KEPT"]);
+
+      yield* stack.destroy();
+      yield* expectNamespaceGone(accountId, secretsNamespaceName);
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
+    timeout: 180_000,
+  },
+);
+
+const doNamespaceName = testName("alchemy-wfp-do-list-test-ns");
+
+// A user Worker with a Durable Object reads the account's Durable Object
+// namespaces on every deploy. An account can hold hundreds, so the listing
+// asks for Cloudflare's largest page (1000) rather than its default.
+test.provider(
+  "user worker deploy lists DO namespaces in pages of 1000",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      // Forward every request unchanged and note the DO namespace listings.
+      const fetch = yield* FetchHttpClient.Fetch;
+      const listings: URL[] = [];
+      const forwarding = ((input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname.endsWith("/durable_objects/namespaces")) listings.push(url);
+        return fetch(input, init);
+      }) as typeof globalThis.fetch;
+
+      yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace("DoListNs", {
+              name: doNamespaceName,
+            });
+            return yield* Cloudflare.Worker("DoUserWorker", {
+              namespace,
+              script: `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject { ping() { return "pong"; } }
+export default { fetch: () => new Response("ok") };`,
+              env: {
+                COUNTER: Cloudflare.DurableObject("Counter", { className: "Counter" }),
+              },
+            });
+          }),
+        )
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, forwarding));
+
+      expect(listings.length).toBeGreaterThan(0);
+      expect(listings.map((url) => url.searchParams.get("per_page"))).toEqual(
+        listings.map(() => "1000"),
+      );
+
+      yield* stack.destroy();
+      yield* expectNamespaceGone(accountId, doNamespaceName);
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:workersforplatforms", "live"],
+    timeout: 180_000,
   },
 );
 
