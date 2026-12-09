@@ -1,4 +1,5 @@
 import { Data } from "effect";
+import * as ByteSize from "effect/ByteSize";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
@@ -634,6 +635,45 @@ export const overrideStablesResourceProvider = () =>
     delete: Effect.fn(function* () {}),
   });
 
+// DeletesResource — an update that destroys something inside the resource:
+// its `diff` returns `deletes` (one entry per name dropped from `stores`), the
+// way a provider reports the data an in-place update removes.
+
+export type DeletesResourceProps = {
+  stores?: string[];
+};
+
+export interface DeletesResource extends Resource<
+  "Test.DeletesResource",
+  DeletesResourceProps,
+  { stores: string[] }
+> {}
+
+export const DeletesResource = Resource<DeletesResource>("Test.DeletesResource");
+
+export const deletesResourceProvider = () =>
+  Provider.succeed(DeletesResource, {
+    list: () => Effect.succeed([]),
+    diff: Effect.fn(function* ({ news = {}, olds = {} }) {
+      if (!isResolved(news)) return undefined;
+      const now = (news as DeletesResourceProps).stores ?? [];
+      const before = (olds as DeletesResourceProps).stores ?? [];
+      const dropped = before.filter((store) => !now.includes(store));
+      if (dropped.length === 0 && now.length === before.length) return { action: "noop" } as const;
+      return {
+        action: "update",
+        deletes:
+          dropped.length > 0
+            ? dropped.map((store) => ({ name: `store ${store}`, type: "Test.Store" }))
+            : undefined,
+      } as const;
+    }),
+    reconcile: Effect.fn(function* ({ news = {} }) {
+      return { stores: news.stores ?? [] };
+    }),
+    delete: Effect.fn(function* () {}),
+  });
+
 export type PhasedTargetProps = {
   desired: string;
   replaceKey?: string;
@@ -798,6 +838,37 @@ export const durationResourceProvider = () =>
       return {
         observedTimeout: observed,
         computedTimeout: computed,
+      };
+    }),
+    delete: Effect.fn(function* () {}),
+  });
+
+export type ByteSizeResourceProps = {
+  size: ByteSize.ByteSize;
+};
+
+export interface ByteSizeResource extends Resource<
+  "Test.ByteSizeResource",
+  ByteSizeResourceProps,
+  {
+    observedSize: ByteSize.ByteSize;
+    computedSize: ByteSize.ByteSize;
+  }
+> {}
+
+export const ByteSizeResource = Resource<ByteSizeResource>("Test.ByteSizeResource");
+
+export const byteSizeResourceProvider = () =>
+  Provider.succeed(ByteSizeResource, {
+    list: () => Effect.succeed([]),
+    diff: Effect.fn(function* ({ news }) {
+      if (!isResolved(news)) return undefined;
+      return undefined;
+    }),
+    reconcile: Effect.fn(function* ({ news }) {
+      return {
+        observedSize: news.size,
+        computedSize: ByteSize.sum(news.size, ByteSize.kilobytes(1)),
       };
     }),
     delete: Effect.fn(function* () {}),
@@ -1542,9 +1613,11 @@ export const TestLayers = () =>
     staticStablesResourceProvider(),
     kindStablesResourceProvider(),
     overrideStablesResourceProvider(),
+    deletesResourceProvider(),
     phasedTargetProvider(),
     noPrecreateBindingTargetProvider(),
     durationResourceProvider(),
+    byteSizeResourceProvider(),
     deleteFirstResourceProvider(),
     driftResourceProvider(),
     modalResourceProvider(),

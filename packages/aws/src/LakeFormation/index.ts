@@ -1,3 +1,5 @@
+export * from "./AnalyzeAccess.ts";
+export * from "./AnalyzeAccessHttp.ts";
 export * from "./DataCellsFilter.ts";
 export * from "./DataLakeSettings.ts";
 export * from "./GetDataLakePrincipal.ts";

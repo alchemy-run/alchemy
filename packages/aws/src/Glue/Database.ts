@@ -45,6 +45,30 @@ export interface DatabaseProps {
    * @default the caller's account (the default Data Catalog)
    */
   catalogId?: string;
+  /**
+   * Make the database a resource link: a name in this catalog for a
+   * database that lives in another, such as a namespace of an S3 table
+   * bucket under `s3tablescatalog`. Queries and views name the link as they
+   * would any database. Changing it replaces the database.
+   *
+   * A link holds no `parameters`, so nothing marks it as this stack's: one
+   * that already exists under the same name is never taken over unless the
+   * deploy runs with `--adopt`.
+   */
+  targetDatabase?: {
+    /**
+     * The catalog the database lives in, such as
+     * `<account>:s3tablescatalog/<table bucket>`.
+     */
+    catalogId: string;
+    /** The database's name in that catalog. */
+    databaseName: string;
+    /**
+     * The region the database lives in.
+     * @default the link's own region
+     */
+    region?: string;
+  };
 }
 
 export interface Database extends Resource<
@@ -66,6 +90,7 @@ export interface Database extends Resource<
       description?: string;
       locationUri?: string;
       parameters: Record<string, string>;
+      targetDatabase?: { catalogId: string; databaseName: string; region?: string };
     };
   },
   {},
@@ -106,6 +131,22 @@ export interface DatabaseLookup {
  * });
  * ```
  *
+ * ### Linking to a database in another catalog
+ * **Example:** Name an S3 table bucket's namespace in the default catalog
+ * ```typescript
+ * const { accountId } = yield* AWS.AWSEnvironment.current;
+ * yield* AWS.S3Tables.CatalogIntegration("Catalog");
+ *
+ * // SELECT * FROM "bank"."accounts", and views over it
+ * const bank = yield* AWS.Glue.Database("Bank", {
+ *   databaseName: "bank",
+ *   targetDatabase: {
+ *     catalogId: Output.interpolate`${accountId}:s3tablescatalog/${bucket.name}`,
+ *     databaseName: namespace.namespace,
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing database
  * `Database.lookup` references a database Alchemy doesn't manage (created in the
  * console or by another stack), found by `databaseName`. It is read during
@@ -132,6 +173,15 @@ const observeDatabaseConfiguration = (db: glue.Database) => ({
   description: db.Description || undefined,
   locationUri: db.LocationUri || undefined,
   parameters: cleanMap(db.Parameters),
+  ...(db.TargetDatabase?.CatalogId !== undefined && db.TargetDatabase.DatabaseName !== undefined
+    ? {
+        targetDatabase: {
+          catalogId: db.TargetDatabase.CatalogId,
+          databaseName: db.TargetDatabase.DatabaseName,
+          ...(db.TargetDatabase.Region ? { region: db.TargetDatabase.Region } : {}),
+        },
+      }
+    : {}),
 });
 
 export const DatabaseProvider = () =>
@@ -196,6 +246,9 @@ export const DatabaseProvider = () =>
           };
           // Glue databases are not ARN-taggable — ownership markers live in
           // the database Parameters map.
+          // A resource link holds no parameters, so nothing marks it as ours:
+          // one this stack has no record of is not.
+          if (db.TargetDatabase !== undefined) return output === undefined ? Unowned(attrs) : attrs;
           return (yield* hasAlchemyTags(id, cleanMap(db.Parameters))) ? attrs : Unowned(attrs);
         }),
 
@@ -205,6 +258,12 @@ export const DatabaseProvider = () =>
           const newName = yield* createName(id, news);
           if (oldName !== newName) return { action: "replace" } as const;
           if ((olds.catalogId ?? undefined) !== (news.catalogId ?? undefined)) {
+            return { action: "replace" } as const;
+          }
+          if (
+            JSON.stringify(olds.targetDatabase ?? null) !==
+            JSON.stringify(news.targetDatabase ?? null)
+          ) {
             return { action: "replace" } as const;
           }
           // description / locationUri / parameters → update
@@ -221,7 +280,16 @@ export const DatabaseProvider = () =>
             Name: name,
             Description: news.description,
             LocationUri: news.locationUri,
-            Parameters: desiredParameters,
+            // Glue refuses parameters on a resource link.
+            Parameters: news.targetDatabase === undefined ? desiredParameters : undefined,
+            TargetDatabase:
+              news.targetDatabase === undefined
+                ? undefined
+                : {
+                    CatalogId: news.targetDatabase.catalogId,
+                    DatabaseName: news.targetDatabase.databaseName,
+                    Region: news.targetDatabase.region,
+                  },
           };
 
           // 1. OBSERVE

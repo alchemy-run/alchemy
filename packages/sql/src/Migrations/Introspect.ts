@@ -69,6 +69,23 @@ export const tableColumns = (
           ),
           Effect.orElseSucceed(() => []),
         );
+    case "tsql":
+      return executor
+        .query(
+          `SELECT COLUMN_NAME AS name, DATA_TYPE AS type
+             FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_NAME = ${sqlLiteral(table, "tsql")}
+              AND TABLE_SCHEMA = ${schema ? sqlLiteral(schema, "tsql") : "SCHEMA_NAME()"}
+            ORDER BY ORDINAL_POSITION;`,
+        )
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              name: scalarText(row.name),
+              type: scalarText(row.type ?? "").toUpperCase(),
+            })),
+          ),
+        );
     case "googlesql":
       // The default schema is the empty string; named schemas qualify tables.
       return executor
@@ -95,7 +112,9 @@ export const tableColumns = (
  * versioning trick drizzle uses (there is deliberately no version column):
  *
  * - `absent`         — no table
- * - `drizzle-shaped` — has `hash` (drizzle v1 / alchemy current)
+ * - `drizzle-shaped` — has `hash` and `name` (drizzle v1 / alchemy current)
+ * - `drizzle-v0`     — drizzle-orm 0.x's `id`, `hash`, `created_at`, no
+ *   `name`
  * - `legacy-alchemy` — `name` + `applied_at`, no `hash` (pre-registry Alchemy)
  * - `legacy-2col`    — two columns, no `name`/`hash` (oldest Alchemy shape,
  *   where the primary column carried the migration name)
@@ -106,6 +125,7 @@ export const tableColumns = (
 export type TableShape =
   | "absent"
   | "drizzle-shaped"
+  | "drizzle-v0"
   | "legacy-alchemy"
   | "legacy-2col"
   | "wrangler"
@@ -114,7 +134,10 @@ export type TableShape =
 export const classifyTable = (columns: TableColumn[]): TableShape => {
   if (columns.length === 0) return "absent";
   const names = new Set(columns.map((c) => c.name));
-  if (names.has("hash")) return "drizzle-shaped";
+  if (names.has("hash") && names.has("name")) return "drizzle-shaped";
+  if (names.has("hash")) {
+    return names.has("id") && names.has("created_at") ? "drizzle-v0" : "unknown";
+  }
   if (names.has("name") && names.has("applied_at")) {
     const id = columns.find((c) => c.name === "id");
     return id && /INT/.test(id.type) ? "wrangler" : "legacy-alchemy";

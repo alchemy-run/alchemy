@@ -1,0 +1,53 @@
+---
+title: Hetzner
+description: Run a workerd pool on Hetzner Cloud — Servers running workerd in Docker that cluster over a private Network, with each Worker's port open on the Servers' public addresses.
+---
+
+`WorkerdHetzner.ServerPool` runs a pool as Hetzner Cloud Servers. Each Server runs one workerd instance in Docker, and the Servers reach each other on a private Network.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdCloudflare from "@alchemy.run/workerd/Cloudflare";
+import * as WorkerdHetzner from "@alchemy.run/workerd/Hetzner";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdCloudflare.R2Bucket("State");
+
+export const Default = WorkerdHetzner.ServerPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Install `@alchemy.run/hetzner` and `@alchemy.run/cloudflare`, finish [Hetzner setup](/hetzner/setup), and add their providers next to workerd's. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+## Where callers reach a Worker
+
+Each Worker's port is open on every Server's public address, in plain HTTP. A Worker's `url` is `http://<address>:<port>`, where the address is the first Server's.
+
+Any Server answers for every Worker and forwards a Durable Object's calls to the Server that runs it. To spread requests over the Servers and terminate TLS, put a Hetzner Load Balancer or a DNS name in front of them.
+
+## The private Network
+
+The pool creates a Network and attaches every Server to it. The Servers reach each other on port 7000 over that Network, and their firewall opens every other port to the internet, since a Hetzner firewall filters only the public address.
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdHetzner.ServerPool("Default", {
+  ipRange: "10.90.0.0/16",
+}).pipe(Layer.provide(Bucket));
+```
+
+## The bucket
+
+The Servers sign in to their bucket with a key. `WorkerdCloudflare.R2Bucket` declares an R2 bucket and an API token for it. `Workerd.ExternalBucket` names one you already have, such as a Hetzner Object Storage bucket: see [Buckets and keys](/workerd/buckets-and-keys).
+
+## Server type and location
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdHetzner.ServerPool("Default", {
+  serverType: "cax11",
+  location: "hil",
+}).pipe(Layer.provide(Bucket));
+```
+
+`cax` types are arm64, and the pool builds the node image for the Servers' architecture. An instance runs JavaScript on one thread, so add Servers before choosing a larger type.
+
+A deploy builds the node image on your machine and copies it to each Server over SSH, so the first deploy of a pool takes a few minutes.

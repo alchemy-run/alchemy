@@ -1097,6 +1097,17 @@ Match.value({ n: a, m: b }).pipe(
   Match.orElse(() => "neither"),
 );
 Match.value(a).pipe(
+  Match.whenFilter(
+    Filter.fromPredicate((n) => n > b),
+    (n) => n * 2,
+  ),
+  Match.whenFilter(
+    (n) => (n < 0 ? Result.succeed({ under: n }) : Result.fail(n)),
+    (found) => found.under - 1,
+  ),
+  Match.orElse(() => -1),
+);
+Match.value(a).pipe(
   Match.withReturnType(),
   Match.when(
     (n) => n > 0,
@@ -2028,6 +2039,7 @@ Latch.whenOpen(gate)(Effect.succeed(b));
 Latch.isOpen(gate);
 Latch.openUnsafe(gate);
 Latch.closeUnsafe(gate);
+Latch.isLatch(gate);
 ```
 
 ```typescript title="effect/Semaphore"
@@ -2043,6 +2055,8 @@ permits.releaseAll;
 permits.resize(3);
 Semaphore.withPermits(permits, 2)(Effect.succeed(a));
 Semaphore.withPermits(permits, 2, Effect.succeed(b));
+Semaphore.withPermitsTraced(permits, 1, "work")(Effect.succeed(a)); // the span is not read
+Semaphore.isSemaphore(permits);
 Semaphore.withPermit(permits, Effect.succeed(a));
 Semaphore.takeScoped(permits, 1); // in a scope: given back when it closes
 Semaphore.withPermit(permits)(Effect.succeed(b));
@@ -2120,6 +2134,7 @@ TxRef.get(cell);
 TxRef.set(cell, a + b);
 TxRef.update(cell, (n) => n * 2);
 TxRef.modify(cell, (n) => [n, n + 1]);
+TxRef.isTxRef(cell);
 Effect.tx(Effect.all([TxRef.get(from), TxRef.get(to)]));
 Effect.txRetry; // begin the transaction again when what it read changes
 const line = yield* TxQueue.unbounded();
@@ -2301,6 +2316,7 @@ PartitionedSemaphore.release(permits, 1);
 PartitionedSemaphore.available(permits);
 PartitionedSemaphore.makeUnsafe({ permits: 2 });
 PartitionedSemaphore.capacity(permits);
+PartitionedSemaphore.isPartitionedSemaphore(permits);
 PartitionedSemaphore.withPermitsIfAvailable(permits, 1)(Effect.succeed(a)); // nothing, where the permits are not there
 PartitionedSemaphore.withPermit(permits, 3)(Effect.succeed(a));
 PartitionedSemaphore.withPermits(permits, "y", 1, Effect.succeed(b));
@@ -2786,6 +2802,7 @@ PubSub.takeBetween(subscription, 1, 2);
 PubSub.capacity(hub);
 PubSub.sizeUnsafe(hub);
 PubSub.isPubSub(hub);
+PubSub.isSubscription(subscription);
 PubSub.isShutdown(hub);
 PubSub.isShutdownUnsafe(hub);
 PubSub.awaitShutdown(hub);

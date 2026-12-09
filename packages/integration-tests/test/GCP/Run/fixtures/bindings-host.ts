@@ -1,9 +1,14 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { serveProbes } from "../../bindingHost.ts";
 
 const IMAGE = "us-docker.pkg.dev/cloudrun/container/hello";
 const WORKER_IMAGE = "us-docker.pkg.dev/cloudrun/container/worker-pool";
+
+/** Where the host mounts its scratch volumes. */
+export const MEMORY_PATH = "/mnt/memory";
+export const DISK_PATH = "/mnt/disk";
 
 /** Service `GetService` reads (roles/run.viewer). */
 export const Api = GCP.Run.Service("Api", {
@@ -41,10 +46,23 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
     const getWorkerPool = yield* GCP.Run.GetWorkerPool(Workers);
     const runJob = yield* GCP.Run.RunJob(Migrate);
     const callee = yield* GCP.Run.InvokeService(Callee);
+    const memory = yield* GCP.Run.MountInMemoryVolume({ path: MEMORY_PATH, sizeLimit: "64Mi" });
+    const disk = yield* GCP.Run.MountEphemeralDisk({ path: DISK_PATH, sizeLimit: "1Gi" });
+    const fs = yield* FileSystem.FileSystem;
+
+    /** Write a file into a mounted volume and read it back. */
+    const roundTrip = (path: string) =>
+      Effect.gen(function* () {
+        const file = `${path}/probe.txt`;
+        yield* fs.writeFileString(file, `written to ${path}`);
+        return { path, text: yield* fs.readFileString(file) };
+      });
 
     return {
       fetch: serveProbes({
         getService: getService(),
+        mountInMemoryVolume: roundTrip(memory.path),
+        mountEphemeralDisk: roundTrip(disk.path),
         getWorkerPool: getWorkerPool(),
         runJob: runJob(),
         invokeService: Effect.gen(function* () {
@@ -58,5 +76,7 @@ export default class RunBindingsHost extends GCP.Function<RunBindingsHost>()(
     Effect.provide(GCP.Run.GetWorkerPoolHttp),
     Effect.provide(GCP.Run.RunJobHttp),
     Effect.provide(GCP.Run.InvokeServiceHttp),
+    Effect.provide(GCP.Run.MountInMemoryVolumeLive),
+    Effect.provide(GCP.Run.MountEphemeralDiskLive),
   ),
 ) {}

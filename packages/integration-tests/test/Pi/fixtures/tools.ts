@@ -70,6 +70,21 @@ export const codemodeSection = (messages: unknown): string | undefined => {
   return found.at(-1);
 };
 
+/** The programs a conversation's model sent the `codemode` tool, as it wrote them. */
+export const codemodePrograms = (
+  messages: ReadonlyArray<{ readonly role: string; readonly content?: unknown }>,
+): ReadonlyArray<string> =>
+  messages.flatMap((message) =>
+    message.role === "assistant" && Array.isArray(message.content)
+      ? message.content.flatMap(
+          (part: { type?: string; name?: string; arguments?: Record<string, unknown> }) =>
+            part.type === "toolCall" && part.name === "codemode"
+              ? Object.values(part.arguments ?? {}).filter((value) => typeof value === "string")
+              : [],
+        )
+      : [],
+  );
+
 /** A tool declared with its implementation: its Effect binds what the tool uses. */
 export class SaveNote extends AI.Tool<SaveNote>()(
   "save_note",

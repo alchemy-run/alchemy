@@ -38,6 +38,8 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
               });
             case "section":
               return yield* HttpServerResponse.json({ section: yield* session.section(name!) });
+            case "programs":
+              return yield* HttpServerResponse.json(yield* session.programs(name!));
             case "tools":
               return yield* HttpServerResponse.json(yield* session.tools(name!));
             case "add-server":
@@ -69,6 +71,8 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
               return yield* HttpServerResponse.json(yield* session.offered(name!));
             case "section":
               return yield* HttpServerResponse.json({ section: yield* session.section(name!) });
+            case "programs":
+              return yield* HttpServerResponse.json(yield* session.programs(name!));
           }
         }
         if (user === "sandbox") {
@@ -119,6 +123,8 @@ export default class PiApi extends Cloudflare.Worker<PiApi>()(
             return yield* HttpServerResponse.json(yield* session.offered(name!));
           case "section":
             return yield* HttpServerResponse.json({ section: yield* session.section(name!) });
+          case "programs":
+            return yield* HttpServerResponse.json(yield* session.programs(name!));
           case "results":
             return yield* HttpServerResponse.json(yield* session.toolResults(name!));
           case "disable":

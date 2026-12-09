@@ -1,4 +1,4 @@
-import { plugin as htmlServer } from "@effect/ui/html/HtmlServerVite";
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
 import { defineConfig } from "vite";
 
 // SSG: no `serverOutDir`, so the build keeps only the prerendered pages.
