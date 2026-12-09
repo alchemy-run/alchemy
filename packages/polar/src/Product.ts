@@ -633,7 +633,7 @@ export const ProductProvider = () =>
       // Only products without orders, subscriptions, trials or discounts can
       // be deleted; the rest are archived.
       yield* productsDelete({ id: output.id }).pipe(
-        Effect.catchTag("Conflict", () =>
+        Effect.catchTag("ProductNotDeletable", () =>
           productsUpdate({ id: output.id, is_archived: true }).pipe(Effect.asVoid),
         ),
         Effect.catchTag("NotFound", () => Effect.void),

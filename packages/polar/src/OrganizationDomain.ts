@@ -114,7 +114,7 @@ export const OrganizationDomainProvider = () =>
         const verified = yield* organizationDomainsVerify({
           id: organizationId,
           domain_id: domain.id,
-        }).pipe(Effect.catchTag("BadRequest", () => Effect.undefined));
+        }).pipe(Effect.catchTag("OrganizationDomainVerificationFailed", () => Effect.undefined));
         if (verified !== undefined) domain = verified;
       }
       return toAttrs(organizationId, domain);
