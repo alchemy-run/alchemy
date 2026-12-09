@@ -105,7 +105,9 @@ export type SseConnectLookup =
  * A new SSE connect stays in `CREATING` while its link to your account with
  * the provider is `PENDING`. The first deploy waits up to ten minutes for it
  * and then fails with `SseConnectNotAvailable`; deploy again once the account
- * is linked. AWS refuses to delete an SSE connect in that state.
+ * is linked. AWS refuses to delete an SSE connect in that state; if the
+ * account is never linked, it moves to `FAILED` after an hour or more, and
+ * only then can it be destroyed.
  *
  * ### Creating an SSE connect
  * **Example:** Connect to an SSE provider in two Regions
