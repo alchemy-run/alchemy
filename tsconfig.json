@@ -238,6 +238,9 @@
       "path": "./packages/sql/tsconfig.json"
     },
     {
+      "path": "./packages/portless/tsconfig.json"
+    },
+    {
       "path": "./packages/integration-tests/tsconfig.json"
     },
     {
