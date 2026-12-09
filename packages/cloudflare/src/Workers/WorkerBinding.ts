@@ -29,6 +29,8 @@ import type { S3Credentials } from "../R2/S3Credentials.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
 import type { MediaBinding } from "../Stream/MediaBinding.ts";
 import type { StreamBinding } from "../Stream/StreamBinding.ts";
+import type { Tunnel } from "../Tunnel/Tunnel.ts";
+import type { VirtualNetwork } from "../Tunnel/VirtualNetwork.ts";
 import type { Index as VectorizeIndex } from "../Vectorize/VectorizeIndex.ts";
 import type { VpcService } from "../VpcService/VpcService.ts";
 import type { DispatchNamespace } from "../WorkersForPlatforms/DispatchNamespace.ts";
@@ -262,6 +264,9 @@ export type WorkerBindingResource =
   | WorkflowLike<any>
   | WorkflowLookup<any>
   | VpcService
+  // A tunnel or virtual network becomes a `vpc_network` binding.
+  | Tunnel
+  | VirtualNetwork
   // An account-level mTLS certificate becomes an `mtls_certificate` binding.
   | MtlsCertificate
   // A Container bound directly in `env` declares a container-backed Durable

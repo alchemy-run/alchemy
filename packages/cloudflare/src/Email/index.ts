@@ -10,6 +10,7 @@ export * from "./RoutingSubdomain.ts";
 export * from "./Rule.ts";
 export * from "./Send.ts";
 export * from "./SendBinding.ts";
+export * from "./SendHttp.ts";
 export * from "./SendEmail.ts";
 export * from "./SendingSubdomain.ts";
 export * from "./TrustedDomain.ts";
