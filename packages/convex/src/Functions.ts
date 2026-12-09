@@ -1,4 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as deployment from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
@@ -17,6 +20,7 @@ import { Stack } from "alchemy/Stack";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
+import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -28,6 +32,15 @@ import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
+import {
+  discover,
+  type EntrySpec,
+  implementedPaths,
+  layerOf,
+  type Lookup,
+} from "./internal/layers/entry.ts";
+import { folderPushRequest } from "./internal/layers/folder.ts";
+import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import type { Providers } from "./Providers.ts";
@@ -115,6 +128,14 @@ export type FunctionsProps = FunctionsTarget & {
    * @default false
    */
   allowUnstagingSchema?: boolean;
+  /**
+   * Exploration: the functions and tables of an app without a `convex/`
+   * folder, as `main` in {@link FunctionsDeclaration} found them.
+   * @internal
+   */
+  entry?: EntrySpec;
+  /** Exploration: how the push request of `entry` is made. See {@link FunctionsDeclaration}. */
+  via?: "folder" | "rolldown";
 };
 
 export interface FunctionsAttributes {
@@ -291,7 +312,13 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
-export type FunctionsDeclaration = InputProps<FunctionsProps> & {
+export type FunctionsDeclaration = Omit<InputProps<FunctionsProps>, "rootDir" | "entry"> & {
+  /**
+   * Folder holding the app's `convex/` directory and a `package.json` listing
+   * `convex`. With `main`, the folder of the nearest `package.json` above the
+   * entry module when omitted.
+   */
+  rootDir?: InputProps<FunctionsProps>["rootDir"];
   /**
    * The Layer that implements the app's declared functions, when their
    * constructors bind other resources, such as an action that sends to an
@@ -303,15 +330,74 @@ export type FunctionsDeclaration = InputProps<FunctionsProps> & {
    * don't need it.
    */
   functions?: FunctionsLayer;
+  /**
+   * Exploration: the entry module of an app without a `convex/` folder, as a
+   * path or a `file:` URL such as `import.meta.url`. Its default export is
+   * the Layer that implements the app's functions. Alchemy builds the Layer
+   * at deploy, takes the function paths it implements, and makes one module
+   * of the functions folder for each module part of a path.
+   */
+  main?: string;
+  /**
+   * Exploration: how the generated modules find a declaration.
+   * - `exports`: the entry module exports each declaration class and each
+   *   table, and the generated modules import them by name.
+   * - `registry`: the generated modules look a declaration up by its path at
+   *   run time, and the tables come from `tables`.
+   * @default "exports"
+   */
+  discover?: Lookup;
+  /** Exploration: the tables of the schema. Needed with `discover: "registry"`. */
+  tables?: ReadonlyArray<{ readonly name: string }>;
 };
+
+/** Exploration: the entry module as a real path, and the folder of the nearest `package.json` above it. */
+const locate = (main: string) =>
+  Effect.sync(() => {
+    const file = realpathSync(main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main));
+    let dir = dirname(file);
+    while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
+    return { file, packageDir: dir };
+  });
+
+/**
+ * Exploration: the props for an app without a `convex/` folder. Imports the
+ * entry module, builds its Layer as {@link constructed} does, and records
+ * what the Layer implements as the `entry` prop.
+ */
+const fromMain = (id: string, props: FunctionsDeclaration & { main: string }) =>
+  Effect.gen(function* () {
+    const { main, discover: lookup = "exports", tables, functions, ...rest } = props;
+    const { file, packageDir } = yield* locate(main);
+    const module: Readonly<Record<string, unknown>> = yield* Effect.promise(
+      () => import(pathToFileURL(file).href),
+    );
+    // A corner cut: the Layer comes from a dynamic import, so its type is not
+    // checked. A Layer that needs a service the stack lacks fails at deploy.
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion, effecttsgo/any-unknown-in-error-context -- see above
+    const layer = functions ?? ((yield* layerOf(file, module)) as FunctionsLayer);
+    const built = yield* constructed(id, { ...rest, rootDir: rest.rootDir ?? packageDir }, layer);
+    const entry = yield* discover({
+      main: file,
+      module,
+      implemented: implementedPaths(built.keys),
+      lookup,
+      tables,
+    });
+    return { ...built.props, entry } as InputProps<FunctionsProps>;
+  }).pipe(Effect.orDie);
 
 /**
  * Run the constructors of `functions` with this resource as their host, and
- * return the props with every variable they bound added to `env`.
+ * return the props with every variable they bound added to `env`, and the
+ * keys of the services that the Layer provides.
  */
-const constructed = (id: string, props: FunctionsDeclaration) =>
+const constructed = (
+  id: string,
+  rest: Omit<FunctionsDeclaration, "functions" | "main" | "discover" | "tables">,
+  functions: FunctionsLayer,
+) =>
   Effect.gen(function* () {
-    const { functions, ...rest } = props;
     const env: Record<string, unknown> = {};
     const runtime: BaseRuntimeContext = {
       Type: "Convex.Functions",
@@ -343,29 +429,41 @@ const constructed = (id: string, props: FunctionsDeclaration) =>
     yield* runtime.set("ALCHEMY_STACK_NAME", Output.literal(stack.name));
     yield* runtime.set("ALCHEMY_STAGE", Output.literal(stack.stage));
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
-    yield* (Layer.build(functions!) as Effect.Effect<unknown, ConfigError, Scope.Scope>).pipe(
+    const build = Layer.build(functions) as Effect.Effect<
+      Context.Context<unknown>,
+      ConfigError,
+      Scope.Scope
+    >;
+    const keys = yield* build.pipe(
+      Effect.map((context) => [...context.mapUnsafe.keys()]),
       Effect.scoped,
       Effect.provideService(RuntimeContext, runtime),
       Effect.provideService(ConfigProvider.ConfigProvider, capturing),
       Effect.orDie,
     );
     return {
-      ...rest,
-      env: Object.assign({}, rest.env as Record<string, unknown> | undefined, env),
-    } as InputProps<FunctionsProps>;
+      keys,
+      props: {
+        ...rest,
+        env: Object.assign({}, rest.env as Record<string, unknown> | undefined, env),
+      } as InputProps<FunctionsProps>,
+    };
   });
 
-export const Functions = Object.assign(
-  (id: string, props: FunctionsDeclaration) =>
-    FunctionsResource(
-      id,
-      // A declaration's Layer never reaches state: only its bound variables do.
-      (props.functions === undefined
-        ? props
-        : constructed(id, props)) as InputProps<FunctionsProps>,
-    ),
-  FunctionsResource,
-) as typeof FunctionsResource &
+export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
+  const { functions, main, discover: _discover, tables: _tables, ...rest } = props;
+  return FunctionsResource(
+    id,
+    // A declaration's Layer never reaches state: only its bound variables do.
+    (main !== undefined
+      ? fromMain(id, { ...props, main })
+      : functions === undefined
+        ? rest
+        : constructed(id, rest, functions).pipe(
+            Effect.map((built) => built.props),
+          )) as InputProps<FunctionsProps>,
+  );
+}, FunctionsResource) as typeof FunctionsResource &
   (<const Id extends string>(
     id: Id,
     props: FunctionsDeclaration,
@@ -404,6 +502,8 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(plain(props.env), Redacted.value(salt)),
+          entry: props.entry,
+          via: props.via,
         }),
       )
       .digest("hex"),
@@ -531,8 +631,25 @@ export const FunctionsProvider = () =>
               }
 
               yield* session.note("Pushing functions...");
+              // Exploration: an app without a `convex/` folder gets its request from the entry.
+              const generated =
+                news.entry === undefined
+                  ? undefined
+                  : {
+                      spec: news.entry,
+                      rootDir: news.rootDir,
+                      name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
+                    };
               yield* pushCode({
                 rootDir: news.rootDir,
+                request:
+                  generated === undefined
+                    ? undefined
+                    : Effect.gen(function* () {
+                        return news.via === "rolldown"
+                          ? yield* rolldownPushRequest(generated)
+                          : yield* folderPushRequest(generated);
+                      }),
                 target,
                 secrets: secretsOf(news.env),
                 skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
