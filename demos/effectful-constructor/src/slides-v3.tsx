@@ -223,10 +223,10 @@ export const LEGEND: [keyof typeof NOTE, string][] = [
 /** One line of a diff: its sign, its code, and what to call it. */
 export const SWAP: [sign: "" | "-" | "+", code: string, label?: string][] = [
   ["", "const BankLive = Bank.layer(BankHandlers).pipe("],
-  ["-", "  Layer.provide(DomainCloudflare.layerDurableObjects()),", "Cloudflare Durable Objects"],
-  ["+", "  Layer.provide(DomainRivet.layerDurableObjects()),", "Rivet, on your own cloud"],
-  ["+", "  Layer.provide(DomainCluster.layerEntities()),", "Effect Cluster, on AWS or GCP"],
-  ["+", "  Layer.provide(DomainWorkerd.layerDurableObjects()),", "workerd, anywhere"],
+  ["-", "  Layer.provide(DomainCloudflare.DurableObjects),", "Cloudflare Durable Objects"],
+  ["+", "  Layer.provide(DomainRivet.DurableObjects),", "Rivet, on your own cloud"],
+  ["+", "  Layer.provide(DomainCluster.Entities),", "Effect Cluster, on AWS or GCP"],
+  ["+", "  Layer.provide(DomainWorkerd.DurableObjects),", "workerd, anywhere"],
   ["+", "  Layer.provide(Domain.InMemory),", "in memory, for tests"],
   ["", ");"],
 ];

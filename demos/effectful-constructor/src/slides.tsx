@@ -2871,11 +2871,23 @@ export const slides: Slide[] = [
       />
     ),
   }),
+  {
+    id: "flywheel",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "Whenever something happens, a policy sends the next command",
+    heading: "Whenever something happens, a policy sends the next command",
+    notes:
+      "So far, every change starts with someone asking. But the business keeps talking: whenever an account's daily outflow is exceeded, review it for fraud. Nobody asked for that. Something happened, and the business reacts. That's a policy. Watch it go round. A command comes in: withdraw money. The account decides, and records an event: daily outflow exceeded. That event triggers the policy: fraud review. And the policy sends a command of its own: freeze account. Which goes back round to the account, which decides, and records another event. So it's a flywheel. Commands record events, events trigger policies, policies send commands. That's an event-driven state machine, and nobody wrote a state machine. All you wrote were the sentences.",
+    build:
+      "One note a step, each with the arrow into it. Then the policy's command lands on the first. Then the words in the middle.",
+    body: () => <Flywheel />,
+  },
   keep("policy", {
     act: `${DOMAIN} · declare`,
     title: '"Whenever daily outflow is exceeded, then review it for fraud"',
     notes:
-      "The business keeps talking. Whenever an account's daily outflow is exceeded, review it for fraud. That's a policy, the purple note. Whenever this event happens: daily outflow exceeded. Then do this: score it, and if it's risky, send a command, freeze the account. And notice where the outside world is. The sentence is the declaration. The fraud service is in a Layer.",
+      "Here's that policy in code. Whenever this event happens: daily outflow exceeded. Then do this: score it, and if it's risky, send a command, freeze the account. And notice where the outside world is. The sentence is the declaration. The fraud service is in a Layer.",
     body: () => (
       <Noted
         code={K.POLICY_LIVE}
@@ -2909,18 +2921,6 @@ export const slides: Slide[] = [
       />
     ),
   }),
-  {
-    id: "flywheel",
-    center: true,
-    act: `${DOMAIN} · declare`,
-    title: "Commands, events and policies: a loop that runs itself",
-    heading: "Commands, events and policies: a loop that runs itself",
-    notes:
-      "And now look at what we've got. A command comes in: withdraw money. The account decides, and records an event: daily outflow exceeded. That event triggers a policy: fraud review. And the policy sends a command: freeze account. Which goes back round to the account, which decides, and records another event. So it's a flywheel. Commands record events, events trigger policies, policies send commands. That's an event-driven state machine, and nobody wrote a state machine. All you wrote were the sentences.",
-    build:
-      "One note a step, each with the arrow into it. Then the policy's command lands on the first. Then the words in the middle.",
-    body: () => <Flywheel />,
-  },
   keep("saga", {
     act: `${DOMAIN} · declare`,
     title: '"When money moves: debit, then credit. If that fails, undo it"',

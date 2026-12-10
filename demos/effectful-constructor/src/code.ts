@@ -285,7 +285,7 @@ export const D1LedgerStore = Layer.effect(
 export const HOSTING = `const BankLive = Bank.layer(BankHandlers).pipe(
   Layer.provideMerge(D1LedgerStore),
   Layer.provide(Layer.mergeAll(
-    DomainCloudflare.layerDurableObjects(),
+    DomainCloudflare.DurableObjects,
     SiftFraudCheck,
     Cloudflare.D1.QueryDatabaseBinding,
   )),
@@ -710,7 +710,7 @@ export class InsufficientFunds extends Domain.Rejection("InsufficientFunds", {
 
 /** The platform Layers named in the domain docs' cloudflare, rivet, effect-cluster and workerd pages. */
 export const PLATFORM = `const BankLive = Bank.layer(BankHandlers).pipe(
-  Layer.provide(DomainCloudflare.layerDurableObjects()),
+  Layer.provide(DomainCloudflare.DurableObjects),
 );`;
 
 // ── v6: from the wall to the cloud ───────────────────────────────────────
