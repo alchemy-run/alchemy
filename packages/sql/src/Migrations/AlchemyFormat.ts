@@ -63,6 +63,15 @@ const createTableSql = (
   name text,
   applied_at timestamp with time zone DEFAULT now()
 );`;
+    case "duckdb":
+      // DuckDB has no SERIAL.
+      return `CREATE TABLE IF NOT EXISTS ${quoted} (
+  id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
+  hash text NOT NULL,
+  created_at bigint,
+  name text,
+  applied_at timestamp with time zone DEFAULT now()
+);`;
     case "googlesql":
       return `CREATE TABLE IF NOT EXISTS ${quoted} (
   \`id\` STRING(36) NOT NULL DEFAULT (GENERATE_UUID()),

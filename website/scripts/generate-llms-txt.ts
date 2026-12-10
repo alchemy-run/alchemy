@@ -707,6 +707,25 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "MotherDuck",
+    intro:
+      "MotherDuck, the DuckDB cloud warehouse, as Stack resources: what MotherDuck is, service accounts and access tokens, databases with migrations, shares, SQL from a Worker or Lambda, Dives, Flights, and Guides.",
+    pages: {
+      slugs: [
+        "motherduck/index",
+        "motherduck/what-is-motherduck",
+        "motherduck/setup",
+        "motherduck/service-accounts",
+        "motherduck/databases",
+        "motherduck/shares",
+        "motherduck/queries",
+        "motherduck/dives",
+        "motherduck/flights",
+        "motherduck/guides",
+      ],
+    },
+  },
+  {
     heading: "E2B",
     intro:
       "E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.",

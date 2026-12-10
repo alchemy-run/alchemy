@@ -44,6 +44,7 @@ function providersSidebarEntry() {
       { label: "PlanetScale", link: "/planetscale" },
       { label: "Neon", link: "/neon" },
       { label: "Turso", link: "/turso" },
+      { label: "MotherDuck", link: "/motherduck" },
       { label: "Convex", link: "/convex" },
       { label: "E2B", link: "/e2b" },
       { label: "Daytona", link: "/daytona" },
@@ -1533,6 +1534,35 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Turso"),
+          ],
+        },
+        {
+          label: "MotherDuck",
+          items: [
+            { label: "Overview", link: "/motherduck" },
+            { label: "What is MotherDuck?", link: "/motherduck/what-is-motherduck" },
+            { label: "Setup", link: "/motherduck/setup" },
+            {
+              label: "Accounts & access",
+              items: [{ label: "Service accounts & tokens", link: "/motherduck/service-accounts" }],
+            },
+            {
+              label: "Databases",
+              items: [
+                { label: "Create & migrate", link: "/motherduck/databases" },
+                { label: "Shares", link: "/motherduck/shares" },
+                { label: "Query from a runtime", link: "/motherduck/queries" },
+              ],
+            },
+            {
+              label: "Dives, Flights & Guides",
+              items: [
+                { label: "Dives", link: "/motherduck/dives" },
+                { label: "Flights", link: "/motherduck/flights" },
+                { label: "Guides", link: "/motherduck/guides" },
+              ],
+            },
+            providerResourcesEntry("MotherDuck"),
           ],
         },
         {

@@ -1,0 +1,57 @@
+---
+title: MotherDuck
+description: Declare MotherDuck service accounts, tokens, databases, shares, Dives, Flights and Guides in your Stack.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+MotherDuck is a cloud data warehouse built on DuckDB. Every user gets DuckDB instances of their own, called Ducklings, that run their SQL next to the databases MotherDuck stores, so one person's heavy query doesn't slow down another's.
+
+The warehouse also hosts what you build on the data: Dives are data apps written as React components, Flights are Python jobs that run on a schedule, and Guides are documents that tell AI agents how your data is meant to be used.
+
+**New to MotherDuck?** Start with [What is MotherDuck?](/motherduck/what-is-motherduck).
+
+## A quick example
+
+A database applies its migrations on every deploy:
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  migrations: "./migrations",
+});
+```
+
+A service account is the identity an app signs in as, and a token is how it signs in:
+
+```typescript
+const reader = yield* MotherDuck.ServiceAccount("Reader", {
+  username: "warehouse_reader",
+});
+
+const token = yield* MotherDuck.AccessToken("ReaderToken", {
+  serviceAccount: reader.username,
+  tokenType: "read_scaling",
+});
+```
+
+A share gives that account read access to the database:
+
+```typescript
+const share = yield* MotherDuck.Share("WarehouseShare", {
+  database: db.name,
+  access: "restricted",
+  grants: { users: [reader.username] },
+});
+```
+
+The whole Stack, with a Dive that charts the data, is in [`examples/motherduck-dives`](https://github.com/alchemy-run/alchemy/tree/main/examples/motherduck-dives).
+
+## Where to start
+
+**Want to build?** Start with [Setup](/motherduck/setup) to give Alchemy an access token, then create [service accounts and tokens](/motherduck/service-accounts) and a [database](/motherduck/databases).
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

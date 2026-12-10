@@ -1,0 +1,125 @@
+---
+title: Databases
+description: Create MotherDuck databases, run SQL migrations on every deploy, and keep or adopt a database.
+---
+
+import Records from "../../../components/diagrams/Records.astro";
+
+A MotherDuck database is a DuckDB database stored in MotherDuck. It belongs to the user whose token deployed it, and other users reach it only through a [share](/motherduck/shares).
+
+## Create a database
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {});
+```
+
+Alchemy picks a name from your Stack, stage and the resource's ID. `db.url` is the connection string for DuckDB clients: `md:<name>`.
+
+## Choose the name
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  name: "warehouse",
+  snapshotRetentionDays: 7,
+});
+```
+
+A name can't contain a period, and two names that differ only by letter case are the same name. Changing it replaces the database.
+
+`snapshotRetentionDays` is how long MotherDuck keeps automatic snapshots. Only the Business plan lets you change it.
+
+## A database for data you can rebuild
+
+```typescript
+const scratch = yield* MotherDuck.Database("Scratch", { transient: true });
+```
+
+A transient database has cheaper storage and a shorter failsafe period. You can't change this later, so changing `transient` replaces the database.
+
+## Run migrations
+
+Point `migrations` at a folder of `.sql` files. Each deploy runs the new ones, in order.
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  migrations: "./migrations",
+});
+```
+
+```sql
+-- migrations/0001_orders.sql
+CREATE TABLE orders (id INTEGER PRIMARY KEY, placed_on DATE NOT NULL, amount DECIMAL(10, 2) NOT NULL);
+INSERT INTO orders VALUES (1, DATE '2026-01-05', 120.00), (2, DATE '2026-01-05', 80.50), (3, DATE '2026-01-06', 42.00);
+```
+
+Each file runs in one transaction. DuckDB rolls back `CREATE TABLE` and other DDL too, so a file that fails leaves nothing behind, and the deploy fails.
+
+Alchemy keeps track of which files ran in the `__alchemy_migrations` table, in the database's `main` schema.
+
+<Records
+  title="./migrations · against __alchemy_migrations"
+  columns={["file", "in __alchemy_migrations"]}
+  rows={[
+    ["0001_orders.sql", "applied"],
+    ["0002_customers.sql", "applied"],
+    ["0003_refunds.sql", "new"],
+  ]}
+  query={{ label: "this deploy runs", rows: [2] }}
+  caption="Each deploy compares the folder with the tracking table and runs only the new files. Editing an applied file fails the deploy instead of running it again."
+/>
+
+## Use a different tracking table
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  migrations: { dir: "./migrations", table: "schema_migrations" },
+});
+```
+
+## Keep each migration short
+
+Migrations run over MotherDuck's remote MCP server, with the token you deploy with. You need no DuckDB client and no network route to the database.
+
+That server has limits:
+
+- It stops a request after 55 seconds, and one migration file is one request. Split a long backfill over several files.
+- It returns at most 2,000 rows and 50 KB per result. That caps the history at a few hundred migrations. A deploy that would read a cut-off history fails.
+
+## Don't edit old migrations
+
+Changing or deleting a file that already ran fails the deploy with `RewrittenMigrationHistoryError`. A new file must sort after every applied one, or the deploy fails with `NonLinearMigrationHistoryError`. Add a new file instead.
+
+See [Change migration history safely](/sql/effect-sql/migrations#change-migration-history-safely).
+
+## Keep a database on destroy
+
+A database is dropped with its Stack, and its data with it. Keep one that holds data you can't rebuild:
+
+```typescript
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+
+const db = yield* MotherDuck.Database("Warehouse", {
+  name: "warehouse",
+}).pipe(RemovalPolicy.retain());
+```
+
+MotherDuck refuses to drop a database that still has shares. A share declared in the same Stack is dropped first.
+
+## Declare a database that already exists
+
+MotherDuck has no tags, so Alchemy can't tell who created a database. One that already exists under a `name` you chose is only taken over with `--adopt` or `adopt(true)`:
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  name: "warehouse",
+}).pipe(adopt(true));
+```
+
+A database you kept with `RemovalPolicy.retain()` is in the same position on the next deploy.
+
+## Where next
+
+- [Shares](/motherduck/shares): give other users read access
+- [Query from a runtime](/motherduck/queries)
+- [Database reference](/providers/motherduck/reference/database)
+- [SQL migrations](/sql/effect-sql/migrations): how migrations work for every database

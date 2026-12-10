@@ -99,6 +99,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/turso/src",
   },
   {
+    srcRoot: "packages/motherduck/src",
+    providerPrefix: "MotherDuck",
+    sourceDisplayPrefix: "packages/motherduck/src",
+  },
+  {
     srcRoot: "packages/convex/src",
     providerPrefix: "Convex",
     sourceDisplayPrefix: "packages/convex/src",
