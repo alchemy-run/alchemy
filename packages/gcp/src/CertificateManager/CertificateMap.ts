@@ -24,28 +24,6 @@ import { waitForOperation } from "./operations.ts";
 const DEFAULT_LOCATION = "global";
 const MAX_NAME_LENGTH = 63;
 
-export type CertificateMapIpConfig = {
-  /** External IP address where this map is serving. */
-  ipAddress: string | undefined;
-  /** Ports on `ipAddress` where this map is serving. */
-  ports: number[];
-};
-
-export type CertificateMapGclbTarget = {
-  /**
-   * Target HTTPS proxy using this map
-   * (`//compute.googleapis.com/projects/{project}/global/targetHttpsProxies/{proxy}`).
-   */
-  targetHttpsProxy: string | undefined;
-  /**
-   * Target SSL proxy using this map
-   * (`//compute.googleapis.com/projects/{project}/global/targetSslProxies/{proxy}`).
-   */
-  targetSslProxy: string | undefined;
-  /** IP configurations where this map is serving. */
-  ipConfigs: CertificateMapIpConfig[];
-};
-
 export type CertificateMapProps = {
   /**
    * Certificate map id (the `{certificateMap}` segment of
@@ -89,12 +67,8 @@ export type CertificateMap = Resource<
     description: string | undefined;
     /** User labels (Alchemy ownership labels stripped). */
     labels: Record<string, string>;
-    /** GCLB targets currently using this map (output-only). */
-    gclbTargets: CertificateMapGclbTarget[];
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
   },
   never,
   Providers,
@@ -248,18 +222,6 @@ const toId = (id: string, certificateMapId: string | undefined, existing?: strin
     );
   });
 
-const toGclbTargets = (
-  targets: certificatemanager.GclbTargetList | undefined,
-): CertificateMapGclbTarget[] =>
-  (targets ?? []).map((target) => ({
-    targetHttpsProxy: target.targetHttpsProxy,
-    targetSslProxy: target.targetSslProxy,
-    ipConfigs: (target.ipConfigs ?? []).map((config) => ({
-      ipAddress: config.ipAddress,
-      ports: config.ports ?? [],
-    })),
-  }));
-
 const toAttrs = (map: certificatemanager.CertificateMap, project: string) => {
   const name = map.name ?? "";
   const parsed = parseName(name);
@@ -270,9 +232,11 @@ const toAttrs = (map: certificatemanager.CertificateMap, project: string) => {
     location: parsed.location,
     description: map.description,
     labels: userLabels(map.labels),
-    gclbTargets: toGclbTargets(map.gclbTargets),
+    // `gclbTargets` and `updateTime` are left out on purpose: `gclbTargets`
+    // changes whenever a load-balancer proxy attaches or detaches, and
+    // `updateTime` advances when linked certificates activate or renew, both
+    // of which would read as drift on an untouched map.
     createTime: map.createTime,
-    updateTime: map.updateTime,
   };
 };
 

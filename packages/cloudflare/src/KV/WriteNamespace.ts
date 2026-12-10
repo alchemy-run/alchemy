@@ -1,11 +1,10 @@
 import * as Binding from "alchemy/Binding";
 import type { Input } from "alchemy/Input";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { WriteNamespaceClient } from "alchemy/Workers/Workerd/KV";
 import * as Effect from "effect/Effect";
 import type { InstantNamespace } from "./InstantNamespace.ts";
 import type { WriteInstantNamespaceClient } from "./InstantNamespaceTypes.ts";
 import type { Namespace } from "./Namespace.ts";
-import type { NamespaceError } from "./NamespaceTypes.ts";
 
 /**
  * Bind a {@link Namespace} to a Worker with write access and obtain the
@@ -43,11 +42,4 @@ export interface WriteNamespace extends Binding.Service<
 
 export const WriteNamespace = Binding.Service<WriteNamespace>("Cloudflare.KV.WriteNamespace");
 
-export interface WriteNamespaceClient<Key extends string = string> {
-  put(
-    key: Key,
-    value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
-    options?: KVNamespacePutOptions,
-  ): Effect.Effect<void, NamespaceError, RuntimeContext>;
-  delete(key: Key): Effect.Effect<void, NamespaceError, RuntimeContext>;
-}
+export type { WriteNamespaceClient } from "alchemy/Workers/Workerd/KV";

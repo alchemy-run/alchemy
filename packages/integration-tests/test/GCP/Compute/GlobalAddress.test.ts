@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -40,7 +41,6 @@ test.provider(
       expect(created.address).toEqual(expect.any(String));
       expect(created.addressType).toEqual("EXTERNAL");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.status).toEqual(expect.stringMatching(/RESERVED|IN_USE/));
 
       const fetched = yield* compute.getGlobalAddresses({
         project: created.project,
@@ -77,4 +77,57 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 90_000 },
+);
+
+// #3854: GCP moves `status` to IN_USE and adds the forwarding rule to `users`
+// when a load balancer takes the address. That is not drift on the address.
+test.provider(
+  "drift reads a global address as unchanged after a load balancer takes it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const ip = yield* stack.deploy(
+        Effect.gen(function* () {
+          const ip = yield* GCP.Compute.GlobalAddress("Ip", {});
+          const map = yield* GCP.Compute.UrlMap("Web", {
+            defaultUrlRedirect: {
+              httpsRedirect: true,
+              hostRedirect: "example.com",
+              stripQuery: false,
+            },
+          });
+          const proxy = yield* GCP.Compute.TargetHttpProxy("Proxy", {
+            urlMap: map.urlMapName,
+          });
+          yield* GCP.Compute.GlobalForwardingRule("Http", {
+            ipAddress: ip.address.as<string>(),
+            target: proxy.selfLink.as<string>(),
+            portRange: "80",
+            loadBalancingScheme: "EXTERNAL",
+          });
+          return ip;
+        }),
+      );
+
+      const live = yield* compute
+        .getGlobalAddresses({ project: ip.project, address: ip.addressName })
+        .pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("2 seconds"),
+            until: (address) => address.status === "IN_USE",
+            times: 15,
+          }),
+        );
+      expect(live.users ?? []).toHaveLength(1);
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.Ip?.action).toEqual("unchanged");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(ip.project, ip.addressName)).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:compute", "live"], timeout: 180_000 },
 );
