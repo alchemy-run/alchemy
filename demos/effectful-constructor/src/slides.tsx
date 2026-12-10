@@ -739,10 +739,22 @@ const Derived: React.FC<{
   code: string;
   size: number;
   cards: { find: string; also?: string; title: string; t: Tone; lines: [string, string][] }[];
-  note: string;
+  /** A remark under the cards, on its own step. */
+  note?: string;
+  /** How wide the cards are. */
+  cardWidth?: number;
   /** A snippet kept above the code, where the slide before had it. */
   above?: string;
-}> = ({ code, size, cards, note, above }) => {
+  tints?: Tint[];
+}> = ({
+  code,
+  size,
+  cards,
+  note,
+  above,
+  cardWidth = 470,
+  tints = [{ lines: [4, 8], t: "iac" }],
+}) => {
   const lh = Math.round(size * 1.55);
   const rows = code.split("\n");
   // The snippet above takes its lines, its padding and border, and the gap under it.
@@ -760,7 +772,7 @@ const Derived: React.FC<{
   }
   const height = tops.at(-1)! + CARD + cards.at(-1)!.lines.length * 38 + (above ? 72 : 90);
   // One card a step, then the remark under them.
-  const step = useSteps(cards.length + 1);
+  const step = useSteps(cards.length + (note ? 1 : 0));
   return (
     <div style={{ display: "flex", alignItems: "flex-start" }}>
       <Col gap={22} align="flex-start">
@@ -769,14 +781,14 @@ const Derived: React.FC<{
           code={code}
           size={size}
           labelWidth={0}
-          tints={[{ lines: [4, 8], t: "iac" }]}
+          tints={tints}
           marks={cards.flatMap((c, i) =>
             [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t, at: i + 1 })),
           )}
         />
       </Col>
       {/* No height of its own, so the code sits where the slide before had it. */}
-      <div style={{ position: "relative", flex: 1, minWidth: 560, height: 0 }}>
+      <div style={{ position: "relative", flex: 1, minWidth: cardWidth + 90, height: 0 }}>
         <svg width={LEAD} height={height} style={{ position: "absolute", left: 0, top: 0 }}>
           {cards.map((c, i) => (
             <g key={c.find} style={reveal(step >= i + 1, "fade")}>
@@ -812,7 +824,7 @@ const Derived: React.FC<{
               position: "absolute",
               left: LEAD,
               top: tops[i],
-              width: 470,
+              width: cardWidth,
               boxSizing: "border-box",
               padding: "18px 26px 22px",
               borderRadius: 14,
@@ -3378,21 +3390,41 @@ export const slides: Slide[] = [
     notes:
       "Here's the AWS one in full, and look what's in it. A DynamoDB table. A KMS key. Those are resources: real infrastructure, declared right here next to the Layer that uses them. And at the bottom, the access it needs: get, put and delete an item, generate a data key, decrypt. Those are bindings. Nobody wrote an IAM policy, and nobody wrote any YAML. So a privacy rule that started as a sentence from legal ends up as a KMS key with exactly the right permissions. To see how, we have to go down a layer.",
     body: () => (
-      <Code
+      <Derived
         code={K.VAULT_AWS}
-        size={25}
-        labelWidth={380}
+        size={20}
+        cardWidth={640}
         tints={[
           { lines: [1, 5], t: "iac" },
-          { lines: [11, 15], t: "runtime" },
+          { lines: [16, 20], t: "construct" },
         ]}
-        marks={[
-          { find: "AWS.DynamoDB.Table(", t: "iac", label: "a resource" },
-          { find: "AWS.KMS.Key(", t: "iac", label: "a resource" },
+        cards={[
+          {
+            find: "AWS.DynamoDB.Table(",
+            also: "AWS.KMS.Key(",
+            title: "resources",
+            t: "iac",
+            lines: [
+              ["VaultKeys:", ""],
+              ["  Type: ", "AWS::DynamoDB::Table"],
+              ["VaultRootKey:", ""],
+              ["  Type: ", "AWS::KMS::Key"],
+            ],
+          },
           {
             find: "AWS.DynamoDB.GetItemHttp",
-            t: "runtime",
-            label: "bindings: only the access it needs",
+            also: "AWS.KMS.DecryptHttp",
+            title: "IAM policy",
+            t: "construct",
+            lines: [
+              ["- Action: ", "dynamodb:GetItem"],
+              ["          ", "dynamodb:PutItem"],
+              ["          ", "dynamodb:DeleteItem"],
+              ["  Resource: ", "!GetAtt VaultKeys.Arn"],
+              ["- Action: ", "kms:GenerateDataKey"],
+              ["          ", "kms:Decrypt"],
+              ["  Resource: ", "!GetAtt VaultRootKey.Arn"],
+            ],
           },
         ]}
       />

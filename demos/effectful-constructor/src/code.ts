@@ -769,7 +769,12 @@ export const VAULT_AWS = `export const Keys = AWS.DynamoDB.Table("VaultKeys", {
 export const RootKey = AWS.KMS.Key("VaultRootKey");
 
 export const Sealing = Domain.VaultLive.pipe(
-  Layer.provide(Layer.merge(DomainAWS.DynamoKeyStore(Keys), DomainAWS.KmsKeyWrap(RootKey))),
+  Layer.provide(
+    Layer.merge(
+      DomainAWS.DynamoKeyStore(Keys),
+      DomainAWS.KmsKeyWrap(RootKey),
+    ),
+  ),
   Layer.provide(
     Layer.mergeAll(
       AWS.DynamoDB.GetItemHttp,
