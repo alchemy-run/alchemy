@@ -1,4 +1,5 @@
 import * as Repos from "@distilled.cloud/github/repos";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -199,9 +200,12 @@ export const PagesProvider = () =>
     }),
 
     read: Effect.fn(
-      function* ({ olds }) {
+      function* ({ olds, output }) {
         const page = yield* getPage(olds);
-        return page === undefined ? undefined : attrsOf(page);
+        if (page === undefined) return undefined;
+        // With no state, the site was published outside this stack: take it
+        // over only with `--adopt`, since destroying it unpublishes the site.
+        return output === undefined ? Unowned(attrsOf(page)) : attrsOf(page);
       },
       (effect, { olds }) => effect.pipe(withBaseUrl(olds.baseUrl)),
     ),

@@ -17,11 +17,16 @@ const getMembership = (teamSlug: string, username: string) =>
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
-const deployMembership = (stage: string, username: string, role: "member" | "maintainer") =>
+const deployMembership = (
+  stage: string,
+  username: string,
+  role: "member" | "maintainer",
+  suffix = "membership",
+) =>
   Effect.gen(function* () {
     const team = yield* GitHub.Team("Team", {
       organization,
-      name: `alchemy-${stage}-membership`,
+      name: `alchemy-${stage}-${suffix}`,
       privacy: "closed",
     });
     const membership = yield* GitHub.TeamMembership("Membership", {
@@ -61,22 +66,31 @@ test.provider.skipIf(!organization)(
       expect(updated.membership.role).toBe(expectedRole);
       expect((yield* getMembership(updated.team.slug, login))?.role).toBe(expectedRole);
 
+      // Renaming the team changes its slug: the membership updates in place
+      // and the user stays on the (same) team.
+      const renamed = yield* stack.deploy(
+        deployMembership(stack.stage, login, "member", "membership-renamed"),
+      );
+      expect(renamed.team.teamId).toBe(created.team.teamId);
+      expect(renamed.team.slug).not.toBe(updated.team.slug);
+      expect((yield* getMembership(renamed.team.slug, login))?.role).toBe(expectedRole);
+
       // Dropping the membership from the stack removes the user from the team.
       yield* stack.deploy(
         GitHub.Team("Team", {
           organization,
-          name: `alchemy-${stack.stage}-membership`,
+          name: `alchemy-${stack.stage}-membership-renamed`,
           privacy: "closed",
         }),
       );
-      expect(yield* getMembership(updated.team.slug, login)).toBeUndefined();
+      expect(yield* getMembership(renamed.team.slug, login)).toBeUndefined();
 
       yield* stack.destroy();
 
       // The team is deleted, and the membership with it.
-      expect(yield* getMembership(updated.team.slug, login)).toBeUndefined();
+      expect(yield* getMembership(renamed.team.slug, login)).toBeUndefined();
       expect(
-        yield* gh(Teams.getByName({ org: organization, team_slug: updated.team.slug })).pipe(
+        yield* gh(Teams.getByName({ org: organization, team_slug: renamed.team.slug })).pipe(
           Effect.as(true),
           Effect.catchTag("NotFound", () => Effect.succeed(false)),
         ),

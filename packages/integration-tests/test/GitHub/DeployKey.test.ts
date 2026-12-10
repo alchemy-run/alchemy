@@ -1,3 +1,4 @@
+import * as crypto from "node:crypto";
 import * as GitHub from "@alchemy.run/github";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -13,12 +14,29 @@ const owner = process.env.GITHUB_TEST_OWNER ?? "alchemy-run-test";
 const repository = process.env.GITHUB_TEST_REPOSITORY ?? "test-repo";
 const repo = { owner, repo: repository };
 
-// Generated once with `ssh-keygen -t ed25519`; only the public halves are
-// kept. GitHub stores a key without its comment.
-const KEY_A =
-  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFIq+Odt+rU7lgd4pRO+BjvzHnUBN/qQ++Mu+mfsiUC9 alchemy-deploy-key-test-a";
-const KEY_B =
-  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBNhS6U5oClJ6Tl8hzxhKQpzy3unEVwCUbXFUXR97C3+ alchemy-deploy-key-test-b";
+// A public key may be used only once across GitHub, so each stage gets its
+// own: an ed25519 key whose seed is derived from the stage, the same on every
+// run. Only the public half is used.
+const stageKey = (stage: string, label: string) =>
+  Effect.sync(() => {
+    const seed = crypto
+      .createHash("sha256")
+      .update(`alchemy-deploy-key:${stage}:${label}`)
+      .digest();
+    const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+    const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+    const raw = crypto
+      .createPublicKey(privateKey)
+      .export({ format: "der", type: "spki" })
+      .subarray(-32);
+    const field = (bytes: Buffer) => {
+      const length = Buffer.alloc(4);
+      length.writeUInt32BE(bytes.length);
+      return Buffer.concat([length, bytes]);
+    };
+    const blob = Buffer.concat([field(Buffer.from("ssh-ed25519")), field(raw)]);
+    return `ssh-ed25519 ${blob.toString("base64")} alchemy-deploy-key-${label}`;
+  });
 const stored = (key: string) => key.split(" ").slice(0, 2).join(" ");
 
 const getKey = (keyId: number) =>
@@ -50,6 +68,8 @@ test.provider.skipIf(!owner)(
   (stack) =>
     Effect.gen(function* () {
       const title = `alchemy ${stack.stage} deploy key`;
+      const KEY_A = yield* stageKey(stack.stage, "a");
+      const KEY_B = yield* stageKey(stack.stage, "b");
       yield* stack.destroy();
 
       // An earlier create added the key but its state was lost: the key is

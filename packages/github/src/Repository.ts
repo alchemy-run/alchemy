@@ -721,6 +721,10 @@ export const RepositoryProvider = () =>
         // later PATCH because an archived repository rejects any other settings
         // change in the same call.
         const repoName = observed.name;
+        // Unarchive first: an archived repository rejects every other change.
+        if (news.archived === false && observed.archived) {
+          yield* Repos.update({ owner: news.owner, repo: repoName, archived: false });
+        }
         const updateInput = {
           owner: news.owner,
           repo: repoName,
@@ -811,8 +815,8 @@ export const RepositoryProvider = () =>
         // post-rename name from the first update so the call targets the right
         // repo. Archiving is one-directional in this PATCH: only send it when
         // explicitly provided.
-        if (news.archived !== undefined) {
-          yield* Repos.update({ owner: news.owner, repo: updated.name, archived: news.archived });
+        if (news.archived === true) {
+          yield* Repos.update({ owner: news.owner, repo: updated.name, archived: true });
         }
 
         // Sync — topics are managed via a dedicated endpoint. The provided list

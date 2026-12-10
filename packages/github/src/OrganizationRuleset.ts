@@ -300,7 +300,10 @@ export const OrganizationRulesetProvider = () =>
     diff: Effect.fn(function* ({ news, olds }) {
       if (!isResolved(news)) return;
       if (olds === undefined) return;
-      if (news.organization !== olds.organization || (yield* gitHubBaseUrlChanged(olds, news))) {
+      if (
+        news.organization.toLowerCase() !== olds.organization.toLowerCase() ||
+        (yield* gitHubBaseUrlChanged(olds, news))
+      ) {
         return { action: "replace" };
       }
     }),

@@ -264,6 +264,14 @@ export const ActionsPermissionsProvider = () =>
         const enabled = news.enabled ?? permissions.enabled;
         const allowedActions = news.allowedActions ?? permissions.allowed_actions;
         const shaPinningRequired = news.shaPinningRequired ?? permissions.sha_pinning_required;
+        // Validate before any write, so a rejected deploy changes nothing.
+        if (news.selectedActions !== undefined && (!enabled || allowedActions !== "selected")) {
+          return yield* new SelectedActionsNotAllowed({
+            owner: news.owner,
+            repository: news.repository,
+            allowedActions: enabled ? allowedActions : undefined,
+          });
+        }
         if (
           (news.enabled !== undefined && news.enabled !== permissions.enabled) ||
           (news.allowedActions !== undefined &&
@@ -283,13 +291,6 @@ export const ActionsPermissionsProvider = () =>
 
         // Selected actions: only meaningful under allowed_actions "selected".
         if (news.selectedActions !== undefined) {
-          if (!enabled || allowedActions !== "selected") {
-            return yield* new SelectedActionsNotAllowed({
-              owner: news.owner,
-              repository: news.repository,
-              allowedActions: enabled ? allowedActions : undefined,
-            });
-          }
           const desired = news.selectedActions;
           const observed = yield* Actions.getAllowedActionsRepository(repo);
           const github_owned_allowed = desired.githubOwnedAllowed ?? observed.github_owned_allowed;

@@ -22,7 +22,8 @@ export interface OrganizationMembershipProps {
    * - `member` — a regular organization member
    * - `admin` — an organization owner
    *
-   * @default "member"
+   * When omitted, a new member is invited as `member` and an existing
+   * member keeps their current role.
    */
   role?: "admin" | "member";
 
@@ -118,8 +119,8 @@ export const OrganizationMembershipProvider = () =>
       if (!isResolved(news)) return;
       if (olds === undefined) return;
       if (
-        news.organization !== olds.organization ||
-        news.username !== olds.username ||
+        news.organization.toLowerCase() !== olds.organization.toLowerCase() ||
+        news.username.toLowerCase() !== olds.username.toLowerCase() ||
         (yield* gitHubBaseUrlChanged(olds, news))
       ) {
         return { action: "replace" };
@@ -135,14 +136,17 @@ export const OrganizationMembershipProvider = () =>
 
     reconcile: Effect.fn(
       function* ({ news }) {
-        const role = news.role ?? "member";
-        // Observe, then PUT only when the user is missing or has another role.
+        // Observe, then PUT only when the user is missing or has another
+        // role. An omitted role leaves an existing member's role alone, so
+        // declaring an owner never demotes them.
         const observed = yield* getMembership(news);
-        if (observed !== undefined && observed.role === role) return observed;
+        if (observed !== undefined && (news.role === undefined || observed.role === news.role)) {
+          return observed;
+        }
         const membership = yield* Orgs.setMembershipForUser({
           org: news.organization,
           username: news.username,
-          role,
+          role: news.role ?? "member",
         });
         return { role: membership.role, state: membership.state };
       },

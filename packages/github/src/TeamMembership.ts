@@ -13,7 +13,9 @@ export interface TeamMembershipProps {
   organization: string;
 
   /**
-   * Team slug, usually a `GitHub.Team`'s `slug`.
+   * Team slug, usually a `GitHub.Team`'s `slug`. A new slug for the same
+   * team (a rename) keeps the user on it; a slug of a different team moves
+   * the user from the old team to the new one.
    */
   teamSlug: string;
 
@@ -64,8 +66,8 @@ export interface TeamMembership extends Resource<
  *
  * Adding a user who is not yet a member of the organization sends them an
  * invitation to it, and the membership stays `pending` until they accept.
- * Changing `organization`, `teamSlug`, `username` or `baseUrl` replaces the
- * membership; a new `role` updates it in place. Destroying it removes the
+ * Changing `organization`, `username` or `baseUrl` replaces the
+ * membership; a new `role` or `teamSlug` updates it in place. Destroying it removes the
  * user from the team only, never from the organization.
  *
  * GitHub makes whoever creates a team its maintainer, so declaring the
@@ -111,10 +113,11 @@ export const TeamMembershipProvider = () =>
     diff: Effect.fn(function* ({ news, olds }) {
       if (!isResolved(news)) return;
       if (olds === undefined) return;
+      // A new `teamSlug` is usually the same team renamed, so it updates in
+      // place; reconcile leaves the old team when the slug names another team.
       if (
-        news.organization !== olds.organization ||
-        news.teamSlug !== olds.teamSlug ||
-        news.username !== olds.username ||
+        news.organization.toLowerCase() !== olds.organization.toLowerCase() ||
+        news.username.toLowerCase() !== olds.username.toLowerCase() ||
         (yield* gitHubBaseUrlChanged(olds, news))
       ) {
         return { action: "replace" };
@@ -129,8 +132,11 @@ export const TeamMembershipProvider = () =>
     ),
 
     reconcile: Effect.fn(
-      function* ({ news }) {
+      function* ({ news, olds }) {
         const role = news.role ?? "member";
+        if (olds !== undefined && olds.teamSlug !== news.teamSlug) {
+          yield* leaveOldTeam(olds, news);
+        }
         // Observe, then PUT only when the user is missing or has another role.
         const observed = yield* getMembership(news);
         if (observed !== undefined && observed.role === role) return observed;
@@ -156,6 +162,28 @@ export const TeamMembershipProvider = () =>
       (effect, { olds }) => effect.pipe(withBaseUrl(olds.baseUrl)),
     ),
   });
+
+const teamId = (props: TeamMembershipProps) =>
+  Teams.getByName({ org: props.organization, team_slug: props.teamSlug }).pipe(
+    Effect.map((team) => team.id),
+    Effect.catchTag("NotFound", () => Effect.undefined),
+  );
+
+/**
+ * GitHub still answers a renamed team's old slug with the team, so an old
+ * slug that resolves to the same team id is a rename: the user stays. Only
+ * a slug that now names a different team (or none) loses the user.
+ */
+const leaveOldTeam = Effect.fn(function* (olds: TeamMembershipProps, news: TeamMembershipProps) {
+  const oldTeam = yield* teamId(olds);
+  if (oldTeam === undefined) return;
+  if (oldTeam === (yield* teamId(news))) return;
+  yield* Teams.removeMembershipForUserInOrg({
+    org: olds.organization,
+    team_slug: olds.teamSlug,
+    username: olds.username,
+  }).pipe(Effect.catchTag("NotFound", () => Effect.void));
+});
 
 const getMembership = (props: TeamMembershipProps) =>
   Teams.getMembershipForUserInOrg({
