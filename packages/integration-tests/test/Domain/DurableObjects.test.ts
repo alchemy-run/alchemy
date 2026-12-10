@@ -1426,8 +1426,8 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
         const read = t.stats.rowsRead;
         yield* t.sim.call(COUNTS, "all", "receive", "all", deliveries);
         // One read per source and a few for the key, not a few per delivery;
-        // and the call drains what it took, reading each input once.
-        expect(t.stats.rowsRead - read).toBeLessThan(20 + 301);
+        // and the call drains what it took without reading it back.
+        expect(t.stats.rowsRead - read).toBeLessThan(20);
         yield* eventually(() => t.handled.length === 301);
         expect(t.handled).toEqual([
           "Counter/a#1",
