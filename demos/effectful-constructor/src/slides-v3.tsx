@@ -252,12 +252,11 @@ export const Diff: React.FC<{
   const choices = lines.filter(([sign]) => sign !== "");
   const step = useSteps(from + choices.length - 2);
   // Stepping, each choice replaces the one before it: the newest is added, and the ones before it turn to removed.
-  // A still has no steps, and shows the diff as written.
-  const stepping = Number.isFinite(step);
+  // A still has no steps, and shows where the stepping ends: the last choice added, the rest removed.
   const now = Math.max(0, Math.min(step - from + 1, choices.length - 1));
   const look = (line: (typeof lines)[number]) => {
     const n = choices.indexOf(line);
-    if (n < 0 || !stepping) return { sign: line[0], shown: true, faded: false };
+    if (n < 0) return { sign: line[0], shown: true, faded: false };
     if (n > now) return { sign: "+" as const, shown: false, faded: false };
     if (n === now)
       return { sign: now === 0 ? ("" as const) : ("+" as const), shown: true, faded: false };
