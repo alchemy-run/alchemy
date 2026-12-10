@@ -861,10 +861,11 @@ export const InvestigateLive = Investigate.toLayer(
 
 // ── v10: stepping ────────────────────────────────────────────────────────
 
-/** LEDGER_DYNAMO, asking for the wrong access. */
+/** LEDGER_DYNAMO, asking for the wrong access: PutItem replaced with GetItem. */
 export const LEDGER_WRONG = LEDGER_DYNAMO.replace(
   "AWS.DynamoDB.PutItem(table)",
-  "AWS.DynamoDB.GetItem(table)",
+  // Both names, as an inline diff: the slide strikes the first out.
+  "AWS.DynamoDB.PutItemGetItem(table)",
 );
 
 /** How TypeScript reports a property the request type doesn't have. GetItemRequest has Key, not Item. */

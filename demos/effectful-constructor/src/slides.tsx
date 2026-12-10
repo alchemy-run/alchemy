@@ -731,8 +731,8 @@ const Proving: React.FC = () => (
 
 /** Ask for the wrong access: the policy follows the code, and the code stops compiling. */
 const Guarded: React.FC = () => {
-  const step = useSteps(3);
-  const wrong = step >= 1;
+  // The change and the policy that follows it are there from the start; one step brings the error.
+  const step = useSteps(1);
   const card = (hue: string): React.CSSProperties => ({
     boxSizing: "border-box",
     padding: "18px 26px 22px",
@@ -761,18 +761,15 @@ const Guarded: React.FC = () => {
       <Col gap={22} align="flex-start">
         <Code code={K.LEDGER_PORT} size={22} labelWidth={0} />
         <Code
-          code={wrong ? K.LEDGER_WRONG : K.LEDGER_DYNAMO}
+          code={K.LEDGER_WRONG}
           size={22}
           labelWidth={0}
           tints={[{ lines: [4, 8], t: "iac" }]}
-          marks={
-            wrong
-              ? [
-                  { find: "AWS.DynamoDB.GetItem(table)", t: "construct", kind: "box", at: 1 },
-                  { find: "put({ Item: toItem(row) })", t: "bad", at: 3 },
-                ]
-              : [{ find: "AWS.DynamoDB.PutItem(table)", t: "construct" }]
-          }
+          marks={[
+            { find: "PutItem", t: "bad", kind: "strike" },
+            { find: "GetItem", t: "good" },
+            { find: "put({ Item: toItem(row) })", t: "bad", at: 1 },
+          ]}
         />
       </Col>
       <div
@@ -783,17 +780,13 @@ const Guarded: React.FC = () => {
           <div style={{ fontFamily: mono, fontSize: 22, lineHeight: "36px", whiteSpace: "pre" }}>
             {yaml("- Effect: ", "Allow")}
             {yaml("  Action:", "")}
-            {step >= 2
-              ? yaml("    - ", "dynamodb:PutItem", tone.bad, "-")
-              : yaml("    - ", "dynamodb:PutItem")}
-            <div style={{ ...reveal(step >= 2, "fade"), height: step >= 2 ? 36 : 0 }}>
-              {yaml("    - ", "dynamodb:GetItem", tone.good, "+")}
-            </div>
+            {yaml("    - ", "dynamodb:PutItem", tone.bad, "-")}
+            {yaml("    - ", "dynamodb:GetItem", tone.good, "+")}
             {yaml("    - ", "dynamodb:Query")}
             {yaml("  Resource: ", "!GetAtt Ledger.Arn")}
           </div>
         </div>
-        <div style={{ ...card(tone.bad), ...reveal(step >= 3, "rise") }}>
+        <div style={{ ...card(tone.bad), ...reveal(step >= 1, "rise") }}>
           <div style={head(tone.bad)}>type error</div>
           <div style={{ fontFamily: mono, fontSize: 22, lineHeight: 1.45 }}>
             {K.LEDGER_WRONG_ERROR}
@@ -805,7 +798,7 @@ const Guarded: React.FC = () => {
             fontSize: 42,
             lineHeight: 1,
             color: tone.bad,
-            ...reveal(step >= 3, "fade"),
+            ...reveal(step >= 1, "fade"),
           }}
         >
           the policy and the code can’t disagree
@@ -1859,7 +1852,7 @@ export const slides: Slide[] = [
     heading: "The type checker verifies it: the wrong access won't compile",
     notes:
       "And this is verified too, by the type checker. Say I get it wrong, or my agent does, and we ask for GetItem where we meant PutItem. Two things happen. The policy follows the code: PutItem is gone, GetItem is there. And the code stops compiling, because what GetItem hands back takes a key, not an item. So the policy and the code can't disagree, in either direction. Nothing can quietly use access it didn't ask for, and you find out in the editor, not in production with an access denied. Least privilege isn't reviewed afterwards. It's a type error.",
-    build: "PutItem becomes GetItem. Then the policy changes. Then the error.",
+    build: "PutItem is already GetItem, and the policy has followed. One step brings the error.",
     body: () => <Guarded />,
   },
   {
