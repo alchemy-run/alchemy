@@ -985,7 +985,7 @@ const Proving: React.FC = () => (
       width={620}
       size={21}
       rows={[
-        { mark: "$ ", text: "bun test" },
+        { mark: "$ ", text: "pnpm test" },
         { at: 1, gap: true, text: "NeverOverdrawn, after WithdrawMoney", t: "muted" },
         { at: 1, mark: "  ✓ ", t: "good", text: "not open: refused" },
         { at: 2, mark: "  ✓ ", t: "good", text: "amount > balance: refused" },
@@ -3491,7 +3491,7 @@ export const slides: Slide[] = [
           width={860}
           size={21}
           rows={[
-            { mark: "$ ", text: "bun test" },
+            { mark: "$ ", text: "pnpm test" },
             { at: 1, gap: true, text: "deploy Bank, stage test_sam", t: "muted" },
             ...working(1, 1, "creating", "created"),
             { at: 2, gap: true, mark: "✓ ", t: "good", text: "an overdraft is refused" },
