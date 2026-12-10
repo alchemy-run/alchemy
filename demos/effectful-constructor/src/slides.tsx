@@ -2053,11 +2053,29 @@ export const slides: Slide[] = [
     title: "You say it. It's declared. Something else checks it",
     heading: "You say it. It's declared. Something else checks it",
     notes:
-      "So that's two layers. The domain: declared in the words the business uses, checked by stories and by a solver. Infrastructure: declared as resources and bindings, checked by the type checker and by tests that deploy it. And it's one program, so a sentence from legal can end up as a KMS key, and every step in between is checked. And there's one layer left.",
+      "So that's two layers. The domain: declared in the words the business uses, checked by stories and by a solver. Infrastructure: declared as resources and bindings, checked by the type checker and by tests that deploy it. And it's one program, so a sentence from legal can end up as a KMS key, and every step in between is checked.",
     body: () => (
       <Layers
         active={["domain", "infra"]}
         what={{ ai: "another talk" }}
+        verified={{
+          domain: "story tests · a solver",
+          infra: "the type checker · tests that deploy it",
+        }}
+      />
+    ),
+  },
+  {
+    id: "layer-ai",
+    center: true,
+    title: "Which leaves the top layer: AI",
+    heading: "Which leaves the top layer: AI",
+    notes:
+      "Which leaves the top layer. Everything underneath it is now declared and checked: the infrastructure, and the business rules on top of it. So this is what an agent gets to stand on. I said I'd leave it for another talk, and I will, mostly. Here's one slide of it.",
+    build: "The slide before, with the top layer lit.",
+    body: () => (
+      <Layers
+        active="all"
         verified={{
           domain: "story tests · a solver",
           infra: "the type checker · tests that deploy it",
@@ -2071,7 +2089,7 @@ export const slides: Slide[] = [
     title: "And on top: agentic processes, steered by the business rules",
     heading: "And on top: agentic processes, steered by the business rules",
     notes:
-      "I said I'd leave the top layer out, and we're out of time, so here's one slide of it. This is an AI process. Notice it isn't an assistant, and it isn't a persona. It's a business process of the bank: a fraud investigation. It's written as prose, and spliced into the prose are the declarations we just wrote: a view of the bank, a command of the bank, and a tool. They're real references, so that list is everything it can reach, and it's type-checked. And then it comes back around. The process freezes an account. That's a command, so the business rules decide, and events are recorded. And a policy, the purple note again, reacts to those events and steers the process: here's what just changed. So the agent acts through your verified rules, and your verified rules steer the agent. Agentic processes, around a domain model, around infrastructure. It's one program.",
+      "This is an AI process. Notice it isn't an assistant, and it isn't a persona. It's a business process of the bank: a fraud investigation. It's written as prose, and spliced into the prose are the declarations we just wrote: a view of the bank, a command of the bank, and a tool. They're real references, so that list is everything it can reach, and it's type-checked. And then it comes back around. The process freezes an account. That's a command, so the business rules decide, and events are recorded. And a policy, the purple note again, reacts to those events and steers the process: here's what just changed. So the agent acts through your verified rules, and your verified rules steer the agent. Agentic processes, around a domain model, around infrastructure. It's one program.",
     build:
       "The prose first. Then each mention is drawn into the graph, then the policy closes the loop.",
     body: () => (
