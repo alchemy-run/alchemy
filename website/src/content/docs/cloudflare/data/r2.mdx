@@ -109,6 +109,12 @@ export const Uploads = Cloudflare.R2.Bucket("Uploads", {
 });
 ```
 
+## Adopt a Bucket
+
+A Bucket made outside Alchemy is adopted by declaring it under its live
+name. See
+[Migrating from Wrangler](/cloudflare/migrating-from-wrangler#adopt-its-r2-buckets).
+
 ## Detect and repair configuration drift
 
 If someone changes a Bucket's settings outside Alchemy, `alchemy drift` compares the

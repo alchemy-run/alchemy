@@ -3,7 +3,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
-import { inMemoryState } from "alchemy/State";
+import { inMemoryState, isResourceState, State } from "alchemy/State";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { expectFound } from "./lookup.ts";
@@ -285,6 +285,79 @@ describe(
             "noop",
           );
         }),
+    );
+
+    // Swarm returns an overlay's ID before it allocates the driver and IPAM;
+    // inspecting straight after create reports both as "". Recording that
+    // made the next deploy plan a replacement (#3679).
+    test.provider("records an allocated overlay driver and IPAM on create", (stack) =>
+      Effect.gen(function* () {
+        yield* ensureDockerSwarm;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const resource = Docker.Network("allocated-overlay", { driver: "overlay" });
+        const network = yield* stack.deploy(resource);
+        expect(network.driver).toBe("overlay");
+        expect(network.ipam.driver).toBe("default");
+        expect((yield* stack.plan(resource)).resources["allocated-overlay"]?.action).toBe("noop");
+      }),
+    );
+
+    test.provider("repairs incomplete overlay state without replacing the network", (stack) =>
+      Effect.gen(function* () {
+        yield* ensureDockerSwarm;
+        yield* stack.destroy();
+        yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+        const docker = yield* Docker.Docker;
+        const fqn = "recover-overlay";
+        const network = (attachable: boolean) =>
+          Effect.gen(function* () {
+            const overlay = yield* Docker.Network(fqn, { driver: "overlay", attachable });
+            const service = yield* Docker.Service("overlay-consumer", {
+              image: "nginx:alpine",
+              networks: [{ name: overlay.name, aliases: ["app"] }],
+              replicas: 0,
+            });
+            return { overlay, service };
+          });
+        const resource = network(true);
+        const { overlay: original, service } = yield* stack.deploy(resource);
+        const serviceInspect = (format: string) =>
+          docker
+            .run(["service", "inspect", service.id, "--format", format])
+            .pipe(Effect.map((output) => output.stdout));
+        expect(
+          yield* serviceInspect("{{range .Spec.TaskTemplate.Networks}}{{println .Target}}{{end}}"),
+        ).toBe(original.id);
+        const serviceVersion = yield* serviceInspect("{{.Version.Index}}");
+        const state = yield* yield* State;
+        const key = { stack: stack.name, stage: stack.stage, fqn };
+        const row = yield* state.get(key);
+        if (!isResourceState(row) || row.status !== "created") {
+          return yield* Effect.die(new Error("Expected a deployed Docker.Network row"));
+        }
+        yield* state.set({
+          ...key,
+          value: {
+            ...row,
+            attr: { ...original, driver: "", ipam: { driver: "", options: {}, config: [] } },
+          },
+        });
+
+        expect((yield* stack.plan(network(false))).resources[fqn]?.action).toBe("replace");
+        const plan = yield* stack.plan(resource);
+        expect(plan.resources[fqn]?.action).toBe("update");
+        expect(plan.resources["overlay-consumer"]?.action).toBe("noop");
+        const { overlay: refreshed, service: unchanged } = yield* stack.deploy(resource);
+        expect(refreshed.id).toBe(original.id);
+        expect(refreshed.driver).toBe("overlay");
+        expect(refreshed.ipam.driver).toBe("default");
+        expect(unchanged.id).toBe(service.id);
+        expect(yield* serviceInspect("{{.Version.Index}}")).toBe(serviceVersion);
+        const settled = yield* stack.plan(resource);
+        expect(settled.resources[fqn]?.action).toBe("noop");
+        expect(settled.resources["overlay-consumer"]?.action).toBe("noop");
+      }),
     );
 
     test.provider(

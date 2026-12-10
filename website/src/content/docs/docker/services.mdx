@@ -51,7 +51,15 @@ export default Alchemy.Stack(
 );
 ```
 
-`image` takes a reference or a [`Docker.Image`](/docker/build-images) resource. A published port listens on every node, and the swarm's **routing mesh** sends each connection to a healthy task, wherever it runs. Set `mode: "host"` on a port to publish it only on the nodes that run a task. To run your own Effect program instead of an image, see [Effectful services](/docker/effectful-services).
+`image` takes a reference or a [`Docker.Image`](/docker/build-images) resource. To run your own Effect program instead of an image, see [Effectful services](/docker/effectful-services).
+
+A published port listens on every node, and the swarm's **routing mesh** sends each connection to a healthy task, wherever it runs. To listen only on the nodes that run a task, publish in `host` mode:
+
+```typescript
+ports: [{ external: 8080, internal: 80, mode: "host" }],
+```
+
+`replicas: 0` keeps the service and stops all its tasks. A count that isn't a whole number fails with `DockerServiceInvalidConfiguration` before the service changes.
 
 ## Roll out a new image
 
@@ -70,9 +78,24 @@ const web = yield* Docker.Service("web", {
 });
 ```
 
-The deploy runs `docker service update`, and the swarm rolls the tasks over as `updateConfig` says: `parallelism` tasks at a time, `delay` between batches, new before old with `start-first`. If the new tasks fail, `failureAction: "rollback"` returns the service to its old version, and the deploy fails with `DockerServiceUpdateFailed`. `rollbackConfig` sets how the rollback itself proceeds.
+The swarm rolls the tasks over as `updateConfig` says: `parallelism` tasks at a time, `delay` between batches, new before old with `start-first`. If the new tasks fail, `failureAction: "rollback"` returns the service to its old version, and the deploy fails with `DockerServiceUpdateFailed`. `rollbackConfig` takes the same settings for the way back:
 
-Image, replicas, environment, labels, networks, ports, mounts, secrets, configs, constraints, healthcheck and policies all roll out this way. Changing the name, context, `command`, `args`, `endpointMode`, placement preferences or `readOnlyRootFs` replaces the service, removing the old one first.
+```typescript
+rollbackConfig: { parallelism: 2, order: "stop-first" },
+```
+
+Image, replicas, environment, labels, networks, ports, mounts, secrets, configs, constraints, healthcheck and policies all roll out this way. A few props can't change on a running service, so changing one replaces it, removing the old service first:
+
+```diff lang="typescript"
+const web = yield* Docker.Service("web", {
+  context: swarm,
+  image: "ghcr.io/acme/web:1.1.0",
+-  command: ["serve"],
++  command: ["serve", "--verbose"],
+});
+```
+
+The others are the name, context, `args`, `endpointMode`, placement preferences and `readOnlyRootFs`.
 
 ## Keep tasks healthy
 
@@ -112,7 +135,18 @@ const api = yield* Docker.Service("api", {
 });
 ```
 
-Services on it reach each other by service name or alias, on any node. The name resolves to a virtual IP that balances across the service's tasks; `endpointMode: "dnsrr"` returns the task addresses instead. `attachable: true` on the network lets plain containers join it as well.
+Services on it reach each other by service name or alias, on any node: `api` connects to `postgres:5432`. The name resolves to one virtual IP that balances across the service's tasks. To get every task's address instead, and balance in the client, use DNS round-robin:
+
+```typescript
+const db = yield* Docker.Service("db", {
+  context: swarm,
+  image: "postgres:18-alpine",
+  endpointMode: "dnsrr",
+  networks: [{ name: network.name, aliases: ["postgres"] }],
+});
+```
+
+`attachable: true` on the network lets plain containers join it as well.
 
 ## Mount secrets and configs
 
@@ -134,7 +168,22 @@ const app = yield* Docker.Service("app", {
 });
 ```
 
-The app reads `/run/secrets/db_password`. A plain `environment` value, `Redacted` or not, is stored in the service's definition, where `docker service inspect` shows it, so prefer a Swarm secret for passwords on a shared swarm.
+The app reads `/run/secrets/db_password`. An `environment` value, `Redacted` or not, is stored in the service's definition, where anyone with the socket reads it back:
+
+```sh
+docker service inspect app --format '{{json .Spec.TaskTemplate.ContainerSpec.Env}}'
+```
+
+So on a shared swarm, move passwords out of `environment` and into a secret:
+
+```diff lang="typescript"
+const app = yield* Docker.Service("app", {
+  context: swarm,
+  image: "ghcr.io/acme/app:latest",
+-  environment: { DB_PASSWORD: password },
++  secrets: [{ source: "db-password", target: "db_password", mode: 0o400 }],
+});
+```
 
 ## Place tasks on nodes
 
@@ -155,4 +204,15 @@ const app = yield* Docker.Service("app", {
 
 ## Volumes on a swarm
 
-`volumes` mounts a named volume or a host path into each task. A `local` volume lives on one node, so each node that runs a task gets its own, empty copy. For a database, keep its service on one node with a constraint, or use a volume driver that shares storage between nodes.
+`volumes` mounts a named volume or a host path into each task. A `local` volume lives on one node, so each node that runs a task gets its own, empty copy. Keep a database on the node that holds its data with a constraint:
+
+```typescript
+const db = yield* Docker.Service("db", {
+  context: swarm,
+  image: "postgres:18-alpine",
+  volumes: [{ hostPath: "pg-data", containerPath: "/var/lib/postgresql/data" }],
+  placement: { constraints: ["node.hostname==db-1"] },
+});
+```
+
+Or use a volume driver that shares storage between nodes.

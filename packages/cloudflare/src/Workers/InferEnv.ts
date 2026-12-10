@@ -144,36 +144,43 @@ type GetResourceBindingType<T> =
                                                         // `StreamNs.StreamBinding`).
                                                         T extends StreamNs.StreamBinding
                                                         ? StreamBinding
-                                                        : T extends HyperdriveNs.Connection
-                                                          ? Hyperdrive
-                                                          : T extends VersionMetadataBinding
-                                                            ? WorkerVersionMetadata
-                                                            : T extends WorkerLoaderResource
-                                                              ? WorkerLoader
-                                                              : T extends
-                                                                    | WorkflowLike<infer Params>
-                                                                    | WorkflowBinding<infer Params>
-                                                                    | WorkflowLookup<infer Params>
-                                                                ? Workflow<Params>
-                                                                : T extends DurableObjectLike
-                                                                  ? DurableObjectNamespace<
-                                                                      Exclude<T["Shape"], undefined>
-                                                                    >
-                                                                  : T extends
-                                                                        | VpcService
-                                                                        | MtlsCertificate
-                                                                    ? Fetcher
+                                                        : T extends StreamNs.MediaBinding
+                                                          ? MediaBinding
+                                                          : T extends HyperdriveNs.Connection
+                                                            ? Hyperdrive
+                                                            : T extends VersionMetadataBinding
+                                                              ? WorkerVersionMetadata
+                                                              : T extends WorkerLoaderResource
+                                                                ? WorkerLoader
+                                                                : T extends
+                                                                      | WorkflowLike<infer Params>
+                                                                      | WorkflowBinding<
+                                                                          infer Params
+                                                                        >
+                                                                      | WorkflowLookup<infer Params>
+                                                                  ? Workflow<Params>
+                                                                  : T extends DurableObjectLike
+                                                                    ? DurableObjectNamespace<
+                                                                        Exclude<
+                                                                          T["Shape"],
+                                                                          undefined
+                                                                        >
+                                                                      >
                                                                     : T extends
-                                                                          | PipelinesNs.Stream
-                                                                          | PipelinesNs.LegacyPipeline
-                                                                      ? Pipeline
-                                                                      : T extends K2Ns.Stream
-                                                                        ? K2StreamBinding
-                                                                        : T extends Redacted<any>
-                                                                          ? // redacteds are always stored as secret_text, so are always string
-                                                                            // we JSON.stringify when not a Redacted<string>
-                                                                            string
-                                                                          : T;
+                                                                          | VpcService
+                                                                          | MtlsCertificate
+                                                                      ? Fetcher
+                                                                      : T extends
+                                                                            | PipelinesNs.Stream
+                                                                            | PipelinesNs.LegacyPipeline
+                                                                        ? Pipeline
+                                                                        : T extends K2Ns.Stream
+                                                                          ? K2StreamBinding
+                                                                          : T extends Redacted<any>
+                                                                            ? // redacteds are always stored as secret_text, so are always string
+                                                                              // we JSON.stringify when not a Redacted<string>
+                                                                              string
+                                                                            : T;
 
 /**
  * Cloudflare service-binding wire shape for an Effect-native Worker.

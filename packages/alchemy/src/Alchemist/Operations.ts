@@ -22,7 +22,7 @@ import * as Plan from "../Plan.ts";
 import type { ResourceSelection, SelectionOutput } from "../ResourceSelection.ts";
 import * as Stack from "../Stack.ts";
 import { Stage } from "../Stage.ts";
-import type { State } from "../State/State.ts";
+import { type State, StateAccess, type StateAccessMode } from "../State/State.ts";
 import { loadConfigProvider, StackConfigOverrides } from "../Util/ConfigProvider.ts";
 
 /** Which credentials and config a stack build sees. */
@@ -41,6 +41,8 @@ export interface BuildOptions extends ConfigOptions {
   readonly adopt?: boolean;
   /** Upgrade an out-of-date state store without prompting. */
   readonly updateStateStore?: boolean;
+  /** How the run may use the state store. Defaults to the {@link StateAccess} provided around the build. */
+  readonly stateAccess?: StateAccessMode;
 }
 
 /** Config services shared by every stack build. */
@@ -81,6 +83,7 @@ const buildServices = Effect.fn("Alchemist.buildServices")(function* (options: B
         Context.make(AdoptPolicy, options.adopt ?? false).pipe(
           Context.add(ArtifactStore, createArtifactStore()),
           Context.add(Stage, options.stage),
+          Context.add(StateAccess, options.stateAccess ?? (yield* StateAccess)),
         ),
       ),
       yield* configServices(options),
@@ -261,8 +264,8 @@ export type PlanOutput<Output, O extends PlanOptions> = O extends { readonly ope
 /**
  * Plan a deploy or a destroy of `stack`. A filtered deploy plan applies to
  * `undefined` and leaves the persisted stack output untouched. The build,
- * and the stage's state-store lease, stay open until the surrounding
- * `Scope` closes.
+ * and the stage's state-store lease unless the run is read-only, stay open
+ * until the surrounding `Scope` closes.
  */
 export const plan = Effect.fn("Alchemist.plan")(function* <
   Output,
@@ -277,7 +280,10 @@ export const plan = Effect.fn("Alchemist.plan")(function* <
   }
   // `operation` is "deploy" here; a generic `O` doesn't narrow.
   const deploy: DeployPlanOptions = input;
-  const built = yield* buildStack(input.stack, deploy);
+  // The planner reads state next: start the store's init while the providers build.
+  const built = yield* buildStack(input.stack, deploy).pipe(
+    Effect.provideService(Stack.StartStateEarly, true),
+  );
   const native = yield* Plan.make(built.stack, {
     force: deploy.force,
     include: deploy.include,

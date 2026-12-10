@@ -1,23 +1,18 @@
 import type * as cf from "@cloudflare/workers-types";
-import { framed, HOST } from "alchemy/CapabilityGraph";
 import type { Dependencies } from "alchemy/Dependencies";
 import type { HttpEffect } from "alchemy/Http";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import type { MainRpc, PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import { effectClass, taggedFunction } from "alchemy/Util/effect";
-import { asEffect } from "alchemy/Util/types";
-import {
-  exportDurableObjectClass,
-  resolveDurableObjectNamespace,
-} from "alchemy/Workers/DurableObject";
+import type { HostedExport } from "alchemy/Workers/HostedExport";
+import { makeDurableObjectClass } from "alchemy/Workers/Workerd/DurableObjectClass";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { HttpServerError } from "effect/http/HttpServerError";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import type { Scope } from "effect/Scope";
 import type { Container } from "../Containers/Container.ts";
@@ -26,6 +21,8 @@ import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
 import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
+import type { WorkerEntrypointInstance } from "./WorkerEntrypoint.ts";
+import type { WorkerRuntimeContext } from "./WorkerRuntimeContext.ts";
 
 export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
 
@@ -387,32 +384,34 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
     <Name extends string>(
       name: Name,
       props?: Pick<DurableObjectProps, "className" | "renamedFrom" | "transferredFrom" | "errors">,
-    ): Effect.Effect<DurableObject<Self>, never, Worker | Self> & {
-      new (_: never): Shape & {
-        /** @internal */
-        "~alchemy/name": Name;
+    ): Effect.Effect<DurableObject<Self>, never, Worker | Self> &
+      HostedExport & {
+        new (_: never): Shape & {
+          /** @internal */
+          "~alchemy/name": Name;
+        };
+        from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
+        from<Req = never>(
+          worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
+        ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
+        make<Req = never>(
+          impl: Effect.Effect<
+            Effect.Effect<Shape, never, RuntimeContext | DurableObjectState | Scope>,
+            never,
+            Req
+          >,
+          // `Exclude` (rather than `DurableObjectServices | Req` inference)
+          // so ambient DO services resolved in the outer init effect never
+          // leak into the host Worker's requirements — mirrors Worker.make's
+          // `Exclude<InitReq, Self | WorkerServices>`.
+        ): Layer.Layer<Self, never, Worker | Exclude<Req, DurableObjectServices>>;
       };
-      from(scriptName: Input<string>): Effect.Effect<DurableObject<Self>, never, Worker>;
-      from<Req = never>(
-        worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, never, Req>,
-      ): Effect.Effect<DurableObject<Self>, never, Worker | Req>;
-      make<Req = never>(
-        impl: Effect.Effect<
-          Effect.Effect<Shape, never, RuntimeContext | DurableObjectState | Scope>,
-          never,
-          Req
-        >,
-        // `Exclude` (rather than `DurableObjectServices | Req` inference)
-        // so ambient DO services resolved in the outer init effect never
-        // leak into the host Worker's requirements — mirrors Worker.make's
-        // `Exclude<InitReq, Self | WorkerServices>`.
-      ): Layer.Layer<Self, never, Worker | Exclude<Req, DurableObjectServices>>;
-    };
   };
   <Self>(): {
     <
       Shape extends MainRpc<DurableObjectState>,
-      Req extends DurableObjectServices | Container.Application<any> = never,
+      Req extends DurableObjectServices | Container.Application<any> | WorkerEntrypointInstance =
+        never,
     >(
       name: string,
       impl: Effect.Effect<
@@ -425,10 +424,16 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
       never,
       // Only the Containers the object uses: what a Durable Object has
       // anyway (its Worker among them) is left out before looking for them.
-      Worker | Extract<Exclude<Req, DurableObjectServices>, Container.Application<any>>
-    > & {
-      new (_: never): Shape;
-    };
+      // and the entrypoints it yields, whose Layers the Worker provides.
+      | Worker
+      | Extract<
+          Exclude<Req, DurableObjectServices>,
+          Container.Application<any> | WorkerEntrypointInstance
+        >
+    > &
+      HostedExport & {
+        new (_: never): Shape;
+      };
   };
   <Shape>(name: string, props?: DurableObjectBindingProps): DurableObjectLike<Shape>;
   <Shape, InitReq = never>(
@@ -632,21 +637,19 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * other Worker addresses it by `scriptName` and gets a typed stub.
  *
  * To make this type-safe, the **host Worker** must declare the DO
- * as part of its public contract via the third type argument to
- * `Cloudflare.Worker<Self, Bindings, Deps>()`. `Deps` is the set
- * of DO classes (or other Workers) the script exposes for other
- * scripts to bind to.
+ * as part of its public contract by listing it beside the Worker's id:
+ * Durable Objects under `objects`, `WorkerEntrypoint` classes under
+ * `entrypoints`.
  *
  * **Example:** Host Worker declares the DO in its contract
  * ```typescript
  * // workerA.ts — hosts Counter
  * import { Counter, CounterLive } from "./object.ts";
  *
- * //                                       ^^^^^^^ declared as part of WorkerA's public contract
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
- *   "WorkerA",
- *   { main: import.meta.url },
- * ) {}
+ * // `objects: [Counter]` declares the DO as part of WorkerA's public contract
+ * export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+ *   objects: [Counter],
+ * }) {}
  *
  * // WorkerA's Layer also provides the DO's Live implementation.
  * export default WorkerA.make(
@@ -680,7 +683,7 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * ```
  *
  * :::tip
- * The `, Counter` in `Worker<WorkerA, {}, Counter>` is what makes
+ * Listing `Counter` under `objects` is what makes
  * `Counter.from(WorkerA)` type-check. You can still bind across
  * scripts without it (the runtime works either way), but consumers
  * will get a TypeScript error because `WorkerA` doesn't declare
@@ -719,10 +722,9 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * **Example:** Two hosts, two isolated namespaces
  * ```typescript
  * // workerC.ts — another host of Counter, isolated from WorkerA
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, Counter>()(
- *   "WorkerC",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerC extends Cloudflare.Worker<WorkerC>()("WorkerC", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerC.make(
  *   Effect.gen(function* () {
@@ -1438,230 +1440,62 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * @product Workers
  * @category Workers & Compute
  */
-export const DurableObject: DurableObjectClass = taggedFunction(
-  DurableObjectScope,
-  function (
-    ...args:
-      | []
-      | [
-          name: string,
-          props?: DurableObjectProps,
-          // phantom argument
-          isClassForm?: true,
-        ]
-      | [
-          name: string,
-          impl: Effect.Effect<Effect.Effect<DurableObject<any>, never, DurableObjectState>>,
-          // phantom argument
-          isClassForm?: true,
-        ]
-      | [
-          name: string,
-          props: InlineDurableObjectProps,
-          impl: Effect.Effect<Effect.Effect<DurableObject<any>, never, DurableObjectState>>,
-          hosting?: DurableObjectHosting,
-        ]
-  ) {
-    if (args.length === 0) {
-      return (name: string, propsOrImpl?: any) =>
-        // @ts-expect-error
-        DurableObject(name, propsOrImpl, true);
-    }
-    const namespace = args[0];
-    const isClassForm = args[2] === true;
-    // The inline Effect form takes its props before the implementation:
-    // `DurableObject(name, props, impl)`.
-    const inlineWithProps = Effect.isEffect(args[2]);
-    const propsOrImpl = inlineWithProps ? args[2] : args[1];
-    const hosting: DurableObjectHosting =
-      (inlineWithProps ? (args[3] as DurableObjectHosting | undefined) : undefined) ?? {};
-    const tag = Context.Service(namespace);
-
-    // Class-form declarations (`DurableObject<Self>()("Name", props?)`) can
-    // carry `transferredFrom` so the host's local binding drives a
-    // data-preserving transfer migration, `errors` so stubs decode the
-    // declared RPC error classes, and `className` so the physical class
-    // keeps a name that differs from the logical id (the binding's name
-    // in `env`). Every place the physical name flows reads `className`:
-    // the binding, the namespace accessor, the export the generated entry
-    // turns into `export class <className>`, and the bridge's lookup of
-    // that export.
-    const classProps: InlineDurableObjectProps | undefined = inlineWithProps
-      ? (args[1] as InlineDurableObjectProps)
-      : isClassForm && !Effect.isEffect(propsOrImpl)
-        ? (propsOrImpl as InlineDurableObjectProps | undefined)
-        : undefined;
-    const className = classProps?.className ?? namespace;
-
-    const binding = (
-      scriptName?: Input<string>,
-      transferredFrom?: DurableObjectTransferSource | DurableObjectTransferSource[],
-      errors?: ReadonlyArray<RpcErrorClass>,
-    ) =>
-      Effect.gen(function* () {
-        const worker = yield* Worker;
-
-        // A retiring class is bound by the deploy, and only while the Worker has it.
-        if (hosting.bind !== false)
-          yield* worker.bind`${namespace}`({
-            bindings: [
-              {
-                type: "durable_object_namespace",
-                name: namespace,
-                className,
-                scriptName,
-                hostNamespace: hostNamespaceOf(scriptName, className),
-                transferredFrom: normalizeTransferredFrom(transferredFrom),
-                // A rename is of a class this Worker hosts: never of a foreign one.
-                ...(scriptName === undefined && classProps?.renamedFrom !== undefined
-                  ? { renamedFrom: classProps.renamedFrom }
-                  : {}),
-              },
-            ],
-            ...(hosting.retiring === undefined ? {} : { retiringClasses: hosting.retiring }),
-          });
-
-        // `undefined` at plan time — every method is only called at runtime.
-        const binding = yield* resolveDurableObjectNamespace<cf.DurableObjectNamespace>(namespace);
-
-        // `undefined` at plan time; every method is only called at runtime.
-        // A function because `jurisdiction` wraps the sub-namespace it returns.
-        // The return annotation checks the value against the interface, so a
-        // method missing here is a compile error.
-        // Without a `scriptName` the class is hosted by this Worker, so its
-        // `DurableObjectBridge` ships in this bundle and strips the trace
-        // context a stub appends. A class in another script may be plain JS
-        // or an older deploy, so its calls carry only the caller's arguments.
-        const stubOptions = { errors, traceContext: scriptName === undefined };
-        const makeNamespace = (ns: cf.DurableObjectNamespace | undefined): DurableObject<any> => ({
-          // `kind` + `scriptName`/`transferredFrom` let a namespace passed in
-          // a Worker's `env` bind as the `durable_object_namespace` it is.
-          kind: TypeId,
-          scriptName,
-          transferredFrom,
-          Type: TypeId,
-          LogicalId: namespace,
-          name: namespace,
-          // The provider keys the namespace map by physical class name.
-          namespaceId: worker.durableObjectNamespaces.pipe(
-            Output.map((durableObjectNamespaces) => durableObjectNamespaces?.[className]),
-          ),
-          getByName: (name: string, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.getByName(name, options), {
-              ...stubOptions,
-              renew: () => ns!.getByName(name, options),
-            }),
-          newUniqueId: () => ns!.newUniqueId(),
-          idFromName: (name: string) => ns!.idFromName(name),
-          idFromString: (id: string) => ns!.idFromString(id),
-          get: (id: DurableObjectId, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.get(id, options), {
-              ...stubOptions,
-              renew: () => ns!.get(id, options),
-            }),
-          jurisdiction: (jurisdiction: DurableObjectJurisdiction) =>
-            makeNamespace(restrictToJurisdiction(ns, jurisdiction)),
-        });
-
-        return makeNamespace(binding);
-      });
-
-    const make = Effect.fn(function* (
-      impl: Effect.Effect<Effect.Effect<DurableObjectShape>, never, DurableObjectState>,
-    ) {
-      // Register the local DO binding (no `scriptName`) and obtain the
-      // namespace handle. We provide this same handle as
-      // `DurableObjectScope` to the user's constructor effect
-      // and also return it so a `Layer.effect(tag, make(impl))` Layer
-      // resolves the tag to a concrete namespace value.
-      const self = yield* binding(undefined, classProps?.transferredFrom, classProps?.errors);
-      // Built as a host, so a plan lists what it runs (its processes) under it.
-      const constructor = framed(
-        HOST,
-        namespace,
-      )(impl).pipe(Effect.provideService(DurableObjectScope, self as any));
-      // Exports are keyed by physical class name: the generated entry emits
-      // `export class <key>` and the bridge resolves its export by that key.
-      yield* exportDurableObjectClass(
-        yield* Worker,
-        className,
-        constructor,
-        // during plan time, the constructor is evaluated with a mock
-        // DurableObjectState to trigger discovery of bindings
-        Context.make(DurableObjectState, fromDurableObjectState({ storage: {} } as any)),
-      );
-      return self;
-    });
-
-    if (!isClassForm && !inlineWithProps && !Effect.isEffect(args[1])) {
-      // this is an in-line, async only DO (no implementation, props only)
-      return {
-        kind: TypeId,
-        name: namespace,
-        className: (args[1] as DurableObjectProps)?.className || namespace,
-        scriptName: (args[1] as DurableObjectProps)?.scriptName,
-        transferredFrom: (args[1] as DurableObjectProps)?.transferredFrom,
-        renamedFrom: (args[1] as DurableObjectProps)?.renamedFrom,
-        storage: (args[1] as DurableObjectProps)?.storage,
-        containers: (args[1] as DurableObjectBindingProps)?.containers,
-      };
-    } else if (Effect.isEffect(propsOrImpl)) {
-      // inline Effect DO
-      return effectClass(
-        Effect.tap(binding(undefined, classProps?.transferredFrom, classProps?.errors), () =>
-          make(propsOrImpl as any).pipe(
-            Effect.provideService(
-              DurableObjectState,
-              fromDurableObjectState(
-                // everything is lazy, so this should build a proper mock
-                {
-                  storage: {},
-                } as any,
+export const DurableObject: DurableObjectClass = makeDurableObjectClass<
+  Worker & WorkerRuntimeContext,
+  InlineDurableObjectProps,
+  DurableObjectHosting
+>({
+  typeId: TypeId,
+  scope: DurableObjectScope,
+  host: Worker,
+  state: DurableObjectState,
+  // everything is lazy, so this should build a proper mock
+  planState: () => fromDurableObjectState({ storage: {} } as any),
+  stub: makeRpcStub,
+  // A retiring class is bound by the deploy, and only while the Worker has it.
+  binding: ({ namespace, className, scriptName, transferredFrom, classProps, hosting }) =>
+    hosting.bind === false
+      ? undefined
+      : {
+          bindings: [
+            {
+              type: "durable_object_namespace",
+              name: namespace,
+              className,
+              scriptName,
+              hostNamespace: hostNamespaceOf(scriptName as Input<string> | undefined, className),
+              transferredFrom: normalizeTransferredFrom(
+                transferredFrom as DurableObjectTransferSource | DurableObjectTransferSource[],
               ),
-            ),
-          ),
-        ),
-      );
-    } else {
-      // Tagged Effect DO. Yielding the class resolves the `tag`, which
-      // forces the `CounterLive` Layer (built by `Counter.make(impl)`) to
-      // run so `worker.export(className, …)` is invoked — without this,
-      // the class would never be registered with the Worker's exports
-      // map and the deployed bundle would have no DO class for
-      // Cloudflare to instantiate.
-      return class extends effectClass(tag as Effect.Effect<any, never, any>) {
-        static make = <Req = never>(
-          impl: Effect.Effect<Effect.Effect<DurableObjectShape, never, DurableObjectState | Req>>,
-        ) => Layer.effect(tag, make(impl as any));
-
-        static from = (worker: string | Worker | Effect.Effect<Worker, any, any>) => {
-          // Resolve `worker` to an Effect that yields the actual Worker
-          // instance (or a plain string scriptName).
-          //
-          // A class produced by `Cloudflare.Worker<T>()(...)` exposes
-          // `asEffect()` returning the Self tag — yielding that tag
-          // resolves to the live Worker instance whose `workerName`
-          // is a `PropExpr`, which is what we need so the engine can:
-          //   1) Track WorkerB → WorkerA as a binding-level upstream
-          //      dependency (so WorkerA reconciles first).
-          //   2) Persist `scriptName` as a real value (not `undefined`)
-          //      on the cross-script binding so the migration code in
-          //      Worker.ts can detect it and skip emitting class
-          //      migrations for the foreign class.
-          // Plain Effects and string literals are passed through as-is.
-          const resolved: Effect.Effect<Worker | string, any, any> =
-            typeof worker === "string" ? Effect.succeed(worker) : asEffect(worker);
-
-          return resolved.pipe(
-            Effect.flatMap((w) =>
-              binding(typeof w === "string" ? w : w.workerName, undefined, classProps?.errors),
-            ),
-          );
-        };
-      };
-    }
-  },
-) as any;
+              // A rename is of a class this Worker hosts: never of a foreign one.
+              ...(scriptName === undefined && classProps?.renamedFrom !== undefined
+                ? { renamedFrom: classProps.renamedFrom }
+                : {}),
+            },
+          ],
+          ...(hosting.retiring === undefined ? {} : { retiringClasses: hosting.retiring }),
+        },
+  extend: ({ target, native, wrap }) => ({
+    // The provider keys the namespace map by physical class name.
+    namespaceId: target.host.durableObjectNamespaces.pipe(
+      Output.map((durableObjectNamespaces) => durableObjectNamespaces?.[target.className]),
+    ),
+    jurisdiction: (jurisdiction: DurableObjectJurisdiction) =>
+      wrap(restrictToJurisdiction(native, jurisdiction)),
+  }),
+  // this is an in-line, async only DO (no implementation, props only)
+  external: (name, props) => ({
+    kind: TypeId,
+    name,
+    className: (props as DurableObjectProps | undefined)?.className || name,
+    scriptName: (props as DurableObjectProps | undefined)?.scriptName,
+    transferredFrom: (props as DurableObjectProps | undefined)?.transferredFrom,
+    renamedFrom: (props as DurableObjectProps | undefined)?.renamedFrom,
+    storage: (props as DurableObjectProps | undefined)?.storage,
+    containers: (props as DurableObjectBindingProps | undefined)?.containers,
+  }),
+  scriptNameOf: (worker) => (worker as Worker).workerName,
+});
 
 export type DurableObjectStub<Shape> = {
   // TODO(sam): do we need to transform? hopefully not

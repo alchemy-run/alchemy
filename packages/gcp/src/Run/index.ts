@@ -16,3 +16,5 @@ export { TopicEventSource } from "./TopicEventSource.ts";
 export * from "./TopicPullEventSource.ts";
 export { ScheduleEventSource } from "./ScheduleEventSource.ts";
 export { EventarcEventSource } from "./EventarcEventSource.ts";
+export * from "./MountInMemoryVolume.ts";
+export * from "./MountEphemeralDisk.ts";

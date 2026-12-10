@@ -324,7 +324,7 @@ const toRuleBody = (rule: SecurityPolicyRule): SecurityPolicyRule => ({
   priority: rule.priority,
   action: rule.action,
   description: rule.description,
-  preview: rule.preview === true ? true : undefined,
+  preview: rule.priority === DEFAULT_RULE_PRIORITY ? rule.preview : rule.preview === true,
   match: rule.match,
   redirectOptions: rule.redirectOptions,
   rateLimitOptions: rule.rateLimitOptions,
