@@ -34,10 +34,15 @@
  * - `/throughput/:id?shape=&n=&group=` imports `n` events into an instance of a bench
  *   shape (`latency-model.ts`); `{ version }`. `/count/:key?shape=` answers how many events
  *   the shape's target has for the key, the least where there are several: see `throughput.ts`
+ * - `/lag/:id?n=&rate=` sends `n` `TickLagged` to an instance, `rate` a second, from inside
+ *   the front; `/lag/:id?mode=burst&n=` imports `n` at once; `{ sendMs }`.
+ *   `/lagged/:id?n=&budget=` waits until `LagMeter` has timed `n` of them, and answers
+ *   `{ samples }`: the milliseconds from each commit to the meter. See `lag.ts`
  */
 import * as Domain from "@alchemy.run/domain";
 import type { ImportOutOfOrder, UnexpectedVersion } from "@alchemy.run/domain";
 import * as Model from "@alchemy.run/domain/Model";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -54,6 +59,9 @@ import {
   FourC,
   FourD,
   FourTicked,
+  Lagged,
+  LaggedTicked,
+  LagLog,
   Logged,
   LoggedLog,
   LoggedTicked,
@@ -127,12 +135,14 @@ export const app = Effect.gen(function* () {
     shared: yield* Shared,
     spread: yield* Spread,
     logged: yield* Logged,
+    lagged: yield* Lagged,
   };
   const fours = [yield* FourA, yield* FourB, yield* FourC, yield* FourD];
   const chainSeconds = yield* ChainSecond;
   const groups = yield* SharedByGroup;
   const spreads = yield* SpreadView;
   const logs = yield* LoggedLog;
+  const lags = yield* LagLog;
   const vault = yield* Domain.Vault;
   // Only the model's next version has it.
   const replays = yield* Effect.serviceOption(CounterReplay);
@@ -202,6 +212,59 @@ export const app = Effect.gen(function* () {
         })();
         const receipt = yield* imported.pipe(Effect.orDie);
         return yield* HttpServerResponse.json({ version: receipt.version });
+      }
+      case "lag": {
+        // One lane of load on one instance, sent from inside the front.
+        const n = Number(url.searchParams.get("n") ?? "10");
+        const started = yield* Clock.currentTimeMillis;
+        if (url.searchParams.get("mode") === "burst") {
+          yield* shapes.lagged
+            .import(
+              Lagged.ref(id),
+              Array.from({ length: n }, () => new LaggedTicked({})),
+              { commandId: `lag:${id}`, expectedVersion: 0 },
+            )
+            .pipe(Effect.orDie);
+        } else {
+          const bench = yield* LatencyApi.clientInProcess.pipe(
+            Effect.provideService(Model.Internals, internals),
+          );
+          // On a fixed schedule from the start: a command that runs late
+          // doesn't push the ones after it back.
+          const interval = 1000 / Number(url.searchParams.get("rate") ?? "10");
+          for (let k = 0; k < n; k++) {
+            const wait = started + k * interval - (yield* Clock.currentTimeMillis);
+            if (wait > 0) yield* Effect.sleep(wait);
+            yield* bench.TickLagged({ id }, { consistency: "eventual" }).pipe(Effect.orDie);
+          }
+        }
+        return yield* HttpServerResponse.json({
+          sendMs: (yield* Clock.currentTimeMillis) - started,
+        });
+      }
+      case "lagged": {
+        // Wait until `LagMeter` has timed `n` of the instance's ticks.
+        const n = Number(url.searchParams.get("n") ?? "1");
+        const budget = Number(url.searchParams.get("budget") ?? "60") * 1000;
+        const started = yield* Clock.currentTimeMillis;
+        const read = Effect.gen(function* () {
+          const samples: Array<number> = [];
+          let after: number | undefined;
+          while (true) {
+            const page = yield* lags.list(Lagged.ref(id), { take: 1000, after });
+            for (const entry of page.entries) samples.push(entry.event.ms);
+            if (page.cursor === null) return samples;
+            after = page.cursor;
+          }
+        });
+        let samples = yield* read;
+        // A pause between reads: a loop of reads with none starves workerd's
+        // timers (cloudflare/workerd#9052).
+        while (samples.length < n && (yield* Clock.currentTimeMillis) - started < budget) {
+          yield* Effect.sleep("250 millis");
+          samples = yield* read;
+        }
+        return yield* HttpServerResponse.json({ samples });
       }
       case "count": {
         const counted = (read: Effect.Effect<Option.Option<{ readonly count: number }>, unknown>) =>
