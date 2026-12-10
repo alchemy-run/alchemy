@@ -8,7 +8,8 @@ import * as Rational from "effect/Rational";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type * as SchemaAST from "effect/SchemaAST";
+import * as SchemaAST from "effect/SchemaAST";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Brands from "./Brands.ts";
 import * as Compare from "./Compare.ts";
 import type { Sort, Term } from "./Smt.ts";
@@ -250,6 +251,81 @@ const isOptional = (ast: SchemaAST.AST): boolean =>
 const isOption = (ast: SchemaAST.AST): ast is SchemaAST.Declaration =>
   ast._tag === "Declaration" && representationOf(ast.annotations)?.id === `${ID}Option`;
 
+/** A class of `effect/Schema` and the fields its instances hold. */
+export interface SchemaClass {
+  readonly cls: Function;
+  readonly fields: SchemaAST.Objects;
+}
+
+const classes = new WeakMap<SchemaAST.AST, SchemaClass | undefined>();
+
+/**
+ * The class a declaration of `Schema.Class` is the type of, and the schema of
+ * its fields. `undefined` for any other schema. The class is the constructor
+ * of the instance the declaration's own decoding makes from no fields, which
+ * it does without checking them.
+ */
+export const classOf = (ast: SchemaAST.AST): SchemaClass | undefined => {
+  if (ast._tag !== "Declaration") return undefined;
+  if (classes.has(ast)) return classes.get(ast);
+  const [fields] = ast.typeParameters;
+  const constructor = ast.annotations?.["~constructor"];
+  const descriptor: unknown =
+    typeof constructor === "function" ? constructor(ast.typeParameters) : undefined;
+  const transformation =
+    typeof descriptor === "object" &&
+    descriptor !== null &&
+    "link" in descriptor &&
+    descriptor.link instanceof SchemaAST.Link
+      ? descriptor.link.transformation
+      : undefined;
+  // A class decodes its fields with a plain function, which makes the instance.
+  const decode =
+    transformation instanceof SchemaTransformation.Transformation
+      ? transformation.decode
+      : undefined;
+  const made = decode?._tag === "Transform" ? decode.transform({}) : undefined;
+  const found =
+    fields?._tag === "Objects" && typeof made === "object" && made !== null
+      ? { cls: made.constructor, fields }
+      : undefined;
+  classes.set(ast, found);
+  return found;
+};
+
+/** The value a literal schema allows. */
+const ofLiteral = (value: unknown, name: string): V =>
+  typeof value === "string"
+    ? Value.str(value)
+    : typeof value === "number"
+      ? Value.num(value)
+      : typeof value === "boolean"
+        ? Value.bool(value)
+        : typeof value === "bigint"
+          ? { _tag: "Big", value }
+          : { _tag: "Opaque", what: name };
+
+/**
+ * What a schema's `make` builds from the fields it is given: each field left
+ * out whose schema is a literal with a constructor default, as `Schema.tag`
+ * is, holds that literal.
+ */
+export const withDefaults = (value: V, ast: SchemaAST.AST): V => {
+  if (value._tag !== "Obj" || ast._tag !== "Objects") return value;
+  const fields: Record<string, V> = { ...value.fields };
+  for (const property of ast.propertySignatures) {
+    const key = String(property.name);
+    const type = property.type;
+    if (
+      fields[key] === undefined &&
+      type._tag === "Literal" &&
+      type.context?.constructorDefault !== undefined
+    )
+      fields[key] = ofLiteral(type.literal, key);
+  }
+  return Value.obj(fields, value.brand);
+};
+
 /** A check the prover does not read, and the part of a value it is on. */
 export interface Unread {
   /** The properties that lead to the part, from the top. */
@@ -298,9 +374,16 @@ export const unread = (schema: unknown, name: string): ReadonlyArray<Unread> => 
 export const MAX_ITEMS = 2;
 
 /**
+ * The most items above its least a list's schema may allow for the prover to
+ * try the list at every length: such a list is not bounded.
+ */
+export const MAX_UNROLLED = 6;
+
+/**
  * The items of a list an input holds, on this path: a length the run chooses,
- * and an input for each item. A list the schema lets grow past `MAX_ITEMS` is
- * tried only up to there, and the run says so.
+ * and an input for each item. A list the schema lets grow past `MAX_UNROLLED`
+ * items above its least is tried only up to `MAX_ITEMS` above it, and the run
+ * says so.
  */
 export const force = (list: V & { readonly _tag: "List" }, run: Run): V => {
   const known = run.lists.get(list.name);
@@ -314,8 +397,8 @@ export const force = (list: V & { readonly _tag: "List" }, run: Run): V => {
   const checks = checksOf(ast);
   const least = Math.max(ast.elements.length, checks.minLength);
   const most = ast.rest.length === 0 ? ast.elements.length : (checks.maxLength ?? Infinity);
-  const tried = Math.min(most, least + MAX_ITEMS);
-  if (tried < most) run.bounds.set(list.name, tried);
+  const tried = most - least <= MAX_UNROLLED ? most : least + MAX_ITEMS;
+  if (tried < most) run.bounds.set(list.name, { tried, most });
   const length = tried <= least ? least : least + run.choose(tried - least + 1);
   const items: Array<V> = [];
   for (let index = 0; index < length; index++) {
@@ -625,18 +708,8 @@ export const symbolic = (ast: SchemaAST.AST, name: string, run: Run, brand?: Bra
       return ast.rest.length <= 1 ? { _tag: "List", name, ast } : { _tag: "Opaque", what: name };
     case "Boolean":
       return { _tag: "Term", term: run.constant(name, "Bool") };
-    case "Literal": {
-      const value: unknown = ast.literal;
-      return typeof value === "string"
-        ? Value.str(value)
-        : typeof value === "number"
-          ? Value.num(value)
-          : typeof value === "boolean"
-            ? Value.bool(value)
-            : typeof value === "bigint"
-              ? { _tag: "Big", value }
-              : { _tag: "Opaque", what: name };
-    }
+    case "Literal":
+      return ofLiteral(ast.literal, name);
     case "Null":
       return Value.nil;
     case "Undefined":
@@ -697,8 +770,13 @@ export const symbolic = (ast: SchemaAST.AST, name: string, run: Run, brand?: Bra
             : run.choose(2) === 0
               ? Brands.success(symbolic(ast.typeParameters[0], `${name}.success`, run))
               : Brands.failure(symbolic(ast.typeParameters[1], `${name}.failure`, run));
-        default:
-          return { _tag: "Opaque", what: name };
+        default: {
+          // An instance of a class of `effect/Schema`: its fields, as the class's own.
+          const instance = classOf(ast);
+          return instance
+            ? symbolic(instance.fields, name, run, Value.dataBrand(instance.cls))
+            : { _tag: "Opaque", what: name };
+        }
       }
     default:
       return { _tag: "Opaque", what: name };
@@ -765,6 +843,11 @@ export const fits = (value: V, ast: SchemaAST.AST, run?: Run): string => {
           ? String(within(checksOf(ast), decimal))
           : all(checkFormulas(checksOf(ast), "Real", decimal.text));
       }
+      const instance = classOf(ast);
+      if (instance)
+        return value._tag === "Obj" && value.brand?.cls === instance.cls
+          ? fits(Value.obj(value.fields), instance.fields, run)
+          : "false";
       if (!isOption(ast) || !ast.typeParameters[0]) return "true";
       const option = Value.optionOf(value);
       if (!option) return "false";
@@ -999,8 +1082,15 @@ const sample = (ast: SchemaAST.AST): V | undefined => {
         if (made) return made;
       }
       return undefined;
-    case "Declaration":
-      return isOption(ast) ? Value.none : undefined;
+    case "Declaration": {
+      if (isOption(ast)) return Value.none;
+      const instance = classOf(ast);
+      if (!instance) return undefined;
+      const fields = sample(instance.fields);
+      return fields?._tag === "Obj"
+        ? Value.obj(fields.fields, Value.dataBrand(instance.cls))
+        : undefined;
+    }
     default:
       return undefined;
   }

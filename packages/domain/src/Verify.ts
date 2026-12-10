@@ -468,7 +468,7 @@ const OWN = (() => {
 const ASSUMPTIONS = [
   "whole numbers are exact: a number stays within ±2^53, and a bigint has no limit",
   "a duration an input holds is a whole number of milliseconds",
-  `a list, a hash set or a hash map an input holds has up to ${Symbolic.MAX_ITEMS} items more than its schema asks for`,
+  `a list, a hash set or a hash map an input holds has up to ${Symbolic.MAX_ITEMS} items more than its schema asks for, unless it is a list whose schema allows at most ${Symbolic.MAX_UNROLLED} more`,
   "an external system answers what its schema allows, and nothing else",
   "middleware lets every caller in: who sends a command is anyone its request context allows",
   "what a projection writes, and what a stream or a query gives, is not checked: only what a projection is given",

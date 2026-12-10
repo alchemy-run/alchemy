@@ -251,6 +251,17 @@ export const obj = (fields: Readonly<Record<string, V>>, brand?: Brand): V =>
 /** What a run keeps for an optional field it chose to leave out. */
 export const absent: V = { _tag: "Undef" };
 
+const dataBrands = new WeakMap<object, Brand>();
+
+/** The brand of a data class's instances: one for each class, so two of them compare as one class. */
+export const dataBrand = (cls: unknown): Brand => {
+  const known = dataBrands.get(cls as object);
+  if (known) return known;
+  const made: Brand = { kind: "Data", cls };
+  dataBrands.set(cls as object, made);
+  return made;
+};
+
 const OPTION: Brand = { kind: "Option", cls: undefined };
 
 /** `Option.none()`: there is one, as in the library. */
@@ -455,8 +466,12 @@ export class Run {
   readonly lists = new Map<string, V>();
   /** Each object an input holds with every field chosen, as this run settled it. */
   readonly settled = new WeakMap<object, V>();
-  /** The lists tried only up to a length, by name: longer ones were not looked at. */
-  readonly bounds = new Map<string, number>();
+  /**
+   * The lists tried only up to a length, by name: longer ones were not looked
+   * at. `most` is the length a list's schema allows, `Infinity` where it sets
+   * none; a list no schema describes has none.
+   */
+  readonly bounds = new Map<string, { readonly tried: number; readonly most?: number }>();
   /** The constants that are a `bigint`: they have no largest value. */
   readonly bigs = new Set<string>();
   /**

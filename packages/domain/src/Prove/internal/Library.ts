@@ -1736,7 +1736,8 @@ export const make = (host: Host) => {
   const streams = Streams.make(kit);
   const cells = Cells.make(kit, (key, args, site) => models[key]!(args, site));
   const exits = Exits.make(kit);
-  const optics = Optics.make(kit);
+  const schemas = Schemas.make(kit);
+  const optics = Optics.make(kit, schemas.checked);
   const folds = Folds.make(
     kit,
     (key, args, site) => models[key]!(args, site),
@@ -2358,7 +2359,7 @@ export const make = (host: Host) => {
     ...optics.models,
     ...rationals.models,
     ...folds.models,
-    ...Schemas.make(kit).models,
+    ...schemas.models,
   };
   /** Classes of the library other than `effect/Data`'s, each with what a class that extends it is. */
   const extending = new WeakMap<object, (name: string) => V>();
@@ -2728,7 +2729,8 @@ export const make = (host: Host) => {
     /** A class of the library the code makes an instance of with `new`: its model is what makes it. */
     constructed: (module: string, path: ReadonlyArray<string>): boolean =>
       (module === "effect/Cause" && path.length === 1 && path[0]!.endsWith("Error")) ||
-      (module === "effect/PubSub" && path.length === 1 && path[0]!.endsWith("Strategy")),
+      (module === "effect/PubSub" && path.length === 1 && path[0]!.endsWith("Strategy")) ||
+      (module === "effect/SchemaIssue" && path.length === 1 && Schemas.ISSUES.has(path[0]!)),
     /** A class a file declares by extending one of `effect/Data`'s: its own class, with the same fields. */
     subclass: (base: V, name: string): V | undefined => {
       const extended = extending.get(base);

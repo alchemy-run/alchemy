@@ -81,17 +81,6 @@ export const tagOfClass = (cls: unknown): string | undefined => {
   return tag;
 };
 
-const brands = new WeakMap<object, Brand>();
-
-/** The brand of a data class's instances: one for each class, so two of them compare as one class. */
-const dataBrand = (cls: unknown): Brand => {
-  const known = brands.get(cls as object);
-  if (known) return known;
-  const made: Brand = { kind: "Data", cls };
-  brands.set(cls as object, made);
-  return made;
-};
-
 export const fromHost = (value: unknown, name: string): V =>
   typeof value === "number"
     ? Value.num(value)
@@ -597,7 +586,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
     const length = run.observe(applied, "has a number of items", "Int", (value) =>
       Array.isArray(value) ? value.length : undefined,
     );
-    run.bounds.set(`what ${applied.name} returned`, Symbolic.MAX_ITEMS);
+    run.bounds.set(`what ${applied.name} returned`, { tried: Symbolic.MAX_ITEMS });
     const count = run.choose(Symbolic.MAX_ITEMS + 1);
     run.assume(`(= ${length.text} ${count})`);
     const list: V = {
@@ -1976,13 +1965,17 @@ export const make = (given: Loader, run: Run): Interpreter => {
             name: `${value.name}.make`,
             call: (args: ReadonlyArray<V>, at: Site) => constructData(value, args, at),
           };
-        // `AccountId.make(text)`: the text, when the schema allows it.
+        // `AccountId.make(text)`: the text, when the schema allows it. `Opened.make(fields)`
+        // of a `Schema.TaggedStruct` adds the tag its schema gives by default.
         if (key === "make" && Symbolic.typeOf(value.value) !== undefined) {
           const ast = Symbolic.typeOf(value.value)!;
           return {
             _tag: "Native",
             name: `${value.name}.make`,
-            call: ([made = Value.undef]) => Effect.as(refuses([[made, ast]]), made),
+            call: ([given = Value.undef]) => {
+              const made = Symbolic.withDefaults(given, ast);
+              return Effect.as(refuses([[made, ast]]), made);
+            },
           };
         }
         return (
@@ -2722,7 +2715,7 @@ export const make = (given: Loader, run: Run): Interpreter => {
       const tag = tagOfClass(cls.value);
       if (tag !== undefined) fields._tag = Value.str(tag);
     }
-    return Effect.as(refuses(checked), Value.obj(fields, dataBrand(cls.value)));
+    return Effect.as(refuses(checked), Value.obj(fields, Value.dataBrand(cls.value)));
   };
 
   const construct: (cls: V, args: ReadonlyArray<V>, site: Site) => Eval<V> = Effect.fnUntraced(
