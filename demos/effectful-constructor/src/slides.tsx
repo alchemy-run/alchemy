@@ -304,7 +304,7 @@ const Bridge: React.FC = () => {
           ...reveal(step >= 2, "fade"),
         }}
       >
-        one language both sides can read
+        one language both sides can speak
       </div>
     </div>
   );
@@ -1515,7 +1515,7 @@ export const slides: Slide[] = [
     title: "So consultants sold a workshop: event storming",
     heading: "So consultants sold a workshop: event storming",
     notes:
-      "So there's a problem in pretty much every business. On one side of the table, the business, talking about customers, withdrawals, fraud. On the other side, the engineers, talking about locks, queues and databases. Different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: something the business and the engineers can both read, and agree on.",
+      "So there's a problem in pretty much every business. On one side of the table, the business, talking about customers, withdrawals, fraud. On the other side, the engineers, talking about locks, queues and databases. Different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: one the business and the engineers can both speak.",
     build: "The two sides first. Then the workshop between them, then what it gives them.",
     body: () => <Bridge />,
   },
@@ -1526,7 +1526,7 @@ export const slides: Slide[] = [
     title: "Everyone at one wall, saying what happens",
     heading: "Everyone at one wall, saying what happens",
     notes:
-      "Here's how it works. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Time runs left to right: what happens first is on the left. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
+      "Here's how it works. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Time runs left to right: what happens first is on the left. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides speak the language of the wall. The engineers can finally talk to the business.",
     build: "Stick the notes on one at a time, in the order a workshop would.",
     body: () => (
       <Col gap={28} align="center">
