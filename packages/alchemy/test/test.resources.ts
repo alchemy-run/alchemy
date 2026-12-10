@@ -13,7 +13,7 @@ import { Unowned } from "@/AdoptPolicy";
 import { AlchemyContext } from "@/AlchemyContext.ts";
 import { Artifacts } from "@/Artifacts";
 import * as Binding from "@/Binding.ts";
-import { isResolved } from "@/Diff.ts";
+import { diffBindings, isResolved } from "@/Diff.ts";
 import * as ProviderLayer from "@/Local/ProviderLayer.ts";
 import { Platform, type Main, type PlatformProps } from "@/Platform.ts";
 import * as Provider from "@/Provider.ts";
@@ -129,6 +129,19 @@ export type BindingTargetProps = {
   name?: string;
   string?: string;
   replaceString?: string;
+  /**
+   * Like a Cloudflare Worker, which hashes its bindings into its metadata:
+   * plan an update whenever the bindings it is handed differ from the ones it
+   * persisted, or can't be read yet, and keep `env`, which it takes from its
+   * bindings, stable across an update that leaves them as they were.
+   */
+  comparesBindings?: boolean;
+  /**
+   * The `env` key whose bound value replaces it when it changes, read even
+   * from bindings it can't read all of, as a Daytona Sandbox reads the
+   * capabilities bound to it.
+   */
+  replacesOnBound?: string;
 };
 
 export interface BindingTarget extends Resource<
@@ -153,7 +166,7 @@ export const bindingTargetProvider = () =>
     Effect.gen(function* () {
       return {
         list: () => Effect.succeed([]),
-        diff: Effect.fn(function* ({ id, news = {}, olds = {}, newBindings }) {
+        diff: Effect.fn(function* ({ id, news = {}, olds = {}, oldBindings, newBindings }) {
           if (!isResolved(news)) return undefined;
           const hooks = Option.getOrUndefined(yield* Effect.serviceOption(TestResourceHooks));
           if (hooks?.diff && isResolved(newBindings)) {
@@ -166,12 +179,30 @@ export const bindingTargetProvider = () =>
               action: "replace",
             };
           }
-          if (n.name !== o.name || n.string !== o.string) {
+          const bound = (bindings: unknown, key: string) =>
+            (bindings as ResourceBinding[])
+              .map((binding) => (binding.data as { env?: Record<string, unknown> })?.env?.[key])
+              .find((value) => typeof value === "string");
+          if (
+            n.replacesOnBound &&
+            bound(newBindings, n.replacesOnBound) !== bound(oldBindings, n.replacesOnBound)
+          ) {
+            return { action: "replace" };
+          }
+          const bindingsChanged =
+            n.comparesBindings === true &&
+            (!isResolved(newBindings) ||
+              diffBindings(oldBindings, newBindings).some((b) => b.action !== "noop"));
+          if (n.name !== o.name || n.string !== o.string || bindingsChanged) {
             return {
               action: "update",
               // Like a Worker's `workerName`: unchanged by an update that
-              // keeps the name.
-              stables: n.name === o.name ? ["name"] : undefined,
+              // keeps the name. And like its `durableObjectNamespaces`, what
+              // it takes from its bindings is unchanged while they are.
+              stables:
+                n.name === o.name
+                  ? ["name", ...(n.comparesBindings && !bindingsChanged ? ["env"] : [])]
+                  : undefined,
             };
           }
           return undefined;
