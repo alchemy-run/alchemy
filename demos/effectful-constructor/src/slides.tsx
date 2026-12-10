@@ -191,7 +191,7 @@ const SIDES: { who: string; hue: string; words: string[]; mono?: boolean }[] = [
 ];
 /** `alone`: the two sides only, one a step, before anything joins them. */
 const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
-  const step = useSteps(alone ? 1 : 2);
+  const step = useSteps(2);
   const side = (s: (typeof SIDES)[number]) => (
     <div
       style={{
@@ -250,7 +250,43 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
       >
         {side(SIDES[1]!)}
       </div>
-      {alone ? null : (
+      {alone ? (
+        // Where event storming will go: for now, a line that doesn't get through.
+        <div style={{ position: "absolute", inset: 0, ...reveal(step >= 2, "fade") }}>
+          <svg width={1640} height={560} style={{ position: "absolute", inset: 0 }}>
+            <line
+              x1={450}
+              y1={290}
+              x2={1190}
+              y2={290}
+              stroke={tone.bad}
+              strokeWidth={4}
+              strokeDasharray="14 12"
+            />
+            <circle cx={820} cy={290} r={62} fill={brand.bg} stroke={tone.bad} strokeWidth={5} />
+            <path
+              d="M 790 260 L 850 320 M 850 260 L 790 320"
+              stroke={tone.bad}
+              strokeWidth={10}
+              strokeLinecap="round"
+            />
+          </svg>
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 400,
+              textAlign: "center",
+              fontFamily: hand,
+              fontSize: 50,
+              color: tone.bad,
+            }}
+          >
+            different concerns, different words
+          </div>
+        </div>
+      ) : (
         <>
           <svg
             width={1640}
@@ -1764,8 +1800,8 @@ export const slides: Slide[] = [
     title: "Every business has two sides of the table",
     heading: "Every business has two sides of the table",
     notes:
-      "First, some context, because this problem exists in pretty much every business. On one side of the table, the business: the people who know what the system should do. They talk about customers, withdrawals, fraud, refunds. On the other side, the engineers: the people who know how to build it. They talk about locks, queues, databases, retries. And they have to agree on what the system does. Here's how that usually goes.",
-    build: "The business first, then the engineers.",
+      "First, some context, because this problem exists in pretty much every business. On one side of the table, the business: the people who know what the system should do. They talk about customers, withdrawals, fraud, refunds. On the other side, the engineers: the people who know how to build it. They talk about locks, queues, databases, retries. And they have to agree on what the system does, but they don't share the words for it. So there's friction right in the middle. Here's how that usually goes.",
+    build: "The business first, then the engineers, then the line between them, crossed out.",
     body: () => <Bridge alone />,
   },
   {
