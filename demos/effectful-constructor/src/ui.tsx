@@ -23,14 +23,74 @@ export const Logo: React.FC<{ size: number }> = ({ size }) => (
 
 // ── Frame ────────────────────────────────────────────────────────────────
 
+/** A small copy of the stack, with a marker for how far down this slide is. */
+const Depth: React.FC<{ at: number }> = ({ at }) => {
+  const W = 92;
+  const H = 30;
+  const STEP = 26;
+  const plates: [string, string, number][] = [
+    ["AI", brand.violet, 0.18],
+    ["Domain", brand.ember, 1 - 0.7 * at],
+    ["Infrastructure", brand.moss, 0.3 + 0.7 * at],
+  ];
+  const y = STEP + H / 2 + at * STEP;
+  return (
+    <div style={{ position: "absolute", top: 30, right: 96, width: 330, height: 96 }}>
+      <svg width={330} height={96}>
+        {[...plates].reverse().map(([name, hue, o]) => {
+          const top = plates.findIndex((p) => p[0] === name) * STEP + 2;
+          const cx = 330 - W / 2 - 2;
+          return (
+            <polygon
+              key={name}
+              points={`${cx},${top} ${cx + W / 2},${top + H / 2} ${cx},${top + H} ${cx - W / 2},${top + H / 2}`}
+              fill={hue}
+              fillOpacity={o}
+              stroke={hue}
+              strokeOpacity={Math.max(o, 0.35)}
+              strokeWidth={2}
+              strokeLinejoin="round"
+            />
+          );
+        })}
+        <line x1={196} y1={y} x2={226} y2={y} stroke={brand.fg} strokeWidth={3} />
+        <path d={`M224,${y - 7} L236,${y} L224,${y + 7} z`} fill={brand.fg} />
+      </svg>
+      <div
+        style={{
+          position: "absolute",
+          right: 146,
+          top: y - 13,
+          fontSize: 19,
+          letterSpacing: 2.5,
+          textTransform: "uppercase",
+          fontWeight: 600,
+          whiteSpace: "nowrap",
+          color: at >= 0.5 ? brand.moss : brand.ember,
+        }}
+      >
+        {at >= 0.99
+          ? "infrastructure"
+          : at <= 0.01
+            ? "domain"
+            : at >= 0.5
+              ? "into infrastructure"
+              : "the domain, wired up"}
+      </div>
+    </div>
+  );
+};
+
 export const Frame: React.FC<{
   act?: string;
   title?: React.ReactNode;
   n?: number;
   /** Centre the body. Otherwise it starts at the left margin, so code doesn't move between slides. */
   center?: boolean;
+  /** Where the slide sits between the domain (0) and infrastructure (1). */
+  depth?: number;
   children?: React.ReactNode;
-}> = ({ act, title, n, center, children }) => (
+}> = ({ act, title, n, center, depth, children }) => (
   <AbsoluteFill style={{ background: brand.bg, color: brand.fg, fontFamily: sans }}>
     <div
       style={{
@@ -61,6 +121,7 @@ export const Frame: React.FC<{
         </span>
       ) : null}
     </div>
+    {depth !== undefined ? <Depth at={depth} /> : null}
     {title ? (
       <div
         style={{

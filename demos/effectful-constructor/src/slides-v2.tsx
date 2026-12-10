@@ -20,6 +20,8 @@ export type Slide = {
   build?: string;
   /** Centre the body: for diagrams. Code starts at the left margin. */
   center?: boolean;
+  /** How far down the stack this slide is: 0 is the domain, 1 is infrastructure. */
+  depth?: number;
   body: () => React.ReactNode;
 };
 

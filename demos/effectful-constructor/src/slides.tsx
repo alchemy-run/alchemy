@@ -418,6 +418,138 @@ const Report: React.FC = () => (
   </div>
 );
 
+/** Code, and what the framework writes for you from it, joined to the lines it comes from. */
+const Derived: React.FC<{
+  code: string;
+  size: number;
+  cards: { find: string; title: string; t: Tone; lines: string[] }[];
+  note: string;
+}> = ({ code, size, cards, note }) => {
+  const lh = Math.round(size * 1.55);
+  const rows = code.split("\n");
+  const at = (find: string) => 25 + lh * rows.findIndex((l) => l.includes(find)) + lh / 2;
+  const LEAD = 90;
+  const CARD = 64 + 34;
+  const tops: number[] = [];
+  for (const c of cards) {
+    const prev = tops.length
+      ? tops.at(-1)! + CARD + cards[tops.length - 1]!.lines.length * 38
+      : -Infinity;
+    tops.push(Math.max(at(c.find) - 40, prev + 24));
+  }
+  const height = tops.at(-1)! + CARD + cards.at(-1)!.lines.length * 38 + 90;
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start" }}>
+      <Code
+        code={code}
+        size={size}
+        labelWidth={0}
+        marks={cards.map((c) => ({ find: c.find, t: c.t }))}
+      />
+      <div style={{ position: "relative", flex: 1, minWidth: 560, height }}>
+        <svg width={LEAD} height={height} style={{ position: "absolute", left: 0, top: 0 }}>
+          {cards.map((c, i) => (
+            <g key={c.find}>
+              <line
+                x1={4}
+                y1={at(c.find)}
+                x2={LEAD}
+                y2={tops[i]! + 40}
+                stroke={tone[c.t]}
+                strokeWidth={3}
+              />
+              <circle cx={5} cy={at(c.find)} r={6} fill={tone[c.t]} />
+            </g>
+          ))}
+        </svg>
+        {cards.map((c, i) => (
+          <div
+            key={c.find}
+            style={{
+              position: "absolute",
+              left: LEAD,
+              top: tops[i],
+              width: 470,
+              boxSizing: "border-box",
+              padding: "18px 26px 22px",
+              borderRadius: 14,
+              border: `2px solid ${tone[c.t]}`,
+              background: brand.bgElevated,
+            }}
+          >
+            <div
+              style={{
+                fontSize: 20,
+                letterSpacing: 3,
+                textTransform: "uppercase",
+                fontWeight: 600,
+                color: tone[c.t],
+                marginBottom: 10,
+              }}
+            >
+              {c.title}
+            </div>
+            <div style={{ fontFamily: mono, fontSize: 25, lineHeight: "38px", whiteSpace: "pre" }}>
+              {c.lines.join("\n")}
+            </div>
+          </div>
+        ))}
+        <div
+          style={{
+            position: "absolute",
+            left: LEAD,
+            top: height - 70,
+            fontFamily: hand,
+            fontSize: 46,
+            color: tone.construct,
+          }}
+        >
+          {note}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** The stack, with an arrow from the domain down into infrastructure. */
+const Descent: React.FC = () => (
+  <div style={{ position: "relative" }}>
+    <Layers
+      active={["domain", "infra"]}
+      what={{
+        ai: "another talk",
+        domain: "what the business said",
+        infra: "what it runs on, and what it talks to",
+      }}
+    />
+    <svg width={1700} height={700} style={{ position: "absolute", inset: 0 }}>
+      <path
+        d="M 1560 330 C 1650 380, 1650 470, 1570 520"
+        fill="none"
+        stroke={tone.construct}
+        strokeWidth={5}
+        strokeDasharray="14 10"
+      />
+      <path d="M 1590 498 L 1556 530 L 1600 536 z" fill={tone.construct} />
+    </svg>
+    <div
+      style={{
+        position: "absolute",
+        left: 1470,
+        top: 395,
+        width: 150,
+        fontFamily: hand,
+        fontSize: 44,
+        lineHeight: 1,
+        textAlign: "right",
+        color: tone.construct,
+      }}
+    >
+      Layers
+    </div>
+  </div>
+);
+
 /** What the model needs from the world, and the part of the talk that gives it. */
 const WORLD: { x: number; y: number; name: string; what: string; hue: string }[] = [
   {
@@ -631,7 +763,37 @@ const Shredding: React.FC = () => (
   </div>
 );
 
-export const slides: Slide[] = [
+const DEPTH: Record<string, number> = {
+  "wall-code": 0,
+  command: 0,
+  rules: 0,
+  story: 0,
+  policy: 0,
+  saga: 0,
+  invariants: 0,
+  proved: 0,
+  broken: 0,
+  grounding: 0.1,
+  descent: 0.2,
+  platforms: 0.35,
+  projection: 0.35,
+  "ledger-store": 0.6,
+  "ledger-derived": 0.8,
+  query: 0.4,
+  sealed: 0.3,
+  shredding: 0.3,
+  shred: 0.4,
+  "shred-story": 0.4,
+  keys: 0.65,
+  "vault-aws": 0.85,
+  "layer-infra": 1,
+  "least-privilege": 1,
+  "stack-error": 1,
+  reconcile: 1,
+  "deploy-test": 1,
+};
+
+const deck: Slide[] = [
   {
     id: "title",
     heading: "Declare it. Verify it. Deploy it.",
@@ -1036,6 +1198,17 @@ export const slides: Slide[] = [
     body: () => <Grounding />,
   },
 
+  {
+    id: "descent",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "Every one of those lines is a Layer, and a Layer reaches down",
+    heading: "Every one of those lines is a Layer, and a Layer reaches down",
+    notes:
+      "And this is where the bottom of the stack comes in. Up here is what the business said. Down here is the real world: what it runs on, and what it talks to. The thing that joins them is a Layer. So for the rest of this talk we're going to walk downwards. Each time the model needs something real, we'll plug in a Layer, and each time we'll see a bit more infrastructure, until we're standing on the bottom layer.",
+    body: () => <Descent />,
+  },
+
   // ── The domain, on infrastructure ──────────────────────────────────────
   {
     id: "platforms",
@@ -1057,6 +1230,70 @@ export const slides: Slide[] = [
     notes:
       "Next: eventually you have to break out of the model and send its events to some other system. Say a ledger in a database, because that store is good at one particular query. That's a projection. You declare which events it takes. And you implement it as a Layer: grab your LedgerStore, take a batch of events, write them. That's it.",
   }),
+  {
+    id: "ledger-store",
+    act: `${DOMAIN} · deploy`,
+    title: "The ledger store is an interface, and a Layer puts it on a database",
+    heading: "The ledger store is an interface, and a Layer puts it on a database",
+    notes:
+      "So what is that LedgerStore? In the domain it's just an interface: record some rows, read an account's page. The model doesn't know more than that. And here's the Layer that makes it real. First real infrastructure of the talk. It declares a D1 database. That's a resource. It asks for the right to query it. That's a binding. And it returns the two methods, closing over them. So the Layer carries its own infrastructure with it. Provide this Layer, and you get the database.",
+    body: () => (
+      <Col gap={22} align="flex-start">
+        <Code
+          code={K.LEDGER_PORT}
+          size={23}
+          labelWidth={430}
+          marks={[
+            { find: "Context.Service<LedgerStore", t: "domain", label: "all the model knows" },
+          ]}
+        />
+        <Code
+          code={K.LEDGER_D1}
+          size={23}
+          labelWidth={430}
+          tints={[{ lines: [1, 1], t: "iac" }]}
+          marks={[
+            { find: "Cloudflare.D1.Database(", t: "iac", label: "a resource: a real database" },
+            {
+              find: "Cloudflare.D1.QueryDatabase(",
+              t: "construct",
+              label: "a binding: the right to query it",
+            },
+            { find: "record: (rows)", t: "runtime", label: "what runs, per batch" },
+          ]}
+        />
+      </Col>
+    ),
+  },
+  {
+    id: "ledger-derived",
+    act: `${INFRA} · declare`,
+    title: "And the configuration comes from that code. Nobody writes it",
+    heading: "And the configuration comes from that code. Nobody writes it",
+    notes:
+      "And here's what you get for declaring it that way. You've all written the stuff on the right by hand, in a config file, and then kept it in step with the code. Here nobody writes it. The resource becomes a D1 database, created on deploy. The binding becomes a d1 binding on whatever Worker runs this Layer, with that database's id filled in. It comes from the code, so it can't drift from the code. And the code asked to query one database, so that's all it gets.",
+    body: () => (
+      <Derived
+        code={K.LEDGER_D1}
+        size={23}
+        note="derived, so it can’t drift"
+        cards={[
+          {
+            find: "Cloudflare.D1.Database(",
+            title: "created on deploy",
+            t: "iac",
+            lines: ["D1 database", "  LedgerDatabase"],
+          },
+          {
+            find: "Cloudflare.D1.QueryDatabase(",
+            title: "bound to the Worker",
+            t: "construct",
+            lines: ['{ type: "d1",', '  name: "LedgerDatabase",', "  databaseId: \u2026 }"],
+          },
+        ]}
+      />
+    ),
+  },
   {
     id: "query",
     act: `${DOMAIN} · deploy`,
@@ -1171,8 +1408,8 @@ export const slides: Slide[] = [
   {
     id: "vault-aws",
     act: `${DOMAIN} · deploy`,
-    title: "And that Layer declares its own infrastructure",
-    heading: "And that Layer declares its own infrastructure",
+    title: "And on AWS, that Layer brings a table, a key, and five bindings",
+    heading: "And on AWS, that Layer brings a table, a key, and five bindings",
     notes:
       "Here's the AWS one in full, and look what's in it. A DynamoDB table. A KMS key. Those are resources: real infrastructure, declared right here next to the Layer that uses them. And at the bottom, the access it needs: get, put and delete an item, generate a data key, decrypt. Those are bindings. Nobody wrote an IAM policy, and nobody wrote any YAML. So a privacy rule that started as a sentence from legal ends up as a KMS key with exactly the right permissions. To see how, we have to go down a layer.",
     body: () => (
@@ -1199,19 +1436,9 @@ export const slides: Slide[] = [
 
   // ── Infrastructure ─────────────────────────────────────────────────────
   keep("layer-infra", {
+    title: "And that's the bottom layer: infrastructure, declared like everything else",
     notes:
-      "The bottom layer is infrastructure: resources, and the bindings between them. It's declared the same way the domain is.",
-  }),
-  keep("extend", {
-    act: `${INFRA} · declare`,
-    title: "Declare resources, and the bindings between them",
-    notes:
-      "Here's infrastructure, declared. What you yield can be a resource: an SQS queue, with its settings. That's a node. And you can yield a binding, which is an edge to that node. This one says I may send to the queue. This one says I consume from it, ten messages at a time. And it returns an interface, enqueue, that closes over send. So the code on the left is the graph on the right. You didn't say how to create a queue, or in what order. You said what should exist.",
-  }),
-  keep("infra", {
-    act: `${INFRA} · declare`,
-    notes:
-      "And the configuration is derived from that. You've all written the YAML on the right by hand. Here nobody writes it. The resource becomes an SQS queue with that timeout. The send binding becomes an IAM statement on whatever hosts this code: allow SendMessage, on this queue and nothing else. The consumer becomes an event source mapping. Each binding asks for exactly the access it uses, so least privilege is the default, and the policy can't drift from the code, because it comes from the code.",
+      "So we've landed on the bottom layer. Everything we just plugged in, the platform, the ledger's database, the keys, is infrastructure: resources, and the bindings between them. It's declared just like the domain is. So what checks this layer?",
   }),
   {
     id: "least-privilege",
@@ -1318,3 +1545,5 @@ export const slides: Slide[] = [
     ),
   },
 ];
+
+export const slides: Slide[] = deck.map((s) => ({ ...s, depth: DEPTH[s.id] }));
