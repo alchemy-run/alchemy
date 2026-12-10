@@ -868,7 +868,8 @@ const Reach: React.FC = () => {
           <div
             style={{
               position: "absolute",
-              left: 20,
+              // Clear of the arrows that come down into the band.
+              left: name === "Domain" ? 316 : 20,
               top: 10,
               fontSize: 18,
               letterSpacing: 3,
