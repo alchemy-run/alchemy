@@ -189,8 +189,9 @@ const SIDES: { who: string; hue: string; words: string[]; mono?: boolean }[] = [
     mono: true,
   },
 ];
-const Bridge: React.FC = () => {
-  const step = useSteps(2);
+/** `alone`: the two sides only, one a step, before anything joins them. */
+const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
+  const step = useSteps(alone ? 1 : 2);
   const side = (s: (typeof SIDES)[number]) => (
     <div
       style={{
@@ -239,73 +240,86 @@ const Bridge: React.FC = () => {
   return (
     <div style={{ position: "relative", width: 1640, height: 560 }}>
       <div style={{ position: "absolute", left: 0, top: 70 }}>{side(SIDES[0]!)}</div>
-      <div style={{ position: "absolute", right: 0, top: 70 }}>{side(SIDES[1]!)}</div>
-      <svg
-        width={1640}
-        height={560}
-        style={{ position: "absolute", inset: 0, ...reveal(step >= 1, "fade") }}
-      >
-        {[
-          [450, 600, tone.domain],
-          [1190, 1040, tone.runtime],
-        ].map(([x1, x2, hue]) => (
-          <line
-            key={String(x1)}
-            x1={x1}
-            y1={290}
-            x2={x2}
-            y2={290}
-            stroke={String(hue)}
-            strokeWidth={4}
-            strokeDasharray="12 10"
-          />
-        ))}
-      </svg>
       <div
         style={{
           position: "absolute",
-          left: 600,
-          top: 150,
-          width: 440,
-          ...reveal(step >= 1, "rise"),
-        }}
-      >
-        <div style={{ position: "relative", height: 230, marginLeft: 6 }}>
-          {MINI.map(([kind, x, y, tilt]) => (
-            <div key={kind} style={{ position: "absolute", left: x, top: y }}>
-              <Sticky kind={kind} w={92} h={92} tilt={tilt}>
-                {" "}
-              </Sticky>
-            </div>
-          ))}
-        </div>
-        <div
-          style={{
-            fontFamily: serif,
-            fontSize: 50,
-            fontWeight: 600,
-            textAlign: "center",
-            marginTop: 8,
-          }}
-        >
-          Event storming
-        </div>
-      </div>
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
           right: 0,
-          top: 480,
-          textAlign: "center",
-          fontFamily: hand,
-          fontSize: 50,
-          color: tone.construct,
-          ...reveal(step >= 2, "fade"),
+          top: 70,
+          ...(alone ? reveal(step >= 1, "right") : {}),
         }}
       >
-        one language both sides can speak
+        {side(SIDES[1]!)}
       </div>
+      {alone ? null : (
+        <>
+          <svg
+            width={1640}
+            height={560}
+            style={{ position: "absolute", inset: 0, ...reveal(step >= 1, "fade") }}
+          >
+            {[
+              [450, 600, tone.domain],
+              [1190, 1040, tone.runtime],
+            ].map(([x1, x2, hue]) => (
+              <line
+                key={String(x1)}
+                x1={x1}
+                y1={290}
+                x2={x2}
+                y2={290}
+                stroke={String(hue)}
+                strokeWidth={4}
+                strokeDasharray="12 10"
+              />
+            ))}
+          </svg>
+          <div
+            style={{
+              position: "absolute",
+              left: 600,
+              top: 150,
+              width: 440,
+              ...reveal(step >= 1, "rise"),
+            }}
+          >
+            <div style={{ position: "relative", height: 230, marginLeft: 6 }}>
+              {MINI.map(([kind, x, y, tilt]) => (
+                <div key={kind} style={{ position: "absolute", left: x, top: y }}>
+                  <Sticky kind={kind} w={92} h={92} tilt={tilt}>
+                    {" "}
+                  </Sticky>
+                </div>
+              ))}
+            </div>
+            <div
+              style={{
+                fontFamily: serif,
+                fontSize: 50,
+                fontWeight: 600,
+                textAlign: "center",
+                marginTop: 8,
+              }}
+            >
+              Event storming
+            </div>
+          </div>
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 480,
+              textAlign: "center",
+              fontFamily: hand,
+              fontSize: 50,
+              color: tone.construct,
+              ...reveal(step >= 2, "fade"),
+            }}
+          >
+            one language both sides can speak
+          </div>
+        </>
+      )}
     </div>
   );
 };
@@ -1744,13 +1758,24 @@ export const slides: Slide[] = [
 
   // ── The room ───────────────────────────────────────────────────────────
   {
+    id: "sides",
+    center: true,
+    act: ROOM,
+    title: "Every business has two sides of the table",
+    heading: "Every business has two sides of the table",
+    notes:
+      "First, some context, because this problem exists in pretty much every business. On one side of the table, the business: the people who know what the system should do. They talk about customers, withdrawals, fraud, refunds. On the other side, the engineers: the people who know how to build it. They talk about locks, queues, databases, retries. And they have to agree on what the system does. Here's how that usually goes.",
+    build: "The business first, then the engineers.",
+    body: () => <Bridge alone />,
+  },
+  {
     id: "room",
     center: true,
     act: ROOM,
     title: "A meeting you've sat through",
     heading: "A meeting you've sat through",
     notes:
-      "There's a manager in the room, someone who actually runs the business. And there are the engineers. The manager says: when a customer takes out more than they have, refuse it. And an engineer says: is that a row lock or optimistic concurrency? The manager says: and tell them their balance. And the engineers are now arguing with each other about which database, and whether it needs a queue. The manager isn't in that conversation any more. They just want the system to work this way. Both sides are right, and they're talking past each other.",
+      "So imagine the meeting. The manager says: when a customer takes out more than they have, refuse it. And an engineer says: is that a row lock or optimistic concurrency? The manager says: and tell them their balance. And the engineers are now arguing with each other about which database, and whether it needs a queue. The manager isn't in that conversation any more. They just want the system to work this way. Both sides are right, and they're talking past each other.",
     build: "Bubbles arrive one at a time. The engineers' ones overlap each other.",
     body: () => (
       <div style={{ width: 1640 }}>
@@ -1785,7 +1810,7 @@ export const slides: Slide[] = [
     title: "So consultants sold a workshop: event storming",
     heading: "So consultants sold a workshop: event storming",
     notes:
-      "So there's a problem in pretty much every business. On one side of the table, the business, talking about customers, withdrawals, fraud. On the other side, the engineers, talking about locks, queues and databases. Different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: one the business and the engineers can both speak.",
+      "Same two sides of the table: different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: one the business and the engineers can both speak.",
     build: "The two sides first. Then the workshop between them, then what it gives them.",
     body: () => <Bridge />,
   },
