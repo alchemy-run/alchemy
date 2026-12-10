@@ -7,8 +7,6 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { ScopedPlanStatusSession } from "alchemy/Report";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
-import { Stack } from "alchemy/Stack";
-import { isActionState, State } from "alchemy/State/State";
 import { diffTags } from "alchemy/Tags";
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
@@ -280,8 +278,8 @@ export interface Bucket extends Resource<
       blockedEncryptionTypes: string[];
     };
     /**
-     * Event notification targets Alchemy owns (`<id>:<target>` keys), and
-     * whether it owns EventBridge delivery, as observed.
+     * Event notification targets (`<id>:<target>` keys) and whether
+     * EventBridge delivery is enabled, as observed.
      */
     notifications?: {
       lambdaFunctions: string[];
@@ -574,9 +572,9 @@ export interface BucketLookup {
  * the delivery permissions: Lambda invokes directly, while servers consume an SQS queue.
  *
  * Notification bindings reconcile Lambda, SQS, SNS, and EventBridge destinations.
- * Removing a binding removes the targets Alchemy manages while preserving external
- * configurations, including identical pre-existing targets. EventBridge ownership
- * is recorded in a reserved bucket tag so interrupted deployments can recover.
+ * Together they are the bucket's whole notification configuration: every deploy
+ * converges S3 to exactly the declared targets, so targets added outside Alchemy,
+ * including those on an adopted bucket, are removed.
  *
  * **Example:** Process object creation events
  * ```typescript
@@ -809,13 +807,12 @@ export const BucketProvider = () =>
           Effect.catchTag("NoSuchTagSet", () => Effect.succeed<Record<string, string>>({})),
         );
 
-      const eventBridgeOwnerTag = "alchemy:notifications:eventbridge";
-      // The tags `alchemy drift` compares: the EventBridge ownership marker
-      // is notification bookkeeping, not a user tag.
-      const withoutOwnerTag = (tags: Record<string, string>) =>
-        Object.fromEntries(Object.entries(tags).filter(([key]) => key !== eventBridgeOwnerTag));
-      const readBucketTags = (bucketName: string) =>
-        fetchBucketTags(bucketName).pipe(Effect.map(withoutOwnerTag));
+      /**
+       * Earlier releases marked EventBridge ownership with this tag. Notifications
+       * are now fully owned, so the marker is removed whenever it is observed.
+       */
+      const legacyEventBridgeOwnerTag = "alchemy:notifications:eventbridge";
+      const readBucketTags = fetchBucketTags;
       const notificationOwner = (bucketName: string) =>
         Effect.sync(
           () =>
@@ -843,12 +840,8 @@ export const BucketProvider = () =>
         // equals news.tags and would otherwise look like a no-op).
         const previousTags = oldTags ?? (yield* fetchBucketTags(bucketName));
         const desiredTags = { ...newTags };
-        delete desiredTags[eventBridgeOwnerTag];
-        if (previousTags[eventBridgeOwnerTag]) {
-          desiredTags[eventBridgeOwnerTag] = previousTags[eventBridgeOwnerTag];
-        }
         const { removed, upsert } = diffTags(previousTags, desiredTags);
-        const expected = withoutOwnerTag(desiredTags);
+        const expected = desiredTags;
 
         yield* Effect.logInfo(
           `S3 Bucket ${operation}: bucket=${bucketName} removedTags=${removed.length} upsertTags=${Object.keys(upsert).length}`,
@@ -857,9 +850,9 @@ export const BucketProvider = () =>
         if (
           removed.length === 0 &&
           Object.keys(upsert).length === 0 &&
-          settled(previous, withoutOwnerTag(previousTags))
+          settled(previous, previousTags)
         ) {
-          return withoutOwnerTag(previousTags);
+          return previousTags;
         }
         const written = settle(readBucketTags(bucketName), (observed) =>
           deepEqual(observed, expected),
@@ -978,69 +971,6 @@ export const BucketProvider = () =>
             .map((rule) => [rule.Name?.toLowerCase(), rule.Value])
             .sort(([a, av], [b, bv]) => `${a}:${av}`.localeCompare(`${b}:${bv}`)),
         });
-      const readManagedNotifications = Effect.fn(function* (
-        fqn: string,
-        instanceId: string,
-        output: Bucket["Attributes"] | undefined,
-      ) {
-        if (!output || output.managedNotificationConfiguration !== undefined) {
-          return output?.managedNotificationConfiguration;
-        }
-        const stack = yield* Stack;
-        const state = yield* yield* State;
-        const row = yield* state.get({
-          stack: stack.name,
-          stage: stack.stage,
-          fqn,
-        });
-        if (
-          !row ||
-          isActionState(row) ||
-          row.resourceType !== "AWS.S3.Bucket" ||
-          row.fqn !== fqn ||
-          row.instanceId !== instanceId ||
-          row.attr?.bucketName !== output.bucketName ||
-          (row.status !== "created" &&
-            row.status !== "updated" &&
-            row.status !== "replaced" &&
-            row.status !== "updating") ||
-          (row.status === "updating" && row.adopting)
-        ) {
-          return undefined;
-        }
-        // An updating row contains the new bindings; only its old snapshot proves ownership.
-        const previous = row.status === "updating" ? row.old : row;
-        if (
-          previous.attr?.bucketName !== output.bucketName ||
-          previous.attr?.bucketArn !== output.bucketArn ||
-          previous.attr?.accountId !== output.accountId ||
-          previous.attr?.region !== output.region
-        ) {
-          return undefined;
-        }
-        const managed: s3.NotificationConfiguration | undefined =
-          previous.attr.managedNotificationConfiguration;
-        if (managed !== undefined) return managed;
-        const bindings: ResourceBinding<Bucket["Binding"]>[] = previous.bindings ?? [];
-        if (!isResolved(bindings)) return undefined;
-        const legacy = bindings.flatMap(
-          ({ data }) => data.notificationConfiguration?.LambdaFunctionConfigurations ?? [],
-        );
-        if (legacy.length === 0) return undefined;
-        const observed = yield* s3.getBucketNotificationConfiguration({
-          Bucket: output.bucketName,
-        });
-        return {
-          LambdaFunctionConfigurations: (observed.LambdaFunctionConfigurations ?? []).filter(
-            (target) =>
-              legacy.some(
-                (old) =>
-                  (old.Id === undefined || old.Id === target.Id) &&
-                  notificationTargetKey(old) === notificationTargetKey(target),
-              ),
-          ),
-        } satisfies s3.NotificationConfiguration;
-      });
       const notificationKey = (config: s3.NotificationConfiguration) => {
         const targets = (values: NotificationTarget[] = []) =>
           values.map((target) => `${target.Id ?? ""}:${notificationTargetKey(target)}`).sort();
@@ -1051,16 +981,22 @@ export const BucketProvider = () =>
           eventBridge: config.EventBridgeConfiguration !== undefined,
         });
       };
+      /**
+       * The bucket's complete notification configuration: exactly what its
+       * bindings declare. Targets get stable ids, and identical targets
+       * declared by several bindings collapse into one (S3 rejects overlaps).
+       */
       const desiredNotifications = (
         bindings: ResourceBinding<Bucket["Binding"]>[],
         owner: string,
       ) =>
         Effect.sync(() => {
-          const desired: s3.NotificationConfiguration = {
-            LambdaFunctionConfigurations: [],
-            QueueConfigurations: [],
-            TopicConfigurations: [],
-          };
+          const desired = {
+            LambdaFunctionConfigurations: [] as s3.LambdaFunctionConfiguration[],
+            QueueConfigurations: [] as s3.QueueConfiguration[],
+            TopicConfigurations: [] as s3.TopicConfiguration[],
+          } satisfies s3.NotificationConfiguration;
+          let eventBridge = false;
           for (const { sid, data } of bindings) {
             const config = data.notificationConfiguration;
             if (!config) continue;
@@ -1070,95 +1006,40 @@ export const BucketProvider = () =>
                 .update(JSON.stringify([sid, value.Id ?? notificationTargetKey(value)]))
                 .digest("hex")}`,
             });
-            desired.LambdaFunctionConfigurations!.push(
+            desired.LambdaFunctionConfigurations.push(
               ...(config.LambdaFunctionConfigurations ?? []).map(target),
             );
-            desired.QueueConfigurations!.push(...(config.QueueConfigurations ?? []).map(target));
-            desired.TopicConfigurations!.push(...(config.TopicConfigurations ?? []).map(target));
-            if (config.EventBridgeConfiguration !== undefined) {
-              desired.EventBridgeConfiguration = {};
-            }
+            desired.QueueConfigurations.push(...(config.QueueConfigurations ?? []).map(target));
+            desired.TopicConfigurations.push(...(config.TopicConfigurations ?? []).map(target));
+            if (config.EventBridgeConfiguration !== undefined) eventBridge = true;
           }
-          return desired;
-        });
-      const mergeNotifications = (
-        existing: s3.NotificationConfiguration,
-        desired: s3.NotificationConfiguration,
-        previous: s3.NotificationConfiguration | undefined,
-        owner: string,
-        ownsEventBridge: boolean,
-      ): s3.NotificationConfiguration => {
-        const targets = <T extends NotificationTarget>(
-          observed: T[] = [],
-          wanted: T[] = [],
-          managed: T[] = [],
-        ): T[] => {
-          const managedIds = new Set(managed.flatMap((target) => (target.Id ? [target.Id] : [])));
-          const external = observed.filter(
-            (target) =>
-              !(
-                target.Id?.startsWith(owner) && /^[0-9a-f]{64}$/.test(target.Id.slice(owner.length))
-              ) && !managedIds.has(target.Id ?? ""),
-          );
-          const satisfied = new Set(external.map(notificationTargetKey));
-          return [
-            ...external,
-            ...[...wanted]
+          const unique = <T extends NotificationTarget>(targets: T[]): T[] => {
+            const seen = new Set<string>();
+            return [...targets]
               .sort((a, b) => (a.Id ?? "").localeCompare(b.Id ?? ""))
               .filter((target) => {
                 const key = notificationTargetKey(target);
-                if (satisfied.has(key)) return false;
-                satisfied.add(key);
+                if (seen.has(key)) return false;
+                seen.add(key);
                 return true;
-              }),
-          ];
-        };
-        return {
-          LambdaFunctionConfigurations: targets(
-            existing.LambdaFunctionConfigurations,
-            desired.LambdaFunctionConfigurations,
-            previous?.LambdaFunctionConfigurations,
-          ),
-          QueueConfigurations: targets(
-            existing.QueueConfigurations,
-            desired.QueueConfigurations,
-            previous?.QueueConfigurations,
-          ),
-          TopicConfigurations: targets(
-            existing.TopicConfigurations,
-            desired.TopicConfigurations,
-            previous?.TopicConfigurations,
-          ),
-          ...(desired.EventBridgeConfiguration !== undefined ||
-          (existing.EventBridgeConfiguration !== undefined && !ownsEventBridge)
-            ? { EventBridgeConfiguration: {} }
-            : {}),
-        };
-      };
-      /**
-       * The notification targets `alchemy drift` compares: only the targets
-       * Alchemy owns (stable owner-prefixed ids) and whether it owns the
-       * EventBridge switch. External targets are not managed.
-       */
-      const projectNotifications = (
-        config: s3.NotificationConfiguration,
-        owner: string,
-        ownsEventBridge: boolean,
-      ) => {
-        const owned = (targets: NotificationTarget[] = []) =>
-          targets
-            .filter(
-              (target) =>
-                target.Id?.startsWith(owner) &&
-                /^[0-9a-f]{64}$/.test(target.Id.slice(owner.length)),
-            )
-            .map((target) => `${target.Id}:${notificationTargetKey(target)}`)
-            .sort();
+              });
+          };
+          return {
+            LambdaFunctionConfigurations: unique(desired.LambdaFunctionConfigurations),
+            QueueConfigurations: unique(desired.QueueConfigurations),
+            TopicConfigurations: unique(desired.TopicConfigurations),
+            ...(eventBridge ? { EventBridgeConfiguration: {} } : {}),
+          } satisfies s3.NotificationConfiguration;
+        });
+      /** The notification configuration `alchemy drift` compares. */
+      const projectNotifications = (config: s3.NotificationConfiguration) => {
+        const targets = (values: NotificationTarget[] = []) =>
+          values.map((target) => `${target.Id}:${notificationTargetKey(target)}`).sort();
         const projected = {
-          lambdaFunctions: owned(config.LambdaFunctionConfigurations),
-          queues: owned(config.QueueConfigurations),
-          topics: owned(config.TopicConfigurations),
-          eventBridge: ownsEventBridge && config.EventBridgeConfiguration !== undefined,
+          lambdaFunctions: targets(config.LambdaFunctionConfigurations),
+          queues: targets(config.QueueConfigurations),
+          topics: targets(config.TopicConfigurations),
+          eventBridge: config.EventBridgeConfiguration !== undefined,
         };
         return projected.lambdaFunctions.length === 0 &&
           projected.queues.length === 0 &&
@@ -1167,89 +1048,40 @@ export const BucketProvider = () =>
           ? undefined
           : projected;
       };
-      const readBucketNotifications = Effect.fn(function* (bucketName: string, owner: string) {
-        const [config, tags] = yield* Effect.all(
-          [
-            s3.getBucketNotificationConfiguration({ Bucket: bucketName }),
-            fetchBucketTags(bucketName),
-          ],
-          { concurrency: "unbounded" },
-        );
-        return projectNotifications(config, owner, tags[eventBridgeOwnerTag] === owner);
-      });
+      const readBucketNotifications = (bucketName: string) =>
+        s3
+          .getBucketNotificationConfiguration({ Bucket: bucketName })
+          .pipe(Effect.map(projectNotifications));
 
       const syncBucketNotifications = Effect.fn(function* ({
         bucketName,
         bindings,
-        previous,
         session,
         operation,
       }: {
         bucketName: string;
         session: ScopedPlanStatusSession;
         bindings: ResourceBinding<Bucket["Binding"]>[];
-        previous: s3.NotificationConfiguration | undefined;
         operation: "create" | "update";
       }) {
-        const owner = yield* notificationOwner(bucketName);
-        const desired = yield* desiredNotifications(bindings, owner);
+        const desired = yield* desiredNotifications(bindings, yield* notificationOwner(bucketName));
         const existing = yield* s3.getBucketNotificationConfiguration({
           Bucket: bucketName,
         });
-        const tags = yield* fetchBucketTags(bucketName);
-        let ownsEventBridge = tags[eventBridgeOwnerTag] === owner;
-        if (
-          desired.EventBridgeConfiguration !== undefined &&
-          existing.EventBridgeConfiguration === undefined &&
-          !ownsEventBridge
-        ) {
-          // Record ownership before enabling so interrupted writes remain recoverable.
-          yield* s3.putBucketTagging({
-            Bucket: bucketName,
-            Tagging: {
-              TagSet: Object.entries({
-                ...tags,
-                [eventBridgeOwnerTag]: owner,
-              }).map(([Key, Value]) => ({ Key, Value })),
-            },
-          });
-          ownsEventBridge = true;
-        }
-        const next = mergeNotifications(existing, desired, previous, owner, ownsEventBridge);
-        if (notificationKey(existing) !== notificationKey(next)) {
+        if (notificationKey(existing) !== notificationKey(desired)) {
           yield* Effect.logInfo(
             `S3 Bucket ${operation}: applying notification configuration to ${bucketName}`,
           );
           yield* s3.putBucketNotificationConfiguration({
             Bucket: bucketName,
-            NotificationConfiguration: next,
+            NotificationConfiguration: desired,
             // Destination policies can reconcile later in the same binding cycle.
             SkipDestinationValidation: true,
           });
           yield* session.note(`Updated bucket notifications: ${bucketName}`);
         }
-        if (desired.EventBridgeConfiguration === undefined && ownsEventBridge) {
-          delete tags[eventBridgeOwnerTag];
-          if (Object.keys(tags).length > 0) {
-            yield* s3.putBucketTagging({
-              Bucket: bucketName,
-              Tagging: {
-                TagSet: Object.entries(tags).map(([Key, Value]) => ({
-                  Key,
-                  Value,
-                })),
-              },
-            });
-          } else {
-            yield* s3.deleteBucketTagging({ Bucket: bucketName });
-          }
-        }
-        const expected = projectNotifications(
-          next,
-          owner,
-          desired.EventBridgeConfiguration !== undefined,
-        );
-        const observed = yield* settle(readBucketNotifications(bucketName, owner), (observed) =>
+        const expected = projectNotifications(desired);
+        const observed = yield* settle(readBucketNotifications(bucketName), (observed) =>
           deepEqual(observed, expected),
         );
         return { managed: desired, observed };
@@ -1934,7 +1766,6 @@ export const BucketProvider = () =>
         bucketName: string,
         props: BucketProps,
       ) {
-        const owner = yield* notificationOwner(bucketName);
         const managed = <A, E, R>(isManaged: boolean, read: () => Effect.Effect<A, E, R>) =>
           isManaged ? read() : Effect.undefined;
         return yield* Effect.all(
@@ -1942,7 +1773,7 @@ export const BucketProvider = () =>
             tags: readBucketTags(bucketName),
             policy: readBucketPolicy(bucketName),
             encryption: readBucketEncryption(bucketName).pipe(Effect.map(projectEncryption)),
-            notifications: readBucketNotifications(bucketName, owner),
+            notifications: readBucketNotifications(bucketName),
             versioning: managed(
               props.versioning !== undefined || props.mfaDelete !== undefined,
               () =>
@@ -2054,7 +1885,7 @@ export const BucketProvider = () =>
             accountId,
           };
         }),
-        read: Effect.fn(function* ({ id, fqn, instanceId, olds, output }) {
+        read: Effect.fn(function* ({ id, olds, output }) {
           const bucketName = output?.bucketName ?? (yield* createBucketName(id, olds ?? {}));
           const { accountId, region } = yield* AWSEnvironment.current;
           const exists = yield* s3
@@ -2074,23 +1905,11 @@ export const BucketProvider = () =>
             bucketRegionalDomainName: `${bucketName}.s3.${region}.${dnsSuffixOf(region)}` as const,
             region,
             accountId,
-            managedNotificationConfiguration: yield* readManagedNotifications(
-              fqn,
-              instanceId,
-              output,
-            ),
+            managedNotificationConfiguration: output?.managedNotificationConfiguration,
             ...(yield* observeBucketConfiguration(bucketName, olds ?? {})),
           };
         }),
-        diff: Effect.fn(function* ({
-          id,
-          fqn,
-          instanceId,
-          news = {},
-          olds = {},
-          output,
-          newBindings,
-        }) {
+        diff: Effect.fn(function* ({ id, news = {}, olds = {}, output, newBindings }) {
           if (!isResolved(news)) return undefined;
           const oldBucketName = yield* createBucketName(id, olds);
           const newBucketName = yield* createBucketName(id, news);
@@ -2120,37 +1939,26 @@ export const BucketProvider = () =>
             ) {
               return { action: "update" } as const;
             }
-            const previous = yield* readManagedNotifications(fqn, instanceId, output);
-            if (output.managedNotificationConfiguration === undefined && previous !== undefined) {
-              return { action: "update" } as const;
-            }
-            const owner = yield* notificationOwner(output.bucketName);
+            // Bindings hold peers' outputs during a cycle; compare against
+            // what the last reconcile declared until they resolve.
             const desired = isResolved(newBindings)
-              ? yield* desiredNotifications(newBindings, owner)
-              : previous;
+              ? yield* desiredNotifications(
+                  newBindings,
+                  yield* notificationOwner(output.bucketName),
+                )
+              : output.managedNotificationConfiguration;
             if (desired) {
-              const notifications = yield* s3
-                .getBucketNotificationConfiguration({
-                  Bucket: output.bucketName,
-                })
-                .pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
-              const tags: Record<string, string> = notifications
-                ? yield* fetchBucketTags(output.bucketName)
-                : {};
+              const observed = yield* Effect.all(
+                [
+                  s3.getBucketNotificationConfiguration({ Bucket: output.bucketName }),
+                  fetchBucketTags(output.bucketName),
+                ],
+                { concurrency: "unbounded" },
+              ).pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
               if (
-                notifications &&
-                ((desired.EventBridgeConfiguration === undefined &&
-                  tags[eventBridgeOwnerTag] === owner) ||
-                  notificationKey(notifications) !==
-                    notificationKey(
-                      mergeNotifications(
-                        notifications,
-                        desired,
-                        previous,
-                        owner,
-                        tags[eventBridgeOwnerTag] === owner,
-                      ),
-                    ))
+                observed &&
+                (notificationKey(observed[0]) !== notificationKey(desired) ||
+                  observed[1][legacyEventBridgeOwnerTag] !== undefined)
               ) {
                 return { action: "update" } as const;
               }
@@ -2158,16 +1966,7 @@ export const BucketProvider = () =>
           }
         }),
         precreate: (props) => ensureBucketExists(props),
-        reconcile: Effect.fn(function* ({
-          id,
-          fqn,
-          instanceId,
-          news = {},
-          olds,
-          output,
-          session,
-          bindings,
-        }) {
+        reconcile: Effect.fn(function* ({ id, news = {}, olds, output, session, bindings }) {
           const operation = output === undefined ? "create" : "update";
           const resolved = output ?? (yield* ensureBucketExists({ id, news }));
 
@@ -2307,7 +2106,6 @@ export const BucketProvider = () =>
           const notifications = yield* syncBucketNotifications({
             bucketName: resolved.bucketName,
             bindings,
-            previous: yield* readManagedNotifications(fqn, instanceId, output),
             session,
             operation,
           });
@@ -2454,6 +2252,22 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   };
 };
 
+/**
+ * The headers that write an object encrypted as `encryption` encrypts it by
+ * default. Sent on each write, they hold whether or not S3 has applied a
+ * just-changed default yet.
+ */
+export const objectEncryption = (
+  encryption: BucketEncryption,
+): Pick<s3.PutObjectRequest, "ServerSideEncryption" | "SSEKMSKeyId" | "BucketKeyEnabled"> =>
+  encryption.sseAlgorithm === "AES256"
+    ? { ServerSideEncryption: "AES256" }
+    : {
+        ServerSideEncryption: encryption.sseAlgorithm,
+        SSEKMSKeyId: encryption.kmsMasterKeyId,
+        BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
+      };
+
 /** The default-encryption settings `alchemy drift` compares. */
 const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
@@ -2486,7 +2300,12 @@ export const bucketEncryptionMatches = (bucket: string, encryption?: BucketEncry
     ),
   );
 
-export const syncBucketEncryption = Effect.fn(function* (
+/**
+ * Write `encryption` as the bucket's default unless S3 already reports it.
+ * Returns whether it wrote. S3 can go on reporting the old default for a
+ * while after a write; {@link syncBucketEncryption} waits for the new one.
+ */
+export const writeBucketEncryption = Effect.fn(function* (
   bucket: string,
   encryption?: BucketEncryption,
   /**
@@ -2496,11 +2315,9 @@ export const syncBucketEncryption = Effect.fn(function* (
   previous?: Bucket["Attributes"]["encryption"],
 ) {
   const desired = desiredEncryptionRule(encryption);
-  const matches = (rule: s3.ServerSideEncryptionRule | undefined) =>
-    encryptionFingerprint(rule) === encryptionFingerprint(desired);
   const current = yield* readBucketEncryption(bucket);
   if (
-    matches(current) &&
+    encryptionFingerprint(current) === encryptionFingerprint(desired) &&
     (previous === undefined || deepEqual(previous, projectEncryption(current)))
   ) {
     return false;
@@ -2509,17 +2326,20 @@ export const syncBucketEncryption = Effect.fn(function* (
     Bucket: bucket,
     ServerSideEncryptionConfiguration: { Rules: [desired] },
   });
+  return true;
+});
+
+/** {@link writeBucketEncryption}, then wait until S3 reports the new default. */
+export const syncBucketEncryption = Effect.fn(function* (
+  bucket: string,
+  encryption?: BucketEncryption,
+  previous?: Bucket["Attributes"]["encryption"],
+) {
+  if (!(yield* writeBucketEncryption(bucket, encryption, previous))) return false;
   // Encryption reads stay stale for well over 8s after a write, notably on a
   // re-created bucket name or right after a bucket-policy change.
-  const observed = yield* readBucketEncryption(bucket).pipe(
-    Effect.repeat({
-      until: matches,
-      schedule: Schedule.spaced("2 seconds"),
-      times: 15,
-    }),
+  const converged = yield* bucketEncryptionMatches(bucket, encryption).pipe(
+    Effect.repeat({ until: Boolean, schedule: Schedule.spaced("2 seconds"), times: 15 }),
   );
-  if (!matches(observed)) {
-    return yield* new BucketEncryptionNotConverged({ bucket });
-  }
-  return true;
+  return converged || (yield* new BucketEncryptionNotConverged({ bucket }));
 });

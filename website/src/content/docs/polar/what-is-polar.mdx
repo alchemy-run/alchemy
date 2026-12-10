@@ -1,0 +1,101 @@
+---
+title: What is Polar?
+description: The concepts behind Polar — organizations, products and prices, meters and usage events, benefits, customers, checkout and webhooks — and how @alchemy.run/polar models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Polar sells software for you as the **merchant of record**: the customer buys from Polar, Polar charges the card and pays the sales tax and VAT, and pays the rest out to you. Everything you sell lives in one **organization**: products and their prices, the meters that measure usage, and the benefits a purchase grants. Your app talks to Polar from both sides. It sends usage events and starts checkouts, and Polar tells it what happened with webhooks.
+
+Take one small app: an API on a Cloudflare Worker, sold as a monthly plan with a base fee, a price per API call, and single sign-on for paying customers. The Worker reports each call as an event, a meter counts them, and the plan's metered price charges for the count at the end of the month. Your profile's token decides which organization, in production or the sandbox, all of it goes to.
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "org", label: "acme", type: "Polar organization", icon: "brand:polar", areas: ["meter pro", "cust sso"], phoneAreas: ["sso pro", "cust meter"], colGap: 4 },
+    { id: "meter", label: "API calls", type: "Meter · count", parent: "org", icon: "gauge" },
+    { id: "pro", label: "Pro", type: "Product · monthly", parent: "org", specs: [["price", "$20 / month"], ["price", "$0.005 / call"]] },
+    { id: "sso", label: "Single sign-on", type: "Benefit", parent: "org", icon: "badge-check" },
+    { id: "cust", label: "user-42", type: "Customer", parent: "org", icon: "circle-user-round" },
+  ]}
+  areas={["api org"]}
+  phoneAreas={["org", "api"]}
+  colGap={4}
+  links={[
+    { from: "api", to: "meter", label: "events" },
+    { from: "pro", to: "meter", label: "bills" },
+    { from: "pro", to: "sso", label: "grants" },
+    { from: "meter", to: "cust", label: "counts" },
+  ]}
+  caption="The plan, its benefit, its meter and its customers all live in one organization; the meter counts each customer's events separately. The Worker sits outside: it only sends usage events and calls Polar's API."
+/>
+
+## Organizations and environments
+
+An **organization** is the seller and holds everything below. Polar runs two separate deployments of itself: **production**, and the **sandbox**, a full copy with test cards and its own organizations, where nothing created reaches production. An **organization access token** acts on one organization in one deployment, so the token in your profile decides where a deploy goes. See [Organizations and tokens](/polar/organizations-and-tokens).
+
+## Merchant of record
+
+Polar, not you, is the seller in each sale. It adds sales tax or VAT at checkout for the buyer's country, pays it to that country, takes its fee, and credits the rest to your balance. See [Money flow](/polar/billing/money-flow).
+
+## Events and meters
+
+Your app sends **events**: a name, the customer, and metadata such as how many tokens a request used. A **meter** filters events and aggregates them into a quantity per customer and period: a count, or the sum, maximum, minimum or average of a number in the metadata. Polar keeps every event, so a new meter counts usage you've already sent.
+
+```typescript
+const apiCalls = yield* Polar.Meter("ApiCalls", {
+  filter: {
+    conjunction: "and",
+    clauses: [{ property: "name", operator: "eq", value: "api_call" }],
+  },
+  aggregation: { func: "count" },
+});
+```
+
+See [Events](/polar/usage/events) and [Meters](/polar/usage/meters).
+
+## Products and prices
+
+A **product** is something a customer buys once or subscribes to. Its **prices** can be a fixed amount, pay what you want, per seat, per unit, or per unit of a meter, billed in arrears. Prices never change in place: a new price archives the old one, and subscribers keep the price they signed up with.
+
+```typescript
+const pro = yield* Polar.Product("Pro", {
+  recurringInterval: "month",
+  prices: [
+    { amountType: "fixed", priceAmount: 2000 },
+    { amountType: "metered_unit", meterId: apiCalls.id, unitAmount: "0.5" },
+  ],
+});
+```
+
+See [Products and pricing](/polar/catalog/products).
+
+## Benefits and credits
+
+A **benefit** is what a purchase grants: a feature flag your app checks, **credits** on a meter (usage paid in advance), license keys, file downloads, a Discord role, GitHub repository access, or a Slack channel. Polar grants it when the customer pays and revokes it when they stop. See [Benefits](/polar/catalog/benefits), [Credits](/polar/usage/credits) and [License keys](/polar/catalog/license-keys).
+
+## Checkout
+
+A **checkout** is Polar's hosted payment page for one or more products. A **checkout link** is a permanent URL; a runtime can create a **checkout session** per visitor, tied to your user id. **Discounts** take an amount off, and **custom fields** ask the buyer extra questions. See [Checkout](/polar/customers/checkout) and [Discounts](/polar/catalog/discounts).
+
+## Customers and their state
+
+A **customer** is whoever buys. Give each one your own user id as its **external id**, and look customers up by it. A customer's **state** says what they have right now: active subscriptions, granted benefits and meter balances, which is everything your app needs to decide what a user may do. A customer that buys seats becomes a **team** with members. Customers manage their purchases in Polar's hosted **customer portal**. See [Customers and customer state](/polar/customers/customers), [Seats and teams](/polar/customers/seats) and [Customer portal](/polar/customers/customer-portal).
+
+## Subscriptions and orders
+
+A **subscription** renews every period, and each charge is an **order**: a purchase, a renewal, a plan change, or a period's usage. A failed renewal makes the subscription past due, and Polar retries it for three weeks before canceling. Orders can be refunded; a buyer's bank can dispute them. See [Subscriptions](/polar/billing/subscriptions) and [Orders, refunds and disputes](/polar/billing/orders-refunds-disputes).
+
+## Webhooks
+
+Polar sends **webhooks** for what happens: a customer's state changed, an order was paid, a subscription canceled. Each delivery is signed with the endpoint's secret. See [Webhooks](/polar/webhooks).
+
+## Catalog versions
+
+Polar's own **Pricing as Code** keeps the catalog in a `polar.config.ts` and publishes it as versions, making the API read-only for catalog objects. Alchemy declares the catalog through the API, so an organization uses one or the other. See [Pricing as Code and Alchemy](/polar/catalog/pricing-as-code).
+
+## How @alchemy.run/polar models these concepts
+
+What you configure once is a resource the Stack manages: `Meter`, `Benefit`, `Product`, `Discount`, `CheckoutLink`, `CustomField`, `WebhookEndpoint`, `EmbedHost` and `OrganizationDomain`. What your app does while it runs, like creating customers and checkouts, sending events, reading a customer's state, validating license keys or refunding an order, is a binding your Worker or Lambda calls, such as `Polar.CreateCheckout` or `Polar.IngestEvents`. `Polar.consumeEvents` receives webhooks. The profile's token picks the organization.
+
+**Next:** build an app in the [tutorial](/polar/tutorial/part-1), or start with [Setup](/polar/setup).

@@ -747,6 +747,7 @@
         "default": "./lib/Zone/index.js"
       },
       "./Basin/internal/*": null,
+      "./KV/internal/*": null,
       "./R2/internal/*": null,
       "./Workers/internal/*": null,
       "./WorkersForPlatforms/internal/*": null,

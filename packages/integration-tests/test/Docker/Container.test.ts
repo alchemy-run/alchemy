@@ -184,6 +184,44 @@ test.provider(
 );
 
 test.provider(
+  "converges a container stopped, paused or started outside Alchemy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const docker = yield* Docker.Docker;
+      const status = (name: string) =>
+        docker.container.inspect(name).pipe(Effect.map((info) => info.State.Status));
+      const running = Docker.Container("runtime-drift", { image: "nginx:alpine", start: true });
+      const first = yield* stack.deploy(running);
+
+      // `docker stop` outside Alchemy: the next deploy starts it again.
+      yield* docker.container.stop(first.name);
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("update");
+      expect((yield* stack.deploy(running)).id).toBe(first.id);
+      expect(yield* status(first.name)).toBe("running");
+
+      // `docker pause` outside Alchemy: the next deploy resumes it.
+      yield* docker.run(["container", "pause", first.name]);
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("update");
+      yield* stack.deploy(running);
+      expect(yield* status(first.name)).toBe("running");
+      expect((yield* stack.plan(running)).resources["runtime-drift"]?.action).toBe("noop");
+
+      // `docker start` on a `start: false` container: the next deploy stops it.
+      const stopped = Docker.Container("runtime-drift", { image: "nginx:alpine", start: false });
+      yield* stack.deploy(stopped);
+      expect(yield* status(first.name)).toBe("exited");
+      yield* docker.container.start(first.name);
+      expect((yield* stack.plan(stopped)).resources["runtime-drift"]?.action).toBe("update");
+      yield* stack.deploy(stopped);
+      expect(yield* status(first.name)).toBe("exited");
+
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"], timeout: 120_000 },
+);
+
+test.provider(
   "enforces unprivileged read-only execution while keeping tmpfs writable",
   (stack) =>
     Effect.gen(function* () {
@@ -1721,9 +1759,10 @@ describe(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { base } = yield* writeEnvFiles;
+        // nginx keeps running, so the plans below compare only the env file:
+        // a `start: true` command that exits would plan an update to restart it.
         const container = Docker.Container("env-file-bytes-container", {
           image: "nginx:alpine",
-          command: printLayered,
           envFiles: [base],
           start: true,
         });

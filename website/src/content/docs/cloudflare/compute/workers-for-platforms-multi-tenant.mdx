@@ -1,0 +1,316 @@
+---
+title: A Worker per tenant
+description: Build a multi-tenant platform on Workers for Platforms — a template Worker, a Worker per tenant put at runtime with WriteScripts, an outbound Worker for egress, limits, and the namespace's protection.
+sidebar:
+  order: 27
+---
+
+This page builds a platform where every tenant gets a user Worker of its own,
+with its own Durable Objects, created at runtime when the tenant signs up. It
+assumes the [Workers for Platforms](/cloudflare/compute/workers-for-platforms)
+basics: a dispatch namespace, user Workers in it, and a platform Worker that
+dispatches to them. The code comes from the
+[`cloudflare-workers-for-platforms`](https://github.com/alchemy-run/alchemy/tree/main/examples/cloudflare-workers-for-platforms)
+example.
+
+## Make a namespace for tenants
+
+```typescript title="src/Tenants.ts"
+export const Tenants = Cloudflare.WorkersForPlatforms.DispatchNamespace("Tenants", {});
+```
+
+Every tenant's Worker goes into this one dispatch namespace. The stack makes
+one per stage, so use one namespace per environment, not one per customer.
+
+## Put the template in a namespace of its own
+
+```typescript title="src/Tenants.ts"
+export const Templates = Cloudflare.WorkersForPlatforms.DispatchNamespace("Templates", {});
+
+export const TenantTemplate = Cloudflare.Worker(
+  "TenantTemplate",
+  Effect.gen(function* () {
+    return {
+      namespace: yield* Templates,
+      main: "./src/tenant.ts",
+      env: {
+        COUNTER: Cloudflare.DurableObject<Counter>("Counter", { className: "Counter" }),
+      },
+    };
+  }),
+);
+```
+
+The template is the code every tenant runs: a user Worker the stack deploys,
+here with a SQLite Durable Object. It lives in a namespace that no dispatcher
+routes to, so a request can't reach it by mistake. Because it's deployed into
+a dispatch namespace, it records two attributes: `uploadMetadata`, the
+metadata its upload carried (bindings, Durable Object exports, compatibility
+settings, limits, observability, code update strategy), and `etag`,
+Cloudflare's hash of its code.
+
+## Give the platform Worker `WriteScripts`
+
+```typescript title="src/Platform.ts"
+export default class Platform extends Cloudflare.Worker<Platform>()(
+  "Platform",
+  { main: import.meta.filename, workersDev: true },
+  Effect.gen(function* () {
+    const scripts = yield* Cloudflare.WorkersForPlatforms.WriteScripts();
+    // ...
+  }).pipe(Effect.provide(Cloudflare.WorkersForPlatforms.WriteScriptsHttp)),
+) {}
+```
+
+`WriteScripts` puts, reads, lists and deletes the scripts of the account's
+dispatch namespaces, and each call takes the namespace by name. Its token is
+granted `Workers Scripts Write` on the account, so it can change any Worker
+on it. It stays in the platform Worker; tenants never see it. By default the
+deploy creates the token as an `AccountApiToken`, which takes a deploy
+credential that can create API tokens, and keeps its value in the stack's
+state. To deploy without that right, keep a token made by hand in the
+account's Secrets Store and pass it as `token`: see the
+[WriteScripts reference](/providers/cloudflare/workersforplatforms#writescripts).
+
+## Name each tenant's Worker
+
+```typescript title="src/Platform.ts"
+const TENANT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+const stage = yield* Alchemy.Stage;
+const scriptName = (tenant: string) => `${stage}-${tenant}`;
+```
+
+The platform decides what a tenant's Worker is called; Alchemy doesn't.
+Cloudflare names each Durable Object namespace after its Worker and class
+across the whole account, so a tenant's name would be taken in every
+namespace of the account. Putting the stage in the name keeps staging's
+`acme` and production's `acme` apart. The example answers `400` for an id
+outside `TENANT_ID`, which also keeps names Cloudflare would route to another
+Worker (`.`, `..`, or a name with `%`, `?` or `/`) out of the namespace.
+
+## Read the template's code and metadata
+
+```typescript title="src/Platform.ts"
+const templates = yield* (yield* Templates).name;
+const template = yield* TenantTemplate;
+const templateName = yield* template.workerName;
+const templateEtag = yield* template.etag;
+const templateMetadata = yield* template.uploadMetadata;
+
+// in a request
+const name = yield* templateName;
+const content = yield* scripts.getScriptContent(yield* templates, name);
+const metadata = yield* templateMetadata;
+if (content === undefined || metadata === undefined || content.etag !== (yield* templateEtag)) {
+  return yield* new TemplateChanged({
+    message: `Template "${name}" isn't the code this platform Worker was deployed with: retry in a new request.`,
+  });
+}
+```
+
+A resource attribute yielded while the platform Worker is built is bound to
+it, and yielding the result again inside a request reads the value. The
+template's `uploadMetadata` and `etag` are the ones its deploy recorded.
+`getScriptContent` downloads the template's modules, typed the way Alchemy
+uploads them, with the etag of that code. Comparing the two makes sure the
+code is the one this platform Worker was deployed with, so it pairs with the
+recorded metadata. After a deploy, a request can still reach the platform
+Worker's previous version for a while (up to about two minutes has been
+seen); the example answers `503` then, and the caller retries in a new
+request.
+
+## Put the tenant's Worker
+
+```typescript title="src/Platform.ts"
+const script = scriptName(tenant);
+yield* scripts.putScript(yield* tenants, script, {
+  metadata: {
+    ...metadata,
+    bindings: metadata.bindings?.map((binding) => {
+      if (binding.type === "durable_object_namespace" && binding.scriptName === name) {
+        const { scriptName: _template, ...own } = binding;
+        return own;
+      }
+      if (binding.type === "plain_text" && binding.name === "ALCHEMY_WORKER_NAME") {
+        return { ...binding, text: script };
+      }
+      return binding;
+    }),
+  },
+  modules: content.modules,
+  mainModule: content.mainModule,
+});
+```
+
+The tenant's Worker is the template's code, uploaded with the metadata the
+template's deploy recorded, so it gets the same bindings, Durable Object
+classes, compatibility settings, limits, observability and code update
+strategy. Cloudflare's settings read returns neither service-binding `props`
+nor Durable Object declarations, which is why the template records what it
+uploaded. The copy makes two bindings its own: a Durable Object binding that
+names the template's script would reach the template's objects, so it drops
+that name and the tenant gets Durable Objects of its own, and
+`ALCHEMY_WORKER_NAME` carries the tenant's Worker name. Alchemy doesn't manage
+tenants' Workers, so deploying or destroying the stack leaves them alone.
+
+`putScript` returns once Cloudflare has the new Worker, before its Durable
+Objects answer. A tenant's first requests reach its Worker at once. But for
+up to about 25 seconds, a call on one of its Durable Objects can throw
+`internal error; reference = …` (measured over 90 new tenants: about half
+answered at once, most of the rest within a few seconds, and some took around
+20). If a tenant's first call must not run twice, first poll a call into the
+tenant that has no side effects until it answers.
+
+## List the tenants
+
+```typescript title="src/Platform.ts"
+const prefix = scriptName("");
+const listed = yield* scripts.listScripts(yield* tenants);
+return listed.flatMap(({ name }) => (name.startsWith(prefix) ? [name.slice(prefix.length)] : []));
+```
+
+`listScripts` returns every script in the namespace, page by page, and the
+platform maps its own names back to tenant ids. Pass `tags` to filter with
+Cloudflare's `<tag>:yes` and `<tag>:no`, for tags given in a script's
+`metadata.tags`. The listing can still name a Worker straight after its
+delete.
+
+## Route a request to a tenant
+
+```typescript title="src/Platform.ts"
+const dispatch = yield* Cloudflare.WorkersForPlatforms.Get(Tenants);
+
+// in a request for /t/:id/*
+const tenant = yield* tenantId(id);
+const worker = yield* dispatch.get(scriptName(tenant));
+return yield* Effect.tryPromise({
+  try: () => worker.fetch(new Request(`https://tenant/${rest.join("/")}`)),
+  catch: (error) =>
+    new DispatchFailed({ message: error instanceof Error ? error.message : String(error) }),
+}).pipe(Effect.map(HttpServerResponse.fromWeb));
+```
+
+`Get` binds the namespace to the platform Worker, and `get` looks a tenant's
+Worker up by the same name `putScript` gave it. A dispatch to a tenant that
+doesn't exist fails with `Worker not found.`; the example answers `404`. An
+id outside the convention is refused with `400` before any lookup.
+
+## Send tenants' egress through an outbound Worker
+
+```typescript title="src/Tenants.ts"
+export const Dispatch = Cloudflare.WorkersForPlatforms.Get<EgressParams>(Tenants, {
+  outbound: Egress,
+  parameters: ["tenant"],
+});
+
+// in the platform Worker
+const worker = yield* dispatch.get(scriptName(tenant), {}, { outbound: { tenant } });
+```
+
+Every `fetch()` a dispatched tenant Worker makes reaches the outbound Worker
+first, with the parameters the platform passed, so the platform can log,
+allow-list or refuse it. Every declared parameter is required on each
+dispatch: pass `null` for no value.
+
+A tenant's Durable Objects aren't covered: their `fetch()` and `connect()` go
+straight to the internet, so keep network calls out of tenant Durable Object
+code. The tenant Worker's own `connect()` is refused while an outbound Worker
+is set.
+
+The outbound Worker belongs to the dispatch binding, not the namespace. A
+second binding into the namespace without `outbound` dispatches with no
+egress control, so set it on every binding.
+
+## Limit each tenant's CPU and subrequests
+
+```diff lang="typescript" title="src/Platform.ts"
++const LIMITS = { cpuMs: 50, subRequests: 10 };
+
+-const worker = yield* dispatch.get(scriptName(tenant), {}, { outbound: { tenant } });
++const worker = yield* dispatch.get(scriptName(tenant), {}, { limits: LIMITS, outbound: { tenant } });
+```
+
+A limit on a dispatch holds for that one invocation. The template can carry
+`limits: { cpuMs: 50 }` too, which every tenant's Worker gets with the
+template's metadata. Cloudflare lets an occasional overrun through and
+terminates a Worker that keeps running over, so a limit isn't a hard ceiling
+on one request.
+
+## See each tenant's logs
+
+```diff lang="typescript" title="src/Tenants.ts"
+     namespace: yield* Templates,
+     main: "./src/tenant.ts",
++    observability: { enabled: true },
+```
+
+Workers Logs is set per user Worker, so set it on the template and every
+tenant's Worker gets it. Script names appear in logs and analytics, so make
+tenant ids opaque if the ids themselves are sensitive.
+
+## Roll a new template out
+
+```diff lang="typescript" title="src/Tenants.ts"
+     namespace: yield* Templates,
+     main: "./src/tenant.ts",
++    codeUpdateStrategy: { mode: "deferred", maxDelay: "60 seconds" },
+```
+
+A deploy updates the template, not the tenants. To roll it out, put each
+tenant's Worker again, as `POST /tenants/:id` does: it uploads the template's
+current code and metadata. Workers for Platforms has no gradual deployments,
+so every upload goes to 100% of that tenant's traffic; pick the cohorts in
+the platform. Durable Objects keep running old code for up to `maxDelay`
+after an upload, so a rollout isn't complete until each tenant's objects
+report the new version.
+
+## Delete a tenant
+
+```typescript title="src/Platform.ts"
+yield* scripts.deleteScript(yield* tenants, scriptName(yield* tenantId(id)), { force: true });
+```
+
+`force` deletes the tenant's Worker with its Durable Objects and their data.
+Deleting a missing script succeeds. A just-deleted tenant's Worker can still
+answer for a while (up to about 40 seconds has been seen), then fails with
+`this worker has been deleted via a force-delete`,
+`Durable Object Namespace was deleted` or `Network connection lost` before
+`Worker not found.`, so a platform that must answer `404` at once checks its
+own record of tenants.
+
+## Protect the namespace
+
+```diff lang="typescript" title="src/Tenants.ts"
+-export const Tenants = Cloudflare.WorkersForPlatforms.DispatchNamespace("Tenants", {});
++export const Tenants = Effect.gen(function* () {
++  const stage = yield* Alchemy.Stage;
++  return yield* Cloudflare.WorkersForPlatforms.DispatchNamespace("Tenants", {}).pipe(
++    RemovalPolicy.protect(stage === "prod"),
++  );
++});
+```
+
+Deleting a namespace deletes every user Worker in it. `protect()` makes any
+plan that would delete or replace it fail before applying, so a destroy or a
+rename can't take every tenant down.
+
+## Keep the namespace untrusted
+
+```typescript
+const namespace = yield* Tenants;
+namespace.trustedWorkers; // false: tenants get no `cf` object and no shared cache
+```
+
+A namespace is untrusted by default. Each user Worker gets its own cache and
+no `request.cf`. Trusted mode shares a cache across the namespace's Workers,
+so one tenant could read another's cached responses. Keep tenant namespaces
+untrusted unless all their code is yours.
+
+## Where next
+
+- [Workers for Platforms](/cloudflare/compute/workers-for-platforms): the
+  dispatch namespace, user Workers, the `Get` binding, and outbound Workers
+  in `alchemy dev`.
+- [WriteScripts API reference](/providers/cloudflare/workersforplatforms#writescripts)
+- [Code updates](/cloudflare/compute/code-updates): how Durable Objects pick up new code.

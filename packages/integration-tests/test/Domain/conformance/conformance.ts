@@ -36,6 +36,12 @@ export interface ConformanceOptions {
   readonly kind: "local" | "live";
   /** How long a case waits for asynchronous work (deliveries, sagas, timers). */
   readonly within?: number;
+  /**
+   * Cases the platform fails for a reason of its own, each named with the
+   * error where it is listed: `backlog` is the projection that drains
+   * minutes of work with nothing else arriving.
+   */
+  readonly unsupported?: ReadonlyArray<"backlog">;
 }
 
 const fresh = (name: string) => `${name}-${crypto.randomUUID().slice(0, 8)}`;
@@ -54,7 +60,12 @@ const get = <T>(base: string, path: string) =>
 
 /** Wait for the front to serve. */
 export const waitForReady = (url: string) =>
-  get<unknown>(url, "/ready").pipe(
+  // `/ready` answers plain text: only its status says the front serves.
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client.get(`${url}/ready`);
+    if (response.status !== 200) return yield* Effect.fail("not ready");
+  }).pipe(
     Effect.catch(() => Effect.fail("not ready")),
     Effect.retry({ schedule: Schedule.spaced("3 seconds"), times: 60 }),
     Effect.ignore,
@@ -90,13 +101,55 @@ export const liveFrame = (
     Effect.provide(Socket.layerWebSocketConstructorGlobal),
   );
 
+/**
+ * The frames an `events` live read receives, opened by hand at an Api's
+ * URL, until it has been sent `count` entries.
+ */
+export const liveFrames = (
+  api: string,
+  read: { readonly tag: string; readonly key: string; readonly cursor?: number },
+  count: number,
+) =>
+  Effect.gen(function* () {
+    const request = {
+      id: 1,
+      tag: read.tag,
+      payload: { key: read.key },
+      ...(read.cursor === undefined ? {} : { cursor: read.cursor }),
+    };
+    const socket = yield* Socket.makeWebSocket(
+      `${api.replace(/^http/, "ws")}?read=${encodeURIComponent(JSON.stringify(request))}`,
+    );
+    const pull = yield* Socket.readerString(socket);
+    const frames: Array<{
+      readonly _tag: string;
+      readonly cursor: number;
+      readonly values?: ReadonlyArray<{ readonly _tag?: string }>;
+    }> = [];
+    let entries = 0;
+    while (entries < count) {
+      const [text] = yield* pull;
+      if (text === undefined) continue;
+      const frame = JSON.parse(text) as (typeof frames)[number];
+      frames.push(frame);
+      entries += (frame.values ?? []).filter((value) => value._tag !== "CaughtUp").length;
+    }
+    return frames;
+  }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal));
+
 /** Inputs in the backlog case, each a second's work for one projection key. */
 const BACKLOG_INPUTS = 150;
 
 /** How long a refused read may take: well under a read's wait for `atLeast`. */
 const AT_ONCE = "5 seconds";
 
-export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOptions) => {
+export const conformance = ({
+  test,
+  url,
+  kind,
+  within = 30_000,
+  unsupported = [],
+}: ConformanceOptions) => {
   const options = { timeout: 120_000, tags: [kind] };
   /** GET a route of the front. */
   const call = <T>(path: string) => Effect.flatMap(url, (base) => get<T>(base, path));
@@ -254,6 +307,50 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
         expect(refusals.map((refusal) => refusal._tag)).toEqual(Array(10).fill("Hidden"));
       }
     }).pipe(Effect.scoped, Effect.provide(Socket.layerWebSocketConstructorGlobal)),
+    options,
+  );
+
+  test(
+    "a live read's history arrives in pages, each with the cursor to resume from",
+    Effect.gen(function* () {
+      const id = fresh("pages");
+      const EVENTS = 250;
+      const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
+      expect(version).toBe(EVENTS);
+      // The history is what the view has applied when the read opens; a view
+      // still applying the import sends the rest one push per event. The
+      // import reaches the view in batches, so it applies all of it promptly.
+      const total = yield* eventually<{ readonly increments: number }>(
+        `/total/${id}`,
+        (view) => view.increments === EVENTS,
+      );
+      expect(total.increments).toBe(EVENTS);
+      const api = `${yield* url}/api`;
+      const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
+        Effect.timeout(within),
+      );
+      // No frame carries more than a page, and each names where its last entry leaves the read.
+      const chunks = frames.filter((frame) => frame._tag === "Chunk");
+      expect(chunks.length).toBeGreaterThanOrEqual(3);
+      // The whole history arrives in full pages, not an event at a time.
+      expect(chunks.length).toBeLessThanOrEqual(Math.ceil(EVENTS / 100) + 1);
+      for (const chunk of chunks) expect(chunk.values!.length).toBeLessThanOrEqual(100);
+      const cursors = chunks.map((chunk) => chunk.cursor);
+      expect(cursors).toEqual([...cursors].sort((a, b) => a - b));
+      expect(cursors.at(-1)).toBe(EVENTS);
+      // A client cut off after a page resumes from its cursor, and is sent the rest once.
+      const from = chunks[0]!.cursor;
+      expect(from).toBeLessThan(EVENTS);
+      const rest = yield* liveFrames(
+        api,
+        { tag: "CounterTotal.events", key: id, cursor: from },
+        EVENTS - from,
+      ).pipe(Effect.timeout(within));
+      const sent = rest.flatMap((frame) =>
+        (frame.values ?? []).filter((value) => value._tag !== "CaughtUp"),
+      );
+      expect(sent).toHaveLength(EVENTS - from);
+    }),
     options,
   );
 
@@ -571,7 +668,7 @@ export const conformance = ({ test, url, kind, within = 30_000 }: ConformanceOpt
 
   // A backlog of BACKLOG_INPUTS seconds: longer than a host keeps background
   // work alive with nothing else arriving. Minutes long, so not with --fast.
-  if (!process.env.FAST) {
+  if (!process.env.FAST && !unsupported.includes("backlog")) {
     test(
       "a projection's backlog drains to the end with nothing else arriving",
       Effect.gen(function* () {

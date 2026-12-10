@@ -1,4 +1,4 @@
-import * as persistent from "@distilled.cloud/modal/persistent";
+import * as sx from "@distilled.cloud/modal/sx";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -100,19 +100,19 @@ export const PersistentSandboxProvider = () =>
         }),
         read: Effect.fn(function* ({ output }) {
           if (output === undefined) return undefined;
-          const found = yield* persistent
-            .getPersistentSandbox({ persistentSandboxId: output.persistentSandboxId })
-            .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.undefined));
-          return found?.persistentSandboxId ? output : undefined;
+          const found = yield* sx
+            .getSxSandbox({ sxId: output.persistentSandboxId })
+            .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.undefined));
+          return found?.sxId ? output : undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output, session }) {
           const app = appOf(news.app);
           // Observe: the box still exists.
           if (output !== undefined) {
-            const found = yield* persistent
-              .getPersistentSandbox({ persistentSandboxId: output.persistentSandboxId })
-              .pipe(Effect.catchTag("PersistentSandboxNotFound", () => Effect.undefined));
-            if (found?.persistentSandboxId) return output;
+            const found = yield* sx
+              .getSxSandbox({ sxId: output.persistentSandboxId })
+              .pipe(Effect.catchTag("SxSandboxNotFound", () => Effect.undefined));
+            if (found?.sxId) return output;
           }
           // Ensure.
           yield* session.note("Creating persistent sandbox...");

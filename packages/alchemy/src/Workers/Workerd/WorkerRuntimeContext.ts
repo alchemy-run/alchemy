@@ -57,6 +57,8 @@ const makeConnectHandler =
 
 export interface WorkerRuntimeContext extends FunctionContext {
   export(name: string, value: any): Effect.Effect<void>;
+  /** Whether Construction has exported `name` so far. */
+  exported(name: string): boolean;
   shape: () => Record<string, any>;
 }
 
@@ -148,6 +150,7 @@ export const makeWorkerRuntimeContext = (
       Effect.sync(() => {
         exports[name] = value;
       }),
+    exported: (name: string) => name in exports,
     hostServices: options.hostServices,
     planServices: Layer.mergeAll(Layer.succeed(WorkerEnvironment, {})),
     exports: Effect.gen(function* () {
