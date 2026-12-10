@@ -574,7 +574,7 @@ type Row = {
   /** Leave a blank line above. */
   gap?: boolean;
   /** Work that starts on a step, spins for a while, and finishes by itself. */
-  work?: { at: number; for: number; doing: string; done: string };
+  work?: { at: number; for: number; doing: string; done: string; removes?: boolean };
 };
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, size }) => {
@@ -600,11 +600,14 @@ const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, s
   }, [started]);
   const spinning = started && !state.done;
   const finished = started && state.done;
-  const t = spinning ? "construct" : finished ? "good" : row.t;
+  const settled = work?.removes ? "bad" : "good";
+  const t = spinning ? "construct" : finished ? settled : row.t;
   const mark = spinning
     ? `${SPIN[state.frame % SPIN.length]} `
     : finished
-      ? "✓ "
+      ? work?.removes
+        ? "- "
+        : "✓ "
       : (row.mark ?? "");
   return (
     <div
@@ -629,7 +632,7 @@ const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, s
         {row.text}
       </span>
       {started && work ? (
-        <span style={{ color: tone[spinning ? "construct" : "good"] }}>
+        <span style={{ color: tone[spinning ? "construct" : settled] }}>
           {spinning ? work.doing : work.done}
         </span>
       ) : null}
@@ -672,7 +675,7 @@ const working = (at: number, shown: number, doing: string, done: string, mark = 
     mark,
     t: "good",
     text,
-    work: { at, for: 900 + i * 450, doing, done },
+    work: { at, for: 900 + i * 450, doing, done, removes: done === "deleted" },
   }));
 
 /** What the bank's Stack creates. Illustrative: the names are the ones on the slides before. */
