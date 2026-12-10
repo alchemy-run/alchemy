@@ -18,6 +18,8 @@ export * from "./ExportCertificate.ts";
 export * from "./ExportCertificateHttp.ts";
 export * from "./GetCertificate.ts";
 export * from "./GetCertificateHttp.ts";
+export * from "./GetInventoryInsights.ts";
+export * from "./GetInventoryInsightsHttp.ts";
 export * from "./ImportCertificate.ts";
 export * from "./ImportCertificateHttp.ts";
 export * from "./ListCertificates.ts";
