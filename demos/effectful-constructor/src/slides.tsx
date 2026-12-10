@@ -3076,7 +3076,7 @@ export const slides: Slide[] = [
     title: "Run it, and a solver reads the decision: every branch, every input",
     heading: "Run it, and a solver reads the decision: every branch, every input",
     notes:
-      "And here's how it's checked. Remember the aggregate is a pure function, so a solver can read it. It takes the rule, never overdrawn, and walks the decision. First branch: the account isn't open. That's refused, nothing changes, the rule holds. Second branch: the amount is more than the balance. Refused again, nothing changes. Third branch: the amount is at most the balance, so the balance minus the amount can't go below zero. That's every branch, so the rule holds for every state and every input. Nobody picked an amount to withdraw. Then the other rules, and the ones that span accounts, which it checks by running every sequence of commands.",
+      "And here's how it's checked. Remember the aggregate is a pure function, so a solver can read it. It takes the rule, never overdrawn, and walks the decision. First branch: the account isn't open. That's refused, nothing changes, the rule holds. Second branch: the amount is more than the balance. Refused again, nothing changes. Third branch: the amount is at most the balance, so the balance minus the amount can't go below zero. That's every branch, so the rule holds for every state and every input. Nobody picked an amount to withdraw. Then the rules that span accounts, which it checks by running every sequence of commands.",
     build: "The rule lights up and each branch of the decision is ticked. Then the report.",
     body: () => <Proving />,
   },
