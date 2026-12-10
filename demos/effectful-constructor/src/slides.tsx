@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import * as K from "./code.ts";
 import { Layers, type Slide } from "./slides-v2.tsx";
 import { CLOUD, Diff, keep, LEGEND, NOTE, SWAP, WALL } from "./slides-v3.tsx";
@@ -565,7 +565,7 @@ const Derived: React.FC<{
   );
 };
 
-/** A terminal that fills in a step at a time. A row can change its mark as the run goes on. */
+/** A terminal that fills in a step at a time. A row can be work that spins, then finishes. */
 type Row = {
   at?: number;
   mark?: string;
@@ -573,17 +573,75 @@ type Row = {
   t?: Tone;
   /** Leave a blank line above. */
   gap?: boolean;
-  /** From each step on: its mark, the mark's colour, and a word after the text. */
-  states?: [at: number, mark: string, t: Tone, word?: string][];
+  /** Work that starts on a step, spins for a while, and finishes by itself. */
+  work?: { at: number; for: number; doing: string; done: string };
+};
+const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, size }) => {
+  const work = row.work;
+  const started = work !== undefined && step >= work.at;
+  // Arriving on a step past the work (a still, or stepping back onto the slide) shows it finished.
+  const [state, setState] = useState<{ done: boolean; frame: number }>({
+    done: started,
+    frame: 0,
+  });
+  useEffect(() => {
+    if (!work) return;
+    if (!started) return setState({ done: false, frame: 0 });
+    if (state.done) return;
+    const began = Date.now();
+    const timer = setInterval(() => {
+      const spent = Date.now() - began;
+      setState({ done: spent >= work.for, frame: Math.floor(spent / 80) });
+      if (spent >= work.for) clearInterval(timer);
+    }, 80);
+    return () => clearInterval(timer);
+    // Only a change of step starts or resets the work.
+  }, [started]);
+  const spinning = started && !state.done;
+  const finished = started && state.done;
+  const t = spinning ? "construct" : finished ? "good" : row.t;
+  const mark = spinning
+    ? `${SPIN[state.frame % SPIN.length]} `
+    : finished
+      ? "✓ "
+      : (row.mark ?? "");
+  return (
+    <div
+      style={{
+        minHeight: "1.6em",
+        marginTop: row.gap ? size * 0.9 : 0,
+        display: "flex",
+        ...reveal(step >= (row.at ?? 0), "fade"),
+      }}
+    >
+      {/* A fixed width for work, so the text doesn't shift as the spinner's glyphs change. */}
+      <span
+        style={{
+          color: t ? tone[t] : brand.fgDim,
+          width: work ? "2ch" : undefined,
+          overflow: work ? "hidden" : undefined,
+        }}
+      >
+        {mark}
+      </span>
+      <span style={{ color: row.t === "muted" ? brand.fgMuted : brand.fg, flex: 1 }}>
+        {row.text}
+      </span>
+      {started && work ? (
+        <span style={{ color: tone[spinning ? "construct" : "good"] }}>
+          {spinning ? work.doing : work.done}
+        </span>
+      ) : null}
+    </div>
+  );
 };
 const Run: React.FC<{ rows: Row[]; size?: number; width: number }> = ({
   rows,
   size = 24,
   width,
 }) => {
-  const step = useSteps(
-    Math.max(0, ...rows.flatMap((r) => [r.at ?? 0, ...(r.states ?? []).map((s) => s[0])])),
-  );
+  const step = useSteps(Math.max(0, ...rows.flatMap((r) => [r.at ?? 0, r.work?.at ?? 0])));
   return (
     <div
       style={{
@@ -600,30 +658,22 @@ const Run: React.FC<{ rows: Row[]; size?: number; width: number }> = ({
         whiteSpace: "pre",
       }}
     >
-      {rows.map((r, i) => {
-        const state = [...(r.states ?? [])].reverse().find((s) => step >= s[0]);
-        const t = state?.[2] ?? r.t;
-        return (
-          <div
-            key={i}
-            style={{
-              minHeight: "1.6em",
-              marginTop: r.gap ? size * 0.9 : 0,
-              display: "flex",
-              ...reveal(step >= (r.at ?? 0), "fade"),
-            }}
-          >
-            <span style={{ color: t ? tone[t] : brand.fgDim }}>{state?.[1] ?? r.mark ?? ""}</span>
-            <span style={{ color: r.t === "muted" ? brand.fgMuted : brand.fg, flex: 1 }}>
-              {r.text}
-            </span>
-            {state?.[3] ? <span style={{ color: tone[state[2]] }}>{state[3]}</span> : null}
-          </div>
-        );
-      })}
+      {rows.map((row, i) => (
+        <Line key={i} row={row} step={step} size={size} />
+      ))}
     </div>
   );
 };
+
+/** The bank's resources as rows of work: each takes a little longer than the one before. */
+const working = (at: number, shown: number, doing: string, done: string, mark = ""): Row[] =>
+  BANK_RESOURCES.map((text, i) => ({
+    at: shown,
+    mark,
+    t: "good",
+    text,
+    work: { at, for: 900 + i * 450, doing, done },
+  }));
 
 /** What the bank's Stack creates. Illustrative: the names are the ones on the slides before. */
 const BANK_RESOURCES = [
@@ -1942,15 +1992,7 @@ export const slides: Slide[] = [
           rows={[
             { mark: "$ ", text: "alchemy deploy" },
             { at: 1, gap: true, text: "Plan: 4 to create", t: "muted" },
-            ...BANK_RESOURCES.map((text): Row => ({
-              at: 1,
-              text,
-              states: [
-                [1, "+ ", "good"],
-                [2, "◌ ", "construct", "creating"],
-                [3, "✓ ", "good", "created"],
-              ],
-            })),
+            ...working(2, 1, "creating", "created", "+ "),
             {
               at: 3,
               gap: true,
@@ -1981,28 +2023,23 @@ export const slides: Slide[] = [
           labelWidth={0}
           marks={[
             { find: "beforeAll(deploy(Stack))", t: "iac", at: 1 },
-            { find: 'customerClient(url, "sam")', t: "runtime", at: 3 },
-            { find: "afterAll(destroy(Stack))", t: "bad", at: 6 },
+            { find: 'customerClient(url, "sam")', t: "runtime", at: 2 },
+            { find: "afterAll(destroy(Stack))", t: "bad", at: 5 },
           ]}
         />
         <Run
           width={860}
+          size={21}
           rows={[
             { mark: "$ ", text: "bun test" },
             { at: 1, gap: true, text: "deploy Bank, stage test_sam", t: "muted" },
-            ...BANK_RESOURCES.map((text): Row => ({
-              at: 1,
-              text,
-              states: [
-                [1, "◌ ", "construct", "creating"],
-                [2, "✓ ", "good", "created"],
-              ],
-            })),
-            { at: 3, gap: true, mark: "✓ ", t: "good", text: "an overdraft is refused" },
-            { at: 4, mark: "✓ ", t: "good", text: "a transfer moves the money" },
-            { at: 5, mark: "✓ ", t: "good", text: "a shredded address stops opening" },
-            { at: 6, gap: true, text: "destroy Bank, stage test_sam", t: "muted" },
-            { at: 6, mark: "✓ ", t: "good", text: "3 passed, nothing left behind" },
+            ...working(1, 1, "creating", "created"),
+            { at: 2, gap: true, mark: "✓ ", t: "good", text: "an overdraft is refused" },
+            { at: 3, mark: "✓ ", t: "good", text: "a transfer moves the money" },
+            { at: 4, mark: "✓ ", t: "good", text: "a shredded address stops opening" },
+            { at: 5, gap: true, text: "destroy Bank, stage test_sam", t: "muted" },
+            ...working(5, 5, "deleting", "deleted"),
+            { at: 6, gap: true, mark: "✓ ", t: "good", text: "3 passed, nothing left behind" },
           ]}
         />
       </div>
