@@ -19,6 +19,7 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { MultipleVolumes } from "./MountVolume.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { waitOutVolumeCreateThrottle } from "./transient.ts";
 
 const volumeFields = <E>(instance: Query<VolumeInstance, E>) => ({
   id: instance.id,
@@ -61,6 +62,13 @@ export type VolumeEnvironment = { readonly environmentId: string };
 export type VolumeService = { readonly serviceId: string };
 
 export interface VolumeProps {
+  /**
+   * Volume name. Unique per project. If omitted, a unique name is
+   * generated from the stack, stage and logical ID. Changing it renames
+   * the volume in place via `volumeUpdate`; the volume, its instance and
+   * its data are kept. Removing it later keeps the current name.
+   */
+  name?: string;
   /**
    * Parent Railway Project. Changing it replaces the Volume.
    */
@@ -181,8 +189,8 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * to attach at create time.
  *
  * Railway has no labels. Ownership is stamped into the volume name via
- * `createPhysicalName`. `mountPath` updates in place. Changing `project`,
- * `environment`, or `region` replaces the Volume.
+ * `createPhysicalName`. `name` and `mountPath` update in place. Changing
+ * `project`, `environment`, or `region` replaces the Volume.
  *
  * @see https://docs.railway.com/guides/volumes
  * @see https://docs.railway.com/integrations/api/manage-volumes
@@ -203,6 +211,25 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * :::caution[Changing `project` replaces the Volume]
  * The Volume is created in the new Project. The old Volume is deleted.
  * :::
+ *
+ * :::note
+ * Prefer omitting `name` in tests and CI so names stay unique and
+ * reclaimable.
+ * :::
+ *
+ * ### A stable name
+ * Pass `name` when you want a stable volume name. Changing it later
+ * renames the volume in place. The volume ID, its instance and its data
+ * are kept.
+ *
+ * **Example:** Explicit name
+ * ```typescript
+ * const data = yield* Railway.Volume("Data", {
+ *   project: site,
+ *   name: "uploads",
+ *   mountPath: "/data",
+ * });
+ * ```
  *
  * ### Mount path
  * `mountPath` is the path in the container. Updating it is in place.
@@ -404,8 +431,9 @@ const toAttrs = (instance: CloudInstance, fallback?: { name?: string }): Volume[
   createdAt: instance.createdAt,
 });
 
-const resolveName = (id: string, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
+    if (name !== undefined) return name;
     if (existing !== undefined) return existing;
     return yield* createRailwayName(id);
   });
@@ -530,8 +558,9 @@ const waitUntilSynced = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () => getByInstanceId(volumeInstanceId)),
   );
@@ -546,8 +575,9 @@ const waitForInstance = (environmentId: string, projectId: string, volumeId: str
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () =>
       findInEnvironment(environmentId, projectId, (instance) => instance.volumeId === volumeId),
@@ -617,10 +647,11 @@ const stampName = Query.fn((volumeId: string, name: string) => ({
   id: Railway.volumeUpdate({ volumeId, input: { name } }).id,
 }));
 
-const volumeCreate = Query.fn((input: VolumeCreateInput) => {
+const createVolume = Query.fn((input: VolumeCreateInput) => {
   const volume = Railway.volumeCreate({ input });
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (input: VolumeCreateInput) => waitOutVolumeCreateThrottle(createVolume(input));
 
 const volumeDelete = Query.fn((volumeId: string) => Railway.volumeDelete({ volumeId }));
 
@@ -644,7 +675,7 @@ const readVolumeAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
-  const name = yield* resolveName(id, output?.name);
+  const name = yield* resolveName(id, olds?.name, output?.name);
 
   const byInstance =
     output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
@@ -751,7 +782,7 @@ export const VolumeProvider = () =>
             "Volume requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name);
       const desiredServiceId = props.service !== undefined ? serviceIdOf(props.service) : undefined;
 
       let current: CloudInstance | undefined =

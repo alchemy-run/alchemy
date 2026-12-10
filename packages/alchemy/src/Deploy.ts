@@ -8,7 +8,7 @@ import type { Input } from "./Input.ts";
 import * as Plan from "./Plan.ts";
 import { renderApply } from "./Report.ts";
 import type { ResourceSelection, SelectionOutput } from "./ResourceSelection.ts";
-import type { CompiledStack, StackEffect } from "./Stack.ts";
+import { type CompiledStack, type StackEffect, StartStateEarly } from "./Stack.ts";
 import { Stage } from "./Stage.ts";
 
 export interface DeployOptions<A> extends Plan.MakePlanOptions {
@@ -64,4 +64,4 @@ const deployStack = <A>({
         return yield* applyAndRender(plan);
       }),
     { stage, dev, scope },
-  );
+  ).pipe(Effect.provideService(StartStateEarly, true));
