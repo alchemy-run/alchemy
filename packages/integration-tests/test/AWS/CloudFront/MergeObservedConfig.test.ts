@@ -81,6 +81,8 @@ const observed: cloudfront.DistributionConfig = {
     CloudFrontDefaultCertificate: true,
     SSLSupportMethod: "vip",
     MinimumProtocolVersion: "TLSv1",
+    Certificate: "cloudfront-default",
+    CertificateSource: "cloudfront",
   },
   Restrictions: { GeoRestriction: { RestrictionType: "none", Quantity: 0 } },
   WebACLId: "",
@@ -193,17 +195,110 @@ describe(
       }
     });
 
-    test("partial nested objects are completed member-wise, not replaced", () => {
-      // Desired sets CloudFrontDefaultCertificate only; the observed
-      // SSLSupportMethod / MinimumProtocolVersion carry over.
-      const mergedWithCert = mergeWithObservedConfig(
-        { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
+    const acmArn = "arn:aws:acm:us-east-1:123456789012:certificate/first";
+    const acmConfig: cloudfront.ViewerCertificate = {
+      CloudFrontDefaultCertificate: false,
+      ACMCertificateArn: acmArn,
+      Certificate: acmArn,
+      CertificateSource: "acm",
+      SSLSupportMethod: "sni-only",
+      MinimumProtocolVersion: "TLSv1.2_2021",
+    };
+
+    test("an omitted certificate or a TLS-only update preserves the selected certificate", () => {
+      const withAcm = { ...observed, ViewerCertificate: acmConfig };
+      expect(mergeWithObservedConfig(desired, withAcm).ViewerCertificate).toEqual(acmConfig);
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { MinimumProtocolVersion: "TLSv1.2_2025" } },
+        withAcm,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ...acmConfig,
+        MinimumProtocolVersion: "TLSv1.2_2025",
+      });
+    });
+
+    test("selecting ACM does not inherit the default certificate or its legacy fields", () => {
+      const certificate: cloudfront.ViewerCertificate = {
+        ACMCertificateArn: acmArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      };
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: certificate },
         observed,
       );
-      expect(mergedWithCert.ViewerCertificate).toEqual({
-        CloudFrontDefaultCertificate: true,
-        SSLSupportMethod: "vip",
-        MinimumProtocolVersion: "TLSv1",
+      expect(updated.ViewerCertificate).toEqual({
+        ...certificate,
+        CloudFrontDefaultCertificate: false,
+      });
+      expect(updated.PriceClass).toBe(observed.PriceClass);
+      expect(updated.Origins.Items[0]?.CustomHeaders).toEqual(
+        observed.Origins.Items[0]?.CustomHeaders,
+      );
+    });
+
+    test("selecting a custom certificate does not inherit the default certificate's TLS settings", () => {
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: acmArn } },
+        observed,
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        ACMCertificateArn: acmArn,
+        CloudFrontDefaultCertificate: false,
+      });
+    });
+
+    test("selecting the default certificate does not retain a custom certificate or its TLS settings", () => {
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { CloudFrontDefaultCertificate: true } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(updated.ViewerCertificate).toEqual({ CloudFrontDefaultCertificate: true });
+    });
+
+    test("switching between IAM and ACM replaces the certificate source but preserves omitted TLS settings", () => {
+      const iamCertificateId = "IAMCERTIFICATEID";
+      const iam = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { IAMCertificateId: iamCertificateId } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(iam.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        IAMCertificateId: iamCertificateId,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      });
+      const acm = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: acmArn } },
+        {
+          ...observed,
+          ViewerCertificate: {
+            ...iam.ViewerCertificate,
+            Certificate: iamCertificateId,
+            CertificateSource: "iam",
+          },
+        },
+      );
+      expect(acm.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        ACMCertificateArn: acmArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
+      });
+    });
+
+    test("replacing an ACM certificate does not inherit the old certificate identifier", () => {
+      const replacementArn = "arn:aws:acm:us-east-1:123456789012:certificate/second";
+      const updated = mergeWithObservedConfig(
+        { ...desired, ViewerCertificate: { ACMCertificateArn: replacementArn } },
+        { ...observed, ViewerCertificate: acmConfig },
+      );
+      expect(updated.ViewerCertificate).toEqual({
+        CloudFrontDefaultCertificate: false,
+        ACMCertificateArn: replacementArn,
+        SSLSupportMethod: "sni-only",
+        MinimumProtocolVersion: "TLSv1.2_2021",
       });
     });
 

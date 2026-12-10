@@ -339,7 +339,7 @@ export const SsrSite = (id: string, props: SsrSiteProps) =>
     const viewerCertificateArn = managed?.certificateArn ?? domain?.cert;
 
     const distribution = yield* Distribution("Distribution", {
-      aliases: domain ? [domain.name, ...(domain.aliases ?? [])] : undefined,
+      aliases: domain ? [domain.name, ...(domain.aliases ?? [])] : [],
       origins: [
         {
           id: "server",
