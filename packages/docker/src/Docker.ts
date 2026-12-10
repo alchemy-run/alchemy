@@ -527,11 +527,6 @@ export class Docker extends Context.Service<
        * `stderr` and `exitCode` follow the same `CommandOutput` contract as
        * other low-level CLI methods. Docker command failures use the typed
        * `PlatformError` channel.
-       *
-       * Earlier releases declared `CommandOutput` but accidentally returned
-       * the first decoded object at runtime. Consumers of that undocumented
-       * behavior must now decode `result.stdout`. The `Docker.Service`
-       * resource API is unaffected by this correction.
        */
       readonly inspect: (
         id: string,
