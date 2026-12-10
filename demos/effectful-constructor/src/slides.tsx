@@ -1355,8 +1355,25 @@ export const slides: Slide[] = [
       "So people came up with a consulting process for this, and sold it. It's called event storming. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
     build: "Stick the notes on one at a time, in the order a workshop would.",
     body: () => (
-      <Col gap={44} align="center">
-        <div style={{ position: "relative", width: 1440, height: 520 }}>
+      <Col gap={28} align="center">
+        <div style={{ position: "relative", width: 1440, height: 590 }}>
+          {/* Left to right is the order things happen in, and the way the data flows. */}
+          <svg width={1440} height={590} style={{ position: "absolute", inset: 0 }}>
+            <line x1={0} y1={566} x2={1412} y2={566} stroke={brand.fgDim} strokeWidth={4} />
+            <path d="M 1440 566 L 1408 550 L 1408 582 z" fill={brand.fgDim} />
+          </svg>
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 512,
+              fontFamily: hand,
+              fontSize: 38,
+              color: brand.fgMuted,
+            }}
+          >
+            data flows this way
+          </div>
           {WALL.map((n, i) => (
             <Reveal
               key={n.text}
