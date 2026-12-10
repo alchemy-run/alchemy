@@ -1722,6 +1722,142 @@ const Asking: React.FC = () => {
   );
 };
 
+/** Legal's sentence, and why it frightens the engineers: one fact, copied everywhere. */
+const COPIES_OF: string[] = [
+  "the account's state",
+  "the search index",
+  "the analytics warehouse",
+  "last night's backup",
+];
+const Forget: React.FC = () => {
+  const step = useSteps(2);
+  const EX = 560;
+  const CX = 1150;
+  const cy = (i: number) => 20 + i * 180;
+  const arrow = (x1: number, y1: number, x2: number, y2: number, hue: string) => {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const head = [0.5, -0.5].map(
+      (d) => `${x2 - 18 * Math.cos(a + d)},${y2 - 18 * Math.sin(a + d)}`,
+    );
+    return (
+      <g key={`${y2}`}>
+        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={hue} strokeWidth={4} />
+        <polygon points={`${x2},${y2} ${head[0]} ${head[1]}`} fill={hue} />
+      </g>
+    );
+  };
+  return (
+    <div style={{ position: "relative", width: 1640, height: 760 }}>
+      <svg
+        width={1640}
+        height={760}
+        style={{ position: "absolute", inset: 0, ...reveal(step >= 1, "fade") }}
+      >
+        {COPIES_OF.map((_, i) => arrow(EX + 290, 355, CX - 12, cy(i) + 62, NOTE.event))}
+      </svg>
+      {/* Legal, and what they said. */}
+      <div style={{ position: "absolute", left: 0, top: 150, width: 470 }}>
+        <div
+          style={{
+            padding: "22px 30px",
+            borderRadius: 26,
+            borderBottomLeftRadius: 4,
+            border: `2px solid ${tone.domain}`,
+            background: `color-mix(in srgb, ${tone.domain} 12%, ${brand.bg})`,
+            fontFamily: serif,
+            fontSize: 38,
+            fontWeight: 600,
+            lineHeight: 1.2,
+          }}
+        >
+          “When a customer asks to be forgotten, forget them.”
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 18, marginTop: 18 }}>
+          <svg
+            width={96}
+            height={96}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={tone.domain}
+            strokeWidth={1.4}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            {/* A person holding the scales of the law. */}
+            <circle cx="9" cy="7" r="4" />
+            <path d="M2 22v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1" />
+            <path d="M19 9v9M16 11h6M16 11l-1.5 3.5h3ZM22 11l-1.5 3.5h3Z" />
+          </svg>
+          <div>
+            <div style={{ fontFamily: hand, fontSize: 40, color: tone.domain }}>legal</div>
+            <div style={{ fontSize: 24, color: brand.fgMuted }}>GDPR, CCPA, …</div>
+          </div>
+        </div>
+      </div>
+      {/* The fact, recorded once. */}
+      <Reveal at={1} how="slap" style={{ position: "absolute", left: EX, top: 270 }}>
+        <Sticky kind="event" w={280} h={170} size={34} tilt={-2}>
+          <div>
+            Address set
+            <br />
+            <span style={{ whiteSpace: "nowrap" }}>“1 Main St”</span>
+          </div>
+        </Sticky>
+        <div
+          style={{
+            marginTop: 18,
+            textAlign: "center",
+            fontFamily: hand,
+            fontSize: 36,
+            color: step >= 2 ? tone.bad : NOTE.event,
+            transition: "color 300ms",
+          }}
+        >
+          {step >= 2 ? "an event: it never changes" : "recorded once"}
+        </div>
+      </Reveal>
+      {COPIES_OF.map((where, i) => (
+        <Reveal
+          key={where}
+          at={1}
+          how="right"
+          style={{
+            position: "absolute",
+            left: CX,
+            top: cy(i),
+            width: 440,
+            boxSizing: "border-box",
+            padding: "14px 24px",
+            borderRadius: 14,
+            border: `2px solid ${step >= 2 ? tone.bad : brand.border}`,
+            background: brand.bgElevated,
+            transition: "border-color 300ms",
+          }}
+        >
+          <div style={{ fontSize: 22, color: brand.fgMuted }}>{where}</div>
+          <div style={{ fontFamily: mono, fontSize: 30, marginTop: 4 }}>“1 Main St”</div>
+        </Reveal>
+      ))}
+      <Reveal
+        at={2}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 600,
+          width: 1000,
+          fontFamily: hand,
+          fontSize: 48,
+          lineHeight: 1.15,
+          color: tone.bad,
+        }}
+      >
+        so how do you forget something you’re never allowed to change, and copied everywhere?
+      </Reveal>
+    </div>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -2896,23 +3032,35 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "forget",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: '"When a customer asks to be forgotten, forget them"',
+    heading: '"When a customer asks to be forgotten, forget them"',
+    notes:
+      "There are other things a business has to say about its system, and privacy is a big one. Say legal walks into the room: when a customer asks to be forgotten, forget them. That's GDPR, or CCPA. And the engineers panic. Sam set his address once, and it was recorded as an event. Events are facts: you never change them. And from that one event it's been copied everywhere: into the account's state, the search index, the warehouse, last night's backup. So how do you forget something you're not allowed to change, and that's copied everywhere?",
+    build:
+      "Legal's sentence. Then the event and its copies. Then the event turns out to be unchangeable, and the question.",
+    body: () => <Forget />,
+  },
+  {
     id: "shredding",
     center: true,
     act: `${DOMAIN} · deploy`,
     title: "Every customer gets a key. Delete the key, and every copy is gone",
     heading: "Every customer gets a key. Delete the key, and every copy is gone",
     notes:
-      "There are other things a business has to say about its system. Privacy is a big one. Say legal walks into the room: when a customer asks to be forgotten, we have to forget them. That's GDPR. And the engineers panic, because events are facts. You never change them, and they're in every backup. So here's the idea. Every customer, every subject, gets a key of their own. Everything personal about them is encrypted under it: in the event, in the state, in last night's backup. So to forget Sam, you don't go hunting for every copy. You delete one key. Every copy is still there, and none of them can be opened. Alex is untouched. That's called crypto-shredding, and it's a common way to meet a GDPR deletion request.",
+      "So here's the idea. Every customer, every subject, gets a key of their own. Everything personal about them is encrypted under it: in the event, in the state, in last night's backup. So to forget Sam, you don't go hunting for every copy. You delete one key. Every copy is still there, and none of them can be opened. Alex is untouched. That's called crypto-shredding, and it's a common way to meet a GDPR deletion request.",
     build: "Both rows open. Then Sam's key is struck out, and Sam's three copies go dark.",
     body: () => <Shredding />,
   },
   {
     id: "sealed",
     act: `${DOMAIN} · deploy`,
-    title: '"When a customer asks to be forgotten, forget them"',
-    heading: '"When a customer asks to be forgotten, forget them"',
+    title: "So anything personal is sealed under the customer's own key",
+    heading: "So anything personal is sealed under the customer's own key",
     notes:
-      "So that's the sentence from legal: when a customer asks to be forgotten, forget them. And here's how you declare it. An address is a Domain.Sealed. You put it in your schema like any other field. It's encrypted under the key that belongs to that one customer. The model stores it and carries it, and can't read it.",
+      "And here's how you declare it. An address is a Domain.Sealed. You put it in your schema like any other field. It's encrypted under the key that belongs to that one customer. The model stores it and carries it, and can't read it.",
     body: () => (
       <Noted
         code={K.SEALED}
