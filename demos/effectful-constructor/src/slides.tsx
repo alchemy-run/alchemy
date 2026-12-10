@@ -978,6 +978,120 @@ const Guarded: React.FC = () => {
   );
 };
 
+/** Command, aggregate, event, policy, and round again: the model runs itself. */
+const LOOP: { kind: keyof typeof NOTE; text: string; angle: number; edge: string }[] = [
+  { kind: "command", text: "Withdraw money", angle: -90, edge: "decided by" },
+  { kind: "aggregate", text: "Account", angle: 0, edge: "records" },
+  { kind: "event", text: "Daily outflow exceeded", angle: 90, edge: "triggers" },
+  { kind: "policy", text: "Fraud review", angle: 180, edge: "sends" },
+];
+const Flywheel: React.FC = () => {
+  const step = useSteps(5);
+  const W = 1500;
+  const H = 760;
+  const cx = W / 2;
+  const cy = H / 2;
+  const rx = 430;
+  const ry = 270;
+  const at = (deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return { x: cx + rx * Math.cos(r), y: cy + ry * Math.sin(r) };
+  };
+  const arc = (from: number, i: number) => {
+    const a = at(from + 30);
+    const b = at(from + 60);
+    const r = ((from + 60) * Math.PI) / 180;
+    // The tangent at the end, for the arrowhead.
+    const tx = -rx * Math.sin(r);
+    const ty = ry * Math.cos(r);
+    const len = Math.hypot(tx, ty);
+    const ux = tx / len;
+    const uy = ty / len;
+    const head = `${b.x + ux * 4},${b.y + uy * 4} ${b.x - ux * 22 - uy * 12},${b.y - uy * 22 + ux * 12} ${b.x - ux * 22 + uy * 12},${b.y - uy * 22 - ux * 12}`;
+    const hue = NOTE[LOOP[i]!.kind];
+    const mid = at(from + 45);
+    const out = { x: mid.x + (mid.x - cx) * 0.16, y: mid.y + (mid.y - cy) * 0.22 };
+    return (
+      <g key={from} style={reveal(step >= i + 1, "fade")}>
+        <path
+          d={`M ${a.x} ${a.y} A ${rx} ${ry} 0 0 1 ${b.x} ${b.y}`}
+          fill="none"
+          stroke={hue}
+          strokeWidth={5}
+        />
+        <polygon points={head} fill={hue} />
+        <text
+          x={out.x}
+          y={out.y}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          style={{ fontFamily: hand, fontSize: 40, fill: hue }}
+        >
+          {LOOP[i]!.edge}
+        </text>
+      </g>
+    );
+  };
+  return (
+    <div style={{ position: "relative", width: W, height: H }}>
+      <svg width={W} height={H} style={{ position: "absolute", inset: 0, overflow: "visible" }}>
+        {LOOP.map((n, i) => arc(n.angle, i))}
+      </svg>
+      {LOOP.map((n, i) => {
+        const p = at(n.angle);
+        return (
+          <Reveal
+            key={n.text}
+            at={i}
+            how="slap"
+            style={{ position: "absolute", left: p.x - 115, top: p.y - 85 }}
+          >
+            <Sticky
+              kind={n.kind}
+              w={230}
+              h={170}
+              size={n.text.length > 16 ? 32 : 38}
+              tilt={[-2, 2, -1.5, 2.5][i]}
+            >
+              {n.text}
+            </Sticky>
+          </Reveal>
+        );
+      })}
+      {/* Round again: the policy's command lands where the first one was. */}
+      <Reveal
+        at={4}
+        how="slap"
+        style={{ position: "absolute", left: at(-90).x - 95, top: at(-90).y - 65 }}
+      >
+        <Sticky kind="command" w={230} h={170} size={38} tilt={4}>
+          Freeze account
+        </Sticky>
+      </Reveal>
+      <Reveal
+        at={5}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: cx - 330,
+          top: cy - 60,
+          width: 660,
+          textAlign: "center",
+        }}
+      >
+        <div style={{ fontFamily: serif, fontSize: 50, fontWeight: 600, lineHeight: 1.15 }}>
+          an event-driven
+          <br />
+          state machine
+        </div>
+        <div style={{ fontSize: 30, color: brand.fgMuted, marginTop: 10 }}>
+          and all you wrote were the sentences
+        </div>
+      </Reveal>
+    </div>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -1826,7 +1940,7 @@ export const slides: Slide[] = [
     act: `${DOMAIN} · declare`,
     title: '"Whenever daily outflow is exceeded, then review it for fraud"',
     notes:
-      "The business keeps talking. Whenever an account's daily outflow is exceeded, review it for fraud. That's a policy, the purple note. Whenever this event happens: daily outflow exceeded. Then do this: score it, and if it's risky, send a command, freeze the account. So you get a flywheel. Commands record events, events trigger policies, policies send commands, and it runs on its own. And notice where the outside world is. The sentence is the declaration. The fraud service is in a Layer.",
+      "The business keeps talking. Whenever an account's daily outflow is exceeded, review it for fraud. That's a policy, the purple note. Whenever this event happens: daily outflow exceeded. Then do this: score it, and if it's risky, send a command, freeze the account. And notice where the outside world is. The sentence is the declaration. The fraud service is in a Layer.",
     body: () => (
       <Noted
         code={K.POLICY_LIVE}
@@ -1860,6 +1974,18 @@ export const slides: Slide[] = [
       />
     ),
   }),
+  {
+    id: "flywheel",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "Commands, events and policies: a loop that runs itself",
+    heading: "Commands, events and policies: a loop that runs itself",
+    notes:
+      "And now look at what we've got. A command comes in: withdraw money. The account decides, and records an event: daily outflow exceeded. That event triggers a policy: fraud review. And the policy sends a command: freeze account. Which goes back round to the account, which decides, and records another event. So it's a flywheel. Commands record events, events trigger policies, policies send commands. That's an event-driven state machine, and nobody wrote a state machine. All you wrote were the sentences.",
+    build:
+      "One note a step, each with the arrow into it. Then the policy's command lands on the first. Then the words in the middle.",
+    body: () => <Flywheel />,
+  },
   keep("saga", {
     act: `${DOMAIN} · declare`,
     title: '"When money moves: debit, then credit. If that fails, undo it"',
