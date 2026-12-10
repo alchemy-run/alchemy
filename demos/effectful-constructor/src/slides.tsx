@@ -1805,12 +1805,23 @@ export const slides: Slide[] = [
     ),
   },
   {
+    id: "shredding",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "Every customer gets a key. Delete the key, and every copy is gone",
+    heading: "Every customer gets a key. Delete the key, and every copy is gone",
+    notes:
+      "There are other things a business has to say about its system. Privacy is a big one. Say legal walks into the room: when a customer asks to be forgotten, we have to forget them. That's GDPR. And the engineers panic, because events are facts. You never change them, and they're in every backup. So here's the idea. Every customer, every subject, gets a key of their own. Everything personal about them is encrypted under it: in the event, in the state, in last night's backup. So to forget Sam, you don't go hunting for every copy. You delete one key. Every copy is still there, and none of them can be opened. Alex is untouched. That's called crypto-shredding, and it's a common way to meet a GDPR deletion request.",
+    build: "Both rows open. Then Sam's key is struck out, and Sam's three copies go dark.",
+    body: () => <Shredding />,
+  },
+  {
     id: "sealed",
     act: `${DOMAIN} · deploy`,
     title: '"When a customer asks to be forgotten, forget them"',
     heading: '"When a customer asks to be forgotten, forget them"',
     notes:
-      "There are other things a business has to say about its system. Privacy is a big one. Say legal walks into the room: when a customer asks to be forgotten, we have to forget them. That's GDPR. And the engineers panic, because events are facts. You never change them, and they're in every backup. Here's how you declare it. An address is a Domain.Sealed. You put it in your schema like any other field. It's encrypted under a key that belongs to that one customer. The model stores it and carries it, and can't read it.",
+      "So that's the sentence from legal: when a customer asks to be forgotten, forget them. And here's how you declare it. An address is a Domain.Sealed. You put it in your schema like any other field. It's encrypted under the key that belongs to that one customer. The model stores it and carries it, and can't read it.",
     body: () => (
       <Noted
         code={K.SEALED}
@@ -1829,17 +1840,6 @@ export const slides: Slide[] = [
         h={130}
       />
     ),
-  },
-  {
-    id: "shredding",
-    center: true,
-    act: `${DOMAIN} · deploy`,
-    title: "Every customer gets a key. Delete the key, and every copy is gone",
-    heading: "Every customer gets a key. Delete the key, and every copy is gone",
-    notes:
-      "Here's the idea. Every customer, every subject, gets a key of their own. Everything personal about them is encrypted under it: in the event, in the state, in last night's backup. So to forget Sam, you don't go hunting for every copy. You delete one key. Every copy is still there, and none of them can be opened. Alex is untouched. That's called crypto-shredding, and it's a common way to meet a GDPR deletion request.",
-    build: "Both rows open. Then Sam's key is struck out, and Sam's three copies go dark.",
-    body: () => <Shredding />,
   },
   {
     id: "shred",
