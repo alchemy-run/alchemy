@@ -1544,6 +1544,184 @@ const Outflow: React.FC = () => {
   );
 };
 
+/** The read side: a projection fills a table, and a query reads it for whoever asks. */
+const Asking: React.FC = () => {
+  const step = useSteps(3);
+  const ROWS: [string, string][] = [
+    ["deposit", "+50"],
+    ["withdraw", "−20"],
+    ["withdraw", "−10"],
+  ];
+  const TX = 700;
+  const TW = 380;
+  const arrow = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed = false) => {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const head = [0.5, -0.5].map(
+      (d) => `${x2 - 18 * Math.cos(a + d)},${y2 - 18 * Math.sin(a + d)}`,
+    );
+    return (
+      <>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={hue}
+          strokeWidth={4}
+          strokeDasharray={dashed ? "12 9" : undefined}
+        />
+        <polygon points={`${x2},${y2} ${head[0]} ${head[1]}`} fill={hue} />
+      </>
+    );
+  };
+  const rows = (size: number) =>
+    ROWS.map(([k, v], i) => (
+      <div
+        key={i}
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          fontFamily: mono,
+          fontSize: size,
+          lineHeight: 1.6,
+          borderTop: i ? `1px solid ${brand.border}` : undefined,
+        }}
+      >
+        <span>{k}</span>
+        <span style={{ color: v.startsWith("+") ? tone.good : tone.bad }}>{v}</span>
+      </div>
+    ));
+  const hand40 = (hue: string): React.CSSProperties => ({
+    fontFamily: hand,
+    fontSize: 38,
+    color: hue,
+  });
+  return (
+    <div style={{ position: "relative", width: 1640, height: 760 }}>
+      <svg width={1640} height={760} style={{ position: "absolute", inset: 0 }}>
+        {arrow(300, 115, 360, 115, NOTE.event)}
+        {arrow(590, 115, TX - 12, 115, NOTE.view)}
+        <g style={reveal(step >= 1, "fade")}>
+          {arrow(1340, 500, 1030, 500, tone.domain)}
+          {arrow(TX + TW / 2, 430, TX + TW / 2, 262, NOTE.view)}
+        </g>
+        <g style={reveal(step >= 2, "fade")}>{arrow(1030, 570, 1340, 680, NOTE.view, true)}</g>
+      </svg>
+      {/* The write side, from the slide before: events, the projection, its table. */}
+      {["Money deposited", "Money withdrawn"].map((e, i) => (
+        <div key={e} style={{ position: "absolute", left: i * 150, top: 50 + i * 12 }}>
+          <Sticky kind="event" w={140} h={110} size={26} tilt={[-3, 2][i]}>
+            {e}
+          </Sticky>
+        </div>
+      ))}
+      <div style={{ position: "absolute", left: 370, top: 30 }}>
+        <Sticky kind="view" w={210} h={160} size={38} tilt={2}>
+          Ledger
+        </Sticky>
+        <div style={{ ...hand40(NOTE.view), textAlign: "center", marginTop: 10 }}>a projection</div>
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: TX,
+          top: 20,
+          width: TW,
+          boxSizing: "border-box",
+          padding: "18px 26px 20px",
+          borderRadius: 14,
+          border: `2px solid ${NOTE.view}`,
+          background: brand.bgElevated,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 20,
+            letterSpacing: 3,
+            textTransform: "uppercase",
+            fontWeight: 600,
+            color: NOTE.view,
+            marginBottom: 8,
+          }}
+        >
+          ledger table
+        </div>
+        {rows(26)}
+      </div>
+      {/* The read side. */}
+      <Reveal at={1} how="slap" style={{ position: "absolute", left: TX + 70, top: 440 }}>
+        <Sticky kind="view" w={240} h={160} size={36} tilt={-2}>
+          Account ledger
+        </Sticky>
+        <div style={{ ...hand40(NOTE.view), textAlign: "center", marginTop: 10 }}>a query</div>
+      </Reveal>
+      <div
+        style={{
+          ...reveal(step >= 1, "fade"),
+          position: "absolute",
+          left: TX + TW / 2 + 16,
+          top: 320,
+        }}
+      >
+        <span style={hand40(NOTE.view)}>reads</span>
+      </div>
+      <Reveal at={1} how="right" style={{ position: "absolute", left: 1360, top: 300, width: 280 }}>
+        <div
+          style={{
+            display: "inline-block",
+            padding: "14px 24px",
+            borderRadius: 24,
+            borderBottomLeftRadius: 4,
+            border: `2px solid ${tone.domain}`,
+            background: `color-mix(in srgb, ${tone.domain} 12%, ${brand.bg})`,
+            fontSize: 30,
+            marginBottom: 16,
+          }}
+        >
+          Show me my ledger
+        </div>
+        <svg
+          width={110}
+          height={110}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={tone.domain}
+          strokeWidth={1.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ display: "block" }}
+        >
+          <circle cx="12" cy="7" r="4" />
+          <path d="M4 22v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
+        </svg>
+        <div style={{ ...hand40(tone.domain), marginTop: 4 }}>a customer</div>
+      </Reveal>
+      <Reveal
+        at={2}
+        how="left"
+        style={{
+          position: "absolute",
+          left: 1360,
+          top: 615,
+          width: 280,
+          boxSizing: "border-box",
+          padding: "12px 22px",
+          borderRadius: 12,
+          border: `2px dashed ${NOTE.view}`,
+          background: brand.bgElevated,
+        }}
+      >
+        {rows(20)}
+      </Reveal>
+      <Reveal at={3} how="fade" style={{ position: "absolute", left: 0, top: 380, width: 620 }}>
+        <div style={{ fontFamily: hand, fontSize: 46, lineHeight: 1.15, color: tone.construct }}>
+          it reads what the projection wrote, and waits until it has caught up
+        </div>
+      </Reveal>
+    </div>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -2682,12 +2860,24 @@ export const slides: Slide[] = [
     body: () => <Guarded />,
   },
   {
+    id: "asking",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "And when someone asks, a query reads what the projection wrote",
+    heading: "And when someone asks, a query reads what the projection wrote",
+    notes:
+      "And to go full circle, the read side. The projection has been filling that ledger table with every deposit and withdrawal. Now a customer opens the app and says: show me my ledger. That's a query. It doesn't touch the account at all. It reads the table the projection wrote, and hands back a page of rows. And because the projection runs a little behind, the query can wait until it has caught up, so you never see your own withdrawal missing.",
+    build:
+      "The write side from before. Then the customer asks and the query reads. Then the rows come back. Then the line on the left.",
+    body: () => <Asking />,
+  },
+  {
     id: "query",
     act: `${DOMAIN} · deploy`,
     title: '"When a customer asks, show them their ledger"',
     heading: '"When a customer asks, show them their ledger"',
     notes:
-      "And to go full circle: a query. It's the read side. You declare what it takes and what it returns, and the Layer reads through the very LedgerStore the projection writes to. waitsFor says: don't answer until the ledger has caught up. So that's a read-only interface someone can call, over a store you chose. And LedgerStore itself is just an interface. A Layer puts it on D1, or Postgres, or memory in a story.",
+      "Here's that query in code. You declare what it takes and what it returns, and the Layer reads through the very LedgerStore the projection writes to. waitsFor says: don't answer until the ledger has caught up. So that's a read-only interface someone can call, over a store you chose. And LedgerStore itself is just an interface. A Layer puts it on D1, or Postgres, or memory in a story.",
     body: () => (
       <Code
         code={K.QUERY}
