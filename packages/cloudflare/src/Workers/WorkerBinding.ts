@@ -288,6 +288,19 @@ const isHostWorker = (target: unknown, host: Worker): boolean => {
 };
 
 /**
+ * Select an existing binding by its name in a Worker's declared `env`.
+ *
+ * With this option, a native binding client reuses the declared binding
+ * that points to the supplied resource rather than adding a second binding
+ * under its logical id. The name must exist in the host Worker's `env`.
+ * Omit it when the client should register its own binding automatically.
+ */
+export interface BindingNameOptions {
+  /** Key already declared in the host Worker's `env` for this resource. */
+  readonly binding: string;
+}
+
+/**
  * Bind another Worker (or this Worker) from an Effect Worker's construction
  * and get a typed RPC client. Each method returns an Effect.
  *
@@ -296,11 +309,13 @@ const isHostWorker = (target: unknown, host: Worker): boolean => {
  * `WorkerEntrypoint` class the target exports; pass that entrypoint's
  * Effect-shaped interface as the type argument. Each entrypoint is its own
  * service binding (`env.<LogicalId>_<entrypoint>`), so one Worker can bind
- * several entrypoints of the same target.
+ * several entrypoints of the same target. Pass `{ binding: "AUTH" }` to reuse
+ * the default entrypoint's binding declared in the host Worker's `env`.
  */
 export interface BindWorker {
   <Shape, Req = never>(
     worker: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
+    options?: BindingNameOptions,
   ): Effect.Effect<Shape, never, Worker | Req>;
   <Shape, Req = never>(
     worker: Worker | Effect.Effect<Worker, never, Req>,
@@ -332,7 +347,7 @@ export const bindWorkerSource = Effect.fn(function* <Req = never>(
 
 export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   workerEff: Worker | Effect.Effect<Worker, never, Req>,
-  options?: WorkerEntrypointOptions,
+  options?: WorkerEntrypointOptions & Partial<BindingNameOptions>,
 ) {
   const self = yield* Worker;
   const entrypoint = options?.entrypoint;
@@ -356,7 +371,7 @@ export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
   const worker = isYieldableEffectLike(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
-  const name = yield* declareServiceBinding(self, worker, options);
+  const name = options?.binding ?? (yield* declareServiceBinding(self, worker, options));
 
   // `bindWorker` runs at *init* phase (both at plantime and at runtime
   // cold-start). `WorkerEnvironment` only exists at exec phase on the

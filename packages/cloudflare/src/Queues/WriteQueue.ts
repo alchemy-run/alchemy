@@ -1,6 +1,7 @@
 import * as Binding from "alchemy/Binding";
 import type { WriteQueueClient } from "alchemy/Workers/Workerd/Queues";
 import * as Effect from "effect/Effect";
+import type { BindingNameOptions } from "../Workers/WorkerBinding.ts";
 import type { Queue } from "./Queue.ts";
 
 /**
@@ -40,6 +41,19 @@ import type { Queue } from "./Queue.ts";
  * Context tag, its type, and the callable —
  * `yield* Cloudflare.Queues.WriteQueue(queue)`.
  *
+ * ### Using an existing binding name
+ * By default the native Worker implementation registers a producer binding
+ * using the queue's logical id. Pass `{ binding: "EVENTS" }` to use an
+ * already declared `env: { EVENTS: Queue }` without creating another
+ * binding. HTTP/local implementations do not resolve Worker env bindings.
+ *
+ * **Example:** Send through a named producer binding
+ * ```typescript
+ * // The Worker props contain env: { EVENTS: MyQueue }.
+ * const producer = yield* Cloudflare.Queues.WriteQueue(MyQueue, { binding: "EVENTS" });
+ * yield* producer.send({ event: "signup" });
+ * ```
+ *
  * @binding
  * @product Queues
  * @category Storage & Databases
@@ -47,7 +61,7 @@ import type { Queue } from "./Queue.ts";
 export interface WriteQueue extends Binding.Service<
   WriteQueue,
   "Cloudflare.Queues.WriteQueue",
-  (queue: Queue) => Effect.Effect<WriteQueueClient>
+  (queue: Queue, options?: BindingNameOptions) => Effect.Effect<WriteQueueClient>
 > {}
 
 export const WriteQueue = Binding.Service<WriteQueue>("Cloudflare.Queues.WriteQueue");
