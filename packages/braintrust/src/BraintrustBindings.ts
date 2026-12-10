@@ -1,8 +1,8 @@
 /**
  * How Braintrust bindings reach the Braintrust API from any host.
  *
- * Braintrust authenticates with a bearer API key and has no workload identity
- * federation or public API to create service accounts, so `bindBraintrust`
+ * Braintrust authenticates with a bearer credential and has no workload identity
+ * federation, so `bindBraintrust`
  * captures the resolved API key (still `Redacted`) and API base URL as named
  * runtime outputs on the host (`BRAINTRUST_API_KEY`, `BRAINTRUST_API_URL`).
  * Inside the deployed host they are read back from `RuntimeContext` and wired

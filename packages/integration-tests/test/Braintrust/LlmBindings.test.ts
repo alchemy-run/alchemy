@@ -22,8 +22,6 @@ import { logLevel } from "./helpers.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Braintrust.providers(), Cloudflare.providers()),
-  // Keep deployments of the shared Worker fixture sequential across both suites.
-  limit: { label: "braintrust-worker-fixture", permits: 1 },
 });
 
 class WorkerHttpError extends Data.TaggedError("WorkerHttpError")<{
