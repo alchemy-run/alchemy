@@ -82,6 +82,43 @@ describe("shared Durable Object instance bridge", { tags: ["unit", "local"] }, (
     }),
   );
 
+  it.effect("materializes static RPC methods on the Durable Object instance", () =>
+    Effect.gen(function* () {
+      const pending: Promise<unknown>[] = [];
+      let registeredStack: string | undefined;
+      const target: Record<string, unknown> = {};
+      const built = makeBuild(
+        Effect.succeed(
+          Effect.succeed({
+            registerStack: ({ stack }: { stack: string }) =>
+              Effect.sync(() => {
+                registeredStack = stack;
+                return stack;
+              }),
+          }),
+        ),
+      );
+      const core = yield* Effect.sync(() =>
+        makeDurableObjectInstance({
+          build: () => Promise.resolve(built),
+          services: Context.empty(),
+          waitUntil: (promise) => {
+            pending.push(promise);
+          },
+          dispatch: "static",
+          target,
+        }),
+      );
+
+      yield* Effect.promise(() => core.instance);
+      expect(Object.hasOwn(target, "registerStack")).toBe(true);
+      const registerStack = target.registerStack as (input: { stack: string }) => Promise<string>;
+      expect(yield* Effect.promise(() => registerStack({ stack: "test-stack" }))).toBe("test-stack");
+      expect(registeredStack).toBe("test-stack");
+      yield* drain(pending);
+    }),
+  );
+
   it.effect("closes the request scope after a failed handler", () =>
     Effect.gen(function* () {
       const pending: Promise<unknown>[] = [];
