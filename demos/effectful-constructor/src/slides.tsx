@@ -783,37 +783,7 @@ const Shredding: React.FC = () => (
   </div>
 );
 
-const DEPTH: Record<string, number> = {
-  "wall-code": 0,
-  command: 0,
-  rules: 0,
-  story: 0,
-  policy: 0,
-  saga: 0,
-  invariants: 0,
-  proved: 0,
-  broken: 0,
-  grounding: 0.1,
-  descent: 0.2,
-  platforms: 0.35,
-  projection: 0.35,
-  "ledger-store": 0.6,
-  "ledger-derived": 0.8,
-  query: 0.4,
-  sealed: 0.3,
-  shredding: 0.3,
-  shred: 0.4,
-  "shred-story": 0.4,
-  keys: 0.65,
-  "vault-aws": 0.85,
-  "layer-infra": 1,
-  "least-privilege": 1,
-  "stack-error": 1,
-  reconcile: 1,
-  "deploy-test": 1,
-};
-
-const deck: Slide[] = [
+export const slides: Slide[] = [
   {
     id: "title",
     heading: "Declare it. Verify it. Deploy it.",
@@ -1581,5 +1551,3 @@ const deck: Slide[] = [
     ),
   },
 ];
-
-export const slides: Slide[] = deck.map((s) => ({ ...s, depth: DEPTH[s.id] }));
