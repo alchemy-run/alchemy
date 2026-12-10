@@ -3248,6 +3248,47 @@ export const slides: Slide[] = [
     body: () => <Guarded />,
   },
   {
+    id: "ledger-s3",
+    act: `${INFRA} · deploy`,
+    title: "Swap the Layer, and the store moves, with its resources and its policy",
+    heading: "Swap the Layer, and the store moves, with its resources and its policy",
+    notes:
+      "And because it's a Layer, it's swappable. Same LedgerStore interface, a different implementation: each row an object in S3. Provide this Layer instead, and the table is gone. You get a bucket. The policy changes with it: put an object, list the bucket. The model didn't change, the projection didn't change, the query didn't change. You swapped one Layer, and the infrastructure and its permissions came with it.",
+    build: "The S3 Layer in place of the DynamoDB one. Then its bucket, then its policy.",
+    body: () => (
+      <Derived
+        above={K.LEDGER_PORT}
+        code={K.LEDGER_S3}
+        size={22}
+        tints={[{ lines: [4, 4], t: "iac" }]}
+        cards={[
+          {
+            find: "AWS.S3.Bucket(",
+            title: "resource",
+            t: "iac",
+            lines: [
+              ["Ledger:", ""],
+              ["  Type: ", "AWS::S3::Bucket"],
+            ],
+          },
+          {
+            find: "AWS.S3.PutObject(bucket)",
+            also: "AWS.S3.ListObjectsV2(bucket)",
+            title: "IAM policy",
+            t: "construct",
+            lines: [
+              ["- Effect: ", "Allow"],
+              ["  Action:", ""],
+              ["    - ", "s3:PutObject"],
+              ["    - ", "s3:ListBucket"],
+              ["  Resource: ", "!GetAtt Ledger.Arn"],
+            ],
+          },
+        ]}
+      />
+    ),
+  },
+  {
     id: "asking",
     center: true,
     act: `${DOMAIN} · deploy`,

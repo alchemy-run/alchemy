@@ -927,3 +927,21 @@ export class AccountSummary extends Domain.View("AccountSummary", {
   // state, evolve, …
   version: 2,
 }) {}`;
+
+/**
+ * LEDGER_DYNAMO's port on S3 instead: one object per row, listed by prefix.
+ * Written for the slide: Bucket, PutObject and ListObjectsV2 are in packages/aws/src/S3;
+ * objectOf, prefixOf and pageOf stand for the mapping.
+ */
+export const LEDGER_S3 = `export const S3LedgerStore = Layer.effect(
+  LedgerStore,
+  Effect.gen(function* () {
+    const bucket = yield* AWS.S3.Bucket("Ledger");
+    const put = yield* AWS.S3.PutObject(bucket);
+    const list = yield* AWS.S3.ListObjectsV2(bucket);
+    return {
+      record: (rows) => Effect.forEach(rows, (row) => put(objectOf(row))),
+      forAccount: (id, page) => pageOf(list(prefixOf(id)), page),
+    };
+  }),
+);`;
