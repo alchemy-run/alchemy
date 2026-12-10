@@ -215,9 +215,9 @@ const SENTENCE: {
   {
     word: "Given",
     rest: "an account with 50 in it,",
-    kind: "event",
-    note: "Money deposited",
-    what: "what has happened",
+    kind: "aggregate",
+    note: "Account",
+    what: "the state it's in",
   },
   {
     word: "when",
@@ -1404,7 +1404,7 @@ export const slides: Slide[] = [
     title: "It works because people already talk this way: given, when, then",
     heading: "It works because people already talk this way: given, when, then",
     notes:
-      "And the reason it works is that it's how people already describe a system. Nobody says: update the balance column. They say: given an account with 50 in it, when the customer withdraws 80, then it's refused, because they only have 50. Given, when, then. The given is what has already happened: events. The when is what someone asks for: a command. The then is what comes of it: more events, or a refusal. Everything the business knows about how it works can be said in sentences of that shape.",
+      "And the reason it works is that it's how people already describe a system. Nobody says: update the balance column. They say: given an account with 50 in it, when the customer withdraws 80, then it's refused, because they only have 50. Given, when, then. The given is the state things are in: the account, with 50 in it. The when is what someone asks for: a command. The then is what comes of it: an event, or a refusal. Everything the business knows about how it works can be said in sentences of that shape.",
     build: "One line at a time: the words, then the note it becomes.",
     body: () => (
       <Col gap={34}>
@@ -1467,11 +1467,21 @@ export const slides: Slide[] = [
     title: "Alchemy: say what you want at every layer, and have it checked",
     heading: "Alchemy: say what you want at every layer, and have it checked",
     notes:
-      "That's what Alchemy is for. It's a declarative programming framework for the whole stack. You declare what you want: the infrastructure at the bottom, the business domain in the middle, and AI on top. And because it's declared, something other than you can verify it. I'm not going to cover the AI layer today, there isn't time. We'll do the bottom two. And we'll start in the middle, with the domain, because that's where the sentences from the wall go.",
+      "That's what Alchemy is for. It's a declarative programming framework for the whole stack. You declare what you want: the infrastructure at the bottom, the business domain in the middle, and AI on top. And because it's declared, something other than you can verify it. I'm not going to cover the AI layer today, there isn't time. We'll do the bottom two.",
     body: () => <Layers active={["domain", "infra"]} what={{ ai: "another talk" }} />,
   },
 
   // ── Domain ─────────────────────────────────────────────────────────────
+  {
+    id: "layer-domain",
+    center: true,
+    title: "We'll start in the middle, with the domain",
+    heading: "We'll start in the middle, with the domain",
+    notes:
+      "And we'll start in the middle, with the domain, because that's where the sentences from the wall go. Infrastructure comes later, when the model needs it.",
+    build: "The slide before, with only the domain lit.",
+    body: () => <Layers active="domain" what={{ ai: "another talk" }} />,
+  },
   {
     id: "wall-code",
     center: true,
