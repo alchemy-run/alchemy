@@ -17,6 +17,8 @@ test.provider(
           name,
           type: "openai",
           secret: Redacted.make("sk-test-initial"),
+          // Placeholder credentials must never be candidates for concurrent model calls.
+          metadata: { models: [], excludeDefaultModels: true },
         }),
       );
       expect(created.id).toBeTruthy();
@@ -29,6 +31,7 @@ test.provider(
           name,
           type: "openai",
           secret: Redacted.make("sk-test-updated"),
+          metadata: { models: [], excludeDefaultModels: true },
         }),
       );
       expect(updated.id).toBe(created.id);

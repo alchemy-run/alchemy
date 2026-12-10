@@ -1,174 +1,220 @@
 import * as Braintrust from "@alchemy.run/braintrust";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
-import * as Output from "alchemy/Output";
-import { RuntimeContext, type BaseRuntimeContext } from "alchemy/RuntimeContext";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Datasets from "@distilled.cloud/braintrust/datasets";
+import * as Experiments from "@distilled.cloud/braintrust/experiments";
+import * as Functions from "@distilled.cloud/braintrust/functions";
+import * as Logs from "@distilled.cloud/braintrust/logs";
+import * as Projects from "@distilled.cloud/braintrust/projects";
+import * as Workers from "@distilled.cloud/cloudflare/workers";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
-import { logLevel, test, testName } from "./helpers.ts";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import Worker, {
+  AccessToken,
+  Dataset,
+  Experiment,
+  Fn,
+  Project,
+} from "./fixtures/bindings-worker.ts";
+import { logLevel } from "./helpers.ts";
 
-const bindingsLayer = Layer.mergeAll(
-  Braintrust.Datasets.InsertHttp,
-  Braintrust.Datasets.FetchHttp,
-  Braintrust.Datasets.FeedbackHttp,
-  Braintrust.Datasets.SummarizeHttp,
-  Braintrust.Experiments.InsertHttp,
-  Braintrust.Experiments.FetchHttp,
-  Braintrust.Experiments.FeedbackHttp,
-  Braintrust.Experiments.SummarizeHttp,
-  Braintrust.Logs.InsertHttp,
-  Braintrust.Logs.FetchHttp,
-  Braintrust.Logs.FeedbackHttp,
-  Braintrust.CrossObject.InsertHttp,
-);
+const { test } = Test.make({
+  providers: Layer.mergeAll(Braintrust.providers(), Cloudflare.providers()),
+  // Keep deployments of the shared Worker fixture sequential across both suites.
+  limit: { label: "braintrust-worker-fixture", permits: 1 },
+});
 
-const makeTestRuntimeContext = () => {
-  const captured: Record<string, Output.Output> = {};
-  let resolvedEnv: Record<string, unknown> = {};
-  const ctx: BaseRuntimeContext = {
-    Type: "TestHost",
-    id: "test-host",
-    env: {},
-    set: (key, output) =>
-      Effect.sync(() => {
-        captured[key] = output;
-        return key;
-      }),
-    get: <T>(key: string) => Effect.sync(() => resolvedEnv[key] as T | undefined),
-  };
-  return {
-    layer: Layer.succeed(RuntimeContext, ctx),
-    captured,
-    setResolved: (env: Record<string, unknown>) => {
-      resolvedEnv = env;
-    },
-  };
-};
+class WorkerHttpError extends Data.TaggedError("WorkerHttpError")<{
+  path: string;
+  status: number;
+  body: string;
+}> {
+  get message() {
+    return `Worker ${this.path} returned HTTP ${this.status}: ${this.body}`;
+  }
+}
+
+const fixture = Effect.gen(function* () {
+  const worker = yield* Worker;
+  const project = yield* Project;
+  const dataset = yield* Dataset;
+  const experiment = yield* Experiment;
+  const fn = yield* Fn;
+  const token = yield* AccessToken;
+  return { worker, project, dataset, experiment, fn, token: token.text };
+});
+
+const request = <A>(base: string, token: Redacted.Redacted<string>, path: string) =>
+  HttpClient.execute(
+    HttpClientRequest.get(`${base.replace(/\/+$/, "")}${path}`).pipe(
+      HttpClientRequest.setHeader("authorization", `Bearer ${Redacted.value(token)}`),
+    ),
+  ).pipe(
+    Effect.flatMap((response) =>
+      response.status === 200
+        ? Effect.map(response.json, (value) => value as A)
+        : Effect.flatMap(response.text, (body) =>
+            Effect.fail(new WorkerHttpError({ path, status: response.status, body })),
+          ),
+    ),
+  );
 
 test.provider(
-  "Dataset, Experiment, Logs, and CrossObject bindings execute against live Braintrust resources",
+  "Braintrust bindings run inside a deployed Worker and survive redeployment",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const projectName = testName("bind-proj", stack.stage);
-      const datasetName = testName("bind-ds", stack.stage);
-      const expName = testName("bind-exp", stack.stage);
-      const host = makeTestRuntimeContext();
+      yield* Effect.gen(function* () {
+        const deployed = yield* stack.deploy(fixture);
+        const base = deployed.worker.url!;
+        const call = <A>(path: string) => request<A>(base, deployed.token, path);
+        const ready = yield* call<{ ready: boolean }>("/ready").pipe(
+          Effect.retry({
+            schedule: Schedule.spaced("2 seconds"),
+            times: 8,
+          }),
+        );
+        expect(ready).toEqual({ ready: true });
+        const unauthorized = yield* HttpClient.get(
+          `${base.replace(/\/+$/, "")}/dataset/insert`,
+        ).pipe(
+          Effect.repeat({
+            until: (response) => response.status === 401,
+            schedule: Schedule.spaced("1 second"),
+            times: 8,
+          }),
+        );
+        expect(unauthorized.status).toBe(401);
 
-      let handlers!: {
-        insertDs: Effect.Success<ReturnType<typeof Braintrust.Datasets.Insert>>;
-        fetchDs: Effect.Success<ReturnType<typeof Braintrust.Datasets.Fetch>>;
-        feedbackDs: Effect.Success<ReturnType<typeof Braintrust.Datasets.Feedback>>;
-        summarizeDs: Effect.Success<ReturnType<typeof Braintrust.Datasets.Summarize>>;
-        insertExp: Effect.Success<ReturnType<typeof Braintrust.Experiments.Insert>>;
-        fetchExp: Effect.Success<ReturnType<typeof Braintrust.Experiments.Fetch>>;
-        feedbackExp: Effect.Success<ReturnType<typeof Braintrust.Experiments.Feedback>>;
-        summarizeExp: Effect.Success<ReturnType<typeof Braintrust.Experiments.Summarize>>;
-        insertLogs: Effect.Success<ReturnType<typeof Braintrust.Logs.Insert>>;
-        fetchLogs: Effect.Success<ReturnType<typeof Braintrust.Logs.Fetch>>;
-        feedbackLogs: Effect.Success<ReturnType<typeof Braintrust.Logs.Feedback>>;
-        crossInsert: Effect.Success<ReturnType<typeof Braintrust.CrossObject.Insert>>;
-      };
+        const inserted = yield* call<Datasets.InsertEventsResponse>("/dataset/insert");
+        expect(inserted.row_ids).toEqual(["worker-dataset-row"]);
+        const first = yield* call<Datasets.FetchDatasetEventsResponse>("/dataset/fetch");
+        expect(first.events).toContainEqual(
+          expect.objectContaining({ id: "worker-dataset-row", input: "2+2", expected: "4" }),
+        );
+        const version = first.events.find((event) => event.id === "worker-dataset-row")!._xact_id;
+        expect(version).toBeTruthy();
+        expect(yield* call("/dataset/feedback")).toEqual({ status: "success" });
+        expect(yield* call("/dataset/summarize")).toMatchObject({ dataset_name: "Worker dataset" });
 
-      const deployed = yield* stack.deploy(
-        Effect.gen(function* () {
-          const project = yield* Braintrust.Project("Proj", { name: projectName });
-          const dataset = yield* Braintrust.Dataset("Ds", {
-            project_id: project.id,
-            name: datasetName,
-          });
-          const experiment = yield* Braintrust.Experiment("Exp", {
-            project_id: project.id,
-            name: expName,
-          });
+        const redeployed = yield* stack.deploy(fixture);
+        expect(redeployed.worker.workerName).toBe(deployed.worker.workerName);
+        expect(redeployed.dataset.id).toBe(deployed.dataset.id);
+        expect(yield* call("/ready")).toEqual({ ready: true });
+        yield* call("/dataset/change");
+        const changed = yield* Datasets.createDatasetFetch({ dataset_id: deployed.dataset.id });
+        expect(changed.events).toContainEqual(
+          expect.objectContaining({ id: "worker-dataset-row", expected: "5" }),
+        );
+        const preview = yield* call<Datasets.DatasetRestorePreviewResponse>(
+          `/dataset/preview-restore?version=${encodeURIComponent(version)}`,
+        );
+        expect(preview).toMatchObject({ rows_to_restore: 1, rows_to_delete: 0 });
+        const restored = yield* call<Datasets.DatasetRestoreResponse>(
+          `/dataset/restore?version=${encodeURIComponent(version)}`,
+        );
+        expect(restored).toMatchObject({ rows_restored: 1, rows_deleted: 0 });
+        const restoredRows = yield* Datasets.createDatasetFetch({
+          dataset_id: deployed.dataset.id,
+        });
+        expect(restoredRows.events).toContainEqual(
+          expect.objectContaining({ id: "worker-dataset-row", expected: "4" }),
+        );
 
-          handlers = {
-            insertDs: yield* Braintrust.Datasets.Insert(dataset),
-            fetchDs: yield* Braintrust.Datasets.Fetch(dataset),
-            feedbackDs: yield* Braintrust.Datasets.Feedback(dataset),
-            summarizeDs: yield* Braintrust.Datasets.Summarize(dataset),
-            insertExp: yield* Braintrust.Experiments.Insert(experiment),
-            fetchExp: yield* Braintrust.Experiments.Fetch(experiment),
-            feedbackExp: yield* Braintrust.Experiments.Feedback(experiment),
-            summarizeExp: yield* Braintrust.Experiments.Summarize(experiment),
-            insertLogs: yield* Braintrust.Logs.Insert(project),
-            fetchLogs: yield* Braintrust.Logs.Fetch(project),
-            feedbackLogs: yield* Braintrust.Logs.Feedback(project),
-            crossInsert: yield* Braintrust.CrossObject.Insert(),
-          };
+        expect(yield* call("/experiment/insert")).toEqual({ row_ids: ["worker-experiment-row"] });
+        expect(yield* call("/experiment/feedback")).toEqual({ status: "success" });
+        const expRows = yield* call<Experiments.FetchExperimentEventsResponse>("/experiment/fetch");
+        expect(expRows.events).toContainEqual(
+          expect.objectContaining({ id: "worker-experiment-row", output: "4" }),
+        );
+        expect(yield* call("/experiment/summarize")).toMatchObject({
+          experiment_name: "Worker experiment",
+        });
+        const verifiedExp = yield* Experiments.createExperimentFetch({
+          experiment_id: deployed.experiment.id,
+        });
+        expect(verifiedExp.events).toContainEqual(
+          expect.objectContaining({
+            id: "worker-experiment-row",
+            scores: { exact: 1, quality: 1 },
+          }),
+        );
 
-          return { project, dataset, experiment, env: host.captured };
-        }).pipe(Effect.provide(bindingsLayer.pipe(Layer.provideMerge(host.layer)))),
-      );
+        expect(yield* call("/logs/insert")).toEqual({ row_ids: ["worker-log-row"] });
+        expect(yield* call("/logs/feedback")).toEqual({ status: "success" });
+        const logs = yield* call<Logs.FetchProjectLogsEventsResponse>("/logs/fetch");
+        expect(logs.events).toContainEqual(
+          expect.objectContaining({ id: "worker-log-row", output: "pong" }),
+        );
+        const cross = yield* call<{ project_logs: Record<string, Datasets.InsertEventsResponse> }>(
+          "/cross-object/insert",
+        );
+        expect(cross.project_logs[deployed.project.id]?.row_ids).toEqual(["worker-cross-row"]);
+        const verifiedLogs = yield* Logs.createProjectLogFetch({
+          project_id: deployed.project.id,
+          limit: 10,
+        }).pipe(
+          Effect.repeat({
+            until: (result) => result.events.some((event) => event.id === "worker-cross-row"),
+            schedule: Schedule.spaced("500 millis"),
+            times: 8,
+          }),
+        );
+        expect(verifiedLogs.events).toContainEqual(
+          expect.objectContaining({ id: "worker-cross-row", output: "cross-pong" }),
+        );
 
-      host.setResolved(deployed.env as Record<string, unknown>);
-
-      // Dataset bindings: Insert, Fetch, Feedback, Summarize
-      const dsInsert = yield* handlers
-        .insertDs({ events: [{ input: "2+2", expected: "4" }] })
-        .pipe(Effect.provide(host.layer));
-      expect(dsInsert.row_ids.length).toBe(1);
-
-      yield* handlers
-        .feedbackDs({
-          feedback: [{ id: dsInsert.row_ids[0]!, comment: "verified golden case" }],
-        })
-        .pipe(Effect.provide(host.layer));
-
-      const dsFetch = yield* handlers.fetchDs({ limit: 5 }).pipe(Effect.provide(host.layer));
-      expect(dsFetch.events.length).toBeGreaterThanOrEqual(1);
-
-      const dsSummary = yield* handlers.summarizeDs({}).pipe(Effect.provide(host.layer));
-      expect(dsSummary.dataset_name).toBe(datasetName);
-
-      // Experiment bindings: Insert, Fetch, Feedback, Summarize
-      const expInsert = yield* handlers
-        .insertExp({ events: [{ input: "2+2", output: "4", expected: "4", scores: { exact: 1 } }] })
-        .pipe(Effect.provide(host.layer));
-      expect(expInsert.row_ids.length).toBe(1);
-
-      yield* handlers
-        .feedbackExp({
-          feedback: [{ id: expInsert.row_ids[0]!, scores: { quality: 1 }, comment: "accurate" }],
-        })
-        .pipe(Effect.provide(host.layer));
-
-      const expFetch = yield* handlers.fetchExp({ limit: 5 }).pipe(Effect.provide(host.layer));
-      expect(expFetch.events.length).toBeGreaterThanOrEqual(1);
-
-      const expSummary = yield* handlers.summarizeExp({}).pipe(Effect.provide(host.layer));
-      expect(expSummary.experiment_name).toBe(expName);
-
-      // Project Logs bindings: Insert, Fetch, Feedback
-      const logsInsert = yield* handlers
-        .insertLogs({ events: [{ input: "ping", output: "pong" }] })
-        .pipe(Effect.provide(host.layer));
-      expect(logsInsert.row_ids.length).toBe(1);
-
-      yield* handlers
-        .feedbackLogs({
-          feedback: [{ id: logsInsert.row_ids[0]!, scores: { helpful: 1 } }],
-        })
-        .pipe(Effect.provide(host.layer));
-
-      const logsFetch = yield* handlers.fetchLogs({ limit: 5 }).pipe(Effect.provide(host.layer));
-      expect(logsFetch.events.length).toBeGreaterThanOrEqual(1);
-
-      // CrossObject.Insert binding
-      const cross = yield* handlers
-        .crossInsert({
-          project_logs: {
-            [deployed.project.id]: {
-              events: [{ input: "cross-ping", output: "cross-pong" }],
-            },
-          },
-        })
-        .pipe(Effect.provide(host.layer));
-      expect(cross.project_logs?.[deployed.project.id]?.row_ids.length).toBe(1);
-
-      yield* stack.destroy();
+        yield* stack.destroy();
+        expect(
+          yield* Datasets.getDatasetByDatasetId({ dataset_id: deployed.dataset.id }).pipe(
+            Effect.as(false),
+            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+          ),
+        ).toBe(true);
+        expect(
+          yield* Experiments.getExperimentByExperimentId({
+            experiment_id: deployed.experiment.id,
+          }).pipe(
+            Effect.as(false),
+            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+          ),
+        ).toBe(true);
+        expect(
+          yield* Functions.getFunctionByFunctionId({ function_id: deployed.fn.id }).pipe(
+            Effect.as(false),
+            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+          ),
+        ).toBe(true);
+        expect(
+          yield* Projects.getProjectByProjectId({ project_id: deployed.project.id }).pipe(
+            Effect.as(false),
+            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+          ),
+        ).toBe(true);
+        expect(
+          yield* Workers.getScriptSetting({
+            accountId: deployed.worker.accountId,
+            scriptName: deployed.worker.workerName,
+          }).pipe(
+            Effect.as(false),
+            Effect.catchTag("WorkerNotFound", () => Effect.succeed(true)),
+          ),
+        ).toBe(true);
+      }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)));
     }).pipe(logLevel),
   {
-    tags: ["provider:braintrust", "provider:braintrust:bindings", "live"],
-    timeout: 90_000,
+    tags: [
+      "provider:braintrust",
+      "provider:braintrust:bindings",
+      "provider:cloudflare:worker",
+      "live",
+    ],
+    timeout: 120_000,
   },
 );
