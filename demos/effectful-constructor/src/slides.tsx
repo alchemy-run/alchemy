@@ -1211,7 +1211,8 @@ export const slides: Slide[] = [
     notes:
       "Hi, I'm Sam, I created Alchemy. Today I want to talk about the vision behind Alchemy Domain, and how it fits with Alchemy's infrastructure so you can build production-ready systems very quickly. I was going to talk about the effectful constructor. Then I met a lot of you, went home last night, and reworked it. So let's see how this goes. I want to start with the boring part of software. Or what we used to call boring.",
     body: () => (
-      <div style={{ textAlign: "center" }}>
+      // "Verify it." sits on the middle of the slide; the rest hangs below without moving it.
+      <div style={{ textAlign: "center", position: "relative", top: 40 }}>
         <div style={{ fontFamily: serif, fontSize: 124, fontWeight: 600, lineHeight: 1.05 }}>
           Declare it.
           <br />
@@ -1219,11 +1220,21 @@ export const slides: Slide[] = [
           <br />
           <C t="runtime">Deploy it.</C>
         </div>
-        <div style={{ fontSize: 38, color: brand.fgMuted, marginTop: 48 }}>
-          from a wall of sticky notes to a running system
-        </div>
-        <div style={{ fontFamily: mono, fontSize: 26, color: brand.fgDim, marginTop: 72 }}>
-          Sam Goodwin · Alchemy · Effect Days 2026
+        <div
+          style={{
+            position: "absolute",
+            top: "100%",
+            left: "50%",
+            transform: "translateX(-50%)",
+            whiteSpace: "nowrap",
+          }}
+        >
+          <div style={{ fontSize: 38, color: brand.fgMuted, marginTop: 56 }}>
+            from a wall of sticky notes to a running system
+          </div>
+          <div style={{ fontFamily: mono, fontSize: 26, color: brand.fgDim, marginTop: 84 }}>
+            Sam Goodwin · Alchemy · Effect Days 2026
+          </div>
         </div>
       </div>
     ),
