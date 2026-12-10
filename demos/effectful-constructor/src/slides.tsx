@@ -1340,6 +1340,87 @@ const SagaLoop: React.FC = () => {
   );
 };
 
+/** One case a story checks, against every case a rule must hold in. */
+const Cases: React.FC = () => {
+  const step = useSteps(2);
+  const COLS = 12;
+  const ROWS = 7;
+  const ONE = 2 * COLS + 4;
+  const grid = (lit: (i: number) => boolean, hue: string, ripple: boolean) => (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: `repeat(${COLS}, 34px)`,
+        gap: 14,
+        padding: 30,
+        borderRadius: 18,
+        border: `1px solid ${brand.border}`,
+        background: brand.bgElevated,
+      }}
+    >
+      {Array.from({ length: COLS * ROWS }, (_, i) => (
+        <div
+          key={i}
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 17,
+            background: lit(i) ? hue : brand.border,
+            boxShadow: lit(i) ? `0 0 14px ${hue}` : undefined,
+            transition: "background 200ms, box-shadow 200ms",
+            // The rule lights the grid in a wave from the story's case outwards.
+            transitionDelay: ripple
+              ? `${(Math.abs((i % COLS) - (ONE % COLS)) + Math.abs(Math.floor(i / COLS) - 2)) * 45}ms`
+              : undefined,
+          }}
+        />
+      ))}
+    </div>
+  );
+  const label = (head: string, text: string, hue: string) => (
+    <div style={{ marginTop: 26, width: 622 }}>
+      <div
+        style={{
+          fontSize: 22,
+          letterSpacing: 3,
+          textTransform: "uppercase",
+          fontWeight: 600,
+          color: hue,
+        }}
+      >
+        {head}
+      </div>
+      <div style={{ fontFamily: serif, fontSize: 40, fontWeight: 600, marginTop: 8 }}>{text}</div>
+    </div>
+  );
+  return (
+    <Col gap={44} align="center">
+      <div style={{ display: "flex", gap: 120 }}>
+        <div>
+          {grid((i) => i === ONE, NOTE.command, false)}
+          {label("a story: one case", "Given 50, when Sam takes 80: refused", NOTE.command)}
+        </div>
+        <div>
+          {grid((i) => step >= 1 || i === ONE, tone.good, step >= 1)}
+          <div style={reveal(step >= 1, "fade")}>
+            {label("a rule: every case", "“An account must never be overdrawn”", tone.good)}
+          </div>
+        </div>
+      </div>
+      <div
+        style={{
+          fontFamily: hand,
+          fontSize: 50,
+          color: tone.construct,
+          ...reveal(step >= 2, "fade"),
+        }}
+      >
+        you can’t test every case, so it has to be verified
+      </div>
+    </Col>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -2289,12 +2370,24 @@ export const slides: Slide[] = [
       "The loop's first four notes. Then the saga. Then each step, the refund last, dashed in red.",
     body: () => <SagaLoop />,
   },
+  {
+    id: "every-case",
+    center: true,
+    act: `${DOMAIN} · verify`,
+    title: "Some things the business says aren't examples. They're rules",
+    heading: "Some things the business says aren't examples. They're rules",
+    notes:
+      "Here's where it gets interesting. Everything so far has been an example. A story checks one case: given 50, when Sam takes 80, it's refused. That's one dot. But then the business leader says: an account must never be overdrawn. Don't you dare. That's not an example. It's a promise about every case: every balance, every amount, every order of commands, including the ones nobody thought to write a story for. You can't test every case. So it has to be verified.",
+    build:
+      "The story's one case. Then the rule lights every case, rippling out from it. Then the line under them.",
+    body: () => <Cases />,
+  },
   keep("invariants", {
     act: `${DOMAIN} · verify`,
-    title: '"An account must never be overdrawn": a rule, not an example',
+    title: '"An account must never be overdrawn", written down as an invariant',
     body: () => <Rules labelled />,
     notes:
-      "Here's where it gets interesting. The business leader says: an account must never be overdrawn. Don't you dare. That's not an example, it's a promise about every case. So you write it down, as an invariant on the aggregate. And you ask for it to be verified as part of your tests: one line.",
+      "So you write it down, as an invariant on the aggregate, next to the decision it's about. And you ask for it to be verified as part of your tests: one line.",
   }),
   {
     id: "proved",
