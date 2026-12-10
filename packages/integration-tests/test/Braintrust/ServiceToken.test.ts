@@ -1,5 +1,6 @@
 import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
+import * as Credentials from "@distilled.cloud/braintrust/Credentials";
 import * as Organizations from "@distilled.cloud/braintrust/organizations";
 import * as ServiceTokens from "@distilled.cloud/braintrust/service_tokens";
 import * as Effect from "effect/Effect";
@@ -69,23 +70,54 @@ test.provider.skipIf(!!SERVICE_ACCOUNT_ID)(
 );
 
 test.provider.skipIf(!SERVICE_ACCOUNT_ID)(
-  "create and delete a Braintrust ServiceToken",
+  "create, read, replace, authenticate with, and delete a Braintrust ServiceToken",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = testName("svc-token", stack.stage);
+      const get = (id: string) =>
+        ServiceTokens.getServiceTokenByServiceTokenId({ service_token_id: id }).pipe(
+          Effect.catchTag("ResourceNotFound", () => Effect.undefined),
+        );
+      const deploy = (name: string) =>
+        stack.deploy(
+          Braintrust.ServiceToken("Token", {
+            name,
+            service_account_id: SERVICE_ACCOUNT_ID!,
+            expires_in_seconds: 600,
+          }),
+        );
 
-      const created = yield* stack.deploy(
-        Braintrust.ServiceToken("Token", {
-          name,
-          service_account_id: SERVICE_ACCOUNT_ID!,
-        }),
-      );
+      const created = yield* deploy(name);
       expect(created.id).toBeTruthy();
       expect(Redacted.value(created.key)).toBeTruthy();
+      expect(yield* get(created.id)).toMatchObject({
+        name,
+        service_account_id: SERVICE_ACCOUNT_ID,
+      });
+
+      const resolveCredentials = yield* Credentials.Credentials;
+      const credentials = yield* resolveCredentials;
+      const orgs = yield* Organizations.getOrganization({}).pipe(
+        Effect.provide(
+          Credentials.fromApiKey({ apiKey: created.key, apiBaseUrl: credentials.apiBaseUrl }),
+        ),
+      );
+      expect(orgs.objects.some((org) => org.id === created.org_id)).toBe(true);
+
+      const unchanged = yield* deploy(name);
+      expect(unchanged.id).toBe(created.id);
+      expect(Redacted.value(unchanged.key) === Redacted.value(created.key)).toBe(true);
+
+      const replaced = yield* deploy(`${name}-replaced`);
+      expect(replaced.id).not.toBe(created.id);
+      expect(yield* get(replaced.id)).toMatchObject({ name: `${name}-replaced` });
+      expect(yield* get(created.id)).toBeUndefined();
 
       yield* stack.destroy();
-    }).pipe(logLevel),
+      yield* stack.destroy();
+      expect(yield* get(replaced.id)).toBeUndefined();
+    }).pipe(Effect.ensuring(stack.destroy().pipe(Effect.orDie)), logLevel),
   {
     tags: ["provider:braintrust", "provider:braintrust:service-token", "live"],
     timeout: 90_000,
