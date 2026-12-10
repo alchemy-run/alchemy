@@ -801,7 +801,15 @@ type Row = {
   /** Leave a blank line above. */
   gap?: boolean;
   /** Work that starts on a step, spins for a while, and finishes by itself. */
-  work?: { at: number; for: number; doing: string; done: string; removes?: boolean };
+  work?: {
+    at: number;
+    for: number;
+    doing: string;
+    done: string;
+    removes?: boolean;
+    /** Count a percentage up while it spins. */
+    progress?: boolean;
+  };
 };
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, size }) => {
@@ -860,7 +868,11 @@ const Line: React.FC<{ row: Row; step: number; size: number }> = ({ row, step, s
       </span>
       {started && work ? (
         <span style={{ color: tone[spinning ? "construct" : settled] }}>
-          {spinning ? work.doing : work.done}
+          {spinning
+            ? work.progress
+              ? `${work.doing} ${Math.min(99, Math.floor((state.frame * 80 * 100) / work.for))}%`
+              : work.doing
+            : work.done}
         </span>
       ) : null}
     </div>
@@ -1853,6 +1865,162 @@ const Forget: React.FC = () => {
         }}
       >
         so how do you forget something you’re never allowed to change, and copied everywhere?
+      </Reveal>
+    </div>
+  );
+};
+
+/** Everything that already happened, and the views a deploy builds from it. */
+const History: React.FC = () => {
+  const step = useSteps(3);
+  const N = 14;
+  const SQ = 66;
+  const GAP = 20;
+  const ROW = 300;
+  const NOW = N * (SQ + GAP) + 10;
+  const VX = NOW + 80;
+  const arc = (d: string, hue: string, end: [number, number], from: [number, number]) => {
+    const a = Math.atan2(end[1] - from[1], end[0] - from[0]);
+    const head = [0.45, -0.45].map(
+      (k) => `${end[0] - 22 * Math.cos(a + k)},${end[1] - 22 * Math.sin(a + k)}`,
+    );
+    return (
+      <>
+        <path d={d} fill="none" stroke={hue} strokeWidth={5} />
+        <polygon points={`${end[0]},${end[1]} ${head[0]} ${head[1]}`} fill={hue} />
+      </>
+    );
+  };
+  return (
+    <div style={{ position: "relative", width: 1640, height: 730 }}>
+      <svg width={1640} height={730} style={{ position: "absolute", inset: 0 }}>
+        <line
+          x1={NOW}
+          y1={220}
+          x2={NOW}
+          y2={460}
+          stroke={brand.fgDim}
+          strokeWidth={3}
+          strokeDasharray="8 8"
+        />
+        <g style={reveal(step >= 1, "fade")}>
+          {arc(
+            `M 40 ${ROW - 10} C 320 110, 1000 100, ${VX - 14} 150`,
+            NOTE.view,
+            [VX - 14, 150],
+            [VX - 120, 120],
+          )}
+        </g>
+        <g style={reveal(step >= 2, "fade")}>
+          {arc(
+            `M 40 ${ROW + SQ + 10} C 320 560, 1000 570, ${VX - 14} 530`,
+            NOTE.view,
+            [VX - 14, 530],
+            [VX - 120, 560],
+          )}
+        </g>
+      </svg>
+      {Array.from({ length: N }, (_, i) => (
+        <div
+          key={i}
+          style={{
+            position: "absolute",
+            left: i * (SQ + GAP),
+            top: ROW + (i % 3) * 5,
+            width: SQ,
+            height: SQ,
+            background: NOTE.event,
+            transform: `rotate(${[-3, 2, -1, 3, -2][i % 5]}deg)`,
+            boxShadow: step >= 1 ? `0 0 18px ${NOTE.event}` : "0 6px 14px rgba(0,0,0,0.4)",
+            opacity: step >= 1 ? 1 : 0.75,
+            // The history is read in the order it was recorded: left to right.
+            transition: "box-shadow 300ms, opacity 300ms",
+            transitionDelay: step >= 1 ? `${i * 70}ms` : "0ms",
+          }}
+        />
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: 520,
+          top: ROW + SQ + 26,
+          fontFamily: hand,
+          fontSize: 38,
+          color: NOTE.event,
+        }}
+      >
+        everything that already happened
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: NOW - 40,
+          top: 462,
+          width: 80,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 36,
+          color: brand.fgMuted,
+        }}
+      >
+        now
+      </div>
+      <Reveal at={1} how="slap" style={{ position: "absolute", left: VX, top: 60 }}>
+        <Sticky kind="view" w={230} h={160} size={36} tilt={2}>
+          Timeline
+        </Sticky>
+        <div style={{ fontFamily: hand, fontSize: 34, color: NOTE.view, marginTop: 8 }}>
+          a new view
+        </div>
+      </Reveal>
+      <Reveal
+        at={1}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 360,
+          top: 30,
+          fontFamily: hand,
+          fontSize: 40,
+          color: NOTE.view,
+        }}
+      >
+        deploy fills it from every event, in order
+      </Reveal>
+      <Reveal at={2} how="slap" style={{ position: "absolute", left: VX, top: 440 }}>
+        <Sticky kind="view" w={230} h={160} size={34} tilt={-2}>
+          Account summary v2
+        </Sticky>
+      </Reveal>
+      <Reveal
+        at={2}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 360,
+          top: 575,
+          fontFamily: hand,
+          fontSize: 40,
+          color: NOTE.view,
+        }}
+      >
+        change one, and it's computed again with the new code
+      </Reveal>
+      <Reveal
+        at={3}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 660,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 46,
+          color: tone.construct,
+        }}
+      >
+        the model is in the plan, like any resource
       </Reveal>
     </div>
   );
@@ -3191,6 +3359,70 @@ export const slides: Slide[] = [
             },
             { at: 4, gap: true, mark: "$ ", text: "alchemy deploy" },
             { at: 5, text: "No changes", t: "muted" },
+          ]}
+        />
+      </div>
+    ),
+  },
+  {
+    id: "history",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "The model is part of the plan: new views fill themselves from history",
+    heading: "The model is part of the plan: new views fill themselves from history",
+    notes:
+      "And this is the part that answers: why put the domain and the infrastructure in one program at all? It isn't only so the model can reach a database. The model itself is part of what gets reconciled. Here's everything the bank has already recorded. Now I add a view: a timeline. Nobody writes a migration script. The deploy sees a new view, and fills it from every event in the history, in the order they happened, as if it had been there from the start. And if I change a view, say the account summary now counts something new, I bump its version, and the deploy computes it again, with the new code, from the same history. A view is derived, so it can always be built again. The model is in the plan, like any resource.",
+    build:
+      "The history. Then a new view, filled from it, event by event. Then a changed view, recomputed. Then the line on the left.",
+    body: () => <History />,
+  },
+  {
+    id: "backfill",
+    act: `${DOMAIN} · deploy`,
+    title: "So deploy plans the model with the cloud, and waits for the history",
+    heading: "So deploy plans the model with the cloud, and waits for the history",
+    notes:
+      "Here's what that looks like. One new view in the model, and one view's version bumped. Then deploy. The plan has them next to the Worker: create the timeline, update the summary. Then it reconciles. The Worker updates. The timeline backfills: it reads the history and the deploy waits for it, so when the deploy finishes, the view is complete. The account summary is keyed by one account, so it rebuilds in place: each account recomputes itself the next time it's read. Run it again, and nothing happens. Same as every other resource.",
+    build:
+      "The change. Then the plan. Then it runs: the Worker, the backfill counting up, the summary. Then the second run.",
+    body: () => (
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
+        <Code
+          code={K.MODEL_CHANGE}
+          size={20}
+          labelWidth={0}
+          marks={[
+            { find: "Timeline", t: "good", kind: "box" },
+            { find: "version: 2", t: "construct", kind: "box" },
+          ]}
+        />
+        <Run
+          width={780}
+          size={21}
+          rows={[
+            { mark: "$ ", text: "alchemy deploy" },
+            { at: 1, gap: true, text: "Plan: 1 to create, 2 to update", t: "muted" },
+            { at: 1, mark: "+ ", t: "good", text: "view:Timeline         fill from history" },
+            { at: 1, mark: "~ ", t: "construct", text: "view:AccountSummary   v1 → v2, recompute" },
+            { at: 1, mark: "~ ", t: "construct", text: "Bank                  Cloudflare.Worker" },
+            {
+              at: 2,
+              gap: true,
+              text: "Bank",
+              work: { at: 2, for: 900, doing: "updating", done: "updated" },
+            },
+            {
+              at: 2,
+              text: "view:Timeline",
+              work: { at: 2, for: 4200, doing: "backfilling", done: "backfilled", progress: true },
+            },
+            {
+              at: 2,
+              text: "view:AccountSummary",
+              work: { at: 2, for: 1300, doing: "rebuilding", done: "rebuilds in place" },
+            },
+            { at: 3, gap: true, mark: "$ ", text: "alchemy deploy" },
+            { at: 3, text: "No changes", t: "muted" },
           ]}
         />
       </div>

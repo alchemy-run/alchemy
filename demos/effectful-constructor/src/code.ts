@@ -909,3 +909,16 @@ test(
 );
 
 // …and the rest of the bank's tests`;
+
+/** A new view in the model, and a view's version bumped. Shapes from website/src/content/docs/domain/model.mdx. */
+export const MODEL_CHANGE = `export class Bank extends Domain.Model("Bank", {
+  aggregates: [Account],
+  views: [AccountSummary, Timeline],
+}) {}
+
+export class AccountSummary extends Domain.View("AccountSummary", {
+  from: [Account],
+  key: Account,
+  // state, evolve, …
+  version: 2,
+}) {}`;
