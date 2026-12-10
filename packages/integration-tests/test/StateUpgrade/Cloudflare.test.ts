@@ -29,9 +29,11 @@ import {
 import {
   expectPlaintext,
   expectSealedJson,
+  recordsOf,
   secretsOfTexts,
   secretsThroughStore,
   STACK,
+  upgradedOf,
 } from "./Records.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -90,11 +92,12 @@ test.provider(
         const secrets = secretsOfTexts(original);
         expect(secrets).toHaveLength(4);
 
-        // The new version upgrades the Worker in place and changes nothing in the stack.
+        // The new version upgrades the Worker in place and changes nothing in
+        // the stack; the records only gain the references it records.
         const upgraded = yield* succeeds(next, deployArgs("one"), on());
         expect(planLine(upgraded)).toBe("Plan: no changes");
         expect(yield* plain.getVersion()).toBe(STATE_STORE_VERSION);
-        expect(yield* stored).toEqual(original);
+        expect(recordsOf(yield* stored)).toEqual(upgradedOf(original));
 
         // The released version refuses the newer store instead of
         // redeploying its own Worker over it.

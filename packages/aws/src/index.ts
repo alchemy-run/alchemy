@@ -147,6 +147,7 @@ export * as MemoryDB from "./MemoryDB/index.ts";
 export * as Neptune from "./Neptune/index.ts";
 export * as NeptuneGraph from "./NeptuneGraph/index.ts";
 export * as NetworkFirewall from "./NetworkFirewall/index.ts";
+export * as NetworkManager from "./NetworkManager/index.ts";
 export * as Notifications from "./Notifications/index.ts";
 export * as NotificationsContacts from "./NotificationsContacts/index.ts";
 export * as OAM from "./OAM/index.ts";

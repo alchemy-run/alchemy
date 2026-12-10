@@ -1,0 +1,133 @@
+---
+title: Pools
+description: A workerd pool is the group of instances that run your Workers — how to declare one, put Workers on it, scale it, split it, and choose the workerd release it runs.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A pool is a group of workerd instances that run the same Workers and form one cluster. Each instance runs every Worker the pool was given. A Durable Object runs on one of them at a time.
+
+## Declare it
+
+A pool is a Layer, one for each platform, given the bucket its instances share:
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.VersityBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+The bucket is a Layer too, so a pool on another platform, or on a bucket you already have, changes only this file. The pool creates the rest of what a cluster needs: a key, and a private network for the instances.
+
+## Put Workers on it
+
+Provide the pool to each Worker's Effect:
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+Every Worker given the pool runs on every one of its instances. A Worker given no pool fails its deploy with `WorkerHasNoPool`.
+
+Each deploy builds one image for the pool, holding every Worker's code and the configuration that serves them, and rolls it out to the instances.
+
+<Tree
+  nodes={[
+    { id: "pool", label: "Default", type: "pool · one image", dashed: true, areas: ["one two"], phoneAreas: ["one", "two"] },
+    { id: "one", label: "instance 1", parent: "pool", icon: "server" },
+    { id: "api1", label: "Api", type: "Worker", parent: "one", icon: "square-function" },
+    { id: "jobs1", label: "Jobs", type: "Worker", parent: "one", icon: "square-function" },
+    { id: "lobby", label: "lobby", type: "Room · runs here", parent: "one", icon: "box", tone: "accent" },
+    { id: "two", label: "instance 2", parent: "pool", icon: "server" },
+    { id: "api2", label: "Api", type: "Worker", parent: "two", icon: "square-function" },
+    { id: "jobs2", label: "Jobs", type: "Worker", parent: "two", icon: "square-function" },
+    { id: "kitchen", label: "kitchen", type: "Room · runs here", parent: "two", icon: "box", tone: "accent" },
+  ]}
+  caption="Every instance runs every Worker of the pool. Each Durable Object runs on one instance: the lobby on the first, the kitchen on the second."
+/>
+
+## Scale it
+
+More instances serve more requests and run more objects at once:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 6 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+One object still runs on one instance, on one thread. More instances help a pool with many busy objects, not one very busy object.
+
+An object stays on the instance that first ran it until that instance stops. A new instance takes objects that start after it joins.
+
+## Split it
+
+A Worker with different needs takes another pool:
+
+```typescript title="src/transcoder.ts"
+const Media = WorkerdDocker.SwarmPool("Media", { replicas: 4 }).pipe(Layer.provide(Bucket));
+
+export default class Transcoder extends Workerd.Worker<Transcoder>()(
+  "Transcoder",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Media)),
+) {}
+```
+
+Two pools are two clusters, even on one bucket: each keeps its keys under its own name. A Worker on one reaches a Worker on the other at its `url`, not through a binding.
+
+## Choose the workerd release
+
+A pool runs the workerd release Alchemy was tested with. Name another with `version`:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", { version: "1.20261207.1" }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Every Worker's compatibility date must be one the release supports.
+
+## Terminate TLS in the pool
+
+A Worker serves plain HTTP, for your platform's load balancer to terminate TLS in front of. Give the pool a certificate, and workerd terminates TLS itself:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", {
+  tls: {
+    certificate: Config.String("TLS_CERTIFICATE"),
+    privateKey: Config.Redacted("TLS_PRIVATE_KEY"),
+  },
+}).pipe(Layer.provide(Bucket));
+```
+
+Every Worker's `url` is then `https://`. The private key is a secret of the pool: its instances read it from their environment as they start, and it is never written to the node image. Use a key on a named curve, or an RSA key: workerd can't read an EC key written with explicit curve parameters.
+
+Don't set it on a Fly pool, where Fly's proxy already terminates TLS.
+
+## Give instances time to stop
+
+An instance that is asked to stop hands its objects to the others before it exits. `stopTimeout` is how long it may take, in seconds:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", { stopTimeout: 20 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+See [Rollouts](/workerd/rollouts).
+
+Next, choose a platform: [Docker](/workerd/docker), [Kubernetes](/workerd/kubernetes), [AWS](/workerd/aws), [GCP](/workerd/gcp), [Fly](/workerd/fly), [Hetzner](/workerd/hetzner) or [Railway](/workerd/railway).

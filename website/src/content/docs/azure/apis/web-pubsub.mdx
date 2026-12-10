@@ -1,0 +1,169 @@
+---
+title: Web PubSub & SignalR
+description: Push messages to browsers over WebSockets with Azure Web PubSub — a service and hubs, client tokens from a Function, groups, and sending from your code — and when to use Azure SignalR Service instead.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+**Azure Web PubSub** holds WebSocket connections for you. Browsers and
+devices connect to the service, not to your app, so your app can be a
+Function that scales to zero and still push messages. A **hub** is a
+channel clients connect to. Inside a hub, connections join **groups**,
+and your code sends to one connection, one user, a group, or everyone.
+
+<Sequence
+  actors={[
+    { id: "browser", label: "browser", type: "WebSocket client" },
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent" },
+    { id: "pubsub", label: "chat", type: "Web PubSub hub" },
+  ]}
+  steps={[
+    { from: "browser", to: "api", label: "GET /negotiate" },
+    { from: "api", to: "browser", label: "url + token", dashed: true },
+    { from: "browser", to: "pubsub", label: "connect wss://…" },
+    { note: "joins room-1", over: "pubsub" },
+    { from: "api", to: "pubsub", label: "SendToGroup room-1" },
+    { from: "pubsub", to: "browser", label: "message", dashed: true },
+  ]}
+  caption="The Function never holds the socket. It hands the browser a short-lived token, the browser connects to the hub, and later the Function sends to the group and the service delivers."
+/>
+
+## Create a service and a hub
+
+```typescript
+// src/realtime.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const PubSub = Azure.WebPubSub.WebPubSub("PubSub");
+
+export const Chat = Effect.gen(function* () {
+  const pubsub = yield* PubSub;
+  return yield* Azure.WebPubSub.Hub("Chat", {
+    webPubSub: pubsub.webPubSubName,
+    name: "chat",
+  });
+});
+```
+
+The default is the Free tier. For more connections and an SLA, use
+`sku: "Standard_S1"` with `capacity` units.
+
+## Hand clients a token
+
+A client connects with a URL holding a short-lived token. Generate it in
+your app. `GenerateClientToken` assigns a custom role with only that
+action, on the service:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
+import { Chat } from "./realtime.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const hub = yield* Chat;
+    const generateClientToken = yield* Azure.WebPubSub.GenerateClientToken(hub);
+    return {
+      fetch: Effect.gen(function* () {
+        const { token } = yield* generateClientToken({
+          userId: "alice",
+          group: ["room-1"],
+          role: ["webpubsub.joinLeaveGroup.room-1"],
+          minutesToExpire: 60,
+        });
+        return yield* HttpServerResponse.json({ token: Redacted.value(token) });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.WebPubSub.GenerateClientTokenHttp)),
+) {}
+```
+
+The browser opens
+`wss://<service>.webpubsub.azure.com/client/hubs/chat?access_token=<token>`.
+`group` joins the connection to `room-1` as it connects, and `role` sets
+what it may do itself.
+
+## Send a message
+
+```typescript
+// init
+const sendToGroup = yield* Azure.WebPubSub.SendToGroup(hub);
+
+// runtime
+yield* sendToGroup({
+  group: "room-1",
+  body: JSON.stringify({ text: "hi" }),
+  contentType: "application/json",
+});
+```
+
+Provide `Azure.WebPubSub.SendToGroupHttp`. `SendToAll`, `SendToUser` and
+`SendToConnection` work the same way, and each assigns only its own send
+action.
+
+## Manage groups
+
+```typescript
+// init
+const addConnectionToGroup = yield* Azure.WebPubSub.AddConnectionToGroup(hub);
+
+// runtime
+yield* addConnectionToGroup({ group: "room-2", connectionId });
+```
+
+`RemoveConnectionFromGroup`, `AddUserToGroup`, `CloseConnection` and the
+`*Exists` checks cover the rest.
+
+## Receive client events
+
+Clients can send messages too. A hub's **event handlers** deliver them,
+and connect and disconnect events, to your URL as webhooks:
+
+```typescript
+yield* Azure.WebPubSub.Hub("Chat", {
+  webPubSub: pubsub.webPubSubName,
+  name: "chat",
+  eventHandlers: [
+    {
+      urlTemplate: "https://example.com/api/{hub}/{event}",
+      userEventPattern: "*",
+      systemEvents: ["connect", "connected", "disconnected"],
+    },
+  ],
+});
+```
+
+## Socket.IO
+
+Set `kind: "SocketIO"` for a service that speaks the Socket.IO protocol,
+so existing Socket.IO clients and servers work unchanged.
+
+## Azure SignalR Service
+
+**Azure SignalR Service** is the same kind of service for apps built with
+ASP.NET Core SignalR and its clients. Alchemy creates it, but has no
+runtime bindings for it yet. For a new app in TypeScript, use Web PubSub.
+
+```typescript
+const signalR = yield* Azure.SignalR.SignalR("Realtime", {
+  sku: "Standard_S1",
+  capacity: 2,
+  allowedOrigins: ["https://app.example.com"],
+});
+```
+
+A subscription holds one Free SignalR service per region.
+
+## Where next
+
+- [Azure Functions](/azure/compute/functions) — the negotiate endpoint
+  and the sender.
+- [Managed identity & bindings](/azure/security/identity) — the roles the
+  bindings assign.
+- [WebPubSub reference](/providers/azure/webpubsub) and
+  [SignalR reference](/providers/azure/signalr) — every prop.

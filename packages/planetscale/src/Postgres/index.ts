@@ -1,3 +1,4 @@
+export * from "./PostgresBouncer.ts";
 export * from "./PostgresClusterSize.ts";
 export * from "./PostgresBranch.ts";
 export * from "./PostgresDatabase.ts";
