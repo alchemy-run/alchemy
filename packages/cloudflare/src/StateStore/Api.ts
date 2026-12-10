@@ -54,7 +54,10 @@ export const STATE_STORE_SCRIPT_NAME = DEFAULT_STATE_STORE_NAME;
 // from other resources. The Worker stores them as before; the bump makes every
 // Alchemy from before them refuse the store, instead of rewriting a record
 // without them so `drift --repair` recreates it from stale ids (#4080).
-export const STATE_STORE_VERSION = 11 as const;
+// v12: new Durable Object entries use authenticated AES-256-GCM bound to
+// their storage keys. Legacy AES-CTR records remain readable, and failed
+// decryption is never mistaken for missing state (supersedes v10's fallback).
+export const STATE_STORE_VERSION = 12 as const;
 
 /**
  * The stack older Alchemy versions deployed the store itself with. Those
