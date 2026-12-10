@@ -76,14 +76,16 @@ export const ProjectProvider = () =>
         diff: Effect.fn(function* ({ olds, news, output }) {
           if (!isResolved(news)) return undefined;
           let orgChanged = olds.org_name !== news.org_name;
-          if (orgChanged && output?.org_id && (!olds.org_name || !news.org_name)) {
-            const currentOrg = yield* getOrg({ organization_id: output.org_id }).pipe(
-              catchNotFound,
-            );
-            if (currentOrg) {
-              const effectiveOld = olds.org_name ?? currentOrg.name;
-              const effectiveNew = news.org_name ?? currentOrg.name;
-              orgChanged = effectiveOld !== effectiveNew;
+          if (orgChanged && output?.org_id) {
+            if (!news.org_name) {
+              orgChanged = false;
+            } else if (!olds.org_name) {
+              const currentOrg = yield* getOrg({ organization_id: output.org_id }).pipe(
+                catchNotFound,
+              );
+              if (currentOrg) {
+                orgChanged = currentOrg.name !== news.org_name;
+              }
             }
           }
           if (orgChanged || olds.project_group_name !== news.project_group_name) {
