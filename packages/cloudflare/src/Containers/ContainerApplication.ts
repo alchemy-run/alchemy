@@ -972,7 +972,10 @@ export interface ContainerApplication<Shape = unknown> extends Resource<
      * Durable Object-managed applications configure each instance at start().
      */
     configuration: Partial<ContainerApplication.Configuration> &
-      Containers.DurableObjectContainerConfiguration;
+      Pick<
+        Containers.DurableObjectContainerConfiguration,
+        "authorizedKeys" | "wranglerSsh" | "experimentalFlags"
+      >;
     /** Application-wide logging declared by a Durable Object-managed Container. */
     observability?: Containers.ContainerApplicationObservability;
     /**

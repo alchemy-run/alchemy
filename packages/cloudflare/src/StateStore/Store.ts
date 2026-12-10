@@ -2,24 +2,12 @@ import type { ReplacedResourceState, ResourceState } from "alchemy/State/Resourc
 import * as Effect from "effect/Effect";
 import { pipe } from "effect/Function";
 import * as Redacted from "effect/Redacted";
-import * as Schedule from "effect/Schedule";
+import { retrySecretRead } from "../HttpClientUtils.ts";
 import * as Secret from "../SecretsStore/index.ts";
 import { DurableObject } from "../Workers/DurableObject.ts";
 import { DurableObjectState } from "../Workers/DurableObjectState.ts";
 import { makeStateCipher } from "./Cipher.ts";
 import { EncryptionKey } from "./Token.ts";
-
-/**
- * Secrets Store reads from a Worker or Durable Object fail transiently
- * ("Secrets Worker: Failed to fetch secret"); retry briefly before failing
- * the request.
- */
-export const retrySecretRead = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-  read.pipe(
-    Effect.retry({
-      schedule: Schedule.max([Schedule.exponential("100 millis"), Schedule.recurs(3)]),
-    }),
-  );
 
 export default class Store extends DurableObject<Store>()(
   "Store",

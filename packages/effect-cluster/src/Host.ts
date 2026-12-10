@@ -74,9 +74,11 @@ export class InstanceStorage extends Context.Service<
  * conversations). On `ClusterCloudflare.DurableObjectPool` it is the
  * instance's Durable Object, whose SQLite is the instance's alone. On other
  * pools it is the cluster's Postgres, shared by every instance: each row
- * names its `object`, and a transaction takes the object's lock
- * (`pg_advisory_xact_lock(hashtextextended(object, 0))`) as the instance's
- * storage does.
+ * names its `object`, and a transaction on those tables takes the object's
+ * lock (`pg_advisory_xact_lock(hashtextextended(object, 0))`), so two
+ * runners that both run the instance write them one at a time. `sql` is
+ * the runner's own client to the cluster's database: hold a connection of
+ * it only for as long as a transaction takes.
  */
 export class InstanceDatabase extends Context.Service<
   InstanceDatabase,

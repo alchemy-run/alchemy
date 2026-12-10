@@ -729,7 +729,14 @@ classes renamed from the same one fail the deploy with
 
 Removing a hosted Durable Object class deletes its namespace and every
 object stored in it, even though the Worker itself is only updated, not
-replaced. Protect the Worker to refuse that deletion. The deploy fails with
+replaced. The plan names the namespace under the Worker's row:
+
+```
+~ Api (Cloudflare.Worker)
+  - api_Counter (Cloudflare.DurableObject)
+```
+
+Protect the Worker to refuse that deletion. The deploy fails with
 `ProtectedDurableObjectClassDeletion` before anything is uploaded:
 
 ```typescript
