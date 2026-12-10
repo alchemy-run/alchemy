@@ -1,0 +1,43 @@
+---
+title: Customer portal
+description: Send customers to Polar's hosted customer portal with a customer session — what they can do there, how long a session lasts, and the settings that change what's allowed.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Polar hosts a **customer portal** for every organization, at `polar.sh/<your-org>/portal`. Customers sign in with a code Polar emails them, then manage what they bought: they can cancel or resume a subscription, change their card (which retries a failed payment), download invoices and receipts, and reach their benefits, like license keys and downloads. You can't restyle the portal; to build your own billing page, use the bindings instead.
+
+Your app can skip the email code with a **customer session**: a link that signs one customer in for an hour.
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "portal", label: "acme portal", type: "polar.sh/acme/portal", icon: "brand:polar", specs: [["always", "cancel · card · invoices"], ["if allowed", "change plan · seats · pause"]] },
+  ]}
+  areas={["api portal"]}
+  phoneAreas={["api", "portal"]}
+  colGap={5}
+  links={[{ from: "api", to: "portal", label: "signs in" }]}
+  caption="A customer session signs user-42 straight into the portal for an hour. Some actions are always there; others follow the organization's portal settings."
+/>
+
+## Send a user to the portal
+
+```typescript
+const createSession = yield* Polar.CreateCustomerSession();
+
+const session = yield* createSession({
+  body: { external_customer_id: userId, return_url: "https://example.com/account" },
+});
+// redirect to session.customer_portal_url
+```
+
+The URL, and the session's `token`, last one hour. `return_url` adds a link back to your app. For a [team](/polar/customers/seats), the session is for one member: add `member_id` or `external_member_id`.
+
+## What customers can change
+
+Cancelling, resuming, changing the card, invoices and benefits are always available. The organization's portal settings decide the rest: changing plan (to public products only), changing seats or units, pausing, changing their email, and seeing usage. Set them in the dashboard under **Settings → Customer portal**. They limit what customers do in the portal, never what your backend does with the bindings.
+
+## Build your own billing page
+
+The bindings read and change the same things from your app: `Polar.GetCustomerStateByExternalId` for the plan and usage, `Polar.UpdateSubscription` to change or cancel it, and `Polar.GetOrderInvoice` for invoices. See [Subscriptions](/polar/billing/subscriptions).

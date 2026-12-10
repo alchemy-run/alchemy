@@ -168,6 +168,7 @@
     "./Neptune": "./src/Neptune/index.ts",
     "./NeptuneGraph": "./src/NeptuneGraph/index.ts",
     "./NetworkFirewall": "./src/NetworkFirewall/index.ts",
+    "./NetworkManager": "./src/NetworkManager/index.ts",
     "./Notifications": "./src/Notifications/index.ts",
     "./NotificationsContacts": "./src/NotificationsContacts/index.ts",
     "./OAM": "./src/OAM/index.ts",
@@ -952,6 +953,11 @@
         "types": "./lib/NetworkFirewall/index.d.ts",
         "bun": "./src/NetworkFirewall/index.ts",
         "default": "./lib/NetworkFirewall/index.js"
+      },
+      "./NetworkManager": {
+        "types": "./lib/NetworkManager/index.d.ts",
+        "bun": "./src/NetworkManager/index.ts",
+        "default": "./lib/NetworkManager/index.js"
       },
       "./Notifications": {
         "types": "./lib/Notifications/index.d.ts",

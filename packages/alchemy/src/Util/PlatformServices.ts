@@ -93,11 +93,19 @@ export const PlatformServices: Layer.Layer<PlatformServices> = platformLayer({
 });
 
 /**
- * End a process stream and wait for it to finish, close, or fail. This only
- * waits for output to drain: Bun reports neither EPIPE nor ENOSPC on process
- * streams, so a lost reader can't change the exit code consistently.
+ * Wait until everything written to a process stream has left this process, or
+ * the stream closes or fails. This only waits for output to drain: Bun reports
+ * neither EPIPE nor ENOSPC on process streams, so a lost reader can't change
+ * the exit code consistently.
+ *
+ * Under Node the stream is left open. A piped stdout can be a socket the
+ * caller's other commands share, and ending it shuts the socket down for all
+ * of them: the next command to write dies of SIGPIPE. An empty write is queued
+ * behind the pending output instead, and its callback runs once that is
+ * written. Bun runs that callback at once, before the output is written, and
+ * its `end` leaves a shared socket usable, so Bun ends the stream.
  */
-const finishOutput = (stream: NodeJS.WriteStream): Promise<void> =>
+const flushOutput = (stream: NodeJS.WriteStream): Promise<void> =>
   new Promise((resolve) => {
     if (stream.writableFinished || stream.destroyed) return resolve();
     // Whichever fires first settles; the rest are harmless no-ops.
@@ -105,7 +113,9 @@ const finishOutput = (stream: NodeJS.WriteStream): Promise<void> =>
     stream.once("finish", done);
     stream.once("close", done);
     stream.once("error", done);
-    if (!stream.writableEnded) stream.end();
+    if (stream.writableEnded) return;
+    if (isBun) stream.end();
+    else stream.write("", done);
   });
 
 /**
@@ -121,7 +131,7 @@ const finishOutput = (stream: NodeJS.WriteStream): Promise<void> =>
 const exitingTeardown: Teardown = (exit, onExit) => {
   defaultTeardown(exit, (code) => {
     const finalCode = code !== 0 ? code : Number(process.exitCode ?? 0) || 0;
-    void Promise.all([finishOutput(process.stdout), finishOutput(process.stderr)]).then(() => {
+    void Promise.all([flushOutput(process.stdout), flushOutput(process.stderr)]).then(() => {
       onExit(finalCode);
       process.exit(finalCode);
     });

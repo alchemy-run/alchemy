@@ -50,7 +50,7 @@ const resolveZoneId = Effect.gen(function* () {
 const forbiddenBlips = Schedule.exponential("500 millis");
 
 // Observe the zone's fallback origin out-of-band; `undefined` when it is not
-// configured (`FallbackOriginNotFound`) or is mid-deletion.
+// configured (`FallbackOriginNotFound`).
 const observeFallbackOrigin = (zoneId: string) =>
   customHostnames.getFallbackOrigin({ zoneId }).pipe(
     Effect.retry({ while: (e) => e._tag === "Forbidden", schedule: forbiddenBlips, times: 8 }),
@@ -76,14 +76,6 @@ const probeSaasEntitlement = (zoneId: string) =>
       ),
     ),
   );
-
-const isGone = (
-  observed: { origin: string | undefined; status: string | undefined } | undefined,
-): boolean =>
-  observed === undefined ||
-  observed.origin === undefined ||
-  observed.status === "pending_deletion" ||
-  observed.status === "deletion_timed_out";
 
 // Canonical `list()` test (zone-scoped singleton): there is no account-wide
 // API for the fallback origin, so `list()` enumerates every zone via
@@ -228,14 +220,13 @@ testSaas(
       const liveB = yield* observeFallbackOrigin(zoneId);
       expect(liveB?.origin).toEqual(ORIGIN_B);
 
+      // Destroy deletes the fallback origin and then its DNS record, which
+      // Cloudflare refuses until the origin's asynchronous deletion has
+      // finished — so the delete waits, and the origin is fully gone (not
+      // `pending_deletion`) once destroy returns.
       yield* stack.destroy();
 
-      // Deletion is asynchronous — poll (bounded) until the fallback origin
-      // is gone or mid-deletion.
-      const gone = yield* observeFallbackOrigin(zoneId).pipe(
-        Effect.repeat({ schedule: Schedule.spaced("3 seconds"), until: isGone, times: 20 }),
-      );
-      expect(isGone(gone)).toBe(true);
+      expect(yield* observeFallbackOrigin(zoneId)).toBeUndefined();
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:customhostname", "live"], timeout: 300_000 },
 );

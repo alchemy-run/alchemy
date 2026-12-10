@@ -1,0 +1,73 @@
+---
+title: Tail Workers
+description: Send a Worker's logs, exceptions and request outcomes to another Worker of the pool, and route its outbound requests through one.
+---
+
+A Tail Worker receives what another Worker did: its logs, its exceptions and the outcome of each invocation. An outbound Worker receives every request another Worker sends out. Both are Workers of the same pool, named on the Worker they observe.
+
+## Send a Worker's events to a Tail Worker
+
+A Tail Worker exports a `tail` handler:
+
+```typescript title="src/tail-sink.ts"
+export default {
+  async tail(events: TraceItem[], env: { LOG: KVNamespace }): Promise<void> {
+    for (const event of events) {
+      await env.LOG.put(`trace:${event.eventTimestamp}`, JSON.stringify(event.outcome));
+    }
+  },
+};
+```
+
+Name it in the Worker's `tailConsumers`:
+
+```typescript title="src/workers.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as Effect from "effect/Effect";
+import { Default } from "./cluster.ts";
+import { Sessions } from "./resources.ts";
+
+export const TailSink = Workerd.Worker("TailSink", {
+  main: "./src/tail-sink.ts",
+  name: "tail-sink",
+  env: { LOG: Sessions },
+}).pipe(Effect.provide(Default));
+
+export const Api = Workerd.Worker("Api", {
+  main: "./src/api.ts",
+  tailConsumers: ["tail-sink"],
+}).pipe(Effect.provide(Default));
+```
+
+The Tail Worker is handed each invocation once it ends. On a cluster that has just started, the first events can take most of a minute to arrive.
+
+`streamingTailConsumers` names Workers that export `tailStream` and receive events while the invocation is still running.
+
+## Route outbound requests through a Worker
+
+`outbound` names a Worker that every `fetch` of this Worker goes to, in place of the internet:
+
+```typescript title="src/workers.ts"
+export const Egress = Workerd.Worker("Egress", {
+  main: "./src/egress.ts",
+  name: "egress",
+}).pipe(Effect.provide(Default));
+
+export const Api = Workerd.Worker("Api", {
+  main: "./src/api.ts",
+  outbound: "egress",
+}).pipe(Effect.provide(Default));
+```
+
+```typescript title="src/egress.ts"
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const { host } = new URL(request.url);
+    return host.endsWith(".example.com")
+      ? fetch(request)
+      : new Response("blocked", { status: 403 });
+  },
+};
+```
+
+The outbound Worker's own requests go to the internet, so it can log each request, refuse it, or forward it.
