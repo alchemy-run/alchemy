@@ -1092,6 +1092,162 @@ const Flywheel: React.FC = () => {
   );
 };
 
+/** The transfer: a policy starts the saga, and the saga's steps are commands round the same loop. */
+const STARTS: { kind: keyof typeof NOTE; text: string }[] = [
+  { kind: "command", text: "Request transfer" },
+  { kind: "aggregate", text: "Transfer" },
+  { kind: "event", text: "Transfer requested" },
+  { kind: "policy", text: "Execute it" },
+];
+const STEPS: { label: string; command: string; account: string; undo?: boolean }[] = [
+  { label: "1 · debit", command: "Debit transfer", account: "Sam's account" },
+  { label: "2 · credit", command: "Credit transfer", account: "Alex's account" },
+  {
+    label: "if 2 fails · undo 1",
+    command: "Refund transfer",
+    account: "Sam's account",
+    undo: true,
+  },
+];
+const SagaLoop: React.FC = () => {
+  const step = useSteps(5);
+  const NW = 250;
+  const GAP = 120;
+  const x = (i: number) => i * (NW + GAP);
+  const arrow = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed = false) => {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const head = [0.5, -0.5].map(
+      (d) => `${x2 - 18 * Math.cos(a + d)},${y2 - 18 * Math.sin(a + d)}`,
+    );
+    return (
+      <>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={hue}
+          strokeWidth={4}
+          strokeDasharray={dashed ? "12 9" : undefined}
+        />
+        <polygon points={`${x2},${y2} ${head[0]} ${head[1]}`} fill={hue} />
+      </>
+    );
+  };
+  const PANEL_TOP = 330;
+  const COL = 535;
+  return (
+    <div style={{ position: "relative", width: 1640, height: 760 }}>
+      <svg width={1640} height={760} style={{ position: "absolute", inset: 0 }}>
+        {STARTS.slice(1).map((n, i) => (
+          <g key={n.text}>{arrow(x(i) + NW + 10, 85, x(i + 1) - 12, 85, NOTE[n.kind])}</g>
+        ))}
+        <g style={reveal(step >= 1, "fade")}>
+          {arrow(x(3) + NW / 2, 182, x(3) + NW / 2, PANEL_TOP - 6, NOTE.policy)}
+        </g>
+      </svg>
+      {STARTS.map((n, i) => (
+        <div key={n.text} style={{ position: "absolute", left: x(i), top: 0 }}>
+          <Sticky kind={n.kind} w={NW} h={170} size={36} tilt={[-2, 1.5, -1, 2][i]}>
+            {n.text}
+          </Sticky>
+        </div>
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: PANEL_TOP,
+          height: 330,
+          borderRadius: 18,
+          border: `2px solid ${NOTE.policy}`,
+          background: `color-mix(in srgb, ${NOTE.policy} 8%, ${brand.bg})`,
+          ...reveal(step >= 1, "rise"),
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            left: 24,
+            top: 14,
+            fontSize: 22,
+            letterSpacing: 3,
+            textTransform: "uppercase",
+            fontWeight: 600,
+            color: NOTE.policy,
+          }}
+        >
+          Execute transfer · a saga
+        </div>
+        {STEPS.map((s, i) => (
+          <Reveal
+            key={s.label}
+            at={i + 2}
+            how="slap"
+            style={{ position: "absolute", left: i * COL + 40, top: 62 }}
+          >
+            <div
+              style={{
+                fontFamily: hand,
+                fontSize: 36,
+                color: s.undo ? tone.bad : brand.fg,
+                marginBottom: 8,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {s.label}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <div
+                style={{
+                  outline: s.undo ? `4px dashed ${tone.bad}` : undefined,
+                  outlineOffset: 6,
+                }}
+              >
+                <Sticky kind="command" w={220} h={150} size={34} tilt={[-2, 1.5, -1][i]}>
+                  {s.command}
+                </Sticky>
+              </div>
+              <svg width={56} height={20}>
+                <line
+                  x1={0}
+                  y1={10}
+                  x2={40}
+                  y2={10}
+                  stroke={s.undo ? tone.bad : NOTE.command}
+                  strokeWidth={4}
+                  strokeDasharray={s.undo ? "10 7" : undefined}
+                />
+                <polygon points="56,10 38,1 38,19" fill={s.undo ? tone.bad : NOTE.command} />
+              </svg>
+              <Sticky kind="aggregate" w={170} h={130} size={30} tilt={[2, -1.5, 2][i]}>
+                {s.account}
+              </Sticky>
+            </div>
+          </Reveal>
+        ))}
+      </div>
+      <Reveal
+        at={5}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: PANEL_TOP + 350,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 46,
+          color: tone.construct,
+        }}
+      >
+        each account still decides for itself, like before
+      </Reveal>
+    </div>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -2018,6 +2174,18 @@ export const slides: Slide[] = [
       />
     ),
   }),
+  {
+    id: "saga-loop",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "A saga is a policy with steps, and its steps go round the same loop",
+    heading: "A saga is a policy with steps, and its steps go round the same loop",
+    notes:
+      "So where does the saga fit in the flywheel? It's the same loop. Someone requests a transfer: a command. The transfer records it: an event, transfer requested. A policy reacts: execute it. But this time the policy doesn't send one command, it starts a saga. And every step of the saga is just a command, round the same loop. Debit Sam's account. Credit Alex's account. And if the credit is refused, refund Sam. Each account decides for itself, exactly like before. A saga is a policy with steps.",
+    build:
+      "The loop's first four notes. Then the saga. Then each step, the refund last, dashed in red.",
+    body: () => <SagaLoop />,
+  },
   keep("invariants", {
     act: `${DOMAIN} · verify`,
     title: '"An account must never be overdrawn": a rule, not an example',
