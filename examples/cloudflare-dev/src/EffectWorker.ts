@@ -160,7 +160,15 @@ export default class EffectWorker extends Cloudflare.Worker<EffectWorker>()(
         }
         const value = yield* kv.list().pipe(Effect.orDie);
         return yield* HttpServerResponse.json(value);
-      }),
+      }).pipe(
+        // The workflow handle's expected failures, answered over HTTP.
+        Effect.catchTags({
+          WorkflowInstanceNotFound: () =>
+            HttpServerResponse.json({ error: "no such instance" }, { status: 404 }),
+          WorkflowCreationRateLimited: () =>
+            HttpServerResponse.json({ error: "too many starts" }, { status: 429 }),
+        }),
+      ),
     };
   }).pipe(
     Effect.provide([

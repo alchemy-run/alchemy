@@ -148,7 +148,7 @@ class BindingDefect extends Data.TaggedError("BindingDefect")<{ readonly defect:
  * propagating after a deploy, which Cloudflare reports as "Worker not found",
  * for about a minute.
  */
-const inTransit = <A>(call: Effect.Effect<A>): Effect.Effect<A> =>
+const inTransit = <A, E>(call: Effect.Effect<A, E>): Effect.Effect<A, E> =>
   call.pipe(
     Effect.catchDefect((defect) =>
       String(defect).includes("Worker not found")
@@ -156,10 +156,14 @@ const inTransit = <A>(call: Effect.Effect<A>): Effect.Effect<A> =>
         : Effect.die(defect),
     ),
     Effect.retry({
+      while: (error) => error instanceof BindingDefect,
       schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
       times: 35,
     }),
-    Effect.catchTag("BindingDefect", (error) => Effect.die(error.defect)),
+    Effect.catchIf(
+      (error): error is BindingDefect => error instanceof BindingDefect,
+      (error) => Effect.die(error.defect),
+    ),
   );
 
 /**
@@ -174,6 +178,7 @@ const sendEvent = (
 ) =>
   handle.get(id).pipe(
     Effect.flatMap((instance) => instance.sendEvent(event)),
+    Effect.catchTag("WorkflowInstanceFinished", () => Effect.void),
     Effect.catchDefect((defect) => Effect.fail(new BindingDefect({ defect }))),
     Effect.catch((error) =>
       Effect.flatMap(statusOf(handle, id), (status) =>
@@ -189,6 +194,7 @@ const sendEvent = (
       times: 35,
     }),
     Effect.catchTag("BindingDefect", (error) => Effect.die(error.defect)),
+    Effect.orDie,
   );
 
 /** An instance's status, or undefined if there's no such instance. */
@@ -419,6 +425,9 @@ function makeEngine(
                   params: { workflow: workflow._tag, executionId: opts.executionId, payload },
                 }),
               ).pipe(
+                // Another start of the same key got there first: it's the same run.
+                Effect.catchTag("WorkflowInstanceAlreadyExists", () => Effect.void),
+                Effect.orDie,
                 Effect.exit,
                 Effect.flatMap((exit) =>
                   Exit.isSuccess(exit)
@@ -474,9 +483,10 @@ function makeEngine(
 
         interruptUnsafe: (workflow, executionId) =>
           inTransit(
-            handle
-              .get(nameOf(workflow._tag, executionId))
-              .pipe(Effect.flatMap((instance) => instance.terminate())),
+            handle.get(nameOf(workflow._tag, executionId)).pipe(
+              Effect.flatMap((instance) => instance.terminate()),
+              Effect.orDie,
+            ),
           ),
 
         // Only a run suspended on a failure waits to be resumed.
