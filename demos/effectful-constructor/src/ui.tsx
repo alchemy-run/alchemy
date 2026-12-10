@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import { AbsoluteFill, continueRender, delayRender } from "remotion";
 import { createHighlighter, type ThemedToken } from "shiki";
 import { reveal, useSteps } from "./step.tsx";
@@ -140,8 +140,15 @@ export const M: React.FC<{ t?: Tone; children: React.ReactNode }> = ({ t, childr
 // ── Code ─────────────────────────────────────────────────────────────────
 
 let highlighter: ReturnType<typeof createHighlighter> | undefined;
+/** The highlighter once it has loaded, so later snippets are coloured on their first paint. */
+let loaded: Awaited<ReturnType<typeof createHighlighter>> | undefined;
 const getHighlighter = () =>
-  (highlighter ??= createHighlighter({ themes: ["vitesse-dark"], langs: ["typescript", "json"] }));
+  (highlighter ??= createHighlighter({
+    themes: ["vitesse-dark"],
+    langs: ["typescript", "json"],
+  }).then((h) => (loaded = h)));
+/** Load the highlighter ahead of the first snippet. */
+export const warmHighlighter = () => void getHighlighter();
 
 export type Mark = {
   /** Text to find; the nth (0-based) occurrence across the snippet. */
@@ -163,17 +170,22 @@ export type Tint = {
 };
 
 const useTokens = (code: string, lang: "typescript" | "json") => {
-  const [tokens, setTokens] = useState<ThemedToken[][] | null>(null);
+  const [late, setLate] = useState<{ code: string; tokens: ThemedToken[][] } | null>(null);
   const [handle] = useState(() => delayRender(`highlight ${code.slice(0, 20)}`));
+  const now = useMemo(
+    () => loaded?.codeToTokensBase(code, { lang, theme: "vitesse-dark" }) ?? null,
+    [code, lang],
+  );
   useEffect(() => {
-    getHighlighter()
+    if (now) return continueRender(handle);
+    void getHighlighter()
       .then((h) => h.codeToTokensBase(code, { lang, theme: "vitesse-dark" }))
-      .then((t) => {
-        setTokens(t);
+      .then((tokens) => {
+        setLate({ code, tokens });
         continueRender(handle);
       });
-  }, [code, lang, handle]);
-  return tokens;
+  }, [code, lang, handle, now]);
+  return now ?? (late?.code === code ? late.tokens : null);
 };
 
 const locate = (lines: string[], find: string, nth = 0) => {

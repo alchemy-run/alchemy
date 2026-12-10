@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 import { slides } from "./slides.tsx";
 import { StepContext } from "./step.tsx";
 import { brand, mono, sans, VIDEO } from "./theme.ts";
-import { Frame } from "./ui.tsx";
+import { Frame, warmHighlighter } from "./ui.tsx";
+
+warmHighlighter();
 
 /**
  * The talk, stepped through by hand. It shows the slides of slides.tsx, and
@@ -44,6 +46,13 @@ const Deck: React.FC = () => {
       ),
     [place.slide],
   );
+
+  // The slide that has settled on screen. Until it has, its reveals don't animate.
+  const [calm, setCalm] = useState(-1);
+  useEffect(() => {
+    const timer = setTimeout(() => setCalm(place.slide), 120);
+    return () => clearTimeout(timer);
+  }, [place.slide]);
 
   useEffect(() => {
     const fit = () =>
@@ -133,10 +142,11 @@ const Deck: React.FC = () => {
           }}
         >
           <StepContext.Provider value={context}>
-            {/* A new key per slide, so each one arrives with its own entrance. */}
+            {/* A new slide is simply there: nothing moves until the speaker steps. */}
             <div
               key={s.id}
-              style={{ position: "absolute", inset: 0, animation: "slide-in 380ms ease-out" }}
+              className={calm === place.slide ? undefined : "still"}
+              style={{ position: "absolute", inset: 0 }}
             >
               <Frame act={s.act} title={s.title} n={place.slide + 1} center={s.center}>
                 {s.body()}
