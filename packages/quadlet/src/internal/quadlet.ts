@@ -1127,6 +1127,20 @@ export const makeLifecycle = <P extends QuadletProps>(declared: LifecycleConfig<
             (yield* removeUnitFile(transport, { ...companion, scope: output.scope }, instanceId));
           yield* systemctl.daemonReload(output.scope);
 
+          // A unit that ended `failed` stays listed as `not-found failed` once its file is gone.
+          // Best effort: `reset-failed` refuses a unit systemd holds no record of.
+          yield* Effect.forEach(
+            [
+              output.unitName,
+              ...(companionRemoved && companion !== undefined ? [companion.unitName] : []),
+            ],
+            (unit) =>
+              systemctl
+                .resetFailed(output.scope, unit)
+                .pipe(Effect.catchTag("QuadletCommandError", () => Effect.void)),
+            { discard: true },
+          );
+
           // The generated unit only creates the object, and stopping it keeps it.
           if (podmanKind !== undefined && KINDS[config.kind].removesObject) {
             yield* makePodman(transport).remove(podmanKind, output.objectName);

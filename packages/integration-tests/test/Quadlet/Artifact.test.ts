@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "./lookup.ts";
-import { loadState, run, tags, userDirectory } from "./systemd.ts";
+import { activeState, loadState, run, tags, userDirectory } from "./systemd.ts";
 
 const { test } = Test.make({ providers: Quadlet.providers(), state: inMemoryState() });
 
@@ -54,6 +54,12 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* fs.exists(file)).toBe(false);
+      // The pull failed, so the unit ended `failed`: destroy clears that, not just the file.
+      expect(
+        yield* activeState(
+          `alchemy-test-quadlet-artifact-${stack.stage}-artifact.service`.toLowerCase(),
+        ),
+      ).toBe("inactive");
     }),
   { tags: tags("artifact"), timeout: 120_000 },
 );
