@@ -275,9 +275,7 @@ export const ServiceProvider = () =>
         nuke: { dependsOn: ["Hetzner.Server"] },
         list: () => Effect.succeed([]),
         diff: Effect.fn(function* ({ id, news: desired, output }) {
-          // Effect-native runtime exports remain unevaluated during planning.
-          // Their identity is represented by the code hash, so they must not
-          // prevent source changes from reaching the hash comparison below.
+          // `exports` is unevaluated at plan; the code hash below stands for it.
           const news =
             typeof desired === "object" && desired !== null && "exports" in desired
               ? (Object.assign({}, desired, {

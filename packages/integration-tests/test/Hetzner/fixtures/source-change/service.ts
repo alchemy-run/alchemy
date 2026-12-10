@@ -9,10 +9,6 @@ export const SourceChangeBox = Hetzner.Server("SourceChangeBox", {
   location: "nbg1",
 });
 
-/**
- * An Effect-native Service whose only change between deploys is the source
- * of an imported module (`marker.ts`), so its props stay identical.
- */
 export default class SourceChangeService extends Hetzner.Service<SourceChangeService>()(
   "SourceChangeService",
   {

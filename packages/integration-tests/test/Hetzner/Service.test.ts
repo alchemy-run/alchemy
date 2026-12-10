@@ -141,9 +141,6 @@ test.provider(
   },
 );
 
-// An Effect-native Service carries its runtime `exports` as an unevaluated
-// Effect. The diff must still reach the code hash, so an edit to a module the
-// entrypoint imports plans an update even though no prop changed.
 test.provider(
   "Effect-native Service updates when an imported module changes",
   (stack) =>
@@ -152,9 +149,7 @@ test.provider(
       const path = yield* Path.Path;
       yield* stack.destroy();
 
-      // Work on a temp copy so editing the source never touches the
-      // checked-in fixture. The copy lives under packages/integration-tests/.tmp
-      // so its imports resolve exactly like the original's.
+      // A copy, so the edit below never touches the checked-in fixture.
       const fixtureDir = yield* cloneFixture(
         yield* path.fromFileUrl(new URL("./fixtures/source-change", import.meta.url)),
         {
@@ -171,7 +166,7 @@ test.provider(
       );
       const declaration = fixture.default;
 
-      yield* Effect.gen(function* () {
+      const created = yield* Effect.gen(function* () {
         const created = yield* stack.deploy(declaration);
 
         expect((yield* stack.plan(declaration)).resources.SourceChangeService?.action).toBe("noop");
@@ -184,9 +179,11 @@ test.provider(
         const updated = yield* stack.deploy(declaration);
         expect(updated.unitName).toBe(created.unitName);
         expect(updated.code.hash).not.toBe(created.code.hash);
+        return created;
       }).pipe(Effect.ensuring(fs.remove(fixtureDir, { recursive: true }).pipe(Effect.ignore)));
 
       yield* stack.destroy();
+      expect(yield* waitUntilGone(created.serverId)).toEqual("gone");
     }).pipe(
       logLevel,
       Effect.onError(() => stack.destroy().pipe(Effect.ignore)),
