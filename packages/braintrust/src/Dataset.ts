@@ -87,7 +87,7 @@ export const DatasetProvider = () =>
           }
           return undefined;
         }),
-        read: Effect.fn(function* ({ olds, output }) {
+        read: Effect.fn(function* ({ olds, output, previous }) {
           if (output?.id) {
             return yield* get({ dataset_id: output.id }).pipe(catchNotFound);
           }
@@ -101,7 +101,7 @@ export const DatasetProvider = () =>
               catchNotFound,
             );
             if (existing) {
-              return Unowned(existing);
+              return existing.id === previous?.id ? existing : Unowned(existing);
             }
           }
           return undefined;

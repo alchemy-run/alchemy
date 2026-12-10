@@ -1,9 +1,10 @@
 import * as EnvVars from "@distilled.cloud/braintrust/env_vars";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
+import type * as Redacted from "effect/Redacted";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -61,9 +62,32 @@ export const EnvVarProvider = () =>
             return { action: "replace", deleteFirst: true } as const;
           }
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ env_var_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ env_var_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name && olds.object_type && olds.object_id) {
+            const existing = yield* EnvVars.getEnvVar({
+              object_type: olds.object_type,
+              object_id: olds.object_id,
+              env_var_name: olds.name,
+              secret_category: olds.secret_category ?? undefined,
+            }).pipe(
+              Effect.map((res) =>
+                res.objects.find(
+                  (e) =>
+                    e.name === olds.name &&
+                    e.object_type === olds.object_type &&
+                    e.object_id === olds.object_id,
+                ),
+              ),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id
@@ -71,16 +95,13 @@ export const EnvVarProvider = () =>
             : undefined;
 
           if (observed === undefined) {
-            return yield* create({
-              ...news,
-              value: Redacted.value(news.value),
-            });
+            return yield* create(news);
           }
 
           return yield* update({
             env_var_id: observed.id,
             name: news.name,
-            value: Redacted.value(news.value),
+            value: news.value,
             metadata: news.metadata,
             secret_type: news.secret_type,
           });

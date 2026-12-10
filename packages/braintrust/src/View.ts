@@ -1,4 +1,5 @@
 import * as Views from "@distilled.cloud/braintrust/views";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -54,13 +55,36 @@ export const ViewProvider = () =>
             return { action: "replace" } as const;
           }
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({
-            view_id: output.id,
-            object_type: output.object_type,
-            object_id: output.object_id,
-          }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({
+              view_id: output.id,
+              object_type: output.object_type,
+              object_id: output.object_id,
+            }).pipe(catchNotFound);
+          }
+          if (olds?.name && olds.object_type && olds.object_id) {
+            const existing = yield* Views.getView({
+              object_type: olds.object_type,
+              object_id: olds.object_id,
+              view_name: olds.name,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) =>
+                res.objects.find(
+                  (v) =>
+                    v.name === olds.name &&
+                    v.object_type === olds.object_type &&
+                    v.object_id === olds.object_id,
+                ),
+              ),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id
@@ -71,22 +95,27 @@ export const ViewProvider = () =>
               }).pipe(catchNotFound)
             : undefined;
 
-          if (observed === undefined) {
-            return yield* create(news);
+          let current = observed;
+          if (current === undefined) {
+            current = yield* create(news);
           }
 
-          return yield* update({
-            view_id: observed.id,
-            object_type: news.object_type,
-            object_id: news.object_id,
-            view_type: news.view_type,
-            name: news.name,
-            description: news.description,
-            starred: news.starred,
-            view_data: news.view_data,
-            options: news.options,
-            user_id: news.user_id,
-          });
+          if (observed !== undefined || news.starred !== undefined) {
+            current = yield* update({
+              view_id: current.id,
+              object_type: news.object_type,
+              object_id: news.object_id,
+              view_type: news.view_type,
+              name: news.name,
+              description: news.description,
+              starred: news.starred,
+              view_data: news.view_data,
+              options: news.options,
+              user_id: news.user_id,
+            });
+          }
+
+          return current;
         }),
         delete: Effect.fn(function* ({ output }) {
           yield* del({

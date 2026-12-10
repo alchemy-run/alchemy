@@ -1,4 +1,5 @@
 import * as AiSecrets from "@distilled.cloud/braintrust/ai_secrets";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -62,9 +63,24 @@ export const AiSecretProvider = () =>
           Stream.runCollect(AiSecrets.getAiSecret.items({})).pipe(
             Effect.map((chunk) => Array.from(chunk)),
           ),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ ai_secret_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ ai_secret_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name) {
+            const existing = yield* AiSecrets.getAiSecret({
+              ai_secret_name: olds.name,
+              org_name: olds.org_name ?? undefined,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((s) => s.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

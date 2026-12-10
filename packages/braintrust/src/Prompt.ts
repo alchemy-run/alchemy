@@ -1,4 +1,5 @@
 import * as Prompts from "@distilled.cloud/braintrust/prompts";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -97,9 +98,24 @@ export const PromptProvider = () =>
           }
           return undefined;
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ prompt_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ prompt_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.slug && olds.project_id) {
+            const existing = yield* Prompts.getPrompt({
+              slug: olds.slug,
+              project_id: olds.project_id,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((p) => p.slug === olds.slug)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

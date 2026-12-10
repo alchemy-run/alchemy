@@ -1,4 +1,5 @@
 import * as Groups from "@distilled.cloud/braintrust/groups";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -54,9 +55,24 @@ export const GroupProvider = () =>
           Stream.runCollect(Groups.getGroup.items({})).pipe(
             Effect.map((chunk) => Array.from(chunk)),
           ),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ group_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ group_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name) {
+            const existing = yield* Groups.getGroup({
+              group_name: olds.name,
+              org_name: olds.org_name ?? undefined,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((g) => g.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

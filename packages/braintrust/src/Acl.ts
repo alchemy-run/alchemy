@@ -1,4 +1,5 @@
 import * as Acls from "@distilled.cloud/braintrust/acls";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -74,9 +75,38 @@ export const AclProvider = () =>
             }
             return all;
           }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ acl_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ acl_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.object_type && olds.object_id) {
+            const existing = yield* Acls.getAcl({
+              object_type: olds.object_type,
+              object_id: olds.object_id,
+              user_id: olds.user_id ?? undefined,
+              group_id: olds.group_id ?? undefined,
+              limit: 100,
+            }).pipe(
+              Effect.map((res) =>
+                res.objects.find(
+                  (a) =>
+                    a.object_type === olds.object_type &&
+                    a.object_id === olds.object_id &&
+                    (a.user_id ?? undefined) === (olds.user_id ?? undefined) &&
+                    (a.group_id ?? undefined) === (olds.group_id ?? undefined) &&
+                    (a.permission ?? undefined) === (olds.permission ?? undefined) &&
+                    (a.role_id ?? undefined) === (olds.role_id ?? undefined) &&
+                    (a.restrict_object_type ?? undefined) ===
+                      (olds.restrict_object_type ?? undefined),
+                ),
+              ),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

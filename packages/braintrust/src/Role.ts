@@ -1,4 +1,5 @@
 import * as Roles from "@distilled.cloud/braintrust/roles";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -61,9 +62,24 @@ export const RoleProvider = () =>
         }),
         list: () =>
           Stream.runCollect(Roles.getRole.items({})).pipe(Effect.map((chunk) => Array.from(chunk))),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ role_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ role_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name) {
+            const existing = yield* Roles.getRole({
+              role_name: olds.name,
+              org_name: olds.org_name ?? undefined,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((r) => r.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

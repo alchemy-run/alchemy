@@ -1,4 +1,5 @@
 import * as CustomColumns from "@distilled.cloud/braintrust/custom_columns";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -76,15 +77,31 @@ export const CustomColumnProvider = () =>
             return { action: "replace", deleteFirst: true } as const;
           }
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* findById(
-            output.id,
-            output.object_type as CustomColumns.GetCustomColumnRequestObjectType,
-            output.object_id,
-            output.subtype as CustomColumns.GetCustomColumnRequestSubtype,
-            output.variant,
-          );
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* findById(
+              output.id,
+              output.object_type as CustomColumns.GetCustomColumnRequestObjectType,
+              output.object_id,
+              output.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+              output.variant,
+            );
+          }
+          if (olds?.name && olds.object_type && olds.object_id) {
+            const existing = yield* list({
+              object_type: olds.object_type as CustomColumns.GetCustomColumnRequestObjectType,
+              object_id: olds.object_id,
+              subtype: olds.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+              variant: olds.variant,
+            }).pipe(
+              Effect.map((res) => res.objects.find((c) => c.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

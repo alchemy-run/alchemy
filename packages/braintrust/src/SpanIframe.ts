@@ -1,4 +1,5 @@
 import * as SpanIframes from "@distilled.cloud/braintrust/span_iframes";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -62,9 +63,25 @@ export const SpanIframeProvider = () =>
           Stream.runCollect(SpanIframes.getSpanIframe.items({})).pipe(
             Effect.map((chunk) => Array.from(chunk)),
           ),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ span_iframe_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ span_iframe_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name && olds.project_id) {
+            const existing = yield* SpanIframes.getSpanIframe({
+              span_iframe_name: olds.name,
+              limit: 50,
+            }).pipe(
+              Effect.map((res) =>
+                res.objects.find((s) => s.name === olds.name && s.project_id === olds.project_id),
+              ),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

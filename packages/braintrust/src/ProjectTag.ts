@@ -1,4 +1,5 @@
 import * as ProjectTags from "@distilled.cloud/braintrust/project_tags";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -62,9 +63,24 @@ export const ProjectTagProvider = () =>
           Stream.runCollect(ProjectTags.getProjectTag.items({})).pipe(
             Effect.map((chunk) => Array.from(chunk)),
           ),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ project_tag_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ project_tag_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name && olds.project_id) {
+            const existing = yield* ProjectTags.getProjectTag({
+              project_tag_name: olds.name,
+              project_id: olds.project_id,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((t) => t.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

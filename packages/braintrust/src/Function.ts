@@ -1,4 +1,5 @@
 import * as Functions from "@distilled.cloud/braintrust/functions";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -94,9 +95,24 @@ export const FunctionProvider = () =>
           }
           return undefined;
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ function_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ function_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.slug && olds.project_id) {
+            const existing = yield* Functions.getFunction({
+              slug: olds.slug,
+              project_id: olds.project_id,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((f) => f.slug === olds.slug)),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

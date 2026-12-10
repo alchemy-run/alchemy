@@ -1,4 +1,5 @@
 import * as DatasetSnapshots from "@distilled.cloud/braintrust/dataset_snapshots";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -62,9 +63,25 @@ export const DatasetSnapshotProvider = () =>
           Stream.runCollect(DatasetSnapshots.getDatasetSnapshot.items({})).pipe(
             Effect.map((chunk) => Array.from(chunk)),
           ),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ dataset_snapshot_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output, previous }) {
+          if (output?.id) {
+            return yield* get({ dataset_snapshot_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name && olds.dataset_id) {
+            const existing = yield* DatasetSnapshots.getDatasetSnapshot({
+              dataset_snapshot_name: olds.name,
+              limit: 50,
+            }).pipe(
+              Effect.map((res) =>
+                res.objects.find((s) => s.name === olds.name && s.dataset_id === olds.dataset_id),
+              ),
+              catchNotFound,
+            );
+            if (existing) {
+              return existing.id === previous?.id ? existing : Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id
