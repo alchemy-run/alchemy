@@ -4,6 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -64,23 +66,23 @@ export const ViewProvider = () =>
             }).pipe(catchNotFound);
           }
           if (olds?.name && olds.object_type && olds.object_id) {
-            const existing = yield* Views.getView({
-              object_type: olds.object_type,
-              object_id: olds.object_id,
-              view_name: olds.name,
-              limit: 10,
-            }).pipe(
-              Effect.map((res) =>
-                res.objects.find(
+            const existing = yield* Views.getView
+              .items({
+                object_type: olds.object_type,
+                object_id: olds.object_id,
+                view_name: olds.name,
+              })
+              .pipe(
+                Stream.filter(
                   (v) =>
                     v.name === olds.name &&
                     v.object_type === olds.object_type &&
-                    v.object_id === olds.object_id &&
-                    (olds.view_type === undefined || v.view_type === olds.view_type),
+                    v.object_id === olds.object_id,
                 ),
-              ),
-              catchNotFound,
-            );
+                Stream.runHead,
+                Effect.map(Option.getOrUndefined),
+                catchNotFound,
+              );
             if (existing) {
               return existing.id === previous?.id ? existing : Unowned(existing);
             }

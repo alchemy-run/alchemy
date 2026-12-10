@@ -1,3 +1,4 @@
+import * as Organizations from "@distilled.cloud/braintrust/organizations";
 import * as Projects from "@distilled.cloud/braintrust/projects";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -66,20 +67,29 @@ export const ProjectProvider = () =>
     Effect.gen(function* () {
       const create = yield* Projects.createProject;
       const get = yield* Projects.getProjectByProjectId;
+      const getOrg = yield* Organizations.getOrganizationByOrganizationId;
       const update = yield* Projects.updateProject;
       const del = yield* Projects.deleteProject;
 
       return {
         stables: ["id", "org_id", "created"],
-        diff: Effect.fn(function* ({ olds, news }) {
+        diff: Effect.fn(function* ({ olds, news, output }) {
           if (!isResolved(news)) return undefined;
-          if (
-            olds.org_name !== news.org_name ||
-            olds.project_group_name !== news.project_group_name
-          ) {
+          let orgChanged = olds.org_name !== news.org_name;
+          if (orgChanged && output?.org_id && (!olds.org_name || !news.org_name)) {
+            const currentOrg = yield* getOrg({ organization_id: output.org_id }).pipe(
+              catchNotFound,
+            );
+            if (currentOrg) {
+              const effectiveOld = olds.org_name ?? currentOrg.name;
+              const effectiveNew = news.org_name ?? currentOrg.name;
+              orgChanged = effectiveOld !== effectiveNew;
+            }
+          }
+          if (orgChanged || olds.project_group_name !== news.project_group_name) {
             return {
               action: "replace",
-              deleteFirst: olds.name === news.name,
+              deleteFirst: !orgChanged && olds.name === news.name,
             } as const;
           }
         }),
