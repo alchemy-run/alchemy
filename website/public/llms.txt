@@ -1456,7 +1456,7 @@ Podman containers run by systemd — Quadlet unit files for containers, pods, ne
 - [Kubernetes YAML](https://alchemy.run/quadlet/kube) — Play a Kubernetes manifest with Podman and keep it running under systemd with Quadlet.Kube.
 - [Networks](https://alchemy.run/quadlet/networks) — Create a Podman network with its own subnets and DNS using Quadlet.Network, and join containers to it.
 - [Volumes](https://alchemy.run/quadlet/volumes) — Keep data outside any container with Quadlet.Volume, and know what a changed volume does to the data on it.
-- [Limits & security](https://alchemy.run/quadlet/limits-and-security) — Restrict what a container may do: capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
+- [Limits & security](https://alchemy.run/quadlet/limits-and-security) — Restrict what a container may do with capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
 - [Boot & ordering](https://alchemy.run/quadlet/boot-and-ordering) — Start units at boot, order them after what they need, and change the dependencies the Quadlet generator adds.
 - [Raw keys](https://alchemy.run/quadlet/raw-keys) — Set any Quadlet key the typed props do not cover, check a file with Podman's own generator, and adopt files that already exist.
 

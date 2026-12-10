@@ -1,6 +1,6 @@
 ---
 title: Limits & security
-description: Restrict what a container may do: capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
+description: Restrict what a container may do with capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
 ---
 
 A container is a process with a fresh view of the machine. Each prop below narrows that view. Rootless Podman, a container under `scope: "user"`, already runs without root on the machine, and these settings narrow it further.
