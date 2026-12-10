@@ -858,3 +858,52 @@ export const InvestigateLive = Investigate.toLayer(
     });
   }),
 );`;
+
+// ── v10: stepping ────────────────────────────────────────────────────────
+
+/** AGGREGATE's decision and INVARIANTS' first rule, in one snippet for the solver to walk. */
+export const PROVE = `export class Account extends Domain.Aggregate("Account", {
+  decide: {
+    WithdrawMoney: (account, cmd) =>
+      account._tag !== "Open"
+        ? new NotOpen()
+        : cmd.amount > account.balance
+          ? new InsufficientFunds({ … })
+          : [new MoneyWithdrawn({ amount: cmd.amount })],
+  },
+  invariants: {
+    NeverOverdrawn: (account) =>
+      account._tag !== "Open" || account.balance >= 0,
+  },
+}) {}`;
+
+/** LEDGER_DYNAMO, asking for the wrong access. */
+export const LEDGER_WRONG = LEDGER_DYNAMO.replace(
+  "AWS.DynamoDB.PutItem(table)",
+  "AWS.DynamoDB.GetItem(table)",
+);
+
+/** How TypeScript reports a property the request type doesn't have. GetItemRequest has Key, not Item. */
+export const LEDGER_WRONG_ERROR = `Object literal may only specify known properties, and 'Item' does not exist in type 'GetItemRequest'.`;
+
+/**
+ * DEPLOY_TEST against the bank. Written for the slide: customerClient is the
+ * helper in examples/cloudflare-domain/test/integ.test.ts.
+ */
+export const BANK_TEST = `const stack = beforeAll(deploy(Stack));
+afterAll(destroy(Stack));
+
+test(
+  "an overdraft is refused",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const sam = yield* customerClient(url, "sam");
+
+    const refused = yield* sam
+      .WithdrawMoney({ amount: 80 })
+      .pipe(Effect.flip);
+    expect(refused._tag).toBe("InsufficientFunds");
+  }),
+);
+
+// …and the rest of the bank's tests`;

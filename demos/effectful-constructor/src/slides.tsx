@@ -1,18 +1,7 @@
 import React from "react";
 import * as K from "./code.ts";
 import { Layers, type Slide } from "./slides-v2.tsx";
-import {
-  AGAIN,
-  CLOUD,
-  Diff,
-  Failing,
-  keep,
-  LEGEND,
-  NOTE,
-  SWAP,
-  Terminal,
-  WALL,
-} from "./slides-v3.tsx";
+import { CLOUD, Diff, keep, LEGEND, NOTE, SWAP, WALL } from "./slides-v3.tsx";
 import { Reveal, reveal, useSteps } from "./step.tsx";
 import { brand, hand, mono, serif, tone, type Tone } from "./theme.ts";
 import { C, Code, Col, type Mark, Statement, type Tint } from "./ui.tsx";
@@ -560,6 +549,197 @@ const Derived: React.FC<{
           }}
         >
           {note}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** A terminal that fills in a step at a time. A row can change its mark as the run goes on. */
+type Row = {
+  at?: number;
+  mark?: string;
+  text: string;
+  t?: Tone;
+  /** Leave a blank line above. */
+  gap?: boolean;
+  /** From each step on: its mark, the mark's colour, and a word after the text. */
+  states?: [at: number, mark: string, t: Tone, word?: string][];
+};
+const Run: React.FC<{ rows: Row[]; size?: number; width: number }> = ({
+  rows,
+  size = 24,
+  width,
+}) => {
+  const step = useSteps(
+    Math.max(0, ...rows.flatMap((r) => [r.at ?? 0, ...(r.states ?? []).map((s) => s[0])])),
+  );
+  return (
+    <div
+      style={{
+        fontFamily: mono,
+        fontSize: size,
+        lineHeight: 1.6,
+        padding: "26px 34px",
+        width,
+        flexShrink: 0,
+        boxSizing: "border-box",
+        background: brand.bgElevated,
+        border: `1px solid ${brand.border}`,
+        borderRadius: 14,
+        whiteSpace: "pre",
+      }}
+    >
+      {rows.map((r, i) => {
+        const state = [...(r.states ?? [])].reverse().find((s) => step >= s[0]);
+        const t = state?.[2] ?? r.t;
+        return (
+          <div
+            key={i}
+            style={{
+              minHeight: "1.6em",
+              marginTop: r.gap ? size * 0.9 : 0,
+              display: "flex",
+              ...reveal(step >= (r.at ?? 0), "fade"),
+            }}
+          >
+            <span style={{ color: t ? tone[t] : brand.fgDim }}>{state?.[1] ?? r.mark ?? ""}</span>
+            <span style={{ color: r.t === "muted" ? brand.fgMuted : brand.fg, flex: 1 }}>
+              {r.text}
+            </span>
+            {state?.[3] ? <span style={{ color: tone[state[2]] }}>{state[3]}</span> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/** What the bank's Stack creates. Illustrative: the names are the ones on the slides before. */
+const BANK_RESOURCES = [
+  "Ledger        AWS.DynamoDB.Table",
+  "VaultKeys     AWS.DynamoDB.Table",
+  "VaultRootKey  AWS.KMS.Key",
+  "Bank          Cloudflare.Worker",
+];
+
+/** The solver, walking the decision a branch at a time. */
+const Proving: React.FC = () => (
+  <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
+    <Code
+      code={K.PROVE}
+      size={22}
+      labelWidth={0}
+      tints={[
+        { lines: [4, 5], t: "construct", at: 1, until: 1 },
+        { lines: [6, 7], t: "construct", at: 2, until: 2 },
+        { lines: [8, 8], t: "construct", at: 3, until: 3 },
+        { lines: [11, 12], t: "good", at: 4 },
+      ]}
+    />
+    <Run
+      width={780}
+      size={22}
+      rows={[
+        { mark: "$ ", text: "bun test" },
+        { at: 1, gap: true, text: "NeverOverdrawn, after WithdrawMoney", t: "muted" },
+        { at: 1, mark: "  ✓ ", t: "good", text: "not open: refused, nothing changes" },
+        { at: 2, mark: "  ✓ ", t: "good", text: "amount > balance: refused, nothing changes" },
+        { at: 3, mark: "  ✓ ", t: "good", text: "amount ≤ balance: balance − amount ≥ 0" },
+        { at: 4, gap: true, mark: "Proved: ", t: "good", text: "for every state and every input," },
+        { at: 4, text: "        after any number of commands" },
+        { at: 4, mark: "  ✓ ", t: "good", text: "Account.NeverOverdrawn" },
+        { at: 5, mark: "  ✓ ", t: "good", text: "Account.AClosedAccountStaysClosed" },
+        { at: 5, mark: "  ✓ ", t: "good", text: "Account.MoneyLeavesOnlyByWithdrawalOrTransfer" },
+        {
+          at: 6,
+          gap: true,
+          mark: "Checked: ",
+          t: "good",
+          text: "every sequence of up to 2 commands",
+        },
+        { at: 6, mark: "  ✓ ", t: "good", text: "Bank.TransfersLoseNoMoney" },
+        { at: 6, mark: "  ✓ ", t: "good", text: "Bank.NoTransferLeftPending" },
+      ]}
+    />
+  </div>
+);
+
+/** Ask for the wrong access: the policy follows the code, and the code stops compiling. */
+const Guarded: React.FC = () => {
+  const step = useSteps(3);
+  const wrong = step >= 1;
+  const card = (hue: string): React.CSSProperties => ({
+    boxSizing: "border-box",
+    padding: "18px 26px 22px",
+    borderRadius: 14,
+    border: `2px solid ${hue}`,
+    background: brand.bgElevated,
+  });
+  const head = (hue: string): React.CSSProperties => ({
+    fontSize: 20,
+    letterSpacing: 3,
+    textTransform: "uppercase",
+    fontWeight: 600,
+    color: hue,
+    marginBottom: 10,
+  });
+  const yaml = (key: string, value: string, hue?: string, sign = " ") => (
+    <div style={{ color: hue ?? brand.fg }}>
+      <span style={{ color: hue ?? brand.fgMuted }}>
+        {sign} {key}
+      </span>
+      {value}
+    </div>
+  );
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 40 }}>
+      <Code
+        code={wrong ? K.LEDGER_WRONG : K.LEDGER_DYNAMO}
+        size={21}
+        labelWidth={0}
+        tints={[{ lines: [4, 8], t: "iac" }]}
+        marks={
+          wrong
+            ? [
+                { find: "AWS.DynamoDB.GetItem(table)", t: "construct", kind: "box", at: 1 },
+                { find: "put({ Item: toItem(row) })", t: "bad", at: 3 },
+              ]
+            : [{ find: "AWS.DynamoDB.PutItem(table)", t: "construct" }]
+        }
+      />
+      <div style={{ display: "flex", flexDirection: "column", gap: 22, width: 560 }}>
+        <div style={card(tone.construct)}>
+          <div style={head(tone.construct)}>IAM policy</div>
+          <div style={{ fontFamily: mono, fontSize: 22, lineHeight: "36px", whiteSpace: "pre" }}>
+            {yaml("- Effect: ", "Allow")}
+            {yaml("  Action:", "")}
+            {step >= 2
+              ? yaml("    - ", "dynamodb:PutItem", tone.bad, "-")
+              : yaml("    - ", "dynamodb:PutItem")}
+            <div style={{ ...reveal(step >= 2, "fade"), height: step >= 2 ? 36 : 0 }}>
+              {yaml("    - ", "dynamodb:GetItem", tone.good, "+")}
+            </div>
+            {yaml("    - ", "dynamodb:Query")}
+            {yaml("  Resource: ", "!GetAtt Ledger.Arn")}
+          </div>
+        </div>
+        <div style={{ ...card(tone.bad), ...reveal(step >= 3, "rise") }}>
+          <div style={head(tone.bad)}>type error</div>
+          <div style={{ fontFamily: mono, fontSize: 22, lineHeight: 1.45 }}>
+            {K.LEDGER_WRONG_ERROR}
+          </div>
+        </div>
+        <div
+          style={{
+            fontFamily: hand,
+            fontSize: 42,
+            lineHeight: 1,
+            color: tone.bad,
+            ...reveal(step >= 3, "fade"),
+          }}
+        >
+          the policy and the code can’t disagree
         </div>
       </div>
     </div>
@@ -1412,16 +1592,20 @@ export const slides: Slide[] = [
   }),
   keep("invariants", {
     act: `${DOMAIN} · verify`,
-    title: '"And an account must never be overdrawn"',
+    title: '"An account must never be overdrawn": a rule, not an example',
     notes:
-      "Here's where it gets interesting. The business leader says: an account must never be overdrawn. Don't you dare. That's not an example, it's a promise about every case. So you write it down, as an invariant on the aggregate. And because the aggregate is a pure function, we can run it through formal verification. It reads the code and checks every branch with a solver, and it explores sequences of commands. You run it as part of your tests: one line.",
+      "Here's where it gets interesting. The business leader says: an account must never be overdrawn. Don't you dare. That's not an example, it's a promise about every case. So you write it down, as an invariant on the aggregate. And you ask for it to be verified as part of your tests: one line.",
   }),
-  keep("proved", {
+  {
+    id: "proved",
     act: `${DOMAIN} · verify`,
-    title: "Then it's verified: for every state and every input",
+    title: "A solver reads the decision: every branch, for every input",
+    heading: "A solver reads the decision: every branch, for every input",
     notes:
-      "And you get this back. Every invariant, for every state and every input, after any number of commands. Nobody picked an amount to withdraw. A solver showed there's no way the account ends up in that state.",
-  }),
+      "And here's how it's checked. Remember the aggregate is a pure function, so a solver can read it. It takes the rule, never overdrawn, and walks the decision. First branch: the account isn't open. That's refused, nothing changes, the rule holds. Second branch: the amount is more than the balance. Refused again, nothing changes. Third branch: the amount is at most the balance, so the balance minus the amount can't go below zero. That's every branch, so the rule holds for every state and every input. Nobody picked an amount to withdraw. Then the other rules, and the ones that span accounts, which it checks by running every sequence of commands.",
+    build: "One branch lights up a step, and its line appears. Then the report.",
+    body: () => <Proving />,
+  },
   {
     id: "broken",
     act: `${DOMAIN} · verify`,
@@ -1556,6 +1740,16 @@ export const slides: Slide[] = [
         ]}
       />
     ),
+  },
+  {
+    id: "ledger-typed",
+    act: `${INFRA} · verify`,
+    title: "The type checker verifies it: the wrong access won't compile",
+    heading: "The type checker verifies it: the wrong access won't compile",
+    notes:
+      "And this is verified too, by the type checker. Say I get it wrong, or my agent does, and we ask for GetItem where we meant PutItem. Two things happen. The policy follows the code: PutItem is gone, GetItem is there. And the code stops compiling, because what GetItem hands back takes a key, not an item. So the policy and the code can't disagree, in either direction. Nothing can quietly use access it didn't ask for, and you find out in the editor, not in production with an access denied. Least privilege isn't reviewed afterwards. It's a type error.",
+    build: "PutItem becomes GetItem. Then the policy changes. Then the error.",
+    body: () => <Guarded />,
   },
   {
     id: "query",
@@ -1701,52 +1895,46 @@ export const slides: Slide[] = [
   keep("layer-infra", {
     title: "And that's the bottom layer: infrastructure, declared like everything else",
     notes:
-      "So we've landed on the bottom layer. Everything we just plugged in, the platform, the ledger's database, the keys, is infrastructure: resources, and the bindings between them. It's declared just like the domain is. So what checks this layer?",
+      "So we've landed on the bottom layer. Everything we just plugged in, the platform, the ledger's database, the keys, is infrastructure: resources, and the bindings between them. It's declared just like the domain is, and we've seen the type checker check it. So let's deploy it.",
   }),
   {
-    id: "least-privilege",
-    act: `${INFRA} · verify`,
-    title: "Verified by the type checker: the code can't do more than it asked for",
-    heading: "Verified by the type checker: the code can't do more than it asked for",
-    notes:
-      "And what checks it. The binding asked for read access, so what it hands back is a read-only client. Try to add put, and it doesn't compile: there is no put on that client. So the policy and the code can't disagree in either direction. Your agent can't quietly use access it didn't ask for, and it finds out in the editor, not in production with an access denied. Least privilege isn't reviewed afterwards. It's a type error.",
-    body: () => (
-      <Failing
-        code={K.LEAST_PRIVILEGE}
-        size={32}
-        find="uploads.put(key, file)"
-        error={K.LEAST_PRIVILEGE_ERROR}
-        note="so the client has no put"
-        cause={{ find: "R2.ReadBucket(bucket)", label: "asks for read access" }}
-      />
-    ),
-  },
-  {
-    id: "stack-error",
-    act: `${INFRA} · verify`,
-    title: "Verified by the type checker: nothing the Stack needs is missing",
-    heading: "Verified by the type checker: nothing the Stack needs is missing",
-    notes:
-      "The Stack is the top of the program: it yields the Worker, and it lists the providers, the code that knows how to create each kind of resource. Because it yields the Worker, its type knows every resource underneath: a Worker, an R2 bucket. Take the providers away and it doesn't compile, and the error names what's missing. Same if you forget a binding's Layer. So an incomplete stack can't be deployed, because it can't be built.",
-    body: () => (
-      <Failing
-        code={K.STACK_NO_PROVIDERS}
-        size={36}
-        find="providers: Layer.empty"
-        error={K.STACK_ERROR}
-        note="the Stack knows every resource beneath it"
-      />
-    ),
-  },
-  {
     id: "reconcile",
-    act: `${INFRA} · declare`,
-    title: "Declarative means reconciled: deploy makes the cloud match",
-    heading: "Declarative means reconciled: deploy makes the cloud match",
+    act: `${INFRA} · deploy`,
+    title: "One Stack holds all of it, and deploy makes the cloud match",
+    heading: "One Stack holds all of it, and deploy makes the cloud match",
     notes:
-      "And then it deploys. Alchemy compares the program with what's in the cloud, plans what has to change, and makes it so: the bucket, the Worker, and the binding between them. Run it again and nothing happens, because the program describes the end state, not the steps. That's what declarative buys you here. It's always safe to run, by you or by an agent.",
-    build: "Type the first command and reveal its output, then the second.",
-    body: () => <Terminal lines={AGAIN} at={{ [AGAIN.length - 2]: 1, [AGAIN.length - 1]: 2 }} />,
+      "The Stack is the top of the program. It yields the bank, and it lists the providers, the code that knows how to create each kind of resource. And then you deploy it. Alchemy compares the program with what's in the cloud and plans what has to change: the ledger's table, the vault's table, its key, the bank itself. Then it makes it so, and hands you a URL. Run it again and nothing happens, because the program describes the end state, not the steps. That's what declarative buys you here. It's always safe to run, by you or by an agent.",
+    build: "The command, the plan, creating, created with the URL, then the second run.",
+    body: () => (
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
+        <Code code={K.STACK} size={25} labelWidth={0} />
+        <Run
+          width={920}
+          rows={[
+            { mark: "$ ", text: "alchemy deploy" },
+            { at: 1, gap: true, text: "Plan: 4 to create", t: "muted" },
+            ...BANK_RESOURCES.map((text): Row => ({
+              at: 1,
+              text,
+              states: [
+                [1, "+ ", "good"],
+                [2, "◌ ", "construct", "creating"],
+                [3, "✓ ", "good", "created"],
+              ],
+            })),
+            {
+              at: 3,
+              gap: true,
+              mark: "url: ",
+              t: "runtime",
+              text: "https://bank.example.workers.dev",
+            },
+            { at: 4, gap: true, mark: "$ ", text: "alchemy deploy" },
+            { at: 5, text: "No changes", t: "muted" },
+          ]}
+        />
+      </div>
+    ),
   },
   {
     id: "deploy-test",
@@ -1754,22 +1942,41 @@ export const slides: Slide[] = [
     title: "Verified by a test: deploy the Stack, use it, destroy it",
     heading: "Verified by a test: deploy the Stack, use it, destroy it",
     notes:
-      "And for what types can't tell you: does it work. Because the whole stack is one value, a test can deploy it. deploy(Stack) stands up a copy in a stage of its own, the test uses it the way a user would, over HTTP, and destroy takes it all down afterwards. Real cloud, real permissions, nothing shared and nothing left behind.",
+      "And for what types can't tell you: does it work. Because the whole stack is one value, a test can deploy it. deploy(Stack) stands up a copy in a stage of its own. You see the reconciler again, creating everything. Then the tests use it the way a customer would. An overdraft is refused. Tick. A transfer moves the money. Tick. A shredded address stops opening. Tick. And destroy takes it all down afterwards. Real cloud, real permissions, nothing shared and nothing left behind.",
+    build: "The run starts, the stack is created, each test ticks, then it's destroyed.",
     body: () => (
-      <Code
-        code={K.DEPLOY_TEST}
-        size={25}
-        labelWidth={430}
-        marks={[
-          { find: "beforeAll(deploy(Stack))", t: "iac", label: "the same Stack, in its own stage" },
-          { find: "afterAll(destroy(Stack))", t: "bad", label: "nothing left behind" },
-          {
-            find: "client.get(`${url}/hello.txt`)",
-            t: "runtime",
-            label: "used the way a user would",
-          },
-        ]}
-      />
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
+        <Code
+          code={K.BANK_TEST}
+          size={23}
+          labelWidth={0}
+          marks={[
+            { find: "beforeAll(deploy(Stack))", t: "iac", at: 1 },
+            { find: 'customerClient(url, "sam")', t: "runtime", at: 3 },
+            { find: "afterAll(destroy(Stack))", t: "bad", at: 6 },
+          ]}
+        />
+        <Run
+          width={860}
+          rows={[
+            { mark: "$ ", text: "bun test" },
+            { at: 1, gap: true, text: "deploy Bank, stage test_sam", t: "muted" },
+            ...BANK_RESOURCES.map((text): Row => ({
+              at: 1,
+              text,
+              states: [
+                [1, "◌ ", "construct", "creating"],
+                [2, "✓ ", "good", "created"],
+              ],
+            })),
+            { at: 3, gap: true, mark: "✓ ", t: "good", text: "an overdraft is refused" },
+            { at: 4, mark: "✓ ", t: "good", text: "a transfer moves the money" },
+            { at: 5, mark: "✓ ", t: "good", text: "a shredded address stops opening" },
+            { at: 6, gap: true, text: "destroy Bank, stage test_sam", t: "muted" },
+            { at: 6, mark: "✓ ", t: "good", text: "3 passed, nothing left behind" },
+          ]}
+        />
+      </div>
     ),
   },
 
@@ -1810,9 +2017,9 @@ export const slides: Slide[] = [
             labelWidth={0}
             tints={[{ lines: [9, 11], t: "ai" }]}
             marks={[
-              { find: "Bank.AccountSummary", t: "good" },
-              { find: "Bank.FreezeAccount", t: "runtime" },
-              { find: "SaveReport", t: "ai" },
+              { find: "Bank.AccountSummary", t: "good", at: 1 },
+              { find: "Bank.FreezeAccount", t: "runtime", at: 2 },
+              { find: "SaveReport", t: "ai", at: 3 },
             ]}
           />
           <Reveal at={4}>

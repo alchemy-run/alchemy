@@ -154,7 +154,13 @@ export type Mark = {
   at?: number;
 };
 
-export type Tint = { lines: [number, number]; t: Tone };
+export type Tint = {
+  lines: [number, number];
+  t: Tone;
+  /** The step it appears on, and the last step it stays for. One with an `until` is left out of a still. */
+  at?: number;
+  until?: number;
+};
 
 const useTokens = (code: string, lang: "typescript" | "json") => {
   const [tokens, setTokens] = useState<ThemedToken[][] | null>(null);
@@ -250,7 +256,7 @@ export const Code: React.FC<{
     ...m,
     at: m.at ?? (m.label ? from + order.indexOf(m) : 0),
   }));
-  const step = useSteps(Math.max(0, ...located.map((m) => m.at)));
+  const step = useSteps(Math.max(0, ...located.map((m) => m.at), ...tints.map((tn) => tn.at ?? 0)));
   const isDim = (i: number) => focus && !focus.some(([a, b]) => i + 1 >= a && i + 1 <= b);
 
   return (
@@ -290,8 +296,11 @@ export const Code: React.FC<{
                 right: 0,
                 top: pad - 8 + (tn.lines[0] - 1) * lh,
                 height: (tn.lines[1] - tn.lines[0] + 1) * lh,
-                background: `${tone[tn.t]}14`,
+                background: `${tone[tn.t]}${tn.until === undefined ? "14" : "26"}`,
                 borderLeft: `5px solid ${tone[tn.t]}`,
+                opacity:
+                  step >= (tn.at ?? 0) && (tn.until === undefined || step <= tn.until) ? 1 : 0,
+                transition: "opacity 260ms ease-out",
               }}
             />
           ))}

@@ -249,9 +249,28 @@ export const Diff: React.FC<{
   from?: number;
 }> = ({ lines, size = 30, width, from = 1 }) => {
   const lh = Math.round(size * 1.75);
-  const added = lines.filter(([sign]) => sign === "+");
-  const atOf = (line: (typeof lines)[number]) => (line[0] === "+" ? from + added.indexOf(line) : 0);
-  const step = useSteps(from + added.length - 1);
+  const choices = lines.filter(([sign]) => sign !== "");
+  const step = useSteps(from + choices.length - 2);
+  // Stepping, each choice replaces the one before it: the newest is added, the last one removed.
+  // A still has no steps, and shows the diff as written.
+  const stepping = Number.isFinite(step);
+  const now = Math.max(0, Math.min(step - from + 1, choices.length - 1));
+  const look = (line: (typeof lines)[number]) => {
+    const n = choices.indexOf(line);
+    if (n < 0 || !stepping) return { sign: line[0], shown: true, faded: false };
+    if (n > now) return { sign: "+" as const, shown: false, faded: false };
+    if (n === now)
+      return { sign: now === 0 ? ("" as const) : ("+" as const), shown: true, faded: false };
+    // Only the one just replaced stays, struck out; the ones before it have gone.
+    return { sign: "-" as const, shown: n === now - 1, faded: false };
+  };
+  const row = (shown: boolean): React.CSSProperties => ({
+    height: shown ? lh : 0,
+    opacity: shown ? 1 : 0,
+    overflow: "hidden",
+    lineHeight: `${lh}px`,
+    transition: "height 300ms ease-out, opacity 320ms ease-out, background 320ms, color 320ms",
+  });
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
       <div
@@ -268,44 +287,43 @@ export const Diff: React.FC<{
         }}
       >
         {lines.map((line) => {
-          const [sign, code] = line;
+          const { sign, shown, faded } = look(line);
           const hue = sign === "-" ? tone.bad : sign === "+" ? tone.good : undefined;
           return (
             <div
-              key={code}
+              key={line[1]}
               style={{
-                height: lh,
-                lineHeight: `${lh}px`,
+                ...row(shown),
                 padding: "0 36px 0 22px",
                 borderLeft: `6px solid ${hue ?? "transparent"}`,
-                background: hue ? `color-mix(in srgb, ${hue} 16%, transparent)` : undefined,
-                color: hue ? brand.fg : brand.fgMuted,
-                ...reveal(step >= atOf(line), "fade"),
+                background: hue
+                  ? `color-mix(in srgb, ${hue} ${faded ? 8 : 16}%, transparent)`
+                  : "transparent",
+                color: faded ? brand.fgMuted : hue || line[0] !== "" ? brand.fg : brand.fgMuted,
               }}
             >
               <span style={{ display: "inline-block", width: size, color: hue }}>{sign}</span>
-              {code}
+              {line[1]}
             </div>
           );
         })}
       </div>
       <div style={{ paddingTop: 17 }}>
         {lines.map((line) => {
-          const [sign, code, label] = line;
+          const { sign, shown, faded } = look(line);
           return (
             <div
-              key={code}
+              key={line[1]}
               style={{
-                ...reveal(step >= atOf(line), "left"),
-                height: lh,
-                lineHeight: `${lh}px`,
+                ...row(shown),
                 fontFamily: hand,
                 fontSize: Math.round(size * 1.45),
                 whiteSpace: "nowrap",
-                color: sign === "-" ? tone.bad : tone.good,
+                color: sign === "-" ? tone.bad : sign === "+" ? tone.good : brand.fg,
+                opacity: !shown ? 0 : faded ? 0.45 : 1,
               }}
             >
-              {label ? `← ${label}` : ""}
+              {line[2] ? `← ${line[2]}` : ""}
             </div>
           );
         })}
