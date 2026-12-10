@@ -1,0 +1,100 @@
+---
+title: Boot & ordering
+description: Start units at boot, order them after what they need, and change the dependencies the Quadlet generator adds.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+systemd decides when each service starts, and Quadlet gives it the facts to decide with. A unit starts at boot when its file has an `[Install]` section, and starts after another unit when its file refers to that unit's file.
+
+## Start at boot
+
+A container, pod or kube unit starts at boot by default. `enabled: false` writes no `[Install]` section, so the unit starts only when you ask for it:
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Tool", {
+  image: "docker.io/library/alpine:3",
+  enabled: false,
+});
+```
+
+Quadlet units are generated, so `systemctl enable` does not apply to them: the `[Install]` section in the file is the only way a unit starts at boot. `running: false` is a different setting: it leaves the service stopped after a deploy, and does not change what happens at boot.
+
+## Other targets
+
+By default the unit is wanted by `multi-user.target`, or `default.target` for a `user` unit. `install` names other targets:
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  install: {
+    wantedBy: ["multi-user.target"],
+    requiredBy: ["app.target"],
+    upheldBy: ["graphical.target"],
+    alias: ["frontend.service"],
+  },
+});
+```
+
+`wantedBy` starts the unit with the target but does not fail the target when the unit fails. `requiredBy` does, and `upheldBy` restarts the unit if it stops while the target is active. `alias` gives the service another name. These four are the keys Quadlet honors in `[Install]`.
+
+## Order from the resources you pass
+
+A container that uses a network, a volume, a pod, an image or a build starts after it. Pass the resource, not its name:
+
+```typescript
+const backend = yield* Quadlet.Network("Backend");
+const data = yield* Quadlet.Volume("Data");
+const build = yield* Quadlet.Build("Api", { context: "./api" });
+
+yield* Quadlet.Container("Api", {
+  image: build,
+  networks: [backend],
+  volumes: [{ source: data, target: "/data" }],
+});
+```
+
+<DAG
+  nodes={[
+    { id: "net", label: "backend-network.service", type: "network" },
+    { id: "vol", label: "data-volume.service", type: "volume" },
+    { id: "build", label: "api-build.service", type: "build" },
+    { id: "online", label: "network-online.target", type: "added by Quadlet" },
+    { id: "api", label: "api.service", type: "container", tone: "accent" },
+  ]}
+  edges={[
+    { from: "net", to: "api", label: "requires · after" },
+    { from: "vol", to: "api", label: "requires · after" },
+    { from: "build", to: "api", label: "requires · after" },
+    { from: "online", to: "api", label: "after", dashed: true },
+  ]}
+/>
+
+The container's file names each of the three files it uses, and Quadlet turns each name into a `Requires=` and an `After=` on the generated service. The container does not start until they have run, and does not start if one fails. A unit that takes a name as text, such as `networks: ["host"]`, orders nothing.
+
+## Dependencies Quadlet adds
+
+Quadlet orders every unit after the network being up: `network-online.target`, or the service that waits for it, for a `user` unit. `quadlet` turns that off for a unit that does not need it, and says how a unit depends on the mounts it uses:
+
+```typescript
+yield* Quadlet.Container("Local", {
+  image: "docker.io/library/alpine:3",
+  quadlet: { defaultDependencies: false, setMountsDependency: "Requires" },
+});
+```
+
+`defaultDependencies: false` drops the wait for the network. `setMountsDependency` says how the unit depends on the paths it mounts: `Requires` stops it when a mount goes away, and `Wants` does not, and needs systemd 256 or later.
+
+## Anything else systemd takes
+
+The `unit` and `service` props take any key of `[Unit]` and `[Service]`, for orderings Quadlet does not know about:
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  unit: { After: ["postgres.service"], Requires: ["postgres.service"] },
+  service: { Restart: "always", RestartSec: "5" },
+});
+```
+
+See [Raw keys](/quadlet/raw-keys).

@@ -14,6 +14,7 @@ import * as Neon from "@alchemy.run/neon";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Polar from "@alchemy.run/polar";
 import * as Prisma from "@alchemy.run/prisma";
+import * as Quadlet from "@alchemy.run/quadlet";
 import * as Railway from "@alchemy.run/railway";
 import * as Stripe from "@alchemy.run/stripe";
 import * as Turso from "@alchemy.run/turso";
@@ -36,6 +37,7 @@ export default Alchemy.Stack(
       Neon.providers(),
       Planetscale.providers(),
       Prisma.providers(),
+      Quadlet.providers(),
       Railway.providers(),
       Stripe.providers(),
       Polar.providers(),

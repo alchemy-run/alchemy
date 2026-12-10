@@ -235,6 +235,9 @@
       "path": "./packages/docker/tsconfig.json"
     },
     {
+      "path": "./packages/quadlet/tsconfig.json"
+    },
+    {
       "path": "./packages/kubernetes/tsconfig.json"
     },
     {

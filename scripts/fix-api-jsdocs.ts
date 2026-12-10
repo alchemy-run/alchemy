@@ -48,6 +48,7 @@ const packages = [
   "domain",
   "kubernetes",
   "docker",
+  "quadlet",
   "redis",
   "sql",
 ];

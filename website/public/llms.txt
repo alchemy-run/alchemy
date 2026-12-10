@@ -1439,6 +1439,27 @@ Local and CI Docker as Stack resources — images, containers, networks, and vol
 - [Effectful services](https://alchemy.run/docker/effectful-services) — Write a Swarm service as an Effect program in your own code — Alchemy bundles it into an image on the swarm's engine, serves its fetch handler, runs its background loops and gives it the Config it reads.
 - [Local Postgres](https://alchemy.run/docker/local-services) — Run Postgres for local development as Stack resources — a pinned image, a network and a volume, a Redacted password, and a health-checked container.
 
+## Quadlet
+
+Podman containers run by systemd — Quadlet unit files for containers, pods, networks, volumes, images, builds, Kubernetes YAML and Podman secrets, on the machine that deploys or any machine reached over SSH, as system or rootless user services.
+
+- [Quadlet](https://alchemy.run/quadlet) — Quadlet runs Podman containers as systemd services, described in small unit files, on Linux machines you manage, as root or as an ordinary user.
+- [What is Quadlet?](https://alchemy.run/quadlet/what-is-quadlet) — The concepts behind Podman Quadlet — unit files, the systemd generator, system and user services, and Podman objects — and how @alchemy.run/quadlet models each of them.
+- [Setup](https://alchemy.run/quadlet/setup) — Install @alchemy.run/quadlet, register its providers, and prepare a machine with Podman and systemd.
+- [Hosts & SSH](https://alchemy.run/quadlet/hosts) — Run Quadlet units on the machine that deploys, or on another machine over SSH, as system or user services.
+- [Registries & credentials](https://alchemy.run/quadlet/registries) — Pull and build from private registries without a password in a unit file, with an auth file Alchemy writes at 0600.
+- [Secrets](https://alchemy.run/quadlet/secrets) — Keep credentials out of unit files with Podman secrets, restart containers when a secret rotates, and choose where Podman stores them.
+- [Pull images](https://alchemy.run/quadlet/images) — Pull an image or an OCI artifact ahead of the containers that run it, with Quadlet.Image and Quadlet.Artifact.
+- [Build images](https://alchemy.run/quadlet/build-images) — Build an image on the machine that runs it, from a Dockerfile or a bundled Effect program, and restart the container when the build changes.
+- [Containers](https://alchemy.run/quadlet/containers) — Declare a Podman container as a systemd service with Quadlet.Container, and configure its image, command, environment, ports, volumes and health.
+- [Pods](https://alchemy.run/quadlet/pods) — Group containers that share one network namespace with Quadlet.Pod, and publish their ports once, on the pod.
+- [Kubernetes YAML](https://alchemy.run/quadlet/kube) — Play a Kubernetes manifest with Podman and keep it running under systemd with Quadlet.Kube.
+- [Networks](https://alchemy.run/quadlet/networks) — Create a Podman network with its own subnets and DNS using Quadlet.Network, and join containers to it.
+- [Volumes](https://alchemy.run/quadlet/volumes) — Keep data outside any container with Quadlet.Volume, and know what a changed volume does to the data on it.
+- [Limits & security](https://alchemy.run/quadlet/limits-and-security) — Restrict what a container may do with capabilities, a read-only root, masked paths, user namespaces, SELinux and AppArmor, and resource limits.
+- [Boot & ordering](https://alchemy.run/quadlet/boot-and-ordering) — Start units at boot, order them after what they need, and change the dependencies the Quadlet generator adds.
+- [Raw keys](https://alchemy.run/quadlet/raw-keys) — Set any Quadlet key the typed props do not cover, check a file with Podman's own generator, and adopt files that already exist.
+
 ## Kubernetes
 
 Cluster-agnostic Kubernetes workloads — Deployments, Jobs and CronJobs (as images or Effect programs), raw manifests, and Helm charts — on a local cluster or any cluster reachable through a kubeconfig, token, client certificate, or exec plugin.
@@ -1575,4 +1596,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~353 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~359 KB) — only fetch it when you need to locate a specific resource's reference page.

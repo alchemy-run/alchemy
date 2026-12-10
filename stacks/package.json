@@ -23,6 +23,7 @@
     "@alchemy.run/planetscale": "workspace:*",
     "@alchemy.run/polar": "workspace:*",
     "@alchemy.run/prisma": "workspace:*",
+    "@alchemy.run/quadlet": "workspace:*",
     "@alchemy.run/railway": "workspace:*",
     "@alchemy.run/stripe": "workspace:*",
     "@alchemy.run/turso": "workspace:*",

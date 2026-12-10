@@ -1,0 +1,64 @@
+---
+title: Setup
+description: Install @alchemy.run/quadlet, register its providers, and prepare a machine with Podman and systemd.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- On the machine that runs the containers: Linux with [systemd](https://systemd.io) and [Podman](https://podman.io) with its Quadlet generator. Podman 5.7 or newer is needed for `.artifact` files.
+
+Check that the machine has both:
+
+```sh
+podman --version
+systemctl --version
+```
+
+A container on a custom bridge network also needs the `veth` kernel module loaded. Pods and networks fail without it, with `netavark: create veth pair: Operation not supported`.
+
+## Install
+
+<PackageManagers add="alchemy @alchemy.run/quadlet effect" />
+
+## Register the providers
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Quadlet from "@alchemy.run/quadlet";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Quadlet.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const web = yield* Quadlet.Container("Web", {
+      name: "web",
+      image: "docker.io/library/nginx:1",
+      ports: [{ external: 8080, internal: 80 }],
+      scope: "user",
+    });
+    return { unit: web.unitName };
+  }),
+);
+```
+
+There's nothing to sign in to. Alchemy writes the files and runs `systemctl` and `podman` on the machine that runs the deploy, or over SSH on the one a resource's `host` names. When Quadlet runs next to a cloud provider, merge the two: `providers: Layer.merge(Cloudflare.providers(), Quadlet.providers())`.
+
+<PackageManagers run="alchemy deploy" />
+
+## Check the result
+
+The unit is an ordinary systemd service:
+
+```sh
+systemctl --user status web.service
+podman ps
+```
+
+For a system unit, drop `--user`.

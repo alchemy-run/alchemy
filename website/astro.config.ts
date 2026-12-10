@@ -58,6 +58,7 @@ function providersSidebarEntry() {
       { label: "Stripe", link: "/stripe" },
       { label: "Polar", link: "/polar" },
       { label: "Docker", link: "/docker" },
+      { label: "Quadlet", link: "/quadlet" },
       { label: "Kubernetes", link: "/kubernetes" },
       { label: "Rivet", link: "/rivet" },
       { label: "workerd", link: "/workerd" },
@@ -2529,6 +2530,48 @@ export default defineConfig({
               items: [{ label: "Local Postgres", link: "/docker/local-services" }],
             },
             providerResourcesEntry("Docker"),
+          ],
+        },
+        {
+          label: "Quadlet",
+          items: [
+            { label: "Overview", link: "/quadlet" },
+            { label: "What is Quadlet?", link: "/quadlet/what-is-quadlet" },
+            { label: "Setup", link: "/quadlet/setup" },
+            {
+              label: "Hosts & access",
+              items: [
+                { label: "Hosts & SSH", link: "/quadlet/hosts" },
+                { label: "Registries & credentials", link: "/quadlet/registries" },
+                { label: "Secrets", link: "/quadlet/secrets" },
+              ],
+            },
+            {
+              label: "Images",
+              items: [
+                { label: "Pull images", link: "/quadlet/images" },
+                { label: "Build images", link: "/quadlet/build-images" },
+              ],
+            },
+            {
+              label: "Containers",
+              items: [
+                { label: "Containers", link: "/quadlet/containers" },
+                { label: "Pods", link: "/quadlet/pods" },
+                { label: "Kubernetes YAML", link: "/quadlet/kube" },
+                { label: "Networks", link: "/quadlet/networks" },
+                { label: "Volumes", link: "/quadlet/volumes" },
+                { label: "Limits & security", link: "/quadlet/limits-and-security" },
+              ],
+            },
+            {
+              label: "Running on the host",
+              items: [
+                { label: "Boot & ordering", link: "/quadlet/boot-and-ordering" },
+                { label: "Raw keys", link: "/quadlet/raw-keys" },
+              ],
+            },
+            providerResourcesEntry("Quadlet"),
           ],
         },
         {

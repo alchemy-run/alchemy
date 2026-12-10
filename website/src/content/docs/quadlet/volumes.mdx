@@ -1,0 +1,57 @@
+---
+title: Volumes
+description: Keep data outside any container with Quadlet.Volume, and know what a changed volume does to the data on it.
+---
+
+import StateMachine from "../../../components/diagrams/StateMachine.astro";
+
+A Podman **volume** holds data outside any container, so it outlives the container that uses it. `Quadlet.Volume` writes a `.volume` file that becomes `<name>-volume.service`. A container mounts it by passing the resource as a `source`, which also orders the container after the volume.
+
+```typescript title="alchemy.run.ts"
+const data = yield* Quadlet.Volume("Data", { name: "pg-data" });
+
+yield* Quadlet.Container("Postgres", {
+  name: "postgres",
+  image: "docker.io/library/postgres:17",
+  volumes: [{ source: data, target: "/var/lib/postgresql/data" }],
+});
+```
+
+## Options
+
+```typescript
+const scratch = yield* Quadlet.Volume("Scratch", {
+  name: "scratch",
+  driver: "local",
+  type: "tmpfs",
+  device: "tmpfs",
+  mountOptions: "size=64m",
+  uid: 1000,
+  labels: { purpose: "cache" },
+});
+```
+
+`driver`, `device`, `type` and `mountOptions` describe the storage. `uid`, `gid`, `user` and `group` set the owner, `copy` copies the image's files into a new volume, and `labels` tags it. `driver: "image"` with `image` mounts the files of an image: pass a `Quadlet.Image` or an image name.
+
+## A changed volume
+
+Quadlet creates the volume with `--ignore`: if it exists, a changed file does nothing. Replacing it would delete its data, so Alchemy does not. A change to any option fails the plan with `QuadletVolumeChangeError`, before anything is touched.
+
+<StateMachine
+  states={[
+    { id: "exists", label: "pg-data", type: "volume with data", col: 0, row: 1, start: true },
+    { id: "refused", label: "plan fails", type: "QuadletVolumeChangeError", col: 1, row: 0, tone: "danger" },
+    { id: "renamed", label: "pg-data-2", type: "a new, empty volume", col: 1, row: 1, tone: "accent" },
+    { id: "gone", label: "removed", type: "data deleted", col: 2, row: 1, end: true },
+  ]}
+  transitions={[
+    { from: "exists", to: "refused", label: "change an option" },
+    { from: "exists", to: "renamed", label: "rename" },
+    { from: "renamed", to: "gone", label: "old volume removed", dashed: true },
+  ]}
+  caption="Changing a volume's options is refused. Renaming it replaces the resource: a new, empty volume is created and the old one is removed with its data."
+/>
+
+To change an option, copy the data out first (`podman volume export`), set a new `name`, deploy, and import the data into the new volume. Destroying the resource removes the volume the same way, and fails while a container still uses it.
+
+See [Containers](/quadlet/containers) and [Networks](/quadlet/networks).
