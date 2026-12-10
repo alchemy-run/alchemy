@@ -3,6 +3,7 @@ title: Engines & contexts
 description: How a Docker context chooses the engine a resource lands on — the CLI's current context, a Docker.Context over SSH or TCP, an existing context by lookup — and who can reach an engine.
 ---
 
+import PackageManagers from "../../../components/PackageManagers.astro";
 import Tree from "../../../components/diagrams/Tree.astro";
 
 Everything Docker creates lives on one **engine**: its images, containers, networks and volumes. The `docker` CLI reaches engines through **contexts**, named endpoints such as the local socket, `ssh://deploy@example.com` or a TCP address with TLS. There's no account or region above the engine. The engine is the whole boundary, so a deploy goes wherever the context points.
@@ -73,13 +74,39 @@ export default Alchemy.Stack(
 );
 ```
 
-Every Docker resource takes `context`, as the resource or as a context name. Passing the resource also makes `web` deploy after `vps` exists.
+Every Docker resource takes `context`. Pass the resource, and `web` deploys after `vps` exists. Pass a name, and it uses a context already configured on the machine running the deploy:
+
+```typescript
+const web = yield* Docker.Container("web", {
+  context: "vps",
+  image: "nginx:alpine",
+});
+```
+
+Changing the endpoint updates the context in place:
+
+```diff lang="typescript"
+const vps = yield* Docker.Context("vps", {
+-  docker: "host=ssh://deploy@example.com",
++  docker: "host=ssh://deploy@203.0.113.10",
+});
+```
+
+Renaming the context, or removing `docker`, replaces it.
 
 ## Reach a server over SSH
 
-An `ssh://` context runs every Docker command on the server, builds included. Nothing needs installing there besides Docker. SSH signs in with your keys or agent, as `ssh deploy@example.com` would, and Docker refuses passwords in the URL.
+An `ssh://` context runs every Docker command on the server, builds included, and needs nothing installed there besides Docker. It signs in the way `ssh` does, with your keys or agent, so check that first:
 
-A TCP endpoint with TLS names its certificate files by path:
+```sh
+ssh deploy@example.com docker version
+```
+
+If that prints the server's engine version, a context with `host=ssh://deploy@example.com` works too. Docker refuses passwords in the URL.
+
+## Reach a server over TCP with TLS
+
+A TCP endpoint names its certificate files by path:
 
 ```typescript
 const remote = yield* Docker.Context("remote", {
@@ -87,13 +114,33 @@ const remote = yield* Docker.Context("remote", {
 });
 ```
 
-Docker stores the context, endpoint included, as plain text under `~/.docker/contexts`, so keep secrets out of it.
+Docker stores the context as plain text, so keep secrets out of the endpoint:
+
+```sh
+docker context inspect remote
+```
 
 ## Plan from a fresh CI runner
 
-A `Docker.Context` resource records its endpoint in the stack's state. Every resource you pass it to reaches the engine with Docker's `--host` and TLS flags, so a runner that shares the state needs no context in its own `~/.docker/contexts`: unchanged resources plan no changes there, and a container deleted on the engine still plans an update.
+The Stack's state records each `Docker.Context`'s endpoint, and every resource you pass the context to reaches the engine through it. A runner that shares the state needs no context of its own:
 
-The state holds the host and the certificate file paths, never their contents, so each runner needs its own SSH identity or the TLS files at those paths. Moving the certificates to new paths updates the recorded endpoint without replacing anything on the engine. A context name or `Docker.Context.lookup` still selects a context configured on the runner.
+<PackageManagers script={`docker context ls
+{run} alchemy plan`} />
+
+`vps` isn't in the runner's list, yet the plan reaches the server: an unchanged container plans no changes, and one deleted on the server plans an update.
+
+The state holds the host and the certificate paths, never the files, so each runner needs its own SSH identity, or the certificates at those paths. When they move, change the paths:
+
+```diff lang="typescript"
+const remote = yield* Docker.Context("remote", {
+-  docker: "host=tcp://203.0.113.10:2376,ca=/certs/ca.pem,cert=/certs/cert.pem,key=/certs/key.pem",
++  docker: "host=tcp://203.0.113.10:2376,ca=/ci/ca.pem,cert=/ci/cert.pem,key=/ci/key.pem",
+});
+```
+
+The deploy updates the recorded endpoint. It's the same engine, so nothing on it is replaced.
+
+A context name, or a [lookup](#use-an-existing-context), records no endpoint: each runner needs that context configured.
 
 ## Use an existing context
 
@@ -121,11 +168,23 @@ const target = yield* Docker.Context("target", {
 });
 ```
 
-Changing a context's endpoint updates it in place. Renaming it, or removing its endpoint, replaces it.
-
 ## Who can reach an engine
 
-An engine has no users or permissions of its own. Access to its socket is full control of the machine: start a privileged container and you're root on the host. Guard the socket like a root login. On a server, that means SSH keys for a dedicated `deploy` user in the `docker` group, never the daemon's TCP port open without TLS client certificates.
+An engine has no users or permissions of its own. Access to its socket is full control of the machine: start a privileged container and you're root on the host.
+
+```sh
+docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -u -n -i sh
+```
+
+Guard the socket like a root login. On a server, give a dedicated `deploy` user the `docker` group and your SSH key:
+
+```sh
+sudo useradd --create-home --groups docker deploy
+sudo -u deploy mkdir -m 700 /home/deploy/.ssh
+echo "ssh-ed25519 AAAA… you@laptop" | sudo -u deploy tee -a /home/deploy/.ssh/authorized_keys
+```
+
+Never open the daemon's TCP port without TLS client certificates.
 
 ## Next
 
