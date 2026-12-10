@@ -2858,33 +2858,17 @@ export const slides: Slide[] = [
     notes:
       "Now, when I'm sitting there saying this to my agent, it turns into those definitions. But more interestingly, it turns directly into this. A story test. Given an account with 50 in it. When Sam withdraws 80. It's rejected: balance 50, requested 80. That's the sentence from the meeting, and it runs against the real model, in memory, with nothing deployed. Back in that meeting I could have handed this to the manager. And the manager is you now. So the agent hands you this, and you look at it and say: yes, that's what I meant. Agents are very good at writing these, and they're very easy for a human to review.",
     body: () => (
-      <Col gap={24} align="flex-start">
-        <Code
-          code={K.STORY_MAKE}
-          size={24}
-          labelWidth={420}
-          marks={[
-            { find: "MemoryLedgerStore", t: "construct", label: "the ledger, in memory" },
-            {
-              find: "stub: [FraudCheck, Payments]",
-              t: "construct",
-              label: "the story answers these",
-            },
-          ]}
-        />
-        <Noted
-          code={K.STORY}
-          size={24}
-          from={3}
-          pins={[
-            { find: "Story.given", kind: "event", text: "Money deposited", say: "given" },
-            { find: "Story.when", kind: "command", text: "Withdraw money", say: "when" },
-            { find: "Story.rejected", kind: "rejection", text: "Insufficient funds", say: "then" },
-          ]}
-          w={170}
-          h={92}
-        />
-      </Col>
+      <Noted
+        code={K.STORY}
+        size={24}
+        pins={[
+          { find: "Story.given", kind: "event", text: "Money deposited", say: "given" },
+          { find: "Story.when", kind: "command", text: "Withdraw money", say: "when" },
+          { find: "Story.rejected", kind: "rejection", text: "Insufficient funds", say: "then" },
+        ]}
+        w={170}
+        h={92}
+      />
     ),
   }),
   keep("policy", {
