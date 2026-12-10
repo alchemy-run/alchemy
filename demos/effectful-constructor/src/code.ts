@@ -828,3 +828,33 @@ export const LEDGER_PORT = `export class LedgerStore extends Context.Service<Led
   record: (rows: LedgerRow[]) => Effect<void>;
   forAccount: (id: AccountId, page: Page) => Effect<LedgerPage>;
 }>()("LedgerStore") {}`;
+
+// ── v9: the AI teaser ────────────────────────────────────────────────────
+
+/**
+ * A business process of the bank, in the shape of PROCESS above and of
+ * website/src/content/docs/ai/domain.mdx. Written for the slide.
+ */
+export const INVESTIGATION = `export class FraudInvestigation extends AI.Process<FraudInvestigation>()(
+  "FraudInvestigation",
+  { as: [CurrentActor] },
+) {}
+
+export const FraudInvestigationLive = FraudInvestigation.toLayer({
+  description: "Investigate one account's unusual outflow.",
+})\`
+  Read the account with \${Bank.AccountSummary}.
+  If it looks like fraud, \${Bank.FreezeAccount}.
+  Save what you found with \${SaveReport}.
+\`;`;
+
+/** After "Let a policy hand it work" in ai/domain.mdx, with `steer` from ai/processes.mdx. */
+export const INVESTIGATE_POLICY = `// a policy, on DailyOutflowExceeded
+export const InvestigateLive = Investigate.toLayer(
+  Effect.gen(function* () {
+    const investigation = yield* FraudInvestigation;
+    return Effect.fn(function* ({ source, event }) {
+      yield* investigation.get(source.id).steer(\`Outflow is now \${event.total}.\`);
+    });
+  }),
+);`;

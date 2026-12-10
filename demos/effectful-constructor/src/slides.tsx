@@ -570,10 +570,10 @@ const Descent: React.FC = () => (
   </div>
 );
 
-/** An agent's reach, drawn through the three layers of the stack. */
+/** A business process, the rules it acts through, and the rules that steer it back. */
 const Reach: React.FC = () => {
-  const W = 660;
-  const BAND = 196;
+  const W = 690;
+  const BAND = 200;
   const GAP = 26;
   const bands: [string, string][] = [
     ["AI", tone.ai],
@@ -581,6 +581,7 @@ const Reach: React.FC = () => {
     ["Infrastructure", tone.iac],
   ];
   const top = (n: number) => n * (BAND + GAP);
+  const H = top(2) + BAND;
   const box = (hue: string): React.CSSProperties => ({
     position: "absolute",
     boxSizing: "border-box",
@@ -592,14 +593,37 @@ const Reach: React.FC = () => {
     justifyContent: "center",
     padding: "0 18px",
   });
-  const edge = (x1: number, y1: number, x2: number, y2: number, hue: string) => (
-    <g key={`${x1}-${y1}-${x2}-${y2}`}>
-      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={hue} strokeWidth={3} />
-      <circle cx={x2} cy={y2} r={6} fill={hue} />
-    </g>
-  );
+  // Notes in the domain band, left to right: what the process reads, sends, and what comes back.
+  const NOTES: [keyof typeof NOTE, string, number][] = [
+    ["view", "Account summary", 16],
+    ["command", "Freeze account", 164],
+    ["event", "Outflow exceeded", 312],
+    ["policy", "Investigate", 460],
+  ];
+  const NW = 132;
+  const NY = top(1) + 54;
+  const edge = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed = false) => {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const head = [0.5, -0.5].map(
+      (d) => `${x2 - 16 * Math.cos(a + d)},${y2 - 16 * Math.sin(a + d)}`,
+    );
+    return (
+      <g key={`${x1}-${y1}-${x2}-${y2}`}>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={hue}
+          strokeWidth={dashed ? 4 : 3}
+          strokeDasharray={dashed ? "10 8" : undefined}
+        />
+        <polygon points={`${x2},${y2} ${head[0]} ${head[1]}`} fill={hue} />
+      </g>
+    );
+  };
   return (
-    <div style={{ position: "relative", width: W, height: top(2) + BAND, flexShrink: 0 }}>
+    <div style={{ position: "relative", width: W, height: H, flexShrink: 0 }}>
       {bands.map(([name, hue], n) => (
         <div
           key={name}
@@ -631,61 +655,59 @@ const Reach: React.FC = () => {
           </div>
         </div>
       ))}
-      <svg width={W} height={top(2) + BAND} style={{ position: "absolute", inset: 0 }}>
-        {edge(150, 150, 120, top(1) + 50, NOTE.command)}
-        {edge(210, 150, 310, top(1) + 50, NOTE.view)}
-        {edge(290, 104, 370, 104, tone.ai)}
-        {edge(510, 150, 510, top(2) + 62, tone.ai)}
-        {edge(330, top(1) + 162, 262, top(2) + 62, NOTE.view)}
+      <svg width={W} height={H} style={{ position: "absolute", inset: 0 }}>
+        {edge(90, 150, 82, NY - 4, NOTE.view)}
+        {edge(210, 150, 230, NY - 4, NOTE.command)}
+        {edge(296, NY + 55, 312, NY + 55, NOTE.event)}
+        {edge(444, NY + 55, 460, NY + 55, NOTE.policy)}
+        {edge(526, NY - 4, 400, 156, tone.construct, true)}
+        {edge(430, 104, 474, 104, tone.ai)}
+        {edge(640, 150, 640, top(2) + 60, tone.ai)}
+        {edge(270, top(1) + BAND, 270, top(2) + 60, tone.domain)}
       </svg>
-      <div style={{ ...box(tone.ai), left: 30, top: 58, width: 260, height: 92 }}>
-        <div style={{ fontFamily: serif, fontSize: 32, fontWeight: 600, color: tone.ai }}>
-          Assistant
+      <div style={{ ...box(tone.ai), left: 16, top: 58, width: 414, height: 92 }}>
+        <div style={{ fontFamily: serif, fontSize: 31, fontWeight: 600, color: tone.ai }}>
+          FraudInvestigation
         </div>
-        <div style={{ fontSize: 21, color: brand.fgMuted }}>a process: prose</div>
+        <div style={{ fontSize: 21, color: brand.fgMuted }}>a business process: prose</div>
       </div>
-      <div style={{ ...box(tone.ai), left: 370, top: 58, width: 270, height: 92 }}>
+      <div style={{ ...box(tone.ai), left: 478, top: 58, width: 196, height: 92 }}>
         <div style={{ fontFamily: serif, fontSize: 28, fontWeight: 600, color: tone.ai }}>
-          SaveStatement
+          SaveReport
         </div>
         <div style={{ fontSize: 21, color: brand.fgMuted }}>a tool</div>
       </div>
-      <div style={{ position: "absolute", left: 44, top: top(1) + 50 }}>
-        <Sticky kind="command" w={150} h={110} size={28} tilt={-3}>
-          Deposit money
-        </Sticky>
-      </div>
-      <div style={{ position: "absolute", left: 236, top: top(1) + 50 }}>
-        <Sticky kind="view" w={150} h={110} size={28} tilt={2}>
-          Account summary
-        </Sticky>
-      </div>
-      <div style={{ ...box(tone.iac), left: 40, top: top(2) + 62, width: 260, height: 92 }}>
-        <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
-          Ledger
+      {NOTES.map(([kind, text, x], n) => (
+        <div key={text} style={{ position: "absolute", left: x, top: NY }}>
+          <Sticky kind={kind} w={NW} h={110} size={26} tilt={[-3, 2, -2, 3][n]}>
+            {text}
+          </Sticky>
         </div>
-        <div style={{ fontSize: 21, color: brand.fgMuted }}>a DynamoDB table</div>
-      </div>
-      <div style={{ ...box(tone.iac), left: 380, top: top(2) + 62, width: 250, height: 92 }}>
-        <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
-          Statements
-        </div>
-        <div style={{ fontSize: 21, color: brand.fgMuted }}>an S3 bucket</div>
-      </div>
+      ))}
       <div
         style={{
           position: "absolute",
-          left: 526,
-          top: top(1) + 70,
-          fontFamily: mono,
-          fontSize: 19,
-          color: tone.ai,
-          lineHeight: 1.3,
+          left: 478,
+          top: top(1) - 36,
+          fontFamily: hand,
+          fontSize: 38,
+          lineHeight: 1,
+          color: tone.construct,
         }}
       >
-        s3:
-        <br />
-        PutObject
+        steers
+      </div>
+      <div style={{ ...box(tone.iac), left: 30, top: top(2) + 62, width: 300, height: 92 }}>
+        <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
+          Durable Objects
+        </div>
+        <div style={{ fontSize: 21, color: brand.fgMuted }}>where the model lives</div>
+      </div>
+      <div style={{ ...box(tone.iac), left: 434, top: top(2) + 62, width: 240, height: 92 }}>
+        <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
+          Reports
+        </div>
+        <div style={{ fontSize: 21, color: brand.fgMuted }}>an S3 bucket</div>
       </div>
     </div>
   );
@@ -1659,24 +1681,36 @@ export const slides: Slide[] = [
   {
     id: "ai",
     act: "AI · next time",
-    title: "And on top: agents, written as prose that points at all of it",
-    heading: "And on top: agents, written as prose that points at all of it",
+    title: "And on top: agentic processes, steered by the business rules",
+    heading: "And on top: agentic processes, steered by the business rules",
     notes:
-      "I said I'd leave the top layer out, and we're out of time, so here's one slide of it. This is an AI process. It's prose: instructions for a model. But look at what's spliced into it. A command of the bank. A view of the bank. A tool. Those aren't strings, they're the declarations we just wrote, so the document is type-checked, and that list is everything this agent can reach. The business rules you verified are what it acts through. And the tool reaches down to infrastructure the way everything else did: one binding, one bucket, one permission. So that's the whole picture. Agentic processes, around a domain model, around infrastructure, and it's one program.",
-    build: "The prose first. Then each mention lights up and its line is drawn to the graph.",
+      "I said I'd leave the top layer out, and we're out of time, so here's one slide of it. This is an AI process. Notice it isn't an assistant, and it isn't a persona. It's a business process of the bank: a fraud investigation. It's written as prose, and spliced into the prose are the declarations we just wrote: a view of the bank, a command of the bank, and a tool. They're real references, so that list is everything it can reach, and it's type-checked. And then it comes back around. The process freezes an account. That's a command, so the business rules decide, and events are recorded. And a policy, the purple note again, reacts to those events and steers the process: here's what just changed. So the agent acts through your verified rules, and your verified rules steer the agent. Agentic processes, around a domain model, around infrastructure. It's one program.",
+    build:
+      "The prose first. Then each mention is drawn into the graph, then the policy closes the loop.",
     body: () => (
-      <div style={{ display: "flex", alignItems: "center", gap: 44 }}>
-        <Code
-          code={K.PROCESS}
-          size={22}
-          labelWidth={0}
-          tints={[{ lines: [8, 10], t: "ai" }]}
-          marks={[
-            { find: "Bank.DepositMoney", t: "runtime" },
-            { find: "Bank.AccountSummary", t: "good" },
-            { find: "SaveStatement", t: "ai" },
-          ]}
-        />
+      <div style={{ display: "flex", alignItems: "center", gap: 36 }}>
+        <Col gap={20} align="flex-start">
+          <Code
+            code={K.INVESTIGATION}
+            size={19}
+            labelWidth={0}
+            tints={[{ lines: [9, 11], t: "ai" }]}
+            marks={[
+              { find: "Bank.AccountSummary", t: "good" },
+              { find: "Bank.FreezeAccount", t: "runtime" },
+              { find: "SaveReport", t: "ai" },
+            ]}
+          />
+          <Code
+            code={K.INVESTIGATE_POLICY}
+            size={19}
+            labelWidth={0}
+            marks={[
+              { find: "yield* FraudInvestigation", t: "ai" },
+              { find: ".steer(", t: "construct" },
+            ]}
+          />
+        </Col>
         <Reach />
       </div>
     ),
