@@ -26,6 +26,7 @@ import {
 } from "./Artifacts.ts";
 import { demandRemoteCredentials, failCredentialsRequired } from "./Auth/Demand.ts";
 import {
+  type DeletedItem,
   dedupeBindings,
   diffBindings,
   havePropsChanged,
@@ -77,6 +78,7 @@ import {
   type RanActionState,
   type ReplacedResourceState,
   type ReplacingResourceState,
+  type ResourceReferences,
   type ResourceState,
   type StateStoreError,
   type UpdatedResourceState,
@@ -154,6 +156,11 @@ export interface ApplyNodeBase<
   renamedFrom?: string[] | undefined;
   /** Preserve the FQN-reuse exclusion across generations and state transitions. */
   adoptionBlocked?: "migrated-fqn";
+  /**
+   * Where the declared props and binding data come from other resources.
+   * Apply persists them beside the values they resolve to, for `drift`.
+   */
+  refs?: ResourceReferences;
 }
 
 export interface Create<R extends ResourceLike = ResourceLike> extends ApplyNodeBase<R> {
@@ -168,6 +175,8 @@ export interface Update<R extends ResourceLike = ResourceLike> extends ApplyNode
   action: "update" | "adopted";
   /** True while this is the first reconcile after a cold adoption. */
   adopting?: boolean;
+  /** What the provider's diff says this update destroys ({@link UpdateDiff.deletes}). */
+  deletes?: DeletedItem[];
   props: R["Props"];
   state:
     | CreatedResourceState
@@ -268,6 +277,13 @@ export type Plan<Output = any> = {
    * publish a fresh attr (the common, linear case).
    */
   cycleMembers: ReadonlySet<string>;
+  /**
+   * Each member of {@link cycleMembers} mapped to the members of its own
+   * cycle (its strongly-connected component). Only peers of one cycle
+   * rendezvous on each other's early output; a node in another cycle is
+   * ordered like any DAG upstream.
+   */
+  cycles: ReadonlyMap<string, ReadonlySet<string>>;
   /**
    * The run-level default {@link ProviderMode} this plan was built with
    * (`alchemy dev` → `"local"`, `alchemy deploy` → `"live"`). Renderers use
@@ -1327,9 +1343,10 @@ const makePlan = <A>(
           const upstream = yield* resolveOutput(expr.expr, peers);
           // Source still unresolved -> keep the flatMap intact for a later pass.
           // Otherwise run `f` to produce the next Output and resolve into it.
-          return Output.hasOutputs(upstream)
-            ? expr
-            : yield* resolveOutput(Output.asOutput(expr.f(upstream)) as Output.Expr<any>, peers);
+          if (Output.hasOutputs(upstream)) return expr;
+          const expansion = Output.asOutput(expr.f(upstream)) as Output.Expr<any>;
+          Output.expandFlatMap(expr, expansion);
+          return yield* resolveOutput(expansion, peers);
         } else if (Output.isAllExpr(expr)) {
           return yield* Effect.forEach(expr.outs, (out) => resolveOutput(out, peers), {
             concurrency: "unbounded",
@@ -1869,6 +1886,17 @@ const makePlan = <A>(
           mode,
           renamedFrom,
           adoptionBlocked: reusesMigratedFqn ? "migrated-fqn" : undefined,
+          // From the declarations, not `applyProps`: an unchanged upstream's
+          // Outputs are already values there.
+          refs: {
+            props: Output.references(resource.Props),
+            bindings: Object.fromEntries(
+              (stack.bindings[fqn] ?? []).map((binding) => [
+                binding.sid,
+                Output.references(binding.data),
+              ]),
+            ),
+          },
           deferredAdoption:
             (provider.read || provider.observe) &&
             !reusesMigratedFqn &&
@@ -2098,6 +2126,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
+            deletes: diff.action === "update" ? diff.deletes : undefined,
           });
         } else {
           // we started to update a resource but now believe we should replace it
@@ -2166,6 +2195,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
+            deletes: diff.deletes,
           });
         } else {
           // Cleanup is still pending, but the current "new" resource has already
@@ -2198,6 +2228,7 @@ const makePlan = <A>(
           adopting: forceUpdateAfterAdoption,
           props: applyProps,
           state: oldState,
+          deletes: diff.deletes,
         });
       } else if (diff.action === "replace") {
         return Node<Replace>({
@@ -2234,6 +2265,25 @@ const makePlan = <A>(
     const resourceGraph = Object.fromEntries(
       diffExits.filter(Exit.isSuccess).map((exit) => [exit.value.resource.FQN, exit.value]),
     ) as Plan["resources"];
+
+    // What a `flatMap` reads is known only once its source resolves, which
+    // planning each resource has now done. Those resources come before it
+    // too: drift recreates them first, and destroy deletes it first.
+    for (const [fqn, node] of Object.entries(resourceGraph)) {
+      const sources = Output.flatMapsIn([node.resource.Props, stack.bindings[fqn] ?? []]).flatMap(
+        (expr) => {
+          const expansion = Output.flatMapExpansion(expr);
+          return expansion === undefined ? [] : Object.keys(Output.upstreamAny(expansion));
+        },
+      );
+      for (const source of new Set(sources)) {
+        const upstream = resourceGraph[source];
+        if (source === fqn || upstream === undefined || upstream.downstream.includes(fqn)) {
+          continue;
+        }
+        resourceGraph[source] = { ...upstream, downstream: [...upstream.downstream, fqn] };
+      }
+    }
 
     if (selected) {
       const downstream = new Map<string, Set<string>>();
@@ -2395,7 +2445,11 @@ const makePlan = <A>(
     // nothing, so it cannot close a cycle: two updating Workers that bind
     // each other only by `workerName` are not a cycle, and a node that
     // still references a peer's changing attribute waits for it (#3103).
-    const cycleMembers = findCycleMembers(
+    // Each member maps to its own cycle: a node in another cycle is ordered
+    // like any DAG upstream. That waits on its `readyStable`, so these edges
+    // must stay exactly what Apply waits on: an edge missing here between
+    // two cycles would deadlock.
+    const cycles = findCycles(
       Object.fromEntries([
         ...Object.entries(resourceGraph).map(([fqn, node]): [string, string[]] => [
           fqn,
@@ -2412,6 +2466,7 @@ const makePlan = <A>(
         ]),
       ]),
     );
+    const cycleMembers = new Set(cycles.keys());
 
     // Detect unsatisfiable dependency cycles among create/replace nodes.
     // Update/noop nodes signal their Deferred before waitForDeps when in a
@@ -2479,7 +2534,7 @@ const makePlan = <A>(
         !node.provider.observe &&
         node.deferredAdoption?.adopt === false &&
         !isResolved(node.props) &&
-        Object.keys(Output.resolveUpstream(node.props)).some((dep) => cycleMembers.has(dep)) &&
+        Object.keys(Output.resolveUpstream(node.props)).some((dep) => cycles.get(fqn)?.has(dep)) &&
         // A resumed replacement already holds its precreated identity.
         !(node.state.status === "replacing" && !node.restart && node.state.attr !== undefined)
       ) {
@@ -2752,6 +2807,7 @@ const makePlan = <A>(
       output: selected ? undefined : stack.output,
       selectedFqns: selected,
       cycleMembers,
+      cycles,
       defaultMode: runDefaultMode,
     } satisfies Plan<A | undefined> as Plan<A | undefined>;
   }).pipe(

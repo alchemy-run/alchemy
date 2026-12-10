@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { Dataset } from "./resources.ts";
+import * as Result from "effect/Result";
+import { Dataset, Solo } from "./resources.ts";
 
 export class MountContainer extends Cloudflare.Container<MountContainer, {}>()("ArchilMount") {}
 
@@ -19,12 +20,26 @@ export default MountContainer.make(
   },
   Effect.gen(function* () {
     const dataset = yield* Archil.MountDisk(Dataset, { path: "/mnt/dataset", mode: "read-only" });
+    const solo = yield* Archil.MountDisk(Solo, { path: "/mnt/solo", mode: "exclusive" });
+    const second = yield* Archil.MountDisk(Solo, { path: "/mnt/solo-second" });
     const fs = yield* FileSystem.FileSystem;
+    // Holds Solo exclusively, then mounts it a second time on this host:
+    // the second client can read but not write while the first holds it.
+    const exclusive = Effect.gen(function* () {
+      yield* solo.mount();
+      const path = yield* second.mount();
+      const write = yield* Effect.result(fs.writeFileString(`${path}/second.txt`, "second"));
+      return HttpServerResponse.text(
+        Result.isFailure(write) ? "second client can't write" : "second client wrote",
+      );
+    });
     return {
       fetch: Effect.scoped(
         Effect.gen(function* () {
           const request = yield* HttpServerRequest;
-          const key = new URL(request.url, "http://container").searchParams.get("key") ?? "";
+          const url = new URL(request.url, "http://container");
+          if (url.pathname === "/exclusive") return yield* exclusive;
+          const key = url.searchParams.get("key") ?? "";
           yield* Effect.log(`mount: request for ${key}`);
           const path = yield* dataset.mount().pipe(
             Effect.timeoutOrElse({

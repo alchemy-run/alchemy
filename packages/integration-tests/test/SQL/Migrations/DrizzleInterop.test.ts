@@ -91,6 +91,62 @@ describe("drizzle adoption (one-way conversion)", (it) => {
   );
 
   it.effect(
+    "names drizzle-orm 0.x history the way drizzle-orm 1.0's own upgrade names it",
+    () =>
+      Effect.gen(function* () {
+        // What drizzle-orm 1.0 records for the fixture, cut back to the columns
+        // drizzle-orm 0.x kept: `id`, `hash`, `created_at` (milliseconds).
+        const reference = new Database(":memory:");
+        yield* Effect.sync(() =>
+          drizzleMigrate(drizzle({ client: reference }), { migrationsFolder: fixturesDir }),
+        );
+        const recorded = reference
+          .query("SELECT hash, created_at FROM __drizzle_migrations ORDER BY id;")
+          .all() as Array<{ hash: string; created_at: number }>;
+        const migratedByDrizzleV0 = () => {
+          const db = new Database(":memory:");
+          db.run(
+            "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric);",
+          );
+          db.run("INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?);", [
+            recorded[0].hash,
+            // 0.x stored the journal's `when`, which carries milliseconds.
+            Number(recorded[0].created_at) + 417,
+          ]);
+          db.run("CREATE TABLE users (id integer PRIMARY KEY NOT NULL, name text NOT NULL);");
+          db.run("CREATE UNIQUE INDEX users_name_unique ON users (name);");
+          return db;
+        };
+
+        // drizzle-orm 1.0 upgrades the table in place and applies the rest.
+        const theirs = migratedByDrizzleV0();
+        yield* Effect.sync(() =>
+          drizzleMigrate(drizzle({ client: theirs }), { migrationsFolder: fixturesDir }),
+        );
+
+        const ours = migratedByDrizzleV0();
+        yield* applyMigrations({
+          resolved: { dir: fixturesDir, table: "__alchemy_migrations" },
+          executor: makeSqliteExecutor(ours),
+        });
+
+        expect(rowsOf(ours, "__alchemy_migrations")).toEqual(
+          rowsOf(theirs, "__drizzle_migrations"),
+        );
+        expect(rowsOf(ours, "__alchemy_migrations").map((r) => r.name)).toEqual([
+          "20240101000000_init",
+          "20240102000000_add_posts",
+        ]);
+        // The 0.x table is frozen as drizzle-orm 0.x left it.
+        expect(
+          ours.query("SELECT name FROM pragma_table_info('__drizzle_migrations');").all(),
+        ).toEqual([{ name: "id" }, { name: "hash" }, { name: "created_at" }]);
+        expect(tableNames(ours)).toContain("posts");
+      }),
+    { tags: ["unit", "local"] },
+  );
+
+  it.effect(
     "our flow is idempotent across repeated deploys",
     () =>
       Effect.gen(function* () {

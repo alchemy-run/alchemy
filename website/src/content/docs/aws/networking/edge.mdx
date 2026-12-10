@@ -119,6 +119,34 @@ yield* AWS.EC2.VirtualEdgeRouteTableAssociation("EdgeSubnetRoutes", {
 
 A route table holds one address family, so IPv6 gets a table of its own. A route's other targets are `subnet`, for instances in a secondary subnet, and `blackhole`, which drops the traffic.
 
+## Let traffic into the subnet
+
+A secondary subnet denies all traffic until a **secondary network ACL** is associated with it. The ACL's entries are numbered allow and deny rules, checked in order for each direction:
+
+```typescript title="alchemy.run.ts"
+const acl = yield* AWS.EC2.SecondaryNetworkAcl("EdgeAcl", {
+  secondaryNetworkId: edge.secondaryNetworkId,
+  entries: [
+    {
+      ruleNumber: 100,
+      direction: "ingress",
+      action: "allow",
+      protocol: 6,
+      ipv4CidrBlock: "0.0.0.0/0",
+      portRange: { from: 443, to: 443 },
+    },
+    { ruleNumber: 100, direction: "egress", action: "allow", protocol: -1, ipv4CidrBlock: "0.0.0.0/0" },
+  ],
+});
+
+yield* AWS.EC2.SecondaryNetworkAclAssociation("EdgeSubnetAcl", {
+  secondaryNetworkAclId: acl.secondaryNetworkAclId,
+  secondarySubnetId: edgeSubnet.secondarySubnetId,
+});
+```
+
+Entries are stateless, so replies need an egress entry of their own. They change in place; an ACL holds one address family, and changing it replaces the ACL.
+
 ## Announce your own addresses
 
 Users reach your instances at addresses the gateway announces. First allow the gateway to announce a block, from an IPAM pool you brought, or one Amazon allocates:

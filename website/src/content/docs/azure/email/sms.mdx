@@ -1,0 +1,110 @@
+---
+title: SMS
+description: Send text messages with Azure Communication Services — get a phone number, send from a Function with an Entra role, read delivery reports, and keep track of opt-outs.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+Azure Communication Services sends SMS from a **phone number** your
+communication service owns. Sending is asynchronous on the carrier side:
+the send call says the message was accepted, and a **delivery report**
+later says whether it reached the phone. Recipients who reply STOP are
+**opted out**, and further messages to them fail.
+
+<Sequence
+  actors={[
+    { id: "api", label: "Api", type: "Azure Function", tone: "accent" },
+    { id: "acs", label: "Acs", type: "communication service" },
+    { id: "phone", label: "+1 425 555 0123", type: "recipient" },
+  ]}
+  steps={[
+    { from: "api", to: "acs", label: "SendSms" },
+    { from: "acs", to: "api", label: "accepted · messageId", dashed: true },
+    { from: "acs", to: "phone", label: "via the carrier" },
+    { from: "api", to: "acs", label: "GetSmsDeliveryReport" },
+    { from: "acs", to: "api", label: "Delivered", dashed: true },
+  ]}
+  caption="SendSms returns once the service accepts the message. Whether the carrier delivered it comes later, in the delivery report."
+/>
+
+## Get a phone number
+
+Use the communication service from [Sending email](/azure/email/email),
+or create one on its own:
+
+```typescript
+const acs = yield* Azure.Communication.CommunicationService("Acs");
+```
+
+A service has no phone numbers to start with. Buy one in the Azure
+portal, or from a runtime with `SearchPhoneNumbers` and
+`PurchasePhoneNumbers`. A number is billed monthly until you release it,
+and a US toll-free number has to be verified before it can send.
+
+## Send a message
+
+`SendSms` assigns a custom role with the communication service's read and
+write actions, on that service only:
+
+```typescript title="src/api.ts"
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Acs } from "./email.ts";
+
+export default class Api extends Azure.Functions.Function<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    const { acs } = yield* Acs;
+    const sendSms = yield* Azure.Communication.SendSms(acs);
+    return {
+      fetch: Effect.gen(function* () {
+        const sent = yield* sendSms({
+          from: "+18005550100",
+          smsRecipients: [{ to: "+14255550123" }],
+          message: "Your code is 123456",
+        });
+        return yield* HttpServerResponse.json(sent.value);
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(Azure.Communication.SendSmsHttp)),
+) {}
+```
+
+Each entry in `sent.value` has a `messageId` and `successful` for one
+recipient.
+
+## Read the delivery report
+
+```typescript
+// init
+const getSmsDeliveryReport = yield* Azure.Communication.GetSmsDeliveryReport(acs);
+
+// runtime
+const report = yield* getSmsDeliveryReport({ outgoingMessageId: messageId });
+// report.deliveryStatus → "Delivered" | "Failed"
+```
+
+Provide `Azure.Communication.GetSmsDeliveryReportHttp`.
+
+## Respect opt-outs
+
+`CheckSmsOptOut` tells you whether a recipient opted out of a number,
+and `AddSmsOptOut` and `RemoveSmsOptOut` change it, for example from your
+own unsubscribe page:
+
+```typescript
+// init
+const addSmsOptOut = yield* Azure.Communication.AddSmsOptOut(acs);
+
+// runtime
+yield* addSmsOptOut({ from: "+18005550100", recipients: [{ to: "+14255550123" }] });
+```
+
+## Where next
+
+- [Sending email](/azure/email/email) — email from the same communication
+  service.
+- [Communication reference](/providers/azure/communication) — every
+  binding, including phone numbers, chat and calling.
