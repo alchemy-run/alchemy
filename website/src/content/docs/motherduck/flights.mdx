@@ -1,0 +1,121 @@
+---
+title: Flights
+description: Store MotherDuck Flights, schedule them, configure their runs, and decide what a destroy does.
+---
+
+A Flight is a Python job stored in MotherDuck. It is one file with a top-level `def main():`, and MotherDuck runs it on a cron schedule or on demand.
+
+A Flight belongs to the user whose token deployed it. A user can't own two Flights with one name.
+
+## Create a Flight
+
+```typescript
+const flight = yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode: `
+import duckdb
+
+def main():
+    duckdb.connect("md:").sql("create or replace table orders_daily as from orders")
+`,
+});
+```
+
+Deploying stores the Flight. It never runs it. Start a run from the MotherDuck app.
+
+## Keep the source in a file
+
+```typescript
+const fs = yield* FileSystem.FileSystem;
+const flight = yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode: yield* fs.readFileString("./flights/refresh.py"),
+  requirementsTxt: "requests==2.32.3\n",
+});
+```
+
+`requirementsTxt` is the `requirements.txt` installed before a run. The source can be at most 204,800 bytes.
+
+## Run it on a schedule
+
+```typescript
+yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode,
+  scheduleCron: "0 6 * * *",
+});
+```
+
+`scheduleCron` is a five-field cron expression in UTC. This one runs every day at 06:00.
+
+Remove `scheduleCron` and the schedule is switched off, including one somebody set in the MotherDuck app.
+
+## Give a run its config and secrets
+
+```typescript
+yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode,
+  config: { TARGET_DATABASE: "analytics" },
+  secretNames: ["stripe_api_key"],
+  accessTokenName: "flights-read-write",
+});
+```
+
+The Flight reads `config` values and the named MotherDuck secrets as environment variables. `accessTokenName` names the access token a run connects with.
+
+## Size the runner
+
+```typescript
+yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode,
+  instanceType: "F32",
+  maxRuntimeSec: 3600,
+});
+```
+
+A runner is `F4`, `F16` or `F32`, named after its memory in GB. `maxRuntimeSec` is how long one run may take.
+
+## Versions
+
+A `name` change renames the same Flight, and a schedule change edits it in place. Any other change publishes a new version, and `flight.currentVersion` is its number.
+
+Nothing replaces a Flight: Alchemy tracks it by its id.
+
+## A destroy keeps a Flight
+
+`alchemy destroy`, and removing the resource from your Stack, stop tracking a Flight and leave it in MotherDuck. Its schedule stays on, so it keeps running.
+
+Delete it with the Stack by opting in:
+
+```typescript
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+
+yield* MotherDuck.Flight("Preview", {
+  name: "preview-refresh",
+  sourceCode,
+}).pipe(RemovalPolicy.destroy());
+```
+
+That deletes the Flight with its versions, schedule and run history.
+
+## Declare a Flight that already exists
+
+A Flight has no field that can mark it as Alchemy's. When you already own a Flight with the declared `name`, the deploy stops with `OwnedBySomeoneElse`. That includes a Flight an earlier destroy kept.
+
+Take it over with `--adopt` or `adopt(true)`:
+
+```typescript
+yield* MotherDuck.Flight("Refresh", {
+  name: "refresh-orders",
+  sourceCode,
+}).pipe(adopt(true));
+```
+
+Adopting continues with that Flight: its id and its versions stay. If your props differ from what is stored, the deploy publishes a new version, and it sets the schedule to the one you declare.
+
+## Where next
+
+- [Flight reference](/providers/motherduck/reference/flight)
+- [Dives](/motherduck/dives)

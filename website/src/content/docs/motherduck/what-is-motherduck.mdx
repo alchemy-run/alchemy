@@ -1,0 +1,124 @@
+---
+title: What is MotherDuck?
+description: The concepts behind MotherDuck — organizations, users and service accounts, access tokens, Ducklings, databases, shares, Dives, Flights and Guides — and how @alchemy.run/motherduck models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+MotherDuck is a data warehouse where everything belongs to a user. A user owns databases, and the Dives, Flights and Guides built on them, and runs SQL on DuckDB instances of their own. Nothing is visible to another user until its owner shares it.
+
+Take one small app: a warehouse database with an `orders` table, a Dive that charts it, and a service account that an app signs in as to read the data. One user deploys and owns the database, its share and the Dive. The service account owns nothing, and reads the database through the share.
+
+<Tree
+  nodes={[
+    { id: "org", label: "acme", type: "organization", icon: "brand:motherduck" },
+    { id: "ana", label: "ana", type: "user · Admin", parent: "org", dashed: true },
+    { id: "db", label: "warehouse", type: "database", parent: "ana", tone: "accent" },
+    { id: "share", label: "WarehouseShare", type: "share · restricted", parent: "ana" },
+    { id: "dive", label: "Orders", type: "Dive", parent: "ana" },
+    { id: "reader", label: "warehouse_reader", type: "service account", parent: "org", dashed: true },
+    { id: "token", label: "ReaderToken", type: "token · read_scaling", parent: "reader" },
+  ]}
+  caption="An organization holds users, and each user owns what their token created. The service account owns only its token. The share names it as a grantee, which is the one thing that lets it read the warehouse."
+/>
+
+## Organizations
+
+An **organization** holds your users and your bill. A token belongs to one user, and that user belongs to one organization, so the token you give Alchemy decides where a deploy goes. There is no organization to name anywhere else.
+
+Connect it once, in [Setup](/motherduck/setup).
+
+## Users and service accounts
+
+A **user** is a person who signs in to MotherDuck. A **service account** is a user that an app or a job signs in as. Both own databases and have their own compute. Only an organization Admin can create a service account.
+
+```typescript
+const reader = yield* MotherDuck.ServiceAccount("Reader", {
+  username: "warehouse_reader",
+});
+```
+
+Deleting a service account deletes its databases, so Alchemy never deletes one. See [Service accounts & tokens](/motherduck/service-accounts).
+
+## Access tokens
+
+An **access token** signs in as one user. A `read_write` token runs any query as that user. A `read_scaling` token is read-only.
+
+```typescript
+const token = yield* MotherDuck.AccessToken("ReaderToken", {
+  serviceAccount: reader.username,
+  tokenType: "read_scaling",
+});
+```
+
+MotherDuck shows a token once, when it is created. See [Service accounts & tokens](/motherduck/service-accounts#create-a-token).
+
+## Ducklings
+
+A **Duckling** is a DuckDB instance that runs one user's queries. Each user has a read-write Duckling for their own queries, and a pool of read-scaling Ducklings that serve `read_scaling` tokens. A Duckling has a size, from `pulse` to `giga`, and shuts down some time after its last query.
+
+See [Size the Ducklings](/motherduck/service-accounts#size-the-ducklings).
+
+## Databases
+
+A **database** is a DuckDB database stored in MotherDuck. It belongs to the user whose token created it, and only that user sees it.
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {
+  migrations: "./migrations",
+});
+```
+
+Each deploy applies the migrations it hasn't run yet. See [Databases](/motherduck/databases).
+
+## Shares
+
+A **share** is a read-only view of a database that other users attach by URL. It copies nothing. A share is open to the whole organization, to anyone with the URL, or only to the users and roles you name.
+
+```typescript
+const share = yield* MotherDuck.Share("WarehouseShare", {
+  database: db.name,
+  access: "restricted",
+  grants: { users: [reader.username] },
+});
+```
+
+See [Shares](/motherduck/shares).
+
+## Dives
+
+A **Dive** is a data app that lives in MotherDuck: a React component that queries the warehouse live, as whoever opens it. Each change to its source publishes a new version.
+
+See [Dives](/motherduck/dives).
+
+## Flights
+
+A **Flight** is a Python job stored in MotherDuck. It runs on a cron schedule or on demand, on a runner MotherDuck starts for it.
+
+See [Flights](/motherduck/flights).
+
+## Guides
+
+A **Guide** is a markdown document that AI agents read to learn how your data is meant to be used: what a metric means, which table to trust. It can point at the tables, Dives and Flights it explains.
+
+See [Guides](/motherduck/guides).
+
+## Out of scope
+
+Some things MotherDuck has, or you might expect, are not in `@alchemy.run/motherduck`:
+
+- **Websites and Effect runtimes.** MotherDuck hosts neither. A Dive is a component MotherDuck renders, and a Flight runs Python. Run your app on another provider and [query MotherDuck from it](/motherduck/queries).
+- **People.** Alchemy doesn't invite or remove human users, or change their roles.
+- **Billing.** Plans and usage stay in the MotherDuck UI.
+- **Running a Flight.** A deploy stores a Flight and its schedule. It never starts a run.
+- **Account-wide teardown.** MotherDuck has no tags, so nothing but a Guide carries a mark that says Alchemy created it. [`alchemy unsafe nuke`](/cli/nuke) can't tell your databases, shares, Dives and Flights from Alchemy's, so it never lists them, and it always skips service accounts. Alchemy's own test teardown, `pnpm nuke`, leaves MotherDuck out for the same reason.
+
+## How @alchemy.run/motherduck models these concepts
+
+Each of these concepts is something your Stack declares.
+
+Your access token picks the user, and with it the organization, and `MotherDuck.providers()` deploys as that user. Service accounts, tokens, databases, shares, Dives, Flights and Guides are declarations, and migrations run on deploy. Bindings give a Worker or a Lambda a SQL client for one database.
+
+What a destroy removes follows what can be rebuilt. Tokens, databases and shares are deleted with the Stack. Dives, Flights and Guides are kept unless you opt in. Service accounts are always kept.
+
+Next, read [Service accounts & tokens](/motherduck/service-accounts), or run [`examples/motherduck-dives`](https://github.com/alchemy-run/alchemy/tree/main/examples/motherduck-dives).
