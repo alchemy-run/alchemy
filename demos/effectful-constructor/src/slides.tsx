@@ -444,10 +444,14 @@ const Derived: React.FC<{
   size: number;
   cards: { find: string; also?: string; title: string; t: Tone; lines: [string, string][] }[];
   note: string;
-}> = ({ code, size, cards, note }) => {
+  /** A snippet kept above the code, where the slide before had it. */
+  above?: string;
+}> = ({ code, size, cards, note, above }) => {
   const lh = Math.round(size * 1.55);
   const rows = code.split("\n");
-  const at = (find: string) => 25 + lh * rows.findIndex((l) => l.includes(find)) + lh / 2;
+  // The snippet above takes its lines, its padding and border, and the gap under it.
+  const down = above ? above.split("\n").length * lh + 50 + 22 : 0;
+  const at = (find: string) => down + 25 + lh * rows.findIndex((l) => l.includes(find)) + lh / 2;
   const LEAD = 90;
   const CARD = 64 + 34;
   const tops: number[] = [];
@@ -455,22 +459,28 @@ const Derived: React.FC<{
     const prev = tops.length
       ? tops.at(-1)! + CARD + cards[tops.length - 1]!.lines.length * 38
       : -Infinity;
-    tops.push(Math.max(at(c.find) - 40, prev + 24));
+    // With a snippet above there is less room below, so the cards sit a little higher than their lines.
+    tops.push(Math.max(at(c.find) - 40 - (above ? 130 : 0), prev + 24));
   }
-  const height = tops.at(-1)! + CARD + cards.at(-1)!.lines.length * 38 + 90;
+  const height = tops.at(-1)! + CARD + cards.at(-1)!.lines.length * 38 + (above ? 72 : 90);
   // One card a step, then the remark under them.
   const step = useSteps(cards.length + 1);
   return (
     <div style={{ display: "flex", alignItems: "flex-start" }}>
-      <Code
-        code={code}
-        size={size}
-        labelWidth={0}
-        marks={cards.flatMap((c, i) =>
-          [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t, at: i + 1 })),
-        )}
-      />
-      <div style={{ position: "relative", flex: 1, minWidth: 560, height }}>
+      <Col gap={22} align="flex-start">
+        {above ? <Code code={above} size={size} labelWidth={0} /> : null}
+        <Code
+          code={code}
+          size={size}
+          labelWidth={0}
+          tints={[{ lines: [4, 8], t: "iac" }]}
+          marks={cards.flatMap((c, i) =>
+            [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t, at: i + 1 })),
+          )}
+        />
+      </Col>
+      {/* No height of its own, so the code sits where the slide before had it. */}
+      <div style={{ position: "relative", flex: 1, minWidth: 560, height: 0 }}>
         <svg width={LEAD} height={height} style={{ position: "absolute", left: 0, top: 0 }}>
           {cards.map((c, i) => (
             <g key={c.find} style={reveal(step >= i + 1, "fade")}>
@@ -694,22 +704,27 @@ const Guarded: React.FC = () => {
     </div>
   );
   return (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 40 }}>
-      <Code
-        code={wrong ? K.LEDGER_WRONG : K.LEDGER_DYNAMO}
-        size={21}
-        labelWidth={0}
-        tints={[{ lines: [4, 8], t: "iac" }]}
-        marks={
-          wrong
-            ? [
-                { find: "AWS.DynamoDB.GetItem(table)", t: "construct", kind: "box", at: 1 },
-                { find: "put({ Item: toItem(row) })", t: "bad", at: 3 },
-              ]
-            : [{ find: "AWS.DynamoDB.PutItem(table)", t: "construct" }]
-        }
-      />
-      <div style={{ display: "flex", flexDirection: "column", gap: 22, width: 560 }}>
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 28 }}>
+      <Col gap={22} align="flex-start">
+        <Code code={K.LEDGER_PORT} size={22} labelWidth={0} />
+        <Code
+          code={wrong ? K.LEDGER_WRONG : K.LEDGER_DYNAMO}
+          size={22}
+          labelWidth={0}
+          tints={[{ lines: [4, 8], t: "iac" }]}
+          marks={
+            wrong
+              ? [
+                  { find: "AWS.DynamoDB.GetItem(table)", t: "construct", kind: "box", at: 1 },
+                  { find: "put({ Item: toItem(row) })", t: "bad", at: 3 },
+                ]
+              : [{ find: "AWS.DynamoDB.PutItem(table)", t: "construct" }]
+          }
+        />
+      </Col>
+      <div
+        style={{ display: "flex", flexDirection: "column", gap: 22, width: 540, marginTop: 208 }}
+      >
         <div style={card(tone.construct)}>
           <div style={head(tone.construct)}>IAM policy</div>
           <div style={{ fontFamily: mono, fontSize: 22, lineHeight: "36px", whiteSpace: "pre" }}>
@@ -1723,6 +1738,7 @@ export const slides: Slide[] = [
       "And here's what you get for declaring it that way. You've all written the YAML on the right by hand, and then kept it in step with the code. Here nobody writes it. The resource becomes a DynamoDB table with those keys. The two bindings become an IAM policy on whatever runs this Layer: allow PutItem and Query, on this one table, and nothing else. It comes from the code, so it can't drift from the code. And least privilege isn't something you review afterwards. It's what you get by default.",
     body: () => (
       <Derived
+        above={K.LEDGER_PORT}
         code={K.LEDGER_DYNAMO}
         size={22}
         note="derived, so it can’t drift"
