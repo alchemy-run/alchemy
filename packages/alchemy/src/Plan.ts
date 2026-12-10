@@ -2206,7 +2206,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
-            deletes: diff.deletes,
+            deletes: diff.action === "update" ? diff.deletes : undefined,
           });
         } else {
           // Cleanup is still pending, but the current "new" resource has already
