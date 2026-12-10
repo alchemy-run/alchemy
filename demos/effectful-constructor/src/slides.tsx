@@ -467,6 +467,70 @@ const SENTENCE: {
   },
 ];
 
+/** A sentence the business says, a line at a time, each with the note it becomes. */
+const Sentence: React.FC<{ rows: typeof SENTENCE }> = ({ rows }) => (
+  <Col gap={34}>
+    {rows.map((s, i) => (
+      <div key={s.word} style={{ display: "flex", alignItems: "center", width: 1640 }}>
+        <Reveal
+          at={i}
+          style={{
+            flex: 1,
+            fontFamily: serif,
+            fontSize: 54,
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+          }}
+        >
+          <span style={{ color: NOTE[s.kind] }}>{s.word}</span> {s.rest}
+        </Reveal>
+        <Reveal at={i} how="fade">
+          <svg width={110} height={20}>
+            <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
+          </svg>
+        </Reveal>
+        <Reveal at={i} how="slap">
+          <Sticky kind={s.kind} w={230} h={170} size={38} tilt={s.kind === "command" ? 1.5 : -1.5}>
+            {s.note}
+          </Sticky>
+        </Reveal>
+        <Reveal
+          at={i}
+          how="left"
+          style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}
+        >
+          {s.what}
+        </Reveal>
+      </div>
+    ))}
+  </Col>
+);
+
+/** The policy's sentence: something happened, so do something. */
+const WHENEVER: typeof SENTENCE = [
+  {
+    word: "Whenever",
+    rest: "daily outflow is exceeded,",
+    kind: "event",
+    note: "Daily outflow exceeded",
+    what: "something happened",
+  },
+  {
+    word: "then",
+    rest: "review it for fraud,",
+    kind: "policy",
+    note: "Fraud review",
+    what: "a policy reacts",
+  },
+  {
+    word: "and",
+    rest: "if it's risky, freeze the account.",
+    kind: "command",
+    note: "Freeze account",
+    what: "by sending a command",
+  },
+];
+
 /** Who says what should happen, and who builds it: before, and now. */
 const Seat: React.FC<{ name: string; you?: boolean }> = ({ name, you }) => (
   <div
@@ -2702,49 +2766,7 @@ export const slides: Slide[] = [
     notes:
       "And the reason it works is that it's how people already describe a system. Nobody says: update the balance column. They say: given an account with 50 in it, when the customer withdraws 80, then it's refused, because they only have 50. Given, when, then. The given is the state things are in: the account, with 50 in it. The when is what someone asks for: a command. The then is what comes of it: an event, or a refusal. Everything the business knows about how it works can be said in sentences of that shape.",
     build: "One line at a time, with the note it becomes.",
-    body: () => (
-      <Col gap={34}>
-        {SENTENCE.map((s, i) => (
-          <div key={s.word} style={{ display: "flex", alignItems: "center", width: 1640 }}>
-            <Reveal
-              at={i}
-              style={{
-                flex: 1,
-                fontFamily: serif,
-                fontSize: 54,
-                fontWeight: 600,
-                whiteSpace: "nowrap",
-              }}
-            >
-              <span style={{ color: NOTE[s.kind] }}>{s.word}</span> {s.rest}
-            </Reveal>
-            <Reveal at={i} how="fade">
-              <svg width={110} height={20}>
-                <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
-              </svg>
-            </Reveal>
-            <Reveal at={i} how="slap">
-              <Sticky
-                kind={s.kind}
-                w={230}
-                h={170}
-                size={38}
-                tilt={s.kind === "command" ? 1.5 : -1.5}
-              >
-                {s.note}
-              </Sticky>
-            </Reveal>
-            <Reveal
-              at={i}
-              how="left"
-              style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}
-            >
-              {s.what}
-            </Reveal>
-          </div>
-        ))}
-      </Col>
-    ),
+    body: () => <Sentence rows={SENTENCE} />,
   },
   {
     id: "twist",
@@ -2922,13 +2944,24 @@ export const slides: Slide[] = [
     ),
   }),
   {
+    id: "whenever",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "Some rules start with something that happened: a policy",
+    heading: "Some rules start with something that happened: a policy",
+    notes:
+      "So far, every sentence started with someone asking for something. But the business says another kind of sentence. Whenever daily outflow is exceeded, then review it for fraud, and if it's risky, freeze the account. Nobody asked for that. Something happened: that's an event. The business reacts to it: that's a policy, the purple note. And the way it reacts is by sending a command, just like a customer would. Whenever this happens, then do that.",
+    build: "One line at a time, with the note it becomes.",
+    body: () => <Sentence rows={WHENEVER} />,
+  },
+  {
     id: "flywheel",
     center: true,
     act: `${DOMAIN} · declare`,
     title: "Whenever something happens, a policy sends the next command",
     heading: "Whenever something happens, a policy sends the next command",
     notes:
-      "So far, every change starts with someone asking. But the business keeps talking: whenever an account's daily outflow is exceeded, review it for fraud. Nobody asked for that. Something happened, and the business reacts. That's a policy. Watch it go round. A command comes in: withdraw money. The account decides, and records an event: daily outflow exceeded. That event triggers the policy: fraud review. And the policy sends a command of its own: freeze account. Which goes back round to the account, which decides, and records another event. So it's a flywheel. Commands record events, events trigger policies, policies send commands. That's an event-driven state machine, and nobody wrote a state machine. All you wrote were the sentences.",
+      "And here's what that does to the model. Watch it go round. A command comes in: withdraw money. The account decides, and records an event: daily outflow exceeded. That event triggers the policy: fraud review. And the policy sends a command of its own: freeze account. Which goes back round to the account, which decides, and records another event. So it's a flywheel. Commands record events, events trigger policies, policies send commands. That's an event-driven state machine, and nobody wrote a state machine. All you wrote were the sentences.",
     build:
       "One note a step, each with the arrow into it. Then the policy's command lands on the first. Then the words in the middle.",
     body: () => <Flywheel />,
