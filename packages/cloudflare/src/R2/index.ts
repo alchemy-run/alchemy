@@ -1,4 +1,5 @@
 export * from "./Bucket.ts";
+export * from "./MountBucket.ts";
 export * from "./BucketEventNotification.ts";
 export * from "./BucketTypes.ts";
 export * from "./BucketSippy.ts";
