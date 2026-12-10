@@ -4,6 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -80,15 +82,15 @@ export const AclProvider = () =>
             return yield* get({ acl_id: output.id }).pipe(catchNotFound);
           }
           if (olds?.object_type && olds.object_id) {
-            const existing = yield* Acls.getAcl({
-              object_type: olds.object_type,
-              object_id: olds.object_id,
-              user_id: olds.user_id ?? undefined,
-              group_id: olds.group_id ?? undefined,
-              limit: 100,
-            }).pipe(
-              Effect.map((res) =>
-                res.objects.find(
+            const existing = yield* Acls.getAcl
+              .items({
+                object_type: olds.object_type,
+                object_id: olds.object_id,
+                user_id: olds.user_id ?? undefined,
+                group_id: olds.group_id ?? undefined,
+              })
+              .pipe(
+                Stream.filter(
                   (a) =>
                     a.object_type === olds.object_type &&
                     a.object_id === olds.object_id &&
@@ -99,9 +101,10 @@ export const AclProvider = () =>
                     (a.restrict_object_type ?? undefined) ===
                       (olds.restrict_object_type ?? undefined),
                 ),
-              ),
-              catchNotFound,
-            );
+                Stream.runHead,
+                Effect.map(Option.getOrUndefined),
+                catchNotFound,
+              );
             if (existing) {
               return existing.id === previous?.id ? existing : Unowned(existing);
             }

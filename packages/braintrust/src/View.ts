@@ -75,7 +75,8 @@ export const ViewProvider = () =>
                   (v) =>
                     v.name === olds.name &&
                     v.object_type === olds.object_type &&
-                    v.object_id === olds.object_id,
+                    v.object_id === olds.object_id &&
+                    (olds.view_type === undefined || v.view_type === olds.view_type),
                 ),
               ),
               catchNotFound,
@@ -97,7 +98,8 @@ export const ViewProvider = () =>
 
           let current = observed;
           if (current === undefined) {
-            current = yield* create(news);
+            const { starred: _starred, ...createProps } = news;
+            current = yield* create(createProps);
           }
 
           if (observed !== undefined || news.starred !== undefined) {

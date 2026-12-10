@@ -73,10 +73,10 @@ export const ProjectProvider = () =>
         stables: ["id", "org_id", "created"],
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return undefined;
-          if (olds.org_name !== news.org_name) {
-            return { action: "replace" } as const;
-          }
-          if (olds.project_group_name !== news.project_group_name) {
+          if (
+            olds.org_name !== news.org_name ||
+            olds.project_group_name !== news.project_group_name
+          ) {
             return {
               action: "replace",
               deleteFirst: olds.name === news.name,

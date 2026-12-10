@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
@@ -68,15 +69,16 @@ export const McpServerProvider = () =>
             return yield* get({ mcp_server_id: output.id }).pipe(catchNotFound);
           }
           if (olds?.name && olds.project_id) {
-            const existing = yield* McpServers.getMcpServer({
-              mcp_server_name: olds.name,
-              limit: 50,
-            }).pipe(
-              Effect.map((res) =>
-                res.objects.find((m) => m.name === olds.name && m.project_id === olds.project_id),
-              ),
-              catchNotFound,
-            );
+            const existing = yield* McpServers.getMcpServer
+              .items({
+                mcp_server_name: olds.name,
+              })
+              .pipe(
+                Stream.filter((m) => m.name === olds.name && m.project_id === olds.project_id),
+                Stream.runHead,
+                Effect.map(Option.getOrUndefined),
+                catchNotFound,
+              );
             if (existing) {
               return existing.id === previous?.id ? existing : Unowned(existing);
             }
