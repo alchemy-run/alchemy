@@ -1644,7 +1644,12 @@ export interface StreamStore {
    * generation, or a rebuilt writer's replay of a root an earlier generation
    * handled is dropped.
    */
-  readonly append: (key: string, writes: ReadonlyArray<StreamWrite>) => Effect.Effect<void>;
+  readonly append: (
+    key: string,
+    writes: ReadonlyArray<StreamWrite>,
+    /** Then record, as {@link StreamStore.advance} does, that the writer handled these. */
+    handled?: StreamHandled,
+  ) => Effect.Effect<void>;
   /** Record that the writer handled source events without appending. */
   readonly advance: (key: string, handled: StreamHandled) => Effect.Effect<void>;
   /**

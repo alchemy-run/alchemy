@@ -1,4 +1,4 @@
-import { makeCallback } from "alchemy/Callback";
+import { makeCallback, makeWake } from "alchemy/Callback";
 /**
  * A domain model on Durable Objects, for any runtime that hosts them:
  * Cloudflare, Rivet, Effect Cluster. Every aggregate instance, view key,
@@ -834,9 +834,21 @@ const queue = Effect.fn(function* <Row>(
     }
   }) as Effect.Effect<void>;
   const callback = yield* makeCallback(`domain:${name}`, () => drain);
+  // Where the host has one, a wake starts each drain: the alarm runs it with
+  // no job row to write, claim and delete. A drain that fails there goes on
+  // as the callback's job, which retries it with backoff.
+  const wake = yield* makeWake(
+    `domain:${name}`,
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
+    drain.pipe(
+      Effect.catchCause(() =>
+        callback.schedule("drain", { after: 0, payload: {} }).pipe(Effect.ignore),
+      ),
+    ) as Effect.Effect<void>,
+  );
   return {
     /**
-     * Stage rows, and schedule their drain at once; call inside the storage
+     * Stage rows, and start their drain at once; call inside the storage
      * transaction that commits their cause, so the drain is delivered even if
      * this instance dies right after. Its rows are progress, so a callback
      * staging them doesn't hand it its retry budget.
@@ -844,13 +856,18 @@ const queue = Effect.fn(function* <Row>(
     stage: Effect.fn(function* (rows: ReadonlyArray<Row>) {
       if (rows.length === 0) return;
       const last = ((yield* state.storage.get<number>(`${name}-seq`)) ?? 0) + rows.length;
+      const staged = rows.map(
+        (row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row] as const,
+      );
+      if (wake !== undefined) {
+        yield* putRows<unknown>(state.storage, [...staged, [`${name}-seq`, last]]);
+        return yield* wake.wake;
+      }
       // As `advance` counts it, from the `seq` just staged: one past both.
       const progress =
         Math.max((yield* state.storage.get<number>(`${name}-progress`)) ?? 0, last) + 1;
       yield* putRows<unknown>(state.storage, [
-        ...rows.map(
-          (row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row] as const,
-        ),
+        ...staged,
         [`${name}-seq`, last],
         [`${name}-progress`, progress],
       ]);
@@ -3582,7 +3599,10 @@ const projectionObject = Effect.fn(function* (
         meta = { ...meta, key, accepted: position };
       }
       if (rows.length === 0) continue;
-      yield* armDrain;
+      // Drained inline by `receive` when inputs aren't held for a batch to
+      // fill: until then the source keeps its rows, and sends them again if
+      // this instance dies first.
+      if (waitMillis > 0) yield* armDrain;
       yield* putRows<unknown>(state.storage, [
         ...rows,
         ["meta", meta],
@@ -3662,6 +3682,13 @@ const projectionObject = Effect.fn(function* (
           yield* taken.length > 0
             ? exclusively(state.storage.transaction(Effect.andThen(intakeAll(key, taken), list)))
             : list;
+          // Handle what the key holds now, before answering: the source keeps
+          // its rows until this call returns, so an instance that dies first
+          // is sent them again, and this drains them then. One that can't
+          // finish here (a failure, a pass that runs long, another drain
+          // holding the key) arms its own wake. Inputs held for a batch wait
+          // for the drain they armed.
+          if (taken.length > 0 && waitMillis === 0) yield* drain;
         }),
       ),
     checkpoints: (sources?: ReadonlyArray<string>) => reportDefects(checkpointsOf(sources)),
@@ -3718,7 +3745,7 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
   const latest = (meta: StreamMeta) =>
     meta.seq === 0 ? Effect.undefined : state.storage.get<StreamEntry>(`entry:${pad(meta.seq)}`);
   return {
-    append: (key: string, writes: ReadonlyArray<StreamWrite>) =>
+    append: (key: string, writes: ReadonlyArray<StreamWrite>, handled?: StreamHandled) =>
       Effect.gen(function* () {
         const before = yield* readMeta;
         // Each write is admitted as if it came alone, after the ones before it.
@@ -3748,7 +3775,8 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
           }
           meta = { ...meta, seq: meta.seq + write.events.length };
         }
-        const next = meta;
+        // What the writer handled, recorded with what it wrote (see `advance`).
+        const next = handled === undefined ? meta : advanceStreamMeta(meta, handled);
         // Listed in the directory after the call returns, not before its first write.
         const list = listAfterCommit(runtime.jobs, key);
         // Nothing to append: a rebuilt writer's first write still starts its generation.
@@ -4544,8 +4572,8 @@ export const makePlatform = <R>(
                   unwrapDefects<ReadonlyArray<StreamEntry>>(namespace.getByName(key).after(cursor));
                 const connect = host.connect;
                 return {
-                  append: (key, writes) =>
-                    unwrapDefects(namespace.getByName(key).append(key, writes)),
+                  append: (key, writes, handled) =>
+                    unwrapDefects(namespace.getByName(key).append(key, writes, handled)),
                   advance: (key, handled) =>
                     unwrapDefects(namespace.getByName(key).advance(handled)),
                   revise: (key, revision) =>

@@ -1996,48 +1996,61 @@ export const make = (
                 entries: SubscriptionRef.make<ReadonlyArray<StreamEntry>>([]),
               }).pipe(Effect.tap((created) => Effect.sync(() => keys.set(key, created))));
             });
-          return {
-            append: (key, writes) =>
-              Effect.forEach(
-                writes,
-                (write) =>
-                  lock.withPermits(1)(
-                    Effect.gen(function* () {
-                      const current = yield* get(key);
-                      const before = yield* SubscriptionRef.get(current.meta);
-                      const { meta, appends } = admitStreamWrite(before, write);
-                      if (!appends) {
-                        // A rebuilt writer's first write still starts its generation.
-                        if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
-                        return;
-                      }
-                      const added: Array<StreamEntry> = write.events.map((event, index) => {
-                        const seq = meta.seq + index + 1;
-                        return {
+          const advance = (key: string, handled: StreamHandled) =>
+            lock.withPermits(1)(
+              Effect.gen(function* () {
+                const current = yield* get(key);
+                yield* SubscriptionRef.update(current.meta, (meta) =>
+                  advanceStreamMeta(meta, handled),
+                );
+              }),
+            );
+          const appendWrites = (key: string, writes: ReadonlyArray<StreamWrite>) =>
+            Effect.forEach(
+              writes,
+              (write) =>
+                lock.withPermits(1)(
+                  Effect.gen(function* () {
+                    const current = yield* get(key);
+                    const before = yield* SubscriptionRef.get(current.meta);
+                    const { meta, appends } = admitStreamWrite(before, write);
+                    if (!appends) {
+                      // A rebuilt writer's first write still starts its generation.
+                      if (meta !== before) yield* SubscriptionRef.set(current.meta, meta);
+                      return;
+                    }
+                    const added: Array<StreamEntry> = write.events.map((event, index) => {
+                      const seq = meta.seq + index + 1;
+                      return {
+                        seq,
+                        event,
+                        envelope: {
+                          id: key,
+                          stream: `${kit.name}/${key}`,
                           seq,
-                          event,
-                          envelope: {
-                            id: key,
-                            stream: `${kit.name}/${key}`,
-                            seq,
-                            at: write.at,
-                            commandId: write.commandId,
-                          },
-                          from: { source: write.source, seq: write.sourceSeq },
-                        };
-                      });
-                      yield* SubscriptionRef.update(current.entries, (entries) => [
-                        ...entries,
-                        ...added,
-                      ]);
-                      yield* SubscriptionRef.set(current.meta, {
-                        ...meta,
-                        seq: meta.seq + added.length,
-                      });
-                    }),
-                  ),
-                { discard: true },
-              ),
+                          at: write.at,
+                          commandId: write.commandId,
+                        },
+                        from: { source: write.source, seq: write.sourceSeq },
+                      };
+                    });
+                    yield* SubscriptionRef.update(current.entries, (entries) => [
+                      ...entries,
+                      ...added,
+                    ]);
+                    yield* SubscriptionRef.set(current.meta, {
+                      ...meta,
+                      seq: meta.seq + added.length,
+                    });
+                  }),
+                ),
+              { discard: true },
+            );
+          return {
+            append: (key, writes, handled) =>
+              handled === undefined
+                ? appendWrites(key, writes)
+                : Effect.andThen(appendWrites(key, writes), advance(key, handled)),
             revise: (key, revision) =>
               lock.withPermits(1)(
                 Effect.gen(function* () {
@@ -2070,15 +2083,7 @@ export const make = (
                   yield* SubscriptionRef.set(current.meta, { ...meta, seq: revised.top });
                 }),
               ),
-            advance: (key, handled) =>
-              lock.withPermits(1)(
-                Effect.gen(function* () {
-                  const current = yield* get(key);
-                  yield* SubscriptionRef.update(current.meta, (meta) =>
-                    advanceStreamMeta(meta, handled),
-                  );
-                }),
-              ),
+            advance,
             read: (key) =>
               get(key).pipe(Effect.flatMap((current) => SubscriptionRef.get(current.meta))),
             changes: (key) =>
