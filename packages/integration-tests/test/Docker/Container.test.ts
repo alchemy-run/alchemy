@@ -210,10 +210,9 @@ test.provider(
       // daemons and hosts whose allowed CPU set does not start at zero.
       const cpuSet = /^Cpus_allowed_list:\s*(\d+)/m.exec(status)?.[1];
       const memoryNodes = /^Mems_allowed_list:\s*(\d+)/m.exec(status)?.[1];
-      if (cpuSet === undefined || memoryNodes === undefined) {
-        throw new Error("Docker test container did not report its allowed CPUs and memory nodes");
-      }
-      const pinned = deploy(cpuSet, memoryNodes);
+      expect(cpuSet).toBeDefined();
+      expect(memoryNodes).toBeDefined();
+      const pinned = deploy(cpuSet!, memoryNodes!);
       expect((yield* stack.plan(pinned)).resources["runtime-affinity"]?.action).toBe("replace");
       const first = yield* stack.deploy(pinned);
       expect(first.id).not.toBe(baseline.id);
@@ -231,7 +230,7 @@ test.provider(
       expect(/^Mems_allowed_list:[ \t]*([^\n]+)/m.exec(pinnedStatus)?.[1]).toBe(memoryNodes);
       expect((yield* stack.deploy(pinned)).id).toBe(first.id);
 
-      const cpuOnly = deploy(cpuSet);
+      const cpuOnly = deploy(cpuSet!);
       expect((yield* stack.plan(cpuOnly)).resources["runtime-affinity"]?.action).toBe("replace");
       const second = yield* stack.deploy(cpuOnly);
       expect(second.id).not.toBe(first.id);
@@ -290,13 +289,13 @@ test.provider(
       expect(unchanged.id).toBe(first.id);
       expect(unchanged.ports["8081/udp"]).toBe(assigned);
 
-      const other = deploy("127.0.0.2");
+      const other = deploy("0.0.0.0");
       expect((yield* stack.plan(other)).resources["host-bound-ports"]?.action).toBe("replace");
       const second = yield* stack.deploy(other);
       expect(second.id).not.toBe(first.id);
       expect(
         (yield* docker.container.inspect(second.id)).NetworkSettings.Ports?.["8080/tcp"],
-      ).toEqual([{ HostIp: "127.0.0.2", HostPort: String(hostPort) }]);
+      ).toEqual([{ HostIp: "0.0.0.0", HostPort: String(hostPort) }]);
 
       const stopped = yield* stack.deploy(
         Docker.Container("host-bound-ports", {
