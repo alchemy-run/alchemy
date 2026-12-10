@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { toOutputFile, type BuildOutput } from "../index.ts";
@@ -132,6 +137,46 @@ describe("makeNodeServeEntrySource", () => {
     });
     expect(source).toContain('const isRoot = (urlPath === "/" || urlPath === "")');
     expect(source).toContain("existingFile(base, !isRoot)");
+  });
+
+  it("sends every Set-Cookie header of a fetch handler's response", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "node-serve-"));
+    await fs.writeFile(
+      path.join(root, "handler.mjs"),
+      `export const handler = () => {
+  const headers = new Headers({ location: "/" });
+  headers.append("set-cookie", "session=abc; Path=/");
+  headers.append("set-cookie", "state=; Max-Age=0; Path=/callback");
+  return new Response(null, { status: 302, headers });
+};`,
+    );
+    const servePath = path.join(root, NODE_SERVE_ENTRY_FILE_NAME);
+    await fs.writeFile(
+      servePath,
+      makeNodeServeEntrySource({
+        handler: {
+          kind: "fetch",
+          imports: `import { handler } from "./handler.mjs";`,
+          expr: "handler",
+        },
+        printUrl: true,
+      }),
+    );
+    const child = spawn(process.execPath, [servePath], {
+      env: { ...process.env, PORT: "0", HOST: "127.0.0.1" },
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      const [url] = await once(child.stdout, "data");
+      const response = await fetch(String(url).trim() + "/callback", { redirect: "manual" });
+      expect(response.headers.getSetCookie()).toEqual([
+        "session=abc; Path=/",
+        "state=; Max-Age=0; Path=/callback",
+      ]);
+    } finally {
+      child.kill();
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });
 
