@@ -5,7 +5,7 @@ import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
 import type { PackageInstall } from "alchemy/Bundle/InstalledPackages";
-import { deepEqual, isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved, stripEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -393,11 +393,12 @@ export type ServiceProps = PlatformProps & {
   build?: Bundle.BundleConfig & BuildCacheOptions & { install?: PackageInstall };
   /**
    * Host files or directories baked into the image next to `main`
-   * (`dest` is relative to `/app`; `"."` merges into `/app`). When set on
-   * an external (non-Effect) `main`, the program is not bundled: `main`
-   * is copied as-is and run by `node` on `node:26-slim`. Content-hashed,
-   * so a changed file rolls out a new revision. `GCP.Website.*` uses this
-   * to ship framework build output.
+   * (`dest` is relative to `/app`; `"."` merges into `/app`), e.g. a web
+   * app's build output an Effect program serves with `HttpStaticServer`.
+   * When set on an external (non-Effect) `main`, the program is not
+   * bundled: `main` is copied as-is and run by `node` on `node:26-slim`.
+   * Content-hashed, so a changed file rolls out a new revision.
+   * `GCP.Website.*` uses this to ship framework build output.
    */
   extraFiles?: ReadonlyArray<ExtraFile>;
 };
@@ -1314,7 +1315,16 @@ const makeServiceProvider = () =>
   Service.Provider.of({
     stables: ["name", "serviceId", "project", "location", "uid", "createTime"],
 
-    diff: Effect.fn(function* ({ news, olds, output }) {
+    diff: Effect.fn(function* ({ news: desired, olds, output }) {
+      // Effect-native runtime exports remain unevaluated during planning.
+      // Their identity is represented by the code hash, so they must not
+      // prevent code changes from reaching the hash comparison below.
+      const news =
+        typeof desired === "object" && desired !== null && "exports" in desired
+          ? (Object.assign({}, desired, {
+              exports: stripEffects(desired.exports),
+            }) as typeof desired)
+          : desired;
       if (!isResolved(news)) return undefined;
       const env = yield* GcpEnvironment.current;
       const previousId = olds?.serviceId ?? output?.serviceId;

@@ -257,6 +257,28 @@ export const getWorkerExport = <Export = any, Runtime = WorkerRuntimeContextLike
 };
 
 /**
+ * Start an export's build while the generated entry module evaluates, so
+ * the build runs in the isolate's startup budget instead of the first
+ * event's CPU time (workerd doesn't bill startup to a request).
+ *
+ * Global scope forbids I/O, timers and random values. A Construction that
+ * needs them fails here; the failure is not memoized, so the first event
+ * runs it again, as without this call. No event can be pinned at startup,
+ * and none needs to be: the build has no request context to be dropped from.
+ *
+ * A no-op outside a runtime bundle.
+ */
+export const prewarmExport = (exportName: string, build: (pin: Pin) => Promise<unknown>): void => {
+  if (!globalThis.__ALCHEMY_RUNTIME__) return;
+  build(() => {}).catch((error: unknown) =>
+    console.warn(
+      `'${exportName}' could not be constructed at startup and is constructed on its first event instead:`,
+      error,
+    ),
+  );
+};
+
+/**
  * Encode an RPC call's exit for the wire: a `Stream` success becomes a
  * stream envelope (keeping the request scope open until the stream settles),
  * a typed failure becomes an error envelope, and a defect is thrown.

@@ -84,12 +84,12 @@ describe.sequential(
     afterAll(sharedStack.destroy(), { timeout: 240_000 });
 
     describe("binding registration", () => {
-      test.provider("all 10 capabilities initialize in the runtime", (_stack) =>
+      test.provider("all 11 capabilities initialize in the runtime", (_stack) =>
         Effect.gen(function* () {
           const response = yield* send(HttpClientRequest.get(`${baseUrl}/bindings`)).pipe(
             Effect.flatMap((r) => r.json),
           );
-          expect((response as any).bound).toHaveLength(10);
+          expect((response as any).bound).toHaveLength(11);
         }),
       );
     });
@@ -181,6 +181,25 @@ describe.sequential(
           )) as any;
           expect(response.accessPointId).toMatch(/^fsap-/);
           expect(response.deleted).toBe(true);
+        }),
+      );
+    });
+
+    describe("CreateMountSession", () => {
+      test.provider("returns endpoints with a mount token for the bound file system", (_stack) =>
+        Effect.gen(function* () {
+          // The fixture file system has no mount target: a session is how a
+          // client reaches it.
+          const session = (yield* send(HttpClientRequest.post(`${baseUrl}/mount-session`)).pipe(
+            Effect.flatMap((r) => r.json),
+          )) as any;
+          expect(session.fileSystemId).toMatch(/^fs-/);
+          expect(session.endpoints.length).toBeGreaterThan(0);
+          for (const endpoint of session.endpoints) {
+            expect(endpoint.ipv4Address ?? endpoint.ipv6Address).toBeTruthy();
+            expect(endpoint.port).toBeGreaterThan(0);
+            expect(endpoint.mountTokenLength).toBeGreaterThan(0);
+          }
         }),
       );
     });

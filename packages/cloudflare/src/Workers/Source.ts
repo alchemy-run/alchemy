@@ -93,6 +93,7 @@ export interface SourceContext {
     | {
         readonly kind: "effect";
         readonly exports: Record<string, WorkerExport>;
+        readonly prewarm?: boolean | undefined;
       };
   readonly stack: { readonly name: string; readonly stage: string };
   /**
@@ -471,7 +472,11 @@ export const makeSourceContext = (params: {
   compatibility: getToolingCompatibility(params.compatibility, params.props.main),
   entry: params.props.isExternal
     ? { kind: "external" }
-    : { kind: "effect", exports: params.props.exports ?? {} },
+    : {
+        kind: "effect",
+        exports: params.props.exports ?? {},
+        prewarm: params.props.prewarm,
+      },
   stack: { name: params.stack.name, stage: params.stack.stage },
   env: params.props.env,
   selfUrl: params.selfUrl,
