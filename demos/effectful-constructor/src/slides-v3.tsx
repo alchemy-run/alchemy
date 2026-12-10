@@ -224,7 +224,7 @@ export const LEGEND: [keyof typeof NOTE, string][] = [
 export const SWAP: [sign: "" | "-" | "+", code: string, label?: string][] = [
   ["", "const BankLive = Bank.layer(BankHandlers).pipe("],
   ["-", "  Layer.provide(DomainCloudflare.DurableObjects),", "Cloudflare Durable Objects"],
-  ["+", "  Layer.provide(DomainRivet.DurableObjects),", "Rivet, on your own cloud"],
+  ["+", "  Layer.provide(DomainRivet.Actors),", "Rivet, on your own cloud"],
   ["+", "  Layer.provide(DomainCluster.Entities),", "Effect Cluster, on AWS or GCP"],
   ["+", "  Layer.provide(DomainWorkerd.DurableObjects),", "workerd, anywhere"],
   ["+", "  Layer.provide(Domain.InMemory),", "in memory, for tests"],
