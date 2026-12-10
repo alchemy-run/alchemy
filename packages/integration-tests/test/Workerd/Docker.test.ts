@@ -364,7 +364,7 @@ describe.skipIf(!!process.env.FAST)(
         yield* getJson(`${baseUrl}/order-approve/${id}`);
         expect(yield* status("complete")).toMatchObject({
           status: "complete",
-          output: { charged: `charged ${id}`, approvedBy: "sam" },
+          output: { charged: `charged ${id}`, approvedBy: "sam", runtime: "Workerd.Worker" },
         });
       }),
       { timeout: 120_000 },

@@ -7,6 +7,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import { isScopeEjected } from "../../Http.ts";
+import { RuntimeContext } from "../../RuntimeContext.ts";
 import { buildEventTelemetry } from "../../TelemetryRuntime.ts";
 import type { Pin, WorkerBuild } from "../Worker.ts";
 import {
@@ -70,6 +71,7 @@ export const makeWorkflowBridgeWith =
     return class WorkflowBridge extends WorkflowEntrypoint {
       readonly build: Promise<{
         readonly context: Context.Context<never>;
+        readonly runtimeContext: RuntimeContext["Service"];
         readonly fn: WorkflowImpl<unknown, unknown, unknown>;
         readonly telemetry: () => Layer.Layer<never, any, any> | undefined;
       }>;
@@ -77,11 +79,12 @@ export const makeWorkflowBridgeWith =
       constructor(ctx: unknown, env: unknown) {
         super(ctx, env);
 
-        this.build = build(() => {}).then(({ context, export: wf, telemetry }) =>
+        this.build = build(() => {}).then(({ context, runtimeContext, export: wf, telemetry }) =>
           wf.make(env).pipe(
             Effect.provideContext(context),
             Effect.map((fn) => ({
               context,
+              runtimeContext,
               fn: fn as WorkflowImpl<unknown, unknown, unknown>,
               telemetry,
             })),
@@ -91,7 +94,7 @@ export const makeWorkflowBridgeWith =
       }
 
       async run(event: any, step: any): Promise<unknown> {
-        const { context, fn, telemetry } = await this.build;
+        const { context, runtimeContext, fn, telemetry } = await this.build;
         // The run scope owns telemetry and resources outside tasks.
         // Step attempts and rollback handlers use separate scopes.
         const scope = Scope.makeUnsafe();
@@ -113,6 +116,7 @@ export const makeWorkflowBridgeWith =
                   }),
                 ),
                 Layer.succeed(Scope.Scope, scope),
+                Layer.succeed(RuntimeContext, runtimeContext),
                 // The configured telemetry exporters, attached to the run's
                 // scope by `buildEventTelemetry` so buffered telemetry
                 // flushes when the scope closes at the end of the
