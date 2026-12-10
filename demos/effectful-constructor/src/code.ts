@@ -347,7 +347,15 @@ export const STORY = `it.effect("an overdraft is rejected with the evidence", ()
 );`;
 
 export const INVARIANTS = `export class Account extends Domain.Aggregate("Account", {
-  // id, state, decide, evolve, …
+  // id, state, evolve, …
+  decide: {
+    WithdrawMoney: (account, cmd) =>
+      account._tag !== "Open"
+        ? new NotOpen()
+        : cmd.amount > account.balance
+          ? new InsufficientFunds({ … })
+          : [new MoneyWithdrawn({ balanceAfter: account.balance - cmd.amount })],
+  },
   invariants: {
     NeverOverdrawn: (account) =>
       account._tag !== "Open" || account.balance >= 0,

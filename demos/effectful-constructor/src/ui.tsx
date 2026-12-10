@@ -159,6 +159,8 @@ export type Mark = {
   label?: string;
   /** The step it appears on. Labelled marks are numbered in reading order when this is left out. */
   at?: number;
+  /** The last step it stays for. One with an `until` is left out of a still. */
+  until?: number;
 };
 
 export type Tint = {
@@ -352,7 +354,7 @@ export const Code: React.FC<{
                   position: "absolute",
                   inset: 0,
                   pointerEvents: "none",
-                  ...reveal(step >= m.at, "fade"),
+                  ...reveal(step >= m.at && (m.until === undefined || step <= m.until), "fade"),
                 }}
               >
                 {kind === "box" ? (
@@ -416,7 +418,7 @@ export const Code: React.FC<{
               color: tone[m.t],
               display: "flex",
               gap: 10,
-              ...reveal(step >= m.at, "left"),
+              ...reveal(step >= m.at && (m.until === undefined || step <= m.until), "left"),
             }}
           >
             <span>←</span>

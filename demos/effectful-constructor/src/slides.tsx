@@ -822,21 +822,56 @@ const BANK_RESOURCES = [
 ];
 
 /** The slide before it, with its remarks swapped for the run: the code stays where it was. */
+/** Where the solver is looking, a branch at a time: the branch, what it records, and the rule. */
+const LOOK: { find: string; nth?: number; at: number }[] = [
+  { find: 'account._tag !== "Open"', at: 1 },
+  { find: "new NotOpen()", at: 1 },
+  { find: "cmd.amount > account.balance", at: 2 },
+  { find: "new InsufficientFunds({ … })", at: 2 },
+  { find: "cmd.amount > account.balance", at: 3 },
+  { find: "balanceAfter: account.balance - cmd.amount", at: 3 },
+  { find: "account.balance >= 0", at: 3 },
+];
+const VERIFY_SIZE = 20;
+/** The invariants slide and the solver slide share this code, so it doesn't move between them. */
+const Rules: React.FC<{ labelled?: boolean; tints?: Tint[]; marks?: Mark[] }> = ({
+  labelled,
+  tints,
+  marks,
+}) => (
+  <Col gap={28} align="flex-start">
+    <Code
+      code={K.INVARIANTS}
+      size={VERIFY_SIZE}
+      labelWidth={labelled ? 420 : 0}
+      tints={tints}
+      marks={
+        labelled
+          ? [
+              { find: "NeverOverdrawn", t: "good", label: "about every state" },
+              { find: "AClosedAccountStaysClosed", t: "good", label: "about every change" },
+            ]
+          : marks
+      }
+    />
+    <Code code={K.VERIFY} size={VERIFY_SIZE} />
+  </Col>
+);
 const Proving: React.FC = () => (
   <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
-    <Col gap={28} align="flex-start">
-      <Code
-        code={K.INVARIANTS}
-        size={28}
-        labelWidth={0}
-        tints={[
-          { lines: [4, 5], t: "construct", at: 1, until: 3 },
-          { lines: [4, 5], t: "good", at: 4 },
-          { lines: [8, 9], t: "good", at: 5 },
-        ]}
-      />
-      <Code code={K.VERIFY} size={28} />
-    </Col>
+    <Rules
+      tints={[
+        { lines: [12, 13], t: "construct", at: 1, until: 3 },
+        { lines: [12, 13], t: "good", at: 4 },
+        { lines: [16, 17], t: "good", at: 5 },
+      ]}
+      marks={LOOK.map((l) => ({
+        ...l,
+        t: "construct" as const,
+        kind: "box" as const,
+        until: l.at,
+      }))}
+    />
     <Run
       width={620}
       size={21}
@@ -1860,6 +1895,7 @@ export const slides: Slide[] = [
   keep("invariants", {
     act: `${DOMAIN} · verify`,
     title: '"An account must never be overdrawn": a rule, not an example',
+    body: () => <Rules labelled />,
     notes:
       "Here's where it gets interesting. The business leader says: an account must never be overdrawn. Don't you dare. That's not an example, it's a promise about every case. So you write it down, as an invariant on the aggregate. And you ask for it to be verified as part of your tests: one line.",
   }),
