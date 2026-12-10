@@ -1251,7 +1251,7 @@ const deck: Slide[] = [
           code={K.LEDGER_D1}
           size={23}
           labelWidth={430}
-          tints={[{ lines: [1, 1], t: "iac" }]}
+          tints={[{ lines: [4, 4], t: "iac" }]}
           marks={[
             { find: "Cloudflare.D1.Database(", t: "iac", label: "a resource: a real database" },
             {

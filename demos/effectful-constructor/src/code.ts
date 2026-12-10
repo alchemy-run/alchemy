@@ -802,13 +802,12 @@ export const AccountLedgerLive = AccountLedger.toLayer(
 
 // ── v8: infrastructure arrives gradually ─────────────────────────────────
 
-/** The adapter of PORT, with the database it runs on declared beside it. */
-export const LEDGER_D1 = `export const LedgerDatabase = Cloudflare.D1.Database("LedgerDatabase");
-
-export const D1LedgerStore = Layer.effect(
+/** The adapter of PORT, with the database it runs on declared inside it. */
+export const LEDGER_D1 = `export const D1LedgerStore = Layer.effect(
   LedgerStore,
   Effect.gen(function* () {
-    const db = yield* Cloudflare.D1.QueryDatabase(yield* LedgerDatabase);
+    const database = yield* Cloudflare.D1.Database("LedgerDatabase");
+    const db = yield* Cloudflare.D1.QueryDatabase(database);
     return {
       record: (rows) => db.batch(rows.map(insert(db))),
       forAccount: (id, page) => selectPage(db, id, page),
