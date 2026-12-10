@@ -1,7 +1,6 @@
-import { Query } from "@distilled.cloud/core/query";
-import { Railway } from "@distilled.cloud/railway";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { environmentPatchCommit, readEnvironmentConfig } from "./GraphQL.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 /**
@@ -57,15 +56,6 @@ export const serviceLimitsPatch = (
   }
   return Object.keys(patch).length === 0 ? undefined : patch;
 };
-
-const readEnvironmentConfig = Query.fn((args: { id: string; projectId?: string }) => ({
-  config: Railway.environment(args).config,
-}));
-
-const environmentPatchCommit = Query.fn(
-  (args: { environmentId: string; commitMessage: string; patch: unknown }) =>
-    Railway.environmentPatchCommit(args),
-);
 
 const readLimits = (input: { environmentId: string; projectId: string; serviceId: string }) =>
   readEnvironmentConfig(

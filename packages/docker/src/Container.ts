@@ -213,7 +213,14 @@ export interface ContainerProps {
   extraHosts?: string[];
   /** Remove the container when it exits. @default false */
   removeOnExit?: boolean;
-  /** Start the container after creation/reconciliation. @default false */
+  /**
+   * Keep the container running. Every deploy starts a stopped or exited
+   * container and resumes a paused one, so a container stopped outside
+   * Alchemy runs again; `false` stops a container started outside Alchemy.
+   * A one-shot command that exits on its own therefore runs again on each
+   * deploy.
+   * @default false
+   */
   start?: boolean;
   /** Docker healthcheck configuration. */
   healthcheck?: Container.Healthcheck;
@@ -1024,11 +1031,12 @@ export const ContainerProvider = () =>
           }
           // No-op plans still need to verify the physical container identity.
           // A foreign container can reuse the managed name after deletion.
-          let live: Docker.Container | undefined;
+          const observed = output
+            ? yield* inspect(output.name, dockerContextName(olds.context))
+            : undefined;
           if (output) {
-            live = yield* inspect(output.name, dockerContextName(olds.context));
-            if (live) yield* verifyIdentity(id, output.name, output.id, live);
-            if (!live && !mustReplace) return { action: "update" as const };
+            if (observed) yield* verifyIdentity(id, output.name, output.id, observed);
+            if (!observed && !mustReplace) return { action: "update" as const };
           }
           // An Output-valued `image` doesn't survive a `creating`-state
           // round-trip (it deserializes as `undefined`) — without comparable
@@ -1048,7 +1056,7 @@ export const ContainerProvider = () =>
               !news.start &&
               (olds.restart ?? "no") === "no" &&
               (news.restart ?? "no") === "no" &&
-              (live?.State.Status === "created" || live?.State.Status === "exited") &&
+              (observed?.State.Status === "created" || observed?.State.Status === "exited") &&
               !Equal.equals(olds.mounts ?? [], news.mounts ?? []);
             return { action: "replace" as const, deleteFirst: !createFirst };
           }
@@ -1057,6 +1065,11 @@ export const ContainerProvider = () =>
             !Equal.equals(olds.networks ?? [], news.networks ?? []) ||
             (olds.start ?? false) !== (news.start ?? false)
           ) {
+            return { action: "update" as const };
+          }
+          // The container may have been stopped, started or paused outside
+          // Alchemy; converge its runtime state like any other drift.
+          if (observed && isRunning(observed.State.Status) !== (news.start ?? false)) {
             return { action: "update" as const };
           }
           if (news.networks?.length) {
@@ -1196,9 +1209,11 @@ export const ContainerProvider = () =>
           }
 
           yield* reconcileNetworks(current, news, olds);
-          if (news.start && current.State.Status !== "running") {
+          if (news.start && current.State.Status === "paused") {
+            yield* docker.container.unpause(current.Id, context);
+          } else if (news.start && !isRunning(current.State.Status)) {
             yield* docker.container.start(current.Id, context);
-          } else if (!news.start && current.State.Status === "running") {
+          } else if (!news.start && isRunning(current.State.Status)) {
             yield* docker.container.stop(current.Id, context);
           }
           return yield* docker.container
@@ -1222,6 +1237,10 @@ export const ContainerProvider = () =>
       });
     }),
   );
+
+// `restarting` is Docker cycling a running container under its restart
+// policy; treat it as running rather than racing the policy.
+const isRunning = (status: Container.Status) => status === "running" || status === "restarting";
 
 const normalizeImageRef = (image: Container.Image): string =>
   typeof image === "string" ? image : image.imageRef;

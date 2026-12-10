@@ -7,6 +7,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as kms from "@distilled.cloud/aws/kms";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -147,7 +148,7 @@ test.provider(
       expect(unredact(rule?.KMSMasterKeyID)).toBe(keyArn);
       const format = yield* s3.getObject({ Bucket: bucket, Key: "__alchemy_store__.json" });
       expect(JSON.parse(yield* format.Body!.pipe(Stream.decodeText, Stream.mkString))).toEqual({
-        format: 1,
+        format: STATE_STORE_FORMAT,
       });
       const sealedOne = yield* stageObjects(bucket, "one");
       expect([...sealedOne.keys()].sort()).toEqual([...one.keys()].sort());

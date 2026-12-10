@@ -1482,6 +1482,28 @@ const ecsTagRecord = (tags: ecs.Tag[] | undefined): Record<string, string> =>
 const taskRefOf = (props: ServiceProps | undefined) =>
   props !== undefined && "task" in props ? props.task : undefined;
 
+/**
+ * The names of what a service creates for its own task definition: its
+ * family, roles, image repository and log group. Derived from the logical id,
+ * so a service whose deploy failed before its attributes were saved can still
+ * find, and delete, them.
+ */
+const ownedTaskNames = Effect.fn(function* (id: string) {
+  return {
+    taskFamily: yield* createPhysicalName({ id: `${id}-task`, maxLength: 255, lowercase: true }),
+    taskRoleName: yield* createPhysicalName({ id: `${id}-task-role`, maxLength: 64 }),
+    executionRoleName: yield* createPhysicalName({ id: `${id}-execution-role`, maxLength: 64 }),
+    repositoryName: yield* createPhysicalName({
+      id: `${id}-repo`,
+      // ECS caps an image reference at 255 characters: the registry host,
+      // this name and a 64-character tag must all fit.
+      maxLength: 128,
+      lowercase: true,
+    }),
+    logGroupName: yield* createPhysicalName({ id: `${id}-logs`, maxLength: 512, lowercase: true }),
+  };
+});
+
 // ───────────────────────────────────────────────────────────────────────────
 // Managed load balancer — composition (the StaticSite pattern)
 // ───────────────────────────────────────────────────────────────────────────
@@ -3012,45 +3034,16 @@ export const ServiceProvider = () =>
         tags: Record<string, string>;
         session: { note: (message: string) => Effect.Effect<void> };
       }) {
-        const family =
-          output?.taskFamily ??
-          (yield* createPhysicalName({
-            id: `${id}-task`,
-            maxLength: 255,
-            lowercase: true,
-          }));
-        const taskRoleName =
-          output?.taskRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-task-role`,
-            maxLength: 64,
-          }));
-        const executionRoleName =
-          output?.executionRoleName ??
-          (yield* createPhysicalName({
-            id: `${id}-execution-role`,
-            maxLength: 64,
-          }));
+        const names = yield* ownedTaskNames(id);
+        const family = output?.taskFamily ?? names.taskFamily;
+        const taskRoleName = output?.taskRoleName ?? names.taskRoleName;
+        const executionRoleName = output?.executionRoleName ?? names.executionRoleName;
         const taskPolicyName = yield* createPhysicalName({
           id: `${id}-task-policy`,
           maxLength: 128,
         });
-        const repositoryName =
-          output?.repositoryName ??
-          (yield* createPhysicalName({
-            id: `${id}-repo`,
-            // ECS caps an image reference at 255 characters: the registry host,
-            // this name and a 64-character tag must all fit.
-            maxLength: 128,
-            lowercase: true,
-          }));
-        const logGroupName =
-          output?.logGroupName ??
-          (yield* createPhysicalName({
-            id: `${id}-logs`,
-            maxLength: 512,
-            lowercase: true,
-          }));
+        const repositoryName = output?.repositoryName ?? names.repositoryName;
+        const logGroupName = output?.logGroupName ?? names.logGroupName;
 
         const taskRoleArn =
           output?.taskRoleArn ?? (yield* createTaskRoleIfNotExists({ id, roleName: taskRoleName }));
@@ -3374,8 +3367,16 @@ export const ServiceProvider = () =>
           if (!service?.serviceArn) {
             return undefined;
           }
+          // A deploy that failed after creating the service (it never
+          // stabilized) saved no attributes: recover the names of the task
+          // infrastructure it created, so a delete removes them too.
+          const recovered =
+            output?.taskFamily === undefined && olds !== undefined && taskRefOf(olds) === undefined
+              ? yield* ownedTaskNames(id)
+              : {};
           return {
             ...output!,
+            ...recovered,
             serviceArn: service.serviceArn as ServiceArn,
             serviceName: service.serviceName!,
             clusterArn: service.clusterArn as ClusterArn,

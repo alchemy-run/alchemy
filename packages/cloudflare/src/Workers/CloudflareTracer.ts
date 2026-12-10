@@ -60,11 +60,29 @@ class Span extends Tracer.NativeSpan {
     // Only a failure (or defect) is an error. Success and pure interruption
     // stay `unset`: `ok` is final in Cloudflare, so the tracer never claims
     // it, and a cancellation is not an application error.
-    if (Exit.isFailure(exit) && outcome === "failure") {
-      this.cloudflareSpan?.setStatus({
-        code: "error",
-        message: Cause.prettyErrors(exit.cause)[0]?.message,
-      });
+    if (Exit.isFailure(exit) && outcome === "failure" && this.cloudflareSpan) {
+      // The OpenTelemetry exception conventions, as Effect's OtlpTracer
+      // records them: an `exception` event per error, plus the first
+      // error's type and message and every error's stack (with its
+      // `cause` chain) as span attributes, which the Workers
+      // Observability dashboard can filter on (it doesn't show events).
+      const errors = Cause.prettyErrors(exit.cause, { includeCauseInStack: true });
+      const first = errors[0];
+      if (first) {
+        this.cloudflareSpan.setAttributes({
+          "exception.type": first.name,
+          "exception.message": first.message,
+          "exception.stacktrace": errors.map((error) => error.stack ?? error.name).join("\n"),
+        });
+        for (const error of errors) {
+          this.cloudflareSpan.recordException?.({
+            name: error.name,
+            message: error.message,
+            stack: error.stack,
+          });
+        }
+      }
+      this.cloudflareSpan.setStatus({ code: "error", message: first?.message });
     }
     this.cloudflareSpan?.end();
   }
@@ -74,8 +92,10 @@ class Span extends Tracer.NativeSpan {
  * Per-event Tracer Layer. Cloudflare owns sampling and export; scalar
  * attributes are forwarded; events, links, and non-scalars stay
  * Effect-local. Completion is recorded as `effect.exit`, and a failure also
- * sets the span status to `error`. Effect trace/span IDs are independent
- * of Cloudflare's opaque IDs.
+ * sets the span status to `error` and records the OpenTelemetry
+ * `exception.type`, `exception.message` and `exception.stacktrace`, as
+ * span attributes and as one `exception` event per error. Effect
+ * trace/span IDs are independent of Cloudflare's opaque IDs.
  */
 export const layer: Layer.Layer<never> = Layer.effect(
   Tracer.Tracer,

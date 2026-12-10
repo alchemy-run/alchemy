@@ -44,7 +44,7 @@ const databaseConnections = (container: string) =>
 
 export const connections = ({ test, url, stack }: ConnectionsOptions) =>
   test(
-    "a runner hosting two models holds one storage pool, sized by the pool's databaseConnections",
+    "a runner hosting two models holds one pool to the database, sized by the pool's databaseConnections",
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient;
       const container = yield* clusterPostgres(stack);
@@ -79,11 +79,10 @@ export const connections = ({ test, url, stack }: ConnectionsOptions) =>
       );
       yield* Effect.sleep("1 second");
       yield* Fiber.interrupt(sampler);
-      // Each of the two runners: the cluster's own pool and one storage
-      // pool, each of at most `databaseConnections`, however many models
-      // the runner hosts.
+      // Each of the two runners: one pool of at most `databaseConnections`,
+      // which the cluster and every model's storage share.
       expect(most).toBeGreaterThan(0);
-      expect(most).toBeLessThanOrEqual(RUNNERS * 2 * DOMAIN_DATABASE_CONNECTIONS);
+      expect(most).toBeLessThanOrEqual(RUNNERS * DOMAIN_DATABASE_CONNECTIONS);
     }),
     { timeout: 180_000 },
   );
