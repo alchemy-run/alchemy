@@ -1428,6 +1428,7 @@ const Descent: React.FC = () => {
     <div style={{ position: "relative" }}>
       <Layers
         active={["domain", "infra"]}
+        fading={step >= 1 ? ["domain"] : []}
         what={{
           ai: "another talk",
           domain: "what the business said",

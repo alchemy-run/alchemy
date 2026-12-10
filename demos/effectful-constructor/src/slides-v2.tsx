@@ -107,7 +107,9 @@ export const Layers: React.FC<{
   verified?: Partial<Record<LayerId, string>>;
   /** Words that replace a layer's description. */
   what?: Partial<Record<LayerId, string>>;
-}> = ({ active, verified, what }) => {
+  /** Lit layers we're moving away from: faded and dashed, not dark. */
+  fading?: LayerId[];
+}> = ({ active, verified, what, fading = [] }) => {
   const lit = (id: LayerId) =>
     active === "all" || active === id || (Array.isArray(active) && active.includes(id));
   const W = 860;
@@ -121,7 +123,11 @@ export const Layers: React.FC<{
         {[...LAYERS].reverse().map((layer) => {
           const y = LAYERS.indexOf(layer) * STEP + 4;
           const on = lit(layer.id);
+          const fade = on && fading.includes(layer.id);
           const hue = tone[layer.t];
+          // A fading layer keeps its colour, thinned, with a dashed edge.
+          const ease = { transition: "fill 500ms ease-out, stroke 500ms ease-out" };
+          const dash = fade ? "12 9" : undefined;
           const top = `${cx},${y} ${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx - W / 2},${y + H / 2}`;
           const left = `${cx - W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx - W / 2},${y + H / 2 + T}`;
           const right = `${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx + W / 2},${y + H / 2 + T}`;
@@ -130,21 +136,45 @@ export const Layers: React.FC<{
             <g key={layer.id}>
               <polygon
                 points={left}
-                style={{ fill: on ? `color-mix(in srgb, ${hue} 55%, black)` : brand.bgElevated }}
+                style={{
+                  ...ease,
+                  fill: fade
+                    ? `color-mix(in srgb, ${hue} 16%, ${brand.bg})`
+                    : on
+                      ? `color-mix(in srgb, ${hue} 55%, black)`
+                      : brand.bgElevated,
+                }}
+                strokeDasharray={dash}
                 stroke={stroke}
                 strokeWidth={3}
                 strokeLinejoin="round"
               />
               <polygon
                 points={right}
-                style={{ fill: on ? `color-mix(in srgb, ${hue} 38%, black)` : brand.bg }}
+                style={{
+                  ...ease,
+                  fill: fade
+                    ? `color-mix(in srgb, ${hue} 10%, ${brand.bg})`
+                    : on
+                      ? `color-mix(in srgb, ${hue} 38%, black)`
+                      : brand.bg,
+                }}
+                strokeDasharray={dash}
                 stroke={stroke}
                 strokeWidth={3}
                 strokeLinejoin="round"
               />
               <polygon
                 points={top}
-                style={{ fill: on ? hue : brand.panel }}
+                style={{
+                  ...ease,
+                  fill: fade
+                    ? `color-mix(in srgb, ${hue} 24%, ${brand.bg})`
+                    : on
+                      ? hue
+                      : brand.panel,
+                }}
+                strokeDasharray={dash}
                 stroke={stroke}
                 strokeWidth={3}
                 strokeLinejoin="round"
@@ -156,7 +186,7 @@ export const Layers: React.FC<{
                 y2={y + H / 2 + T / 2}
                 stroke={stroke}
                 strokeWidth={3}
-                strokeDasharray={on ? undefined : "4 8"}
+                strokeDasharray={on && !fade ? undefined : "4 8"}
               />
             </g>
           );
@@ -181,11 +211,20 @@ export const Layers: React.FC<{
                 fontWeight: 600,
                 lineHeight: 1.05,
                 color: on ? tone[layer.t] : brand.fgDim,
+                opacity: on && fading.includes(layer.id) ? 0.55 : 1,
+                transition: "opacity 500ms ease-out",
               }}
             >
               {layer.name}
             </div>
-            <div style={{ fontSize: 30, marginTop: 6, color: on ? brand.fg : brand.fgDim }}>
+            <div
+              style={{
+                fontSize: 30,
+                marginTop: 6,
+                color: on && !fading.includes(layer.id) ? brand.fg : brand.fgDim,
+                transition: "color 500ms ease-out",
+              }}
+            >
               {what?.[layer.id] ?? layer.what}
             </div>
             {verified?.[layer.id] ? (
