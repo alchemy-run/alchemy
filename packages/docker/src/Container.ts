@@ -15,9 +15,11 @@ import type { PlatformError } from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
 import {
   Docker,
   dockerContextTarget,
+  dockerTargetArgs,
   sameDockerContextConnection,
   sameDockerContextTarget,
   dockerPhysicalName,
@@ -27,6 +29,25 @@ import { parseDockerByteSizeMagnitude } from "./internal/DockerByteSize.ts";
 import type { Providers } from "./Providers.ts";
 
 const CREATE_CONFIG_HASH_LABEL = "alchemy::container-config";
+
+// Docker Engine reports capabilities for the selected daemon, not the CLI
+// machine. Other Docker-compatible engines may omit these Docker-specific
+// fields; ordinary mounts must not depend on their presence.
+const mountDaemonInfoSchema = Schema.Struct({
+  OSType: Schema.optional(Schema.String),
+  ServerVersion: Schema.optional(Schema.String),
+  KernelVersion: Schema.optional(Schema.String),
+  OperatingSystem: Schema.optional(Schema.String),
+}).pipe(Schema.fromJsonString);
+const decodeMountDaemonInfo = Schema.decodeEffect(mountDaemonInfoSchema);
+
+const parseMajorMinor = (value: string | undefined): readonly [number, number] | undefined => {
+  const match = /^v?(\d+)\.(\d+)/.exec(value ?? "");
+  return match ? [Number(match[1]), Number(match[2])] : undefined;
+};
+
+const beforeVersion = (version: readonly [number, number], major: number, minor = 0): boolean =>
+  version[0] < major || (version[0] === major && version[1] < minor);
 
 export interface ContainerProps {
   /** Image reference or Docker image resource. */
@@ -71,6 +92,21 @@ export interface ContainerProps {
   ports?: Container.PortMapping[];
   /** Volume or bind mounts. */
   volumes?: Container.VolumeMapping[];
+  /**
+   * Typed Docker `--mount` declarations. Unlike `volumes` (`-v`), bind
+   * sources must exist on the Docker daemon host unless `createHostPath` is
+   * explicitly enabled. Invalid declarations fail at plan time with
+   * `InvalidContainerOptions` and a property path. The selected Docker
+   * daemon is checked for known mount restrictions before replacement.
+   *
+   * A changed mount recreates the container, not its managed named volumes.
+   * Stopped containers with generated names and no automatic restart policy
+   * can use create-first replacement;
+   * running or explicitly named containers require delete-first, which is
+   * not atomic if the daemon rejects the new mount after removal.
+   * Existing `volumes` and `tmpfs` keep their semantics.
+   */
+  mounts?: Container.Mount[];
   /** Restart policy. */
   restart?: "no" | "always" | "on-failure" | "unless-stopped";
   /**
@@ -123,6 +159,10 @@ export interface ContainerProps {
   memoryReservation?: string;
   /** CPU quota, in cores (e.g. `0.5` limits to half a CPU). */
   cpus?: number;
+  /** Bind execution to a Linux CPU list such as `"0,2-4"`; independent of the CPU quota. */
+  cpuSet?: string;
+  /** Restrict memory allocation to a list of Linux NUMA nodes available to the daemon. */
+  memoryNodes?: string;
   /** Maximum number of processes and threads in the container. */
   pidsLimit?: number;
   /** Mount the container's root filesystem read-only. Writable paths need a volume or tmpfs. */
@@ -205,6 +245,8 @@ export declare namespace Container {
     external: number | string;
     /** Internal port inside the container. */
     internal: number | string;
+    /** Host IPv4 or IPv6 address, e.g. `"127.0.0.1"` or `"::1"`. Omit for Docker's default bind address. */
+    hostIp?: string;
     /** Protocol used for the mapping. @default "tcp" */
     protocol?: "tcp" | "udp";
   }
@@ -215,6 +257,59 @@ export declare namespace Container {
     containerPath: string;
     /** Mount read-only. @default false */
     readOnly?: boolean;
+  }
+  /**
+   * A named volume, a path on the Docker daemon host, or in-memory storage.
+   * Mount options belong to the consuming container, not to Docker.Volume.
+   */
+  type Mount = VolumeMount | BindMount | TmpfsMountSpec;
+  interface VolumeMount {
+    type: "volume";
+    /**
+     * Docker volume name, for example `data.name` from Docker.Volume.
+     * Docker creates missing named volumes, but only Docker.Volume manages
+     * their lifecycle in Alchemy.
+     */
+    source: string;
+    /** Absolute path inside the container. */
+    target: string;
+    /** Mount read-only. @default false */
+    readOnly?: boolean;
+    /** Do not copy image data into an initially empty volume. @default false */
+    noCopy?: boolean;
+    /**
+     * Existing relative directory inside the volume. Docker does not create it.
+     * Ensure it exists before starting the container.
+     */
+    subpath?: string;
+  }
+  interface BindMount {
+    type: "bind";
+    /** Absolute path on the Docker daemon host, not necessarily the Alchemy host. */
+    source: string;
+    /** Absolute path inside the container. */
+    target: string;
+    /** Mount read-only. @default false */
+    readOnly?: boolean;
+    /** Create a missing source directory on the daemon host. @default false */
+    createHostPath?: boolean;
+    /**
+     * Linux bind propagation. Shared and slave modes need a source on a
+     * shared mount, which Docker Desktop's file sharing does not provide.
+     */
+    propagation?: "private" | "rprivate" | "shared" | "rshared" | "slave" | "rslave";
+    /** Recursive bind behavior; readonly requires Linux kernel >= 5.12. */
+    recursive?: "enabled" | "disabled" | "writable" | "readonly";
+  }
+  /** In-memory mount declaration for Container.mounts (not the legacy tmpfs prop). */
+  interface TmpfsMountSpec {
+    type: "tmpfs";
+    /** Absolute path inside the container. Contents are not persisted. */
+    target: string;
+    /** Positive Docker byte size, e.g. `"64m"`. */
+    size?: string;
+    /** POSIX mode, e.g. `0o1777`, passed as octal to Docker. */
+    mode?: number;
   }
   interface TmpfsMount {
     /** Absolute mount target in the container, e.g. `"/tmp"`. */
@@ -338,6 +433,25 @@ export interface ContainerLookup {
  * });
  * ```
  *
+ * ### Declarative Mounts
+ * **Example:** Named data volume, read-only bind and temporary memory
+ * ```typescript
+ * const data = yield* Docker.Volume("data");
+ * const app = yield* Docker.Container("app", {
+ *   image: "alpine:3.22",
+ *   mounts: [
+ *     { type: "volume", source: data.name, target: "/data", noCopy: true },
+ *     { type: "bind", source: "/srv/config", target: "/config", readOnly: true },
+ *     { type: "tmpfs", target: "/run", size: "32m", mode: 0o1777 },
+ *   ],
+ * });
+ * ```
+ * A missing bind path or volume subpath on a remote daemon may still cause
+ * container creation/start to fail. Generated, stopped containers without
+ * an automatic restart policy can use create-first replacement when mounts
+ * change; named or running containers retain delete-first replacement,
+ * which is not atomic.
+ *
  * ### Secret Environment
  * **Example:** Redacted env var
  * ```typescript
@@ -380,7 +494,7 @@ export interface ContainerLookup {
  *   name: postgresName,
  *   image: "postgres:18-alpine",
  *   ports: [{ external: 15432, internal: 5432 }],
- *   volumes: [{ hostPath: data.name, containerPath: "/var/lib/postgresql/data" }],
+ *   mounts: [{ type: "volume", source: data.name, target: "/var/lib/postgresql" }],
  *   networks: [{ name: network.name, aliases: ["postgres"] }],
  *   start: true,
  * });
@@ -513,6 +627,15 @@ export interface ContainerLookup {
  * });
  * ```
  *
+ * **Example:** Pin a worker to CPUs and a NUMA node
+ * ```typescript
+ * const worker = yield* Docker.Container("pinned-worker", {
+ *   image: "ghcr.io/acme/worker:latest",
+ *   cpuSet: "0,2-4",
+ *   memoryNodes: "0",
+ * });
+ * ```
+ *
  * **Example:** Customize confinement, process limits, and log rotation
  * ```typescript
  * const api = yield* Docker.Container("api", {
@@ -546,12 +669,12 @@ export interface ContainerLookup {
  * });
  * ```
  *
- * **Example:** Publish on any free host port
+ * **Example:** Publish on any free loopback port
  * ```typescript
  * const api = yield* Docker.Container("api", {
  *   image: "ghcr.io/acme/api:latest",
  *   // `external: 0` lets Docker choose; the assigned port is reported back.
- *   ports: [{ external: 0, internal: 3000 }],
+ *   ports: [{ external: 0, internal: 3000, hostIp: "127.0.0.1" }],
  *   start: true,
  * });
  * const hostPort = api.ports["3000/tcp"];
@@ -701,6 +824,84 @@ export const ContainerProvider = () =>
         }
       });
 
+      // Verify the selected daemon before deleteFirst can remove the old
+      // container. Docker cannot inspect arbitrary remote bind paths without
+      // side effects, so these are capability checks, not a rollback promise.
+      const validateMountDaemon = Effect.fn(function* (
+        props: ContainerProps,
+        checkWithoutMounts = false,
+      ) {
+        if (!props.mounts?.length && !checkWithoutMounts) return;
+        const { stdout } = yield* docker.run([
+          ...dockerTargetArgs(dockerContextTarget(props.context)),
+          "info",
+          "--format",
+          // Only request the fields needed for mount validation. Docker's
+          // complete info object may contain proxy credentials and registry
+          // details, and Docker.run logs command output at debug level.
+          '{"OSType":{{json .OSType}},"ServerVersion":{{json .ServerVersion}},"KernelVersion":{{json .KernelVersion}},"OperatingSystem":{{json .OperatingSystem}}}',
+        ]);
+        const host = yield* decodeMountDaemonInfo(stdout);
+        const os = host.OSType?.toLowerCase();
+        const dockerDesktop = host.OperatingSystem?.toLowerCase().includes("docker desktop");
+        const engine = parseMajorMinor(host.ServerVersion);
+        const kernel = parseMajorMinor(host.KernelVersion);
+        for (const [index, mount] of (props.mounts ?? []).entries()) {
+          const path = `mounts[${index}]`;
+          if (os === "linux" && /^[a-zA-Z]:[\\/]/.test(mount.target)) {
+            return yield* invalidContainerOption(
+              `${path}.target`,
+              "must use a POSIX target on a Linux Docker daemon",
+            );
+          }
+          if (mount.type === "tmpfs") {
+            if (os === "windows") {
+              return yield* invalidContainerOption(path, "requires a Linux Docker daemon");
+            }
+            continue;
+          }
+          if (mount.type === "volume") {
+            // Docker Engine 26 introduced volume-subpath.
+            if (mount.subpath !== undefined && engine && beforeVersion(engine, 26)) {
+              return yield* invalidContainerOption(
+                `${path}.subpath`,
+                "requires Docker Engine 26 or later",
+              );
+            }
+            continue;
+          }
+          if (os === "linux" && !dockerDesktop && /^[a-zA-Z]:[\\/]/.test(mount.source)) {
+            return yield* invalidContainerOption(
+              `${path}.source`,
+              "must refer to an absolute path on the Linux daemon host",
+            );
+          }
+          if (
+            os === "windows" &&
+            (mount.propagation !== undefined || mount.recursive !== undefined)
+          ) {
+            return yield* invalidContainerOption(
+              path,
+              "bind propagation and recursive settings require Linux",
+            );
+          }
+          // Docker Engine 25 added bind-recursive; readonly additionally
+          // requires Linux kernel 5.12 for recursively read-only submounts.
+          if (mount.recursive !== undefined && engine && beforeVersion(engine, 25)) {
+            return yield* invalidContainerOption(
+              `${path}.recursive`,
+              "requires Docker Engine 25 or later",
+            );
+          }
+          if (mount.recursive === "readonly" && kernel && beforeVersion(kernel, 5, 12)) {
+            return yield* invalidContainerOption(
+              `${path}.recursive`,
+              "requires Linux kernel 5.12 or later",
+            );
+          }
+        }
+      });
+
       const reconnectNetwork = Effect.fn(function* (
         live: Docker.Container,
         network: Container.NetworkMapping,
@@ -840,6 +1041,11 @@ export const ContainerProvider = () =>
               : undefined;
           const mustReplace =
             olds.image !== undefined && (contextChanged || !Equal.equals(oldArgs, newArgs));
+          if (mustReplace && (news.mounts?.length || olds.mounts?.length)) {
+            // Removing all typed mounts is also destructive; verify the new
+            // context still responds before deleting the old container.
+            yield* validateMountDaemon(news, true);
+          }
           // No-op plans still need to verify the physical container identity.
           // A foreign container can reuse the managed name after deletion.
           const observed = output
@@ -853,7 +1059,23 @@ export const ContainerProvider = () =>
           // round-trip (it deserializes as `undefined`) — without comparable
           // prior create args, let the engine apply its default update logic.
           if (mustReplace) {
-            return { action: "replace" as const, deleteFirst: true };
+            // A stopped, auto-named container can have the new generation
+            // created first: instance IDs give each generation a distinct
+            // name, and neither can concurrently write its mounted volumes.
+            // Alchemy then collects the old generation only after successful
+            // creation. Fixed names and running containers still require
+            // deleteFirst to avoid name/port conflicts and concurrent writes.
+            const createFirst =
+              !contextChanged &&
+              !olds.name &&
+              !news.name &&
+              !olds.start &&
+              !news.start &&
+              (olds.restart ?? "no") === "no" &&
+              (news.restart ?? "no") === "no" &&
+              (observed?.State.Status === "created" || observed?.State.Status === "exited") &&
+              !Equal.equals(olds.mounts ?? [], news.mounts ?? []);
+            return { action: "replace" as const, deleteFirst: !createFirst };
           }
           if (olds.image === undefined) return undefined;
           if (
@@ -889,11 +1111,23 @@ export const ContainerProvider = () =>
           if (output && !sameDockerContextConnection(olds.context, news.context)) {
             return { action: "update" as const };
           }
+          // The new optional mounts field must not turn old container
+          // declarations into updates merely because callers pass [].
+          if (
+            !olds.mounts?.length &&
+            !news.mounts?.length &&
+            Equal.equals({ ...olds, mounts: undefined }, { ...news, mounts: undefined })
+          ) {
+            return { action: "noop" as const };
+          }
         }),
         reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {
           const context = dockerContextTarget(news.context);
           const args = yield* makeCreateArgs(id, news, instanceId);
           yield* validateNetworkIdentities(news);
+          // Recheck during apply: daemon capabilities/context may have changed
+          // since plan, and initial creates or adoptions can skip diff.
+          yield* validateMountDaemon(news);
           const configHash = yield* desiredConfigHash(args, news);
           // Adoption has output but no olds. In that case the observed
           // container already lives in the desired context.
@@ -1086,14 +1320,10 @@ const makeCreateArgs = (id: string, news: ContainerProps, instanceId: string) =>
       volume: news.volumes?.map(
         (v) => `${v.hostPath}:${v.containerPath}${v.readOnly ? ":ro" : ""}`,
       ),
-      p: news.ports?.map((port) => {
-        const target = `${port.internal}/${port.protocol ?? "tcp"}`;
-        // `external: 0` means "any free host port". Docker spells that as a
-        // bare container port (`-p 80/tcp`); `-p 0:80/tcp` instead asks for
-        // host port 0 literally, which the daemon accepts and then reports
-        // back as 0.
-        return isRandomHostPort(port.external) ? target : `${port.external}:${target}`;
-      }),
+      // Leave this key absent for old containers so unchanged deployments
+      // retain their historical config hash and avoid needless replacements.
+      ...(news.mounts?.length ? { mount: news.mounts.map(formatMount) } : {}),
+      p: news.ports?.map(formatPublishedPort),
       "add-host": news.extraHosts,
       ...(news.hostname !== undefined ? { hostname: news.hostname } : {}),
       ...(news.dns?.length ? { dns: news.dns } : {}),
@@ -1112,6 +1342,8 @@ const makeCreateArgs = (id: string, news: ContainerProps, instanceId: string) =>
         ? { "memory-reservation": news.memoryReservation }
         : {}),
       ...(news.cpus !== undefined ? { cpus: news.cpus } : {}),
+      ...(news.cpuSet !== undefined ? { "cpuset-cpus": news.cpuSet } : {}),
+      ...(news.memoryNodes !== undefined ? { "cpuset-mems": news.memoryNodes } : {}),
       ...(news.pidsLimit !== undefined ? { "pids-limit": news.pidsLimit } : {}),
       ...(news.readOnlyRootFilesystem ? { "read-only": true } : {}),
       ...(news.privileged ? { privileged: true } : {}),
@@ -1335,6 +1567,32 @@ const normalizeTmpfs = (mounts: Container.TmpfsMount[]): string[] =>
       return options.length > 0 ? `${path}:${options.join(",")}` : path;
     });
 
+/** Docker parses each --mount value as CSV; quote *whole* key=value fields. */
+const mountField = (key: string, value?: string): string => {
+  const field = value === undefined ? key : `${key}=${value}`;
+  return /[",\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+};
+
+const formatMount = (mount: Container.Mount): string => {
+  const fields = [mountField("type", mount.type), mountField("target", mount.target)];
+  if (mount.type === "tmpfs") {
+    if (mount.size !== undefined) fields.push(mountField("tmpfs-size", mount.size));
+    if (mount.mode !== undefined) fields.push(mountField("tmpfs-mode", mount.mode.toString(8)));
+    return fields.join(",");
+  }
+  fields.push(mountField("source", mount.source));
+  if (mount.readOnly) fields.push(mountField("readonly"));
+  if (mount.type === "volume") {
+    if (mount.noCopy) fields.push(mountField("volume-nocopy"));
+    if (mount.subpath !== undefined) fields.push(mountField("volume-subpath", mount.subpath));
+  } else {
+    if (mount.createHostPath) fields.push(mountField("bind-create-src"));
+    if (mount.propagation) fields.push(mountField("bind-propagation", mount.propagation));
+    if (mount.recursive) fields.push(mountField("bind-recursive", mount.recursive));
+  }
+  return fields.join(",");
+};
+
 // Older/adopted containers without a config hash can match image defaults
 // despite missing requested settings. Keep this explicit allowlist complement
 // separate from makeCreateArgs: the legacy comparison proves only selected
@@ -1346,6 +1604,9 @@ const hasUnverifiedCreationOptions = (props: ContainerProps): boolean =>
   props.memorySwap !== undefined ||
   props.memoryReservation !== undefined ||
   props.cpus !== undefined ||
+  props.cpuSet !== undefined ||
+  props.memoryNodes !== undefined ||
+  props.ports?.some((port) => port.hostIp !== undefined) === true ||
   props.pidsLimit !== undefined ||
   props.readOnlyRootFilesystem === true ||
   props.noNewPrivileges === true ||
@@ -1359,6 +1620,7 @@ const hasUnverifiedCreationOptions = (props: ContainerProps): boolean =>
   props.gpuDevices !== undefined ||
   props.keepStdinOpen === true ||
   props.allocatePseudoTerminal === true ||
+  (props.mounts?.length ?? 0) > 0 ||
   props.seccompProfile !== undefined ||
   props.appArmorProfile !== undefined ||
   props.userNamespace !== undefined ||
@@ -1398,6 +1660,56 @@ const invalidContainerMapEntry = (entries: Record<string, string> | undefined) =
   Object.entries(entries ?? {}).find(
     ([key, value]) => !key.trim() || key.includes("=") || !value.trim(),
   );
+
+const validatePublishedPorts = (news: ContainerProps) => {
+  for (const [index, port] of (news.ports ?? []).entries()) {
+    if (port.hostIp === undefined) continue;
+    if (Result.isFailure(parseIpAddress(port.hostIp))) {
+      return invalidContainerOption(
+        `ports[${index}].hostIp`,
+        "must be an IPv4 or IPv6 address, without brackets",
+      );
+    }
+    // Validate only the structured form; legacy compound strings go to Docker.
+    const hostPort = String(port.external);
+    const external = parseDecimalRange(hostPort, isPortNumber);
+    if (!external || (external[0] === 0 && external[1] > 0)) {
+      return invalidContainerOption(
+        `ports[${index}].external`,
+        "must be a port number or range when hostIp is set (1–65535, ascending), or 0 for automatic allocation",
+      );
+    }
+    const internal = parseDecimalRange(String(port.internal), isPortNumber);
+    if (!internal || internal[0] === 0) {
+      return invalidContainerOption(
+        `ports[${index}].internal`,
+        "must be a port number or range from 1 to 65535 when hostIp is set",
+      );
+    }
+    const [firstInternal, lastInternal] = internal;
+    const [firstExternal, lastExternal] = external;
+    // Docker allows a host allocation range for a single container port.
+    // A container range instead maps one-to-one, except with automatic ports.
+    const internalSpan = lastInternal - firstInternal;
+    if (
+      internalSpan > 0 &&
+      !isAutomaticHostPort(hostPort) &&
+      lastExternal - firstExternal !== internalSpan
+    ) {
+      return invalidContainerOption(
+        `ports[${index}].external`,
+        "must match the size of the internal port range or be 0 for automatic allocation",
+      );
+    }
+    if (news.networkMode === "host" || news.networkMode === "none") {
+      return invalidContainerOption(
+        `ports[${index}].hostIp`,
+        "requires a network mode that supports port publishing",
+      );
+    }
+  }
+  return Effect.void;
+};
 
 const validateContainerValues = (news: ContainerProps) => {
   if (Object.keys(news.labels ?? {}).some((key) => key.startsWith("alchemy::"))) {
@@ -1525,6 +1837,25 @@ const validateContainerNetworks = (news: ContainerProps) => {
   return Effect.void;
 };
 
+const isAffinityId = Schema.is(Schema.Natural);
+// Keep this on stable Schema primitives: Schema.Port is experimental.
+const isPortNumber = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 65535 })));
+
+const parseDecimalRange = (
+  value: string,
+  isEndpoint: (value: number) => boolean,
+): [first: number, last: number] | undefined => {
+  const match = /^(\d+)(?:-(\d+))?$/.exec(value);
+  if (!match) return undefined;
+  const first = Number(match[1]);
+  const last = match[2] === undefined ? first : Number(match[2]);
+  return isEndpoint(first) && isEndpoint(last) && last >= first ? [first, last] : undefined;
+};
+
+// Only the target daemon knows which CPU and NUMA node IDs are available.
+const isAffinityList = (value: string): boolean =>
+  value.split(",").every((part) => parseDecimalRange(part, isAffinityId) !== undefined);
+
 const validateContainerRuntime = (news: ContainerProps) => {
   if (news.capDrop?.some((capability) => capability.trim().length === 0)) {
     return invalidContainerOption("capDrop", "cannot contain empty capabilities");
@@ -1566,6 +1897,15 @@ const validateContainerRuntime = (news: ContainerProps) => {
   }
   if (news.cpus !== undefined && (!Number.isFinite(news.cpus) || news.cpus <= 0)) {
     return invalidContainerOption("cpus", "must be a finite, positive number");
+  }
+  for (const field of ["cpuSet", "memoryNodes"] as const) {
+    const value = news[field];
+    if (value !== undefined && !isAffinityList(value)) {
+      return invalidContainerOption(
+        field,
+        "must be a comma-separated list of non-negative IDs or ascending ranges",
+      );
+    }
   }
   if (
     news.pidsLimit !== undefined &&
@@ -1609,42 +1949,175 @@ const validateContainerRuntime = (news: ContainerProps) => {
   return Effect.void;
 };
 
-const validateContainerMounts = (news: ContainerProps) => {
-  const targets = new Set<string>();
-  for (const device of news.devices ?? []) {
-    if (targets.has(device.containerPath)) {
-      return invalidContainerOption(
-        "devices",
-        `contain conflicting target path ${device.containerPath}`,
-      );
-    }
-    targets.add(device.containerPath);
-  }
-  const tmpfsTargets = new Set<string>();
-  for (const mount of news.tmpfs ?? []) {
-    if (mount.size !== undefined && mount.size.trim().length === 0) {
-      return invalidContainerOption("tmpfs", `size cannot be empty for ${mount.path}`);
-    }
-    if (!mount.path.startsWith("/") || mount.path.includes(":") || mount.path.includes(",")) {
-      return invalidContainerOption("tmpfs", `target must be an absolute path: ${mount.path}`);
-    }
-    if (tmpfsTargets.has(mount.path)) {
-      return invalidContainerOption("tmpfs", `contains duplicate target ${mount.path}`);
+// TypeScript declarations document the public API; Schema validates values
+// recovered from state, JavaScript consumers, and runtime configuration.
+// Decode all mounts together so SchemaIssue gives the exact array/property
+// path without a parallel, hand-maintained unknown-option allowlist.
+const containerMountsSchema = Schema.Array(
+  Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("volume"),
+      source: Schema.String,
+      target: Schema.String,
+      readOnly: Schema.optional(Schema.Boolean),
+      noCopy: Schema.optional(Schema.Boolean),
+      subpath: Schema.optional(Schema.String),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("bind"),
+      source: Schema.String,
+      target: Schema.String,
+      readOnly: Schema.optional(Schema.Boolean),
+      createHostPath: Schema.optional(Schema.Boolean),
+      propagation: Schema.optional(
+        Schema.Literals(["private", "rprivate", "shared", "rshared", "slave", "rslave"]),
+      ),
+      recursive: Schema.optional(Schema.Literals(["enabled", "disabled", "writable", "readonly"])),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("tmpfs"),
+      target: Schema.String,
+      size: Schema.optional(Schema.String),
+      mode: Schema.optional(Schema.Number),
+    }),
+  ]),
+);
+const decodeContainerMounts = Schema.decodeUnknownResult(containerMountsSchema, {
+  onExcessProperty: "error",
+});
+const formatMountSchemaIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
+const validateTypedMount = (mount: Container.Mount, path: string) => {
+  if (mount.type === "tmpfs") {
+    if (mount.size !== undefined && !isPositiveDockerByteSize(mount.size)) {
+      return invalidContainerOption(`${path}.size`, "must be a positive Docker byte size");
     }
     if (
       mount.mode !== undefined &&
       (!Number.isInteger(mount.mode) || mount.mode < 0 || mount.mode > 0o7777)
     ) {
-      return invalidContainerOption("tmpfs", `mode is not a valid POSIX mode for ${mount.path}`);
+      return invalidContainerOption(`${path}.mode`, "must be a valid POSIX mode");
     }
-    tmpfsTargets.add(mount.path);
+    return Effect.void;
+  }
+  if (!mount.source.trim() || /[\0\r\n]/.test(mount.source)) {
+    return invalidContainerOption(`${path}.source`, "must be a non-empty source path or name");
+  }
+  if (mount.type === "volume") {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(mount.source)) {
+      return invalidContainerOption(`${path}.source`, "must be a named Docker volume");
+    }
+    if (
+      mount.subpath !== undefined &&
+      (!mount.subpath.trim() ||
+        mount.subpath.startsWith("/") ||
+        mount.subpath.split("/").includes("..") ||
+        /[\0\r\n]/.test(mount.subpath))
+    ) {
+      return invalidContainerOption(`${path}.subpath`, "must be a relative volume directory");
+    }
+  } else {
+    if (!mount.source.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(mount.source)) {
+      return invalidContainerOption(`${path}.source`, "must be an absolute daemon-host path");
+    }
   }
   return Effect.void;
 };
 
+const validateContainerMounts = (news: ContainerProps) =>
+  Effect.gen(function* () {
+    // Only omission means no mounts. Explicit null or any other invalid
+    // runtime value must fail closed before a delete-first replacement.
+    const decoded = decodeContainerMounts(news.mounts === undefined ? [] : news.mounts);
+    if (Result.isFailure(decoded)) {
+      const [issue] = formatMountSchemaIssue(decoded.failure.issue).issues;
+      const path = (issue?.path ?? []).reduce<string>((acc, part) => {
+        const key = typeof part === "object" ? part.key : part;
+        if (typeof key === "number") return `${acc}[${key}]`;
+        if (typeof key === "symbol") return `${acc}.${key.description ?? "symbol"}`;
+        return `${acc}.${key}`;
+      }, "mounts");
+      return yield* invalidContainerOption(path, issue?.message ?? "must be an array of mounts");
+    }
+    // Container destinations use Docker's POSIX syntax, even when Alchemy
+    // communicates with a Linux daemon from a Windows host.
+    const containerPaths = yield* Path.Path.pipe(Effect.provide(Path.layer));
+    const targets = new Set<string>();
+    for (const device of news.devices ?? []) {
+      if (targets.has(device.containerPath)) {
+        return yield* invalidContainerOption(
+          "devices",
+          `contain conflicting target path ${device.containerPath}`,
+        );
+      }
+      targets.add(device.containerPath);
+    }
+    // Docker refuses duplicate destinations even when different CLI mount
+    // flags specify them. Check the complete declaration before deleteFirst.
+    const mountTargets = new Map<string, string>();
+    const trackTarget = (target: string, path: string) =>
+      Effect.gen(function* () {
+        if (
+          typeof target !== "string" ||
+          !target.trim() ||
+          /[\0\r\n]/.test(target) ||
+          (!target.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(target))
+        ) {
+          return yield* invalidContainerOption(path, "target must be an absolute path");
+        }
+        // Docker normalizes container destinations before duplicate checks.
+        // Do the same at plan time so a bad replacement cannot delete the
+        // previous container before Docker reports a duplicate mount point.
+        const normalized = target.startsWith("/")
+          ? containerPaths.normalize(target).replace(/\/+$/, "") || "/"
+          : target.replace(/[\\/]+$/, "");
+        if (normalized === "/") {
+          return yield* invalidContainerOption(path, "cannot mount at the container root");
+        }
+        const previous = mountTargets.get(normalized);
+        if (previous) {
+          return yield* invalidContainerOption(
+            path,
+            `conflicts with ${previous} at target ${normalized}`,
+          );
+        }
+        mountTargets.set(normalized, path);
+      });
+    for (const [index, volume] of (news.volumes ?? []).entries()) {
+      yield* trackTarget(volume.containerPath, `volumes[${index}].containerPath`);
+    }
+    for (const mount of news.tmpfs ?? []) {
+      if (mount.size !== undefined && mount.size.trim().length === 0) {
+        return yield* invalidContainerOption("tmpfs", `size cannot be empty for ${mount.path}`);
+      }
+      if (!mount.path.startsWith("/") || mount.path.includes(":") || mount.path.includes(",")) {
+        return yield* invalidContainerOption(
+          "tmpfs",
+          `target must be an absolute path: ${mount.path}`,
+        );
+      }
+      if (
+        mount.mode !== undefined &&
+        (!Number.isInteger(mount.mode) || mount.mode < 0 || mount.mode > 0o7777)
+      ) {
+        return yield* invalidContainerOption(
+          "tmpfs",
+          `mode is not a valid POSIX mode for ${mount.path}`,
+        );
+      }
+      yield* trackTarget(mount.path, "tmpfs");
+    }
+    for (const [index, mount] of decoded.success.entries()) {
+      const path = `mounts[${index}]`;
+      yield* validateTypedMount(mount, path);
+      yield* trackTarget(mount.target, `${path}.target`);
+    }
+  });
+
 const validateContainerOptions = (news: ContainerProps) =>
   Effect.gen(function* () {
     yield* validateContainerValues(news);
+    yield* validatePublishedPorts(news);
     yield* validateContainerNetworks(news);
     yield* validateContainerRuntime(news);
     yield* validateContainerMounts(news);
@@ -1659,8 +2132,9 @@ const boundHostPort = (
 ): number | undefined => {
   for (const binding of bindings ?? []) {
     if (!binding.HostPort) continue;
-    const port = Number.parseInt(binding.HostPort, 10);
-    if (Number.isInteger(port) && port > 0) return port;
+    // A requested allocation range is not an assigned port.
+    const port = Number(binding.HostPort);
+    if (isPortNumber(port) && port > 0) return port;
   }
   return undefined;
 };
@@ -1687,9 +2161,18 @@ const toPortAttributes = (info: Docker.Container): Record<string, number> => {
   return ports;
 };
 
-/** `external: 0` / `"0"` asks Docker to pick any free host port. */
-const isRandomHostPort = (external: number | string): boolean =>
-  Number.parseInt(String(external), 10) === 0;
+const isAutomaticHostPort = (port: string): boolean => /^0+$/.test(port);
+
+const formatPublishedPort = ({ external, internal, protocol, hostIp }: Container.PortMapping) => {
+  const target = `${internal}/${protocol ?? "tcp"}`;
+  // An omitted host port asks Docker to allocate one. Keep legacy compound
+  // external strings verbatim; only a zero port itself means automatic.
+  const hostPort = String(external);
+  const port = isAutomaticHostPort(hostPort) ? "" : hostPort;
+  if (hostIp === undefined) return port ? `${port}:${target}` : target;
+  const host = hostIp.includes(":") ? `[${hostIp}]` : hostIp;
+  return `${host}:${port}:${target}`;
+};
 
 const normalizeEnvironment = (
   environment: Record<string, string | Redacted.Redacted<string>> | undefined,

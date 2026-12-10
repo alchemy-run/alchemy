@@ -809,12 +809,37 @@ const holdAppends = () => {
       [...byKey].map(([key, list]) => ({ store, key, list })),
     );
     held.clear();
-    return Effect.forEach(writes, ({ store, key, list }) => store.append(key, list), {
-      concurrency: 6,
-      discard: true,
-    });
+    // A key's writes go in order, a call at a time.
+    return Effect.forEach(
+      writes,
+      ({ store, key, list }) =>
+        Effect.forEach(byBytes(list), (part) => store.append(key, part), { discard: true }),
+      { concurrency: 6, discard: true },
+    );
   });
   return { service, flush };
+};
+
+/** The most one flushed call carries, as JSON, unless one write alone is more. */
+const APPEND_BYTES = 4 * 1024 * 1024;
+
+/** Writes in runs of at most {@link APPEND_BYTES}, in order. */
+const byBytes = (writes: ReadonlyArray<StreamWrite>): ReadonlyArray<ReadonlyArray<StreamWrite>> => {
+  const runs: Array<Array<StreamWrite>> = [];
+  let run: Array<StreamWrite> = [];
+  let bytes = 0;
+  for (const write of writes) {
+    const size = JSON.stringify(write).length;
+    if (run.length > 0 && bytes + size > APPEND_BYTES) {
+      runs.push(run);
+      run = [];
+      bytes = 0;
+    }
+    run.push(write);
+    bytes += size;
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
 };
 
 /**

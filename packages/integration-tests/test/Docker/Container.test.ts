@@ -184,6 +184,148 @@ test.provider(
 );
 
 test.provider(
+  "applies declared CPU and NUMA affinity independently of CPU quota",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const deploy = (cpuSet?: string, memoryNodes?: string) =>
+        Docker.Container("runtime-affinity", {
+          image: "alpine:3.22",
+          command: ["sleep", "3600"],
+          stopTimeout: "1 second",
+          start: true,
+          cpus: 0.5,
+          ...(cpuSet === undefined ? {} : { cpuSet }),
+          ...(memoryNodes === undefined ? {} : { memoryNodes }),
+        });
+
+      const baseline = yield* stack.deploy(deploy());
+      const { stdout: status } = yield* docker.run([
+        "exec",
+        baseline.id,
+        "cat",
+        "/proc/self/status",
+      ]);
+      // Select resources allowed to a process on the daemon, including remote
+      // daemons and hosts whose allowed CPU set does not start at zero.
+      const cpuSet = /^Cpus_allowed_list:\s*(\d+)/m.exec(status)?.[1];
+      const memoryNodes = /^Mems_allowed_list:\s*(\d+)/m.exec(status)?.[1];
+      expect(cpuSet).toBeDefined();
+      expect(memoryNodes).toBeDefined();
+      const pinned = deploy(cpuSet!, memoryNodes!);
+      expect((yield* stack.plan(pinned)).resources["runtime-affinity"]?.action).toBe("replace");
+      const first = yield* stack.deploy(pinned);
+      expect(first.id).not.toBe(baseline.id);
+      const { HostConfig } = yield* docker.container.inspect(first.id);
+      expect(HostConfig.CpusetCpus).toBe(cpuSet);
+      expect(HostConfig.CpusetMems).toBe(memoryNodes);
+      expect(HostConfig.NanoCpus).toBe(500000000);
+      const { stdout: pinnedStatus } = yield* docker.run([
+        "exec",
+        first.id,
+        "cat",
+        "/proc/self/status",
+      ]);
+      expect(/^Cpus_allowed_list:[ \t]*([^\n]+)/m.exec(pinnedStatus)?.[1]).toBe(cpuSet);
+      expect(/^Mems_allowed_list:[ \t]*([^\n]+)/m.exec(pinnedStatus)?.[1]).toBe(memoryNodes);
+      expect((yield* stack.deploy(pinned)).id).toBe(first.id);
+
+      const cpuOnly = deploy(cpuSet!);
+      expect((yield* stack.plan(cpuOnly)).resources["runtime-affinity"]?.action).toBe("replace");
+      const second = yield* stack.deploy(cpuOnly);
+      expect(second.id).not.toBe(first.id);
+      const cpuOnlyConfig = (yield* docker.container.inspect(second.id)).HostConfig;
+      expect(cpuOnlyConfig.CpusetCpus).toBe(cpuSet);
+      expect(cpuOnlyConfig.CpusetMems).toBe("");
+
+      expect((yield* stack.plan(deploy())).resources["runtime-affinity"]?.action).toBe("replace");
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
+  "publishes fixed and automatic host ports only on their requested address",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const hostPort = yield* findAvailablePort();
+      const rangeEnd = yield* findAvailablePort();
+      const rangeStart = rangeEnd - 1;
+      const deploy = (hostIp: string, legacy = false) =>
+        Docker.Container("host-bound-ports", {
+          image: "alpine:3.22",
+          command: ["sleep", "3600"],
+          stopTimeout: "1 second",
+          start: true,
+          ports: [
+            legacy
+              ? { external: `${hostIp}:${hostPort}`, internal: 8080 }
+              : { external: hostPort, internal: 8080, hostIp },
+            { external: "0", internal: 8081, hostIp, protocol: "udp" },
+            { external: `${rangeStart}-${rangeEnd}`, internal: 8082, hostIp },
+          ],
+        });
+      const loopback = deploy("127.0.0.1");
+      const legacy = yield* stack.deploy(deploy("127.0.0.1", true));
+      const first = yield* stack.deploy(loopback);
+      expect(first.id).toBe(legacy.id);
+      const live = yield* docker.container.inspect(first.id);
+      expect(live.NetworkSettings.Ports?.["8080/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(hostPort) },
+      ]);
+      const assigned = first.ports["8081/udp"];
+      expect(assigned).toBeGreaterThan(0);
+      expect(live.NetworkSettings.Ports?.["8081/udp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(assigned) },
+      ]);
+      const ranged = first.ports["8082/tcp"];
+      expect(ranged).toBeGreaterThanOrEqual(rangeStart);
+      expect(ranged).toBeLessThanOrEqual(rangeEnd);
+      expect(live.NetworkSettings.Ports?.["8082/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: String(ranged) },
+      ]);
+      const unchanged = yield* stack.deploy(loopback);
+      expect(unchanged.id).toBe(first.id);
+      expect(unchanged.ports["8081/udp"]).toBe(assigned);
+
+      const other = deploy("0.0.0.0");
+      expect((yield* stack.plan(other)).resources["host-bound-ports"]?.action).toBe("replace");
+      const second = yield* stack.deploy(other);
+      expect(second.id).not.toBe(first.id);
+      expect(
+        (yield* docker.container.inspect(second.id)).NetworkSettings.Ports?.["8080/tcp"],
+      ).toEqual([{ HostIp: "0.0.0.0", HostPort: String(hostPort) }]);
+
+      const stopped = yield* stack.deploy(
+        Docker.Container("host-bound-ports", {
+          image: "alpine:3.22",
+          start: false,
+          ports: [
+            { external: 0, internal: 8080, hostIp: "::1" },
+            { external: `0.0.0.0:${hostPort}`, internal: 8081 },
+            { external: "9000-9002", internal: 8082, hostIp: "127.0.0.1" },
+            { external: "9003-9004", internal: "8083-8084", hostIp: "127.0.0.1" },
+            { external: 0, internal: "8085-8086", hostIp: "127.0.0.1" },
+          ],
+        }),
+      );
+      const configured = (yield* docker.container.inspect(stopped.id)).HostConfig.PortBindings;
+      expect(configured?.["8080/tcp"]?.[0]?.HostIp).toBe("::1");
+      expect(configured?.["8081/tcp"]).toEqual([{ HostIp: "0.0.0.0", HostPort: String(hostPort) }]);
+      expect(configured?.["8082/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9000-9002" }]);
+      expect(stopped.ports["8082/tcp"]).toBeUndefined();
+      expect(stopped.ports["8083/tcp"]).toBe(9003);
+      expect(configured?.["8083/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9003" }]);
+      expect(configured?.["8084/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "9004" }]);
+      expect(configured?.["8085/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "" }]);
+      expect(configured?.["8086/tcp"]).toEqual([{ HostIp: "127.0.0.1", HostPort: "" }]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
   "converges a container stopped, paused or started outside Alchemy",
   (stack) =>
     Effect.gen(function* () {
@@ -402,6 +544,42 @@ test.provider(
       const first = yield* stack.deploy(deploy({ sharedMemorySize: "128m" }));
       for (const { options, reason } of [
         { options: { sharedMemorySize: "garbage" }, reason: "sharedMemorySize" },
+        { options: { cpuSet: "4-2" }, reason: "cpuSet" },
+        {
+          options: { ports: [{ external: 0, internal: 80, hostIp: "localhost" }] },
+          reason: "ports[0].hostIp",
+        },
+        {
+          options: { ports: [{ external: 65536, internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: 8080, internal: "81-80", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].internal",
+        },
+        {
+          options: { ports: [{ external: "8080-8082", internal: "80-81", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: "0-0", internal: "80-81", hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: { ports: [{ external: 0, internal: 0, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].internal",
+        },
+        {
+          options: { ports: [{ external: "0-1", internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external",
+        },
+        {
+          options: {
+            networkMode: "none" as const,
+            ports: [{ external: 0, internal: 80, hostIp: "127.0.0.1" }],
+          },
+          reason: "ports[0].hostIp",
+        },
         { options: { sharedMemorySize: "0" }, reason: "sharedMemorySize" },
         { options: { sharedMemorySize: "-1m" }, reason: "sharedMemorySize" },
         { options: { sharedMemorySize: "1e999m" }, reason: "sharedMemorySize" },
@@ -500,6 +678,40 @@ test.provider(
 );
 
 test.provider(
+  "replaces a legacy wildcard container before claiming a loopback binding on adoption",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const name = `alchemy-test-loopback-adoption-${stack.stage}`;
+      const { stdout } = yield* docker.run([
+        "container",
+        "create",
+        "--name",
+        name,
+        "-p",
+        "0.0.0.0:8080:80",
+        "alpine:3.22",
+      ]);
+      const original = stdout.trim();
+      yield* Effect.addFinalizer(() => docker.container.remove(original, true).pipe(Effect.ignore));
+      const resource = Docker.Container("loopback-adoption", {
+        name,
+        image: "alpine:3.22",
+        ports: [{ external: 8080, internal: 80, hostIp: "127.0.0.1" }],
+      });
+      const replacement = yield* stack.deploy(resource);
+      expect(replacement.id).not.toBe(original);
+      const inspected = yield* docker.container.inspect(replacement.id);
+      expect(inspected.HostConfig.PortBindings?.["80/tcp"]).toEqual([
+        { HostIp: "127.0.0.1", HostPort: "8080" },
+      ]);
+      expect((yield* stack.deploy(resource)).id).toBe(replacement.id);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:docker", "provider:docker:container", "local"] },
+);
+
+test.provider(
   "rejects invalid tmpfs targets before creating a Docker container",
   (stack) =>
     Effect.gen(function* () {
@@ -539,6 +751,35 @@ test.provider(
           id: "invalid-cpu-quota",
           props: { cpus: 0 },
           reason: "cpus must be a finite, positive number",
+        },
+        {
+          id: "invalid-cpu-set",
+          props: { cpuSet: "4-2" },
+          reason: "cpuSet must be a comma-separated list of non-negative IDs or ascending ranges",
+        },
+        {
+          id: "invalid-memory-nodes",
+          props: { memoryNodes: "0,,1" },
+          reason:
+            "memoryNodes must be a comma-separated list of non-negative IDs or ascending ranges",
+        },
+        {
+          id: "invalid-host-ip",
+          props: { ports: [{ external: 0, internal: 80, hostIp: "localhost" }] },
+          reason: "ports[0].hostIp must be an IPv4 or IPv6 address, without brackets",
+        },
+        {
+          id: "conflicting-host-ip",
+          props: { ports: [{ external: "0.0.0.0:8080", internal: 80, hostIp: "127.0.0.1" }] },
+          reason: "ports[0].external must be a port number or range when hostIp is set",
+        },
+        {
+          id: "host-ip-without-publishing",
+          props: {
+            networkMode: "host" as const,
+            ports: [{ external: 0, internal: 80, hostIp: "127.0.0.1" }],
+          },
+          reason: "ports[0].hostIp requires a network mode that supports port publishing",
         },
         {
           id: "invalid-pids-limit",
@@ -2568,4 +2809,762 @@ describe(
         }),
     );
   },
+);
+
+const mountTags = ["provider:docker", "provider:docker:container", "local"];
+
+interface InspectedMount {
+  Type: string;
+  Name?: string;
+  Source: string;
+  Destination: string;
+  RW: boolean;
+}
+
+/**
+ * Docker Desktop reports a bind source as the VM's view of the host path
+ * (`/host_mnt/private/var/...`); a Linux daemon reports it unchanged.
+ */
+const daemonPath = (source: string) =>
+  expect.stringMatching(new RegExp(`${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+
+const inspectMounts = (docker: Docker.Docker["Service"], container: string) =>
+  docker
+    .run(["container", "inspect", "--format", "{{json .Mounts}}", container])
+    .pipe(Effect.map(({ stdout }) => JSON.parse(stdout) as InspectedMount[]));
+
+test.provider(
+  "mounts a managed named volume and preserves its data when only the container changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (readOnly: boolean) =>
+        Effect.gen(function* () {
+          const volume = yield* Docker.Volume("mount-persistent-data");
+          const container = yield* Docker.Container("mount-persistent-container", {
+            image: "alpine:3.22",
+            mounts: [{ type: "volume", source: volume.name, target: "/data", readOnly }],
+            start: false,
+          });
+          return { volume, container };
+        });
+
+      const first = yield* stack.deploy(program(false));
+      const oldMounts = yield* inspectMounts(docker, first.container.name);
+      expect(oldMounts).toEqual([
+        expect.objectContaining({
+          Type: "volume",
+          Name: first.volume.name,
+          Destination: "/data",
+          RW: true,
+        }),
+      ]);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${first.volume.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "echo persisted > /data/marker",
+      ]);
+
+      expect(
+        (yield* stack.plan(program(false))).resources["mount-persistent-container"]?.action,
+      ).toBe("noop");
+      const second = yield* stack.deploy(program(true));
+      expect(second.container.id).not.toBe(first.container.id);
+      expect(second.volume.name).toBe(first.volume.name);
+      expect((yield* inspectMounts(docker, second.container.name))[0]?.RW).toBe(false);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${first.volume.name}:/data:ro`,
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/data/marker",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "replaces a container when its mount source changes without deleting either volume",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (which: "first" | "second" | "none") =>
+        Effect.gen(function* () {
+          const first = yield* Docker.Volume("mount-source-first");
+          const second = yield* Docker.Volume("mount-source-second");
+          const container = yield* Docker.Container("mount-source-container", {
+            image: "alpine:3.22",
+            mounts:
+              which === "none"
+                ? []
+                : [
+                    {
+                      type: "volume" as const,
+                      source: which === "first" ? first.name : second.name,
+                      target: "/data",
+                    },
+                  ],
+          });
+          return { first, second, container };
+        });
+
+      const original = yield* stack.deploy(program("first"));
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${original.first.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "echo preserved > /data/marker",
+      ]);
+      const changed = yield* stack.deploy(program("second"));
+      expect(changed.container.id).not.toBe(original.container.id);
+      expect((yield* inspectMounts(docker, changed.container.name))[0]?.Name).toBe(
+        changed.second.name,
+      );
+      const detached = yield* stack.deploy(program("none"));
+      expect(detached.container.id).not.toBe(changed.container.id);
+      expect(yield* inspectMounts(docker, detached.container.name)).toEqual([]);
+      expect((yield* stack.plan(program("none"))).resources["mount-source-container"]?.action).toBe(
+        "noop",
+      );
+      yield* docker.volume.inspect(original.first.name);
+      yield* docker.volume.inspect(original.second.name);
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${original.first.name}:/data:ro`,
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/data/marker",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "supports typed mounts alongside legacy volumes and tmpfs in one container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-mixed-" });
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mixed-data");
+        const container = yield* Docker.Container("mixed-container", {
+          image: "alpine:3.22",
+          volumes: [{ hostPath: data.name, containerPath: "/legacy" }],
+          tmpfs: [{ path: "/legacy-tmp", size: "8m" }],
+          mounts: [
+            { type: "volume", source: data.name, target: "/data", readOnly: true },
+            { type: "bind", source, target: "/config", readOnly: true },
+            { type: "tmpfs", target: "/memory", size: "16m" },
+          ],
+        });
+        return { data, container };
+      });
+      const { data, container } = yield* stack.deploy(program);
+      expect(yield* inspectMounts(docker, container.name)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ Type: "volume", Name: data.name, Destination: "/legacy" }),
+          expect.objectContaining({
+            Type: "volume",
+            Name: data.name,
+            Destination: "/data",
+            RW: false,
+          }),
+          expect.objectContaining({
+            Type: "bind",
+            Source: daemonPath(source),
+            Destination: "/config",
+          }),
+          expect.objectContaining({ Type: "tmpfs", Destination: "/memory" }),
+        ]),
+      );
+      // Legacy --tmpfs is represented in HostConfig.Tmpfs on a stopped
+      // container; Docker need not include it in .Mounts until it starts.
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Tmpfs}}",
+        container.name,
+      ]);
+      const tmpfs = JSON.parse(stdout) as Record<string, string>;
+      expect(tmpfs["/legacy-tmp"]).toContain("size=8m");
+      expect((yield* stack.plan(program)).resources["mixed-container"]?.action).toBe("noop");
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "preserves a stopped auto-named container when a mount replacement fails",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-safe-replacement", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/cache" }],
+        }),
+      );
+      const invalid = Docker.Container("mount-safe-replacement", {
+        image: "alpine:3.22",
+        mounts: [
+          {
+            type: "bind",
+            source: `/var/empty/alchemy-mount-absent-${stack.stage}`,
+            target: "/cache",
+          },
+        ],
+      });
+      const plan = yield* stack.plan(invalid);
+      const replacement = plan.resources["mount-safe-replacement"];
+      expect(replacement?.action).toBe("replace");
+      if (replacement?.action === "replace") {
+        expect(replacement.deleteFirst).toBe(false);
+      }
+      const failed = yield* Effect.exit(stack.deploy(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+
+      // A successful retry should converge and garbage-collect the previous
+      // generation without ever running two processes against shared data.
+      const fixed = yield* stack.deploy(
+        Docker.Container("mount-safe-replacement", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/cache", size: "16m" }],
+        }),
+      );
+      expect(fixed.id).not.toBe(original.id);
+      expect(fixed.name).not.toBe(original.name);
+      const old = yield* Effect.exit(docker.container.inspect(original.id));
+      expect(Exit.isFailure(old)).toBe(true);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "keeps delete-first replacements for fixed names and running containers",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = (size: string) =>
+        Effect.gen(function* () {
+          const fixed = yield* Docker.Container("mount-fixed-name", {
+            name: `alchemy-mount-fixed-${stack.name}-${stack.stage}`.replace(
+              /[^a-zA-Z0-9_.-]/g,
+              "-",
+            ),
+            image: "alpine:3.22",
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+          });
+          const running = yield* Docker.Container("mount-running", {
+            image: "alpine:3.22",
+            command: ["sh", "-c", "sleep 300"],
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+            start: true,
+          });
+          const restarting = yield* Docker.Container("mount-restarting", {
+            image: "alpine:3.22",
+            restart: "always",
+            mounts: [{ type: "tmpfs", target: "/cache", size }],
+          });
+          return { fixed, running, restarting };
+        });
+      const current = yield* stack.deploy(program("8m"));
+      expect((yield* docker.container.inspect(current.running.name)).State.Status).toBe("running");
+      const plan = yield* stack.plan(program("16m"));
+      for (const fqn of ["mount-fixed-name", "mount-running", "mount-restarting"]) {
+        const change = plan.resources[fqn];
+        expect(change?.action).toBe("replace");
+        if (change?.action === "replace") {
+          expect(change.deleteFirst).toBe(true);
+        }
+      }
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "quotes CSV mount fields and mounts an existing bind path read-only",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-bind-" });
+      const source = path.join(dir, 'a,b "quoted" directory');
+      yield* fs.makeDirectory(source);
+      yield* fs.writeFileString(path.join(source, "marker"), "from-host");
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const container = yield* stack.deploy(
+        Docker.Container("mount-quoted-bind", {
+          image: "alpine:3.22",
+          mounts: [{ type: "bind", source, target: "/input", readOnly: true }],
+        }),
+      );
+      expect(yield* inspectMounts(docker, container.name)).toEqual([
+        expect.objectContaining({
+          Type: "bind",
+          Source: daemonPath(source),
+          Destination: "/input",
+          RW: false,
+        }),
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "mounts an existing volume subdirectory and rejects a missing one",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const volume = yield* stack.deploy(Docker.Volume("mount-subpath-data"));
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${volume.name}:/data`,
+        "alpine:3.22",
+        "sh",
+        "-c",
+        "mkdir -p /data/ready && echo marker > /data/ready/marker",
+      ]);
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-subpath-data");
+        return yield* Docker.Container("mount-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/content", subpath: "ready" }],
+        });
+      });
+      const container = yield* stack.deploy(program);
+      // Docker inspect reports the volume root in .Mounts.Source even for
+      // subpath mounts; the requested subpath lives in HostConfig.Mounts.
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [configured] = JSON.parse(stdout) as Array<{ VolumeOptions?: { Subpath?: string } }>;
+      expect(configured?.VolumeOptions?.Subpath).toBe("ready");
+      yield* docker.run([
+        "run",
+        "--rm",
+        "--mount",
+        "type=volume,source=" + volume.name + ",target=/content,volume-subpath=ready",
+        "alpine:3.22",
+        "test",
+        "-f",
+        "/content/marker",
+      ]);
+      expect((yield* stack.plan(program)).resources["mount-subpath"]?.action).toBe("noop");
+      // Docker may defer checking a volume-subpath until container start.
+      // Keep the original container and volume declared during this deploy:
+      // omitting them would ask Alchemy to remove them as obsolete resources.
+      const withMissing = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-subpath-data");
+        yield* Docker.Container("mount-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/content", subpath: "ready" }],
+        });
+        return yield* Docker.Container("mount-missing-subpath", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/data", subpath: "absent" }],
+          start: true,
+        });
+      });
+      const failure = yield* Effect.exit(stack.deploy(withMissing));
+      expect(Exit.isFailure(failure)).toBe(true);
+      expect((yield* docker.container.inspect(container.name)).Id).toBe(container.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "does not copy image files into an empty volume when noCopy is true",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const program = Effect.gen(function* () {
+        const data = yield* Docker.Volume("mount-no-copy-data");
+        const container = yield* Docker.Container("mount-no-copy", {
+          image: "alpine:3.22",
+          mounts: [{ type: "volume", source: data.name, target: "/etc", noCopy: true }],
+        });
+        return { data, container };
+      });
+      const { data } = yield* stack.deploy(program);
+      // Alpine's /etc contains passwd. Docker must not populate the volume
+      // when volume-nocopy is requested at container creation.
+      yield* docker.run([
+        "run",
+        "--rm",
+        "-v",
+        `${data.name}:/check:ro`,
+        "alpine:3.22",
+        "test",
+        "!",
+        "-e",
+        "/check/passwd",
+      ]);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "creates a missing bind directory only when explicitly requested",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const dirname = `alchemy-mount-create-${stack.name}-${stack.stage}`.replace(
+        /[^a-zA-Z0-9_.-]/g,
+        "-",
+      );
+      const source = `/tmp/${dirname}`;
+      // The daemon and client can have different filesystems. Inspect through
+      // Docker and remove only the temporary daemon-host path from this test.
+      yield* Effect.addFinalizer(() =>
+        docker
+          .run(["run", "--rm", "-v", "/tmp:/host", "alpine:3.22", "rmdir", `/host/${dirname}`])
+          .pipe(Effect.ignore),
+      );
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const define = (createHostPath: boolean) =>
+        Docker.Container("mount-bind-create", {
+          image: "alpine:3.22",
+          mounts: [{ type: "bind", source, target: "/data", createHostPath }],
+        });
+
+      const refused = yield* Effect.exit(stack.deploy(define(false)));
+      expect(Exit.isFailure(refused)).toBe(true);
+      const container = yield* stack.deploy(define(true));
+      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toBe(source);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "passes Linux bind propagation and recursive mount options to Docker",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-mount-recursive-" });
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const container = yield* stack.deploy(
+        Docker.Container("mount-recursive-bind", {
+          image: "alpine:3.22",
+          mounts: [
+            {
+              type: "bind",
+              source,
+              target: "/source",
+              propagation: "rprivate",
+              recursive: "disabled",
+            },
+          ],
+        }),
+      );
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [mount] = JSON.parse(stdout) as Array<{
+        BindOptions?: { Propagation: string; NonRecursive: boolean };
+      }>;
+      expect(mount?.BindOptions?.Propagation).toBe("rprivate");
+      expect(mount?.BindOptions?.NonRecursive).toBe(true);
+      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toEqual(daemonPath(source));
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "mounts tmpfs with positive size and octal POSIX mode",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const props: Docker.ContainerProps = {
+        image: "alpine:3.22",
+        mounts: [{ type: "tmpfs", target: "/run/data", size: "64m", mode: 0o1777 }],
+      };
+      const container = yield* stack.deploy(Docker.Container("mount-memory", props));
+      expect(yield* inspectMounts(docker, container.name)).toEqual([
+        expect.objectContaining({ Type: "tmpfs", Destination: "/run/data" }),
+      ]);
+      const { stdout } = yield* docker.run([
+        "container",
+        "inspect",
+        "--format",
+        "{{json .HostConfig.Mounts}}",
+        container.name,
+      ]);
+      const [mount] = JSON.parse(stdout) as Array<{
+        TmpfsOptions?: { SizeBytes: number; Mode: number };
+      }>;
+      expect(mount?.TmpfsOptions?.SizeBytes).toBe(64 * 1024 * 1024);
+      expect(mount?.TmpfsOptions?.Mode).toBe(0o1777);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "keeps the legacy container intact when mounts are omitted or empty",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-empty", { image: "alpine:3.22" }),
+      );
+      const unchanged = Docker.Container("mount-empty", { image: "alpine:3.22", mounts: [] });
+      expect((yield* stack.plan(unchanged)).resources["mount-empty"]?.action).toBe("noop");
+      expect((yield* stack.deploy(unchanged)).id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects conflicting mount destinations before replacing a live container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const first = yield* stack.deploy(
+        Docker.Container("mount-conflict", { image: "alpine:3.22" }),
+      );
+      const props: Docker.ContainerProps = {
+        image: "alpine:3.22",
+        volumes: [{ hostPath: "named-data", containerPath: "/data" }],
+        mounts: [{ type: "tmpfs", target: "/data/" }],
+      };
+      const invalid = Docker.Container("mount-conflict", props);
+      const failure = yield* stack.plan(invalid).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+      );
+      expect(failure?._tag).toBe("InvalidContainerOptions");
+      expect(failure?.path).toBe("mounts[0].target");
+      expect((yield* docker.container.inspect(first.name)).Id).toBe(first.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "decodes malformed mount declarations with field-specific typed errors before replacement",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-structural-errors", { image: "alpine:3.22" }),
+      );
+      // Simulate JS/state input bypassing the TypeScript interface. Schema
+      // must reject it before Docker or delete-first reconciliation is called.
+      const cases: Array<{ mounts: unknown; path: string }> = [
+        { mounts: null, path: "mounts" },
+        { mounts: {}, path: "mounts" },
+        { mounts: [null], path: "mounts[0]" },
+        {
+          mounts: [{ type: "bind", source: "/tmp", target: "/data", readOnly: "yes" }],
+          path: "mounts[0].readOnly",
+        },
+        {
+          mounts: [{ type: "volume", source: "named", target: "/data", noCopy: 1 }],
+          path: "mounts[0].noCopy",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/run", randomOption: true }],
+          path: "mounts[0].randomOption",
+        },
+        {
+          mounts: [{ type: "bind", source: "/tmp", target: "/data", propagation: "invalid" }],
+          path: "mounts[0].propagation",
+        },
+        { mounts: [{ type: "image", source: "alpine", target: "/data" }], path: "mounts[0]" },
+      ];
+      for (const { mounts, path } of cases) {
+        const props: Docker.ContainerProps = {
+          image: "alpine:3.22",
+          mounts: mounts as Docker.Container.Mount[],
+        };
+        const failure = yield* stack.plan(Docker.Container("mount-structural-errors", props)).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(failure?._tag).toBe("InvalidContainerOptions");
+        expect(failure?.path).toBe(path);
+        expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+      }
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "refuses a mount replacement when its destination Docker context is unavailable",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-offline-context", { image: "alpine:3.22" }),
+      );
+      const invalid = Docker.Container("mount-offline-context", {
+        image: "alpine:3.22",
+        context: `no-such-docker-context-${stack.stage}`,
+        mounts: [{ type: "tmpfs", target: "/run" }],
+      });
+      const failed = yield* Effect.exit(stack.plan(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "refuses to remove a mount when the replacement Docker context is unavailable",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-offline-removal", {
+          image: "alpine:3.22",
+          mounts: [{ type: "tmpfs", target: "/run" }],
+        }),
+      );
+      const invalid = Docker.Container("mount-offline-removal", {
+        image: "alpine:3.22",
+        context: `missing-replacement-${stack.stage}`,
+        mounts: [],
+      });
+      const failed = yield* Effect.exit(stack.plan(invalid));
+      expect(Exit.isFailure(failed)).toBe(true);
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects Windows mount targets for a Linux daemon before deleting the old container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const { stdout: os } = yield* docker.run(["info", "--format", "{{.OSType}}"]);
+      if (os !== "linux") return;
+      const original = yield* stack.deploy(
+        Docker.Container("mount-wrong-daemon-path", { image: "alpine:3.22" }),
+      );
+      const invalid = Docker.Container("mount-wrong-daemon-path", {
+        image: "alpine:3.22",
+        mounts: [{ type: "tmpfs", target: "C:\\data" }],
+      });
+      const failure = yield* stack.plan(invalid).pipe(
+        Effect.as(undefined),
+        Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+      );
+      expect(failure?.path).toBe("mounts[0].target");
+      expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+    }),
+  { tags: mountTags },
+);
+
+test.provider(
+  "rejects invalid mount options without replacing a live container",
+  (stack) =>
+    Effect.gen(function* () {
+      const docker = yield* Docker.Docker;
+      yield* stack.destroy();
+      yield* Effect.addFinalizer(() => stack.destroy().pipe(Effect.ignore));
+      const original = yield* stack.deploy(
+        Docker.Container("mount-invalid-options", { image: "alpine:3.22" }),
+      );
+      const errors: Array<{ mounts: Docker.Container.Mount[]; expected: string }> = [
+        {
+          mounts: [{ type: "bind", source: "relative/path", target: "/config" }],
+          expected: "mounts[0].source",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/run", size: "-1m" }],
+          expected: "mounts[0].size",
+        },
+        {
+          mounts: [{ type: "tmpfs", target: "/" }],
+          expected: "mounts[0].target",
+        },
+        {
+          mounts: [{ type: "volume", source: "data", target: "/data", subpath: "../escape" }],
+          expected: "mounts[0].subpath",
+        },
+        {
+          mounts: [
+            { type: "tmpfs", target: "/cache" },
+            { type: "tmpfs", target: "/cache/" },
+          ],
+          expected: "mounts[1].target",
+        },
+        {
+          mounts: [
+            { type: "tmpfs", target: "/scratch/../data" },
+            { type: "tmpfs", target: "/data" },
+          ],
+          expected: "mounts[1].target",
+        },
+      ];
+      for (const { mounts, expected } of errors) {
+        const props: Docker.ContainerProps = { image: "alpine:3.22", mounts };
+        const failure = yield* stack.plan(Docker.Container("mount-invalid-options", props)).pipe(
+          Effect.as(undefined),
+          Effect.catchCause((cause) => Effect.succeed(findInvalidContainerOptions(cause))),
+        );
+        expect(failure?._tag).toBe("InvalidContainerOptions");
+        expect(failure?.path).toBe(expected);
+        expect((yield* docker.container.inspect(original.name)).Id).toBe(original.id);
+      }
+    }),
+  { tags: mountTags },
 );
