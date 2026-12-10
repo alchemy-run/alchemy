@@ -1,0 +1,133 @@
+import * as Projects from "@distilled.cloud/braintrust/projects";
+import { isResolved } from "alchemy/Diff";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { catchNotFound, ignoreNotFound } from "./internal.ts";
+import type { Providers } from "./Providers.ts";
+
+export interface ProjectProps {
+  /** Name of the project. */
+  readonly name: string;
+  /** Textual description of the project. */
+  readonly description?: string | null;
+  /** Organization name (required if the API key belongs to multiple organizations). */
+  readonly org_name?: string | null;
+  /** Name of the project group to assign the project to on creation. */
+  readonly project_group_name?: string | null;
+  /** Project settings (retention, comparison key, span field priority, etc.). */
+  readonly settings?: Projects.UpdateProjectRequestSettings | null;
+}
+
+export type ProjectAttrs = Projects.Project;
+
+export interface ProjectLookup {
+  /** Project ID to look up. */
+  readonly id?: string;
+  /** Project name to look up. */
+  readonly name?: string;
+  /** Optional organization name filter. */
+  readonly org_name?: string;
+}
+
+export type Project = Resource<
+  "Braintrust.Project",
+  ProjectProps,
+  ProjectAttrs,
+  never,
+  Providers,
+  ProjectLookup
+>;
+
+/**
+ * A Braintrust project — the top-level container for experiments, datasets,
+ * prompts, functions, logs, scores, tags, automations, and views.
+ *
+ * @see https://www.braintrust.dev/docs/api-reference/projects/create-project
+ *
+ * ### Creating a Project
+ * ```typescript
+ * const project = yield* Braintrust.Project("AppProject", {
+ *   name: "my-ai-app",
+ *   description: "Production LLM observability and evals",
+ * });
+ * ```
+ *
+ * @resource
+ * @product Project
+ */
+export const Project = Resource<Project>("Braintrust.Project");
+
+export const ProjectProvider = () =>
+  Provider.effect(
+    Project,
+    Effect.gen(function* () {
+      const create = yield* Projects.createProject;
+      const get = yield* Projects.getProjectByProjectId;
+      const update = yield* Projects.updateProject;
+      const del = yield* Projects.deleteProject;
+
+      return {
+        stables: ["id", "org_id", "created"],
+        diff: Effect.fn(function* ({ olds, news }) {
+          if (!isResolved(news)) return undefined;
+          if (olds.org_name !== news.org_name) {
+            return { action: "replace" } as const;
+          }
+        }),
+        list: () =>
+          Stream.runCollect(Projects.getProject.items({})).pipe(
+            Effect.map((chunk) => Array.from(chunk)),
+          ),
+        lookup: Effect.fn(function* (query) {
+          if (query.id) {
+            return yield* get({ project_id: query.id }).pipe(catchNotFound);
+          }
+          if (query.name) {
+            const items = yield* Stream.runCollect(
+              Projects.getProject.items({
+                project_name: query.name,
+                org_name: query.org_name,
+              }),
+            );
+            return Array.from(items).find((p) => p.name === query.name);
+          }
+          return undefined;
+        }),
+        read: Effect.fn(function* ({ output }) {
+          if (!output?.id) return undefined;
+          return yield* get({ project_id: output.id }).pipe(catchNotFound);
+        }),
+        reconcile: Effect.fn(function* ({ news, output }) {
+          const observed = output?.id
+            ? yield* get({ project_id: output.id }).pipe(catchNotFound)
+            : undefined;
+
+          let current = observed;
+          if (current === undefined) {
+            current = yield* create({
+              name: news.name,
+              description: news.description,
+              org_name: news.org_name,
+              project_group_name: news.project_group_name,
+            });
+          }
+
+          if (observed !== undefined || news.settings !== undefined) {
+            current = yield* update({
+              project_id: current.id,
+              name: news.name,
+              description: news.description,
+              settings: news.settings,
+            });
+          }
+
+          return current;
+        }),
+        delete: Effect.fn(function* ({ output }) {
+          yield* del({ project_id: output.id }).pipe(ignoreNotFound);
+        }),
+      };
+    }),
+  );

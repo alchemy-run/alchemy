@@ -1,0 +1,50 @@
+import * as Braintrust from "@alchemy.run/braintrust";
+import { expect } from "@alchemy.run/test";
+import * as McpServers from "@distilled.cloud/braintrust/mcp_servers";
+import * as Effect from "effect/Effect";
+import { logLevel, test, testName } from "./helpers.ts";
+
+test.provider(
+  "create, update, and delete a Braintrust McpServer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const projectName = testName("mcp-proj", stack.stage);
+
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const project = yield* Braintrust.Project("Proj", { name: projectName });
+          return yield* Braintrust.McpServer("Mcp", {
+            project_id: project.id,
+            name: "Test MCP",
+            url: "https://mcp.example.com/v1",
+            description: "Initial MCP server",
+          });
+        }),
+      );
+      expect(created.id).toBeTruthy();
+
+      const fetched = yield* McpServers.getMcpServerByMcpServerId({ mcp_server_id: created.id });
+      expect(fetched.id).toBe(created.id);
+
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          const project = yield* Braintrust.Project("Proj", { name: projectName });
+          return yield* Braintrust.McpServer("Mcp", {
+            project_id: project.id,
+            name: "Test MCP",
+            url: "https://mcp.example.com/v2",
+            description: "Updated MCP server",
+          });
+        }),
+      );
+      expect(updated.id).toBe(created.id);
+      expect(updated.url).toBe("https://mcp.example.com/v2");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:braintrust", "provider:braintrust:mcp-server", "live"],
+    timeout: 90_000,
+  },
+);

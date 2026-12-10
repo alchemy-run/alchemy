@@ -1,0 +1,97 @@
+import * as Acls from "@distilled.cloud/braintrust/acls";
+import { isResolved } from "alchemy/Diff";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
+import * as Effect from "effect/Effect";
+import { catchNotFound, ignoreNotFound } from "./internal.ts";
+import type { Providers } from "./Providers.ts";
+
+export type AclProps = Acls.CreateAclRequest;
+export type AclAttrs = Acls.Acl;
+
+export type Acl = Resource<"Braintrust.Acl", AclProps, AclAttrs, never, Providers>;
+
+/**
+ * A Braintrust Access Control List (ACL) entry — grants a permission or
+ * {@link Role} to a user or {@link Group} on a specific Braintrust object
+ * (organization, project, experiment, dataset, prompt, function, etc.).
+ *
+ * ACL entries are immutable; changing any property replaces the ACL.
+ *
+ * @see https://www.braintrust.dev/docs/api-reference/acls/create-acl
+ *
+ * ### Creating an Acl
+ * ```typescript
+ * const acl = yield* Braintrust.Acl("ProjectReaderAcl", {
+ *   object_type: "project",
+ *   object_id: project.id,
+ *   group_id: group.id,
+ *   role_id: role.id,
+ * });
+ * ```
+ *
+ * @resource
+ * @product AccessControl
+ */
+export const Acl = Resource<Acl>("Braintrust.Acl");
+
+export const AclProvider = () =>
+  Provider.effect(
+    Acl,
+    Effect.gen(function* () {
+      const create = yield* Acls.createAcl;
+      const get = yield* Acls.getAclByAclId;
+      const listOrg = yield* Acls.aclListOrg;
+      const del = yield* Acls.deleteAclByAclId;
+
+      return {
+        stables: ["id", "object_type", "object_id", "created"],
+        diff: Effect.fn(function* ({ olds, news }) {
+          if (!isResolved(news)) return undefined;
+          if (
+            olds.object_type !== news.object_type ||
+            olds.object_id !== news.object_id ||
+            olds.user_id !== news.user_id ||
+            olds.group_id !== news.group_id ||
+            olds.permission !== news.permission ||
+            olds.restrict_object_type !== news.restrict_object_type ||
+            olds.role_id !== news.role_id
+          ) {
+            return { action: "replace" } as const;
+          }
+        }),
+        list: () =>
+          Effect.gen(function* () {
+            const all: AclAttrs[] = [];
+            let starting_after: string | undefined = undefined;
+            for (let page = 0; page < 100; page++) {
+              const items: readonly AclAttrs[] = yield* listOrg({ starting_after });
+              if (items.length === 0) break;
+              all.push(...items);
+              const next: string | undefined = items[items.length - 1]?.id;
+              if (!next || next === starting_after) break;
+              starting_after = next;
+            }
+            return all;
+          }),
+        read: Effect.fn(function* ({ output }) {
+          if (!output?.id) return undefined;
+          return yield* get({ acl_id: output.id }).pipe(catchNotFound);
+        }),
+        reconcile: Effect.fn(function* ({ news, output }) {
+          const observed = output?.id
+            ? yield* get({ acl_id: output.id }).pipe(catchNotFound)
+            : undefined;
+
+          if (observed !== undefined) {
+            return observed;
+          }
+
+          return yield* create(news);
+        }),
+        delete: Effect.fn(function* ({ output }) {
+          yield* del({ acl_id: output.id }).pipe(ignoreNotFound);
+        }),
+      };
+    }),
+  );

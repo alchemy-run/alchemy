@@ -1,0 +1,42 @@
+---
+title: Setup
+description: Connect alchemy to Braintrust — account, API keys, and profiles.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Sign up at [braintrust.dev](https://www.braintrust.dev) and create an API key under **Settings → API keys** (`https://www.braintrust.dev/app/settings/api-keys`). Install `@alchemy.run/braintrust`:
+
+<PackageManagers add="@alchemy.run/braintrust" />
+
+Register the provider in your stack:
+
+```typescript
+// alchemy.run.ts
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Braintrust.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const project = yield* Braintrust.Project("AppProject", { name: "my-ai-app" });
+    return { projectId: project.id };
+  }),
+);
+```
+
+Run `alchemy profile edit --add Braintrust` and enter your API key (plus optional organization name and API base URL for EU Cloud `https://api-eu.braintrust.dev` or BYOC). Credentials are stored under `~/.alchemy/credentials/<profile>/`.
+
+In CI (`CI=true`), profiles are bypassed. Set `BRAINTRUST_API_KEY`; `BRAINTRUST_ORG_NAME` and `BRAINTRUST_API_URL` are optional.
+
+See [Profiles](/environments/profiles) for how credentials are stored and switched.
+
+## Next steps
+
+- [What is Braintrust?](/braintrust/what-is-braintrust) — core concepts and data planes.
+- [Braintrust overview](/braintrust) — resources and runtime bindings.

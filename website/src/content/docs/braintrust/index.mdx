@@ -1,0 +1,74 @@
+---
+title: Braintrust
+description: AI observability, evaluations, datasets, prompts, functions, and access control as Alchemy resources and typed runtime bindings.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+
+Braintrust is an AI observability and evaluation platform. It stores LLM traces, versioned datasets, prompts, functions, experiments, and automated scoring rules.
+
+With `@alchemy.run/braintrust`, you declare your Braintrust projects, datasets, prompts, functions, scores, automations, and RBAC rules alongside your application code, and bind data-plane capabilities (`Logs.Insert`, `Datasets.Insert`, `Functions.Invoke`, `Proxy.ChatCompletions`, and more) directly into any runtime.
+
+**New to Braintrust?** Start with [What is Braintrust?](/braintrust/what-is-braintrust).
+
+## A quick example
+
+```typescript
+// alchemy.run.ts
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "BraintrustApp",
+  {
+    providers: Braintrust.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const project = yield* Braintrust.Project("AppProject", {
+      name: "support-agent",
+      description: "Production support agent traces and evals",
+    });
+
+    const dataset = yield* Braintrust.Dataset("GoldenQA", {
+      project_id: project.id,
+      name: "golden-qa",
+      description: "Regression evaluation cases",
+    });
+
+    const prompt = yield* Braintrust.Prompt("Classifier", {
+      project_id: project.id,
+      name: "Ticket Classifier",
+      slug: "ticket-classifier",
+      prompt_data: {
+        prompt: {
+          type: "chat",
+          messages: [
+            { role: "system", content: "Classify the user's support ticket." },
+            { role: "user", content: "{{input}}" },
+          ],
+        },
+        options: { model: "gpt-4o-mini" },
+      },
+    });
+
+    return { projectId: project.id, datasetId: dataset.id, promptId: prompt.id };
+  }),
+);
+```
+
+## Out of scope
+
+- **Organizations & Users** (`organizations`, `users`) — pre-existing account root and read-only identity lookups with no create/delete lifecycle.
+- **API Keys** (`api_keys`) — no creation endpoint in the Braintrust OpenAPI spec; use `ServiceToken` or `IngestKey` instead.
+- **Internal / duplicate endpoints** — `getIndex`, GET fetch duplicates (`getDatasetFetch`, `getExperimentFetch`, `getProjectLogFetch`), `updateAclBatch`, and low-level proxy helpers (`proxycredentials`, `proxyPath`).
+- **Workflow Engine & Websites** — Braintrust is an AI observability and evaluation platform with no durable workflow runtime or web hosting surface.
+
+## Where to start
+
+**Want to build?** Connect your organization in [Setup](/braintrust/setup), then explore the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

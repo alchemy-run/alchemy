@@ -1,0 +1,42 @@
+import * as Braintrust from "@alchemy.run/braintrust";
+import { expect } from "@alchemy.run/test";
+import * as AiSecrets from "@distilled.cloud/braintrust/ai_secrets";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { logLevel, test, testName } from "./helpers.ts";
+
+test.provider(
+  "create, update, and delete a Braintrust AiSecret",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = testName("ai-secret", stack.stage);
+
+      const created = yield* stack.deploy(
+        Braintrust.AiSecret("Secret", {
+          name,
+          type: "openai",
+          secret: Redacted.make("sk-test-initial"),
+        }),
+      );
+      expect(created.id).toBeTruthy();
+
+      const fetched = yield* AiSecrets.getAiSecretByAiSecretId({ ai_secret_id: created.id });
+      expect(fetched.id).toBe(created.id);
+
+      const updated = yield* stack.deploy(
+        Braintrust.AiSecret("Secret", {
+          name,
+          type: "openai",
+          secret: Redacted.make("sk-test-updated"),
+        }),
+      );
+      expect(updated.id).toBe(created.id);
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:braintrust", "provider:braintrust:ai-secret", "live"],
+    timeout: 90_000,
+  },
+);

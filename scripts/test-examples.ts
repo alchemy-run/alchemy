@@ -41,6 +41,7 @@ const examples = [
   "./examples/cloudflare-worker",
   "./examples/cloudflare-worker-async",
   "./examples/polar-usage-billing",
+  "./examples/braintrust",
   "./examples/cloudflare-convex-worker",
   "./examples/cloudflare-convex-tanstack-start",
   "./examples/cloudflare-website-tanstack-start",
