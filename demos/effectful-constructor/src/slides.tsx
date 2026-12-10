@@ -176,17 +176,37 @@ const SAID: { who: "business" | "engineers"; text: string }[] = [
 ];
 
 /** Two sides of the table, and the workshop that sits between them. */
-const SIDES: { who: string; hue: string; words: string[]; mono?: boolean }[] = [
+const SIDES: {
+  who: string;
+  hue: string;
+  words: string[];
+  mono?: boolean;
+  /** Lucide's briefcase and code-xml. */
+  icon: React.ReactNode;
+}[] = [
   {
     who: "the business",
     hue: tone.domain,
     words: ["customers", "withdrawals", "fraud", "refunds"],
+    icon: (
+      <>
+        <path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+        <rect width="20" height="14" x="2" y="6" rx="2" />
+      </>
+    ),
   },
   {
     who: "the engineers",
     hue: tone.runtime,
     words: ["row locks", "queues", "databases", "retries"],
     mono: true,
+    icon: (
+      <>
+        <path d="m18 16 4-4-4-4" />
+        <path d="m6 8-4 4 4 4" />
+        <path d="m14.5 4-5 16" />
+      </>
+    ),
   },
 ];
 /** `alone`: the two sides only, one a step, before anything joins them. */
@@ -196,6 +216,8 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
     <div
       style={{
         width: 440,
+        // Both sides the same height, whatever their words.
+        height: 360,
         padding: "30px 38px 36px",
         boxSizing: "border-box",
         borderRadius: 18,
@@ -211,8 +233,23 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
           fontWeight: 600,
           color: s.hue,
           marginBottom: 18,
+          display: "flex",
+          alignItems: "center",
+          gap: 16,
         }}
       >
+        <svg
+          width={40}
+          height={40}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={s.hue}
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {s.icon}
+        </svg>
         {s.who}
       </div>
       {s.words.map((w) => (
@@ -276,7 +313,7 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
               position: "absolute",
               left: 0,
               right: 0,
-              top: 400,
+              top: 470,
               textAlign: "center",
               fontFamily: hand,
               fontSize: 50,
