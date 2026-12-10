@@ -279,6 +279,43 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
     ["view", 336, 0, 3],
     ["policy", 336, 110, -2],
   ];
+  // The line that doesn't get through: where Event Storming will go.
+  const crossed = (on: boolean) => (
+    <div style={{ position: "absolute", inset: 0, ...reveal(on, "fade") }}>
+      <svg width={1640} height={560} style={{ position: "absolute", inset: 0 }}>
+        <line
+          x1={450}
+          y1={290}
+          x2={1190}
+          y2={290}
+          stroke={tone.bad}
+          strokeWidth={4}
+          strokeDasharray="14 12"
+        />
+        <circle cx={820} cy={290} r={62} fill={brand.bg} stroke={tone.bad} strokeWidth={5} />
+        <path
+          d="M 790 260 L 850 320 M 850 260 L 790 320"
+          stroke={tone.bad}
+          strokeWidth={10}
+          strokeLinecap="round"
+        />
+      </svg>
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 470,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 50,
+          color: tone.bad,
+        }}
+      >
+        different concerns, different words
+      </div>
+    </div>
+  );
   return (
     <div style={{ position: "relative", width: 1640, height: 560 }}>
       <div style={{ position: "absolute", left: 0, top: 70 }}>{side(SIDES[0]!)}</div>
@@ -293,43 +330,11 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
         {side(SIDES[1]!)}
       </div>
       {alone ? (
-        // Where event storming will go: for now, a line that doesn't get through.
-        <div style={{ position: "absolute", inset: 0, ...reveal(step >= 2, "fade") }}>
-          <svg width={1640} height={560} style={{ position: "absolute", inset: 0 }}>
-            <line
-              x1={450}
-              y1={290}
-              x2={1190}
-              y2={290}
-              stroke={tone.bad}
-              strokeWidth={4}
-              strokeDasharray="14 12"
-            />
-            <circle cx={820} cy={290} r={62} fill={brand.bg} stroke={tone.bad} strokeWidth={5} />
-            <path
-              d="M 790 260 L 850 320 M 850 260 L 790 320"
-              stroke={tone.bad}
-              strokeWidth={10}
-              strokeLinecap="round"
-            />
-          </svg>
-          <div
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: 470,
-              textAlign: "center",
-              fontFamily: hand,
-              fontSize: 50,
-              color: tone.bad,
-            }}
-          >
-            different concerns, different words
-          </div>
-        </div>
+        crossed(step >= 2)
       ) : (
         <>
+          {/* It starts where the slide before ended, then Event Storming takes the cross's place. */}
+          {crossed(step < 1)}
           <svg
             width={1640}
             height={560}
@@ -378,7 +383,7 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
                 marginTop: 8,
               }}
             >
-              Event storming
+              Event Storming
             </div>
           </div>
           <div
@@ -2572,10 +2577,10 @@ export const slides: Slide[] = [
     id: "bridge",
     center: true,
     act: ROOM,
-    title: "So consultants sold a workshop: event storming",
-    heading: "So consultants sold a workshop: event storming",
+    title: "So consultants sold a workshop: Event Storming",
+    heading: "So consultants sold a workshop: Event Storming",
     notes:
-      "Same two sides of the table: different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: one the business and the engineers can both speak.",
+      "Same two sides of the table: different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called Event Storming, and consultants sold it. The whole point of it is a common language: one the business and the engineers can both speak.",
     build: "The two sides first. Then the workshop between them, then what it gives them.",
     body: () => <Bridge />,
   },
