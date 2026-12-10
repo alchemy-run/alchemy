@@ -181,7 +181,7 @@ const SIDES: {
   hue: string;
   words: string[];
   mono?: boolean;
-  /** Lucide's briefcase and code-xml. */
+  /** A character for each side, drawn on Lucide's 24-unit grid. */
   icon: React.ReactNode;
 }[] = [
   {
@@ -190,8 +190,10 @@ const SIDES: {
     words: ["customers", "withdrawals", "fraud", "refunds"],
     icon: (
       <>
-        <path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
-        <rect width="20" height="14" x="2" y="6" rx="2" />
+        {/* A person in a tie. */}
+        <circle cx="12" cy="7" r="4" />
+        <path d="M4 22v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
+        <path d="M12 15l-1.4 2.2L12 22l1.4-4.8Z" />
       </>
     ),
   },
@@ -202,9 +204,12 @@ const SIDES: {
     mono: true,
     icon: (
       <>
-        <path d="m18 16 4-4-4-4" />
-        <path d="m6 8-4 4 4 4" />
-        <path d="m14.5 4-5 16" />
+        {/* A person in headphones. */}
+        <circle cx="12" cy="8" r="4" />
+        <path d="M6.5 9V8a5.5 5.5 0 0 1 11 0v1" />
+        <rect x="5" y="8" width="2.6" height="4" rx="1.2" />
+        <rect x="16.4" y="8" width="2.6" height="4" rx="1.2" />
+        <path d="M4 22v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1" />
       </>
     ),
   },
@@ -218,6 +223,7 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
         width: 440,
         // Both sides the same height, whatever their words.
         height: 360,
+        position: "relative",
         padding: "30px 38px 36px",
         boxSizing: "border-box",
         borderRadius: 18,
@@ -233,25 +239,24 @@ const Bridge: React.FC<{ alone?: boolean }> = ({ alone }) => {
           fontWeight: 600,
           color: s.hue,
           marginBottom: 18,
-          display: "flex",
-          alignItems: "center",
-          gap: 16,
         }}
       >
-        <svg
-          width={40}
-          height={40}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke={s.hue}
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          {s.icon}
-        </svg>
         {s.who}
       </div>
+      {/* The character, large, in the box's free corner. */}
+      <svg
+        width={130}
+        height={130}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={s.hue}
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ position: "absolute", right: 30, bottom: 34 }}
+      >
+        {s.icon}
+      </svg>
       {s.words.map((w) => (
         <div
           key={w}
