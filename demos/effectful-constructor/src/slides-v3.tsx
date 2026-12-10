@@ -214,7 +214,7 @@ export const WALL: Sticky[] = [
 ];
 export const LEGEND: [keyof typeof NOTE, string][] = [
   ["command", "a request"],
-  ["aggregate", "who decides"],
+  ["aggregate", "the object that decides"],
   ["event", "what happened"],
   ["policy", "whenever… then…"],
   ["view", "what people look at"],

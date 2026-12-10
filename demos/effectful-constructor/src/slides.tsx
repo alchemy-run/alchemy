@@ -1352,7 +1352,7 @@ export const slides: Slide[] = [
     title: "So consultants sold a workshop: event storming",
     heading: "So consultants sold a workshop: event storming",
     notes:
-      "So people came up with a consulting process for this, and sold it. It's called event storming. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is who decides. Purple is a policy: whenever this happens, do that. Green is what people look at. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
+      "So people came up with a consulting process for this, and sold it. It's called event storming. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
     build: "Stick the notes on one at a time, in the order a workshop would.",
     body: () => (
       <Col gap={44} align="center">
@@ -1371,11 +1371,18 @@ export const slides: Slide[] = [
           ))}
         </div>
         <div style={{ display: "flex", gap: 40, fontSize: 28 }}>
-          {LEGEND.map(([kind, what]) => (
-            <span key={kind} style={{ whiteSpace: "nowrap" }}>
-              <span style={{ color: NOTE[kind] }}>■</span> {what}
-            </span>
-          ))}
+          {/* Each colour is explained when its first note goes up, in that order. */}
+          {LEGEND.map(([kind, what]) => ({
+            kind,
+            what,
+            at: WALL.findIndex((n) => n.kind === kind),
+          }))
+            .sort((a, b) => a.at - b.at)
+            .map(({ kind, what, at }) => (
+              <Reveal key={kind} at={at} how="fade" style={{ whiteSpace: "nowrap" }}>
+                <span style={{ color: NOTE[kind] }}>■</span> {what}
+              </Reveal>
+            ))}
         </div>
       </Col>
     ),
@@ -1541,7 +1548,12 @@ export const slides: Slide[] = [
         tints={[{ lines: [5, 12], t: "domain" }]}
         marks={[{ find: "decide", t: "domain" }]}
         pins={[
-          { find: "Domain.Aggregate(", kind: "aggregate", text: "Account", say: "who decides" },
+          {
+            find: "Domain.Aggregate(",
+            kind: "aggregate",
+            text: "Account",
+            say: "the object that decides",
+          },
           {
             find: "WithdrawMoney: (account, cmd)",
             kind: "command",
