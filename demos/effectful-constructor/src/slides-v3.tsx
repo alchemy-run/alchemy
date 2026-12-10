@@ -2,6 +2,7 @@ import React from "react";
 import * as K from "./code.ts";
 import { DomainGraph } from "./domain.tsx";
 import { Layers, slides as v2, type Slide, TERMINAL } from "./slides-v2.tsx";
+import { reveal, useSteps } from "./step.tsx";
 import { brand, hand, mono, serif, tone, type Tone } from "./theme.ts";
 import { C, Code, Col, Statement } from "./ui.tsx";
 
@@ -57,6 +58,9 @@ export const Failing: React.FC<{
     25 + lh * code.split("\n").findIndex((line) => line.includes(text)) + lh / 2;
   const y = at(find);
   const LEAD = 110;
+  // The cause first, when there is one, then the error it leads to.
+  const errorAt = cause ? 2 : 1;
+  const step = useSteps(errorAt);
   return (
     <div style={{ display: "flex", alignItems: "flex-start", width: "100%" }}>
       <Code
@@ -64,16 +68,18 @@ export const Failing: React.FC<{
         size={size}
         labelWidth={0}
         marks={[
-          { find, t: "bad" },
+          { find, t: "bad", at: errorAt },
           ...(cause ? [{ find: cause.find, t: "construct" as const }] : []),
         ]}
       />
       <div style={{ position: "relative", flex: 1, minWidth: 0, alignSelf: "stretch" }}>
         <svg width={LEAD} height={y + 20} style={{ position: "absolute", left: 0, top: 0 }}>
-          <line x1={0} y1={y} x2={LEAD} y2={y} stroke={tone.bad} strokeWidth={3} />
-          <circle cx={4} cy={y} r={6} fill={tone.bad} />
+          <g style={reveal(step >= errorAt, "fade")}>
+            <line x1={0} y1={y} x2={LEAD} y2={y} stroke={tone.bad} strokeWidth={3} />
+            <circle cx={4} cy={y} r={6} fill={tone.bad} />
+          </g>
           {cause ? (
-            <>
+            <g style={reveal(step >= 1, "fade")}>
               <line
                 x1={0}
                 y1={at(cause.find)}
@@ -83,7 +89,7 @@ export const Failing: React.FC<{
                 strokeWidth={3}
               />
               <circle cx={4} cy={at(cause.find)} r={6} fill={tone.construct} />
-            </>
+            </g>
           ) : null}
         </svg>
         {cause ? (
@@ -96,12 +102,21 @@ export const Failing: React.FC<{
               fontSize: 46,
               color: tone.construct,
               whiteSpace: "nowrap",
+              ...reveal(step >= 1, "left"),
             }}
           >
             {cause.label}
           </div>
         ) : null}
-        <div style={{ position: "absolute", left: LEAD, right: 0, top: y - 58 }}>
+        <div
+          style={{
+            position: "absolute",
+            left: LEAD,
+            right: 0,
+            top: y - 58,
+            ...reveal(step >= errorAt, "rise"),
+          }}
+        >
           <div
             style={{
               padding: "24px 32px 28px",
@@ -134,32 +149,37 @@ export const Failing: React.FC<{
 };
 
 export type Line = [mark: string, text: string, t?: Tone];
-export const Terminal: React.FC<{ lines: Line[]; size?: number; width?: number }> = ({
-  lines,
-  size = 30,
-  width = 1300,
-}) => (
-  <div
-    style={{
-      fontFamily: mono,
-      fontSize: size,
-      lineHeight: 1.55,
-      padding: "30px 48px",
-      width,
-      background: brand.bgElevated,
-      border: `1px solid ${brand.border}`,
-      borderRadius: 14,
-      whiteSpace: "pre",
-    }}
-  >
-    {lines.map(([mark, text, t], i) => (
-      <div key={i} style={{ minHeight: "1.55em" }}>
-        <span style={{ color: t ? tone[t] : brand.fgDim }}>{mark}</span>
-        <span style={{ color: t === "muted" ? brand.fgMuted : brand.fg }}>{text}</span>
-      </div>
-    ))}
-  </div>
-);
+export const Terminal: React.FC<{
+  lines: Line[];
+  size?: number;
+  width?: number;
+  /** The step each line appears on, by index. Lines left out are there from the start. */
+  at?: Record<number, number>;
+}> = ({ lines, size = 30, width = 1300, at = {} }) => {
+  const step = useSteps(Math.max(0, ...Object.values(at)));
+  return (
+    <div
+      style={{
+        fontFamily: mono,
+        fontSize: size,
+        lineHeight: 1.55,
+        padding: "30px 48px",
+        width,
+        background: brand.bgElevated,
+        border: `1px solid ${brand.border}`,
+        borderRadius: 14,
+        whiteSpace: "pre",
+      }}
+    >
+      {lines.map(([mark, text, t], i) => (
+        <div key={i} style={{ minHeight: "1.55em", ...reveal(step >= (at[i] ?? 0), "fade") }}>
+          <span style={{ color: t ? tone[t] : brand.fgDim }}>{mark}</span>
+          <span style={{ color: t === "muted" ? brand.fgMuted : brand.fg }}>{text}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 export const AGAIN: Line[] = [
   ...(TERMINAL as Line[]),
@@ -221,12 +241,17 @@ export const CLOUD: typeof SWAP = [
   ["+", '  ClusterHetzner.ServerPool("Default", …);', "Hetzner"],
 ];
 
-export const Diff: React.FC<{ lines: typeof SWAP; size?: number; width?: number }> = ({
-  lines,
-  size = 30,
-  width,
-}) => {
+export const Diff: React.FC<{
+  lines: typeof SWAP;
+  size?: number;
+  width?: number;
+  /** The step its first added line appears on; the rest follow, one a step. */
+  from?: number;
+}> = ({ lines, size = 30, width, from = 1 }) => {
   const lh = Math.round(size * 1.75);
+  const added = lines.filter(([sign]) => sign === "+");
+  const atOf = (line: (typeof lines)[number]) => (line[0] === "+" ? from + added.indexOf(line) : 0);
+  const step = useSteps(from + added.length - 1);
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
       <div
@@ -242,7 +267,8 @@ export const Diff: React.FC<{ lines: typeof SWAP; size?: number; width?: number 
           whiteSpace: "pre",
         }}
       >
-        {lines.map(([sign, code]) => {
+        {lines.map((line) => {
+          const [sign, code] = line;
           const hue = sign === "-" ? tone.bad : sign === "+" ? tone.good : undefined;
           return (
             <div
@@ -254,6 +280,7 @@ export const Diff: React.FC<{ lines: typeof SWAP; size?: number; width?: number 
                 borderLeft: `6px solid ${hue ?? "transparent"}`,
                 background: hue ? `color-mix(in srgb, ${hue} 16%, transparent)` : undefined,
                 color: hue ? brand.fg : brand.fgMuted,
+                ...reveal(step >= atOf(line), "fade"),
               }}
             >
               <span style={{ display: "inline-block", width: size, color: hue }}>{sign}</span>
@@ -263,21 +290,25 @@ export const Diff: React.FC<{ lines: typeof SWAP; size?: number; width?: number 
         })}
       </div>
       <div style={{ paddingTop: 17 }}>
-        {lines.map(([sign, code, label]) => (
-          <div
-            key={code}
-            style={{
-              height: lh,
-              lineHeight: `${lh}px`,
-              fontFamily: hand,
-              fontSize: Math.round(size * 1.45),
-              whiteSpace: "nowrap",
-              color: sign === "-" ? tone.bad : tone.good,
-            }}
-          >
-            {label ? `← ${label}` : ""}
-          </div>
-        ))}
+        {lines.map((line) => {
+          const [sign, code, label] = line;
+          return (
+            <div
+              key={code}
+              style={{
+                ...reveal(step >= atOf(line), "left"),
+                height: lh,
+                lineHeight: `${lh}px`,
+                fontFamily: hand,
+                fontSize: Math.round(size * 1.45),
+                whiteSpace: "nowrap",
+                color: sign === "-" ? tone.bad : tone.good,
+              }}
+            >
+              {label ? `← ${label}` : ""}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

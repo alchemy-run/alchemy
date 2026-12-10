@@ -13,6 +13,7 @@ import {
   Terminal,
   WALL,
 } from "./slides-v3.tsx";
+import { Reveal, reveal, useSteps } from "./step.tsx";
 import { brand, hand, mono, serif, tone, type Tone } from "./theme.ts";
 import { C, Code, Col, type Mark, Statement, type Tint } from "./ui.tsx";
 
@@ -95,7 +96,10 @@ const Noted: React.FC<{
   marks?: Mark[];
   w?: number;
   h?: number;
-}> = ({ code, size, pins, tints, marks = [], w = 200, h = 150 }) => {
+  /** The step its first note is stuck on; the rest follow, one a step. */
+  from?: number;
+}> = ({ code, size, pins, tints, marks = [], w = 200, h = 150, from = 1 }) => {
+  const step = useSteps(from + pins.length - 1);
   const lh = Math.round(size * 1.55);
   const lines = code.split("\n");
   const at = (find: string) => 25 + lh * lines.findIndex((l) => l.includes(find)) + lh / 2;
@@ -125,11 +129,18 @@ const Noted: React.FC<{
         size={size}
         labelWidth={0}
         tints={tints}
-        marks={[...pins.map((p) => ({ find: p.find, t: INK[p.kind] })), ...marks]}
+        marks={[...pins.map((p, i) => ({ find: p.find, t: INK[p.kind], at: from + i })), ...marks]}
       />
       {pins.map((p, i) => (
         <React.Fragment key={p.find}>
-          <div style={{ position: "absolute", left: lefts[i], top: placed[i] }}>
+          <div
+            style={{
+              position: "absolute",
+              left: lefts[i],
+              top: placed[i],
+              ...reveal(step >= from + i, "slap"),
+            }}
+          >
             <Sticky
               kind={p.kind}
               w={w}
@@ -154,6 +165,7 @@ const Noted: React.FC<{
                 fontSize: 36,
                 lineHeight: 1.05,
                 color: NOTE[p.kind],
+                ...reveal(step >= from + i, "left"),
               }}
             >
               {p.say}
@@ -259,6 +271,8 @@ const Seat: React.FC<{ name: string; you?: boolean }> = ({ name, you }) => (
 const Inverted: React.FC = () => {
   const COL = [260, 1000];
   const ROW = [90, 400];
+  // Before; then you move down and across; then the agent takes your old seat.
+  const step = useSteps(2);
   return (
     <div style={{ position: "relative", width: 1560, height: 590 }}>
       {["says what should happen", "builds it"].map((role, c) => (
@@ -291,6 +305,7 @@ const Inverted: React.FC = () => {
             fontSize: 50,
             fontWeight: 600,
             color: r ? brand.fg : brand.fgDim,
+            ...reveal(step >= r, "fade"),
           }}
         >
           {when}
@@ -305,9 +320,10 @@ const Inverted: React.FC = () => {
             <path d="M0,0 L10,5 L0,10 z" fill={brand.fgDim} />
           </marker>
         </defs>
-        {ROW.map((y) => (
+        {ROW.map((y, r) => (
           <line
             key={y}
+            style={reveal(step >= 2 * r, "fade")}
             x1={COL[0]! + 540}
             y1={y + 75}
             x2={COL[1]! - 22}
@@ -319,6 +335,7 @@ const Inverted: React.FC = () => {
         ))}
         {/* You change seats. */}
         <line
+          style={reveal(step >= 1, "fade")}
           x1={COL[1]! + 150}
           y1={ROW[0]! + 160}
           x2={COL[0]! + 400}
@@ -335,10 +352,10 @@ const Inverted: React.FC = () => {
       <div style={{ position: "absolute", left: COL[1], top: ROW[0] }}>
         <Seat name="You" you />
       </div>
-      <div style={{ position: "absolute", left: COL[0], top: ROW[1] }}>
+      <div style={{ position: "absolute", left: COL[0], top: ROW[1], ...reveal(step >= 1) }}>
         <Seat name="You" you />
       </div>
-      <div style={{ position: "absolute", left: COL[1], top: ROW[1] }}>
+      <div style={{ position: "absolute", left: COL[1], top: ROW[1], ...reveal(step >= 2) }}>
         <Seat name="An agent" />
       </div>
       <div
@@ -349,6 +366,7 @@ const Inverted: React.FC = () => {
           fontFamily: hand,
           fontSize: 46,
           color: tone.construct,
+          ...reveal(step >= 1, "fade"),
         }}
       >
         you changed seats
@@ -379,44 +397,57 @@ const BROKEN_NOTES: Record<number, [string, "bad" | "good"]> = {
   1: ["the shortest sequence that breaks it", "bad"],
   7: ["a regression test, written for you", "good"],
 };
-const Report: React.FC = () => (
-  <div
-    style={{
-      fontFamily: mono,
-      fontSize: 25,
-      lineHeight: 1.62,
-      padding: "30px 44px",
-      width: 1640,
-      boxSizing: "border-box",
-      background: brand.bgElevated,
-      border: `1px solid ${brand.border}`,
-      borderRadius: 14,
-      whiteSpace: "pre",
-    }}
-  >
-    {K.BROKEN.map((line, i) => {
-      const note = BROKEN_NOTES[i];
-      return (
-        <div key={i} style={{ minHeight: "1.62em", color: i >= 7 ? tone.good : brand.fg }}>
-          {i === 0 ? <C t="bad">{line}</C> : i === 5 ? <C t="muted">{line}</C> : line}
-          {note ? (
-            <span
-              style={{
-                fontFamily: hand,
-                fontSize: 40,
-                lineHeight: 1,
-                marginLeft: 32,
-                color: tone[note[1]],
-              }}
-            >
-              ← {note[0]}
-            </span>
-          ) : null}
-        </div>
-      );
-    })}
-  </div>
-);
+const Report: React.FC = () => {
+  // What broke, a word about it, then the story it wrote, and a word about that.
+  const step = useSteps(3);
+  return (
+    <div
+      style={{
+        fontFamily: mono,
+        fontSize: 25,
+        lineHeight: 1.62,
+        padding: "30px 44px",
+        width: 1640,
+        boxSizing: "border-box",
+        background: brand.bgElevated,
+        border: `1px solid ${brand.border}`,
+        borderRadius: 14,
+        whiteSpace: "pre",
+      }}
+    >
+      {K.BROKEN.map((line, i) => {
+        const note = BROKEN_NOTES[i];
+        return (
+          <div
+            key={i}
+            style={{
+              minHeight: "1.62em",
+              color: i >= 7 ? tone.good : brand.fg,
+              ...reveal(step >= (i >= 5 ? 2 : 0), "fade"),
+            }}
+          >
+            {i === 0 ? <C t="bad">{line}</C> : i === 5 ? <C t="muted">{line}</C> : line}
+            {note ? (
+              <span
+                style={{
+                  fontFamily: hand,
+                  fontSize: 40,
+                  lineHeight: 1,
+                  marginLeft: 32,
+                  color: tone[note[1]],
+                  display: "inline-block",
+                  ...reveal(step >= (i >= 5 ? 3 : 1), "left"),
+                }}
+              >
+                ← {note[0]}
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 /** Code, and what the framework writes for you from it, joined to the lines it comes from. */
 const Derived: React.FC<{
@@ -438,20 +469,22 @@ const Derived: React.FC<{
     tops.push(Math.max(at(c.find) - 40, prev + 24));
   }
   const height = tops.at(-1)! + CARD + cards.at(-1)!.lines.length * 38 + 90;
+  // One card a step, then the remark under them.
+  const step = useSteps(cards.length + 1);
   return (
     <div style={{ display: "flex", alignItems: "flex-start" }}>
       <Code
         code={code}
         size={size}
         labelWidth={0}
-        marks={cards.flatMap((c) =>
-          [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t })),
+        marks={cards.flatMap((c, i) =>
+          [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t, at: i + 1 })),
         )}
       />
       <div style={{ position: "relative", flex: 1, minWidth: 560, height }}>
         <svg width={LEAD} height={height} style={{ position: "absolute", left: 0, top: 0 }}>
           {cards.map((c, i) => (
-            <g key={c.find}>
+            <g key={c.find} style={reveal(step >= i + 1, "fade")}>
               <line
                 x1={4}
                 y1={at(c.find)}
@@ -490,6 +523,7 @@ const Derived: React.FC<{
               borderRadius: 14,
               border: `2px solid ${tone[c.t]}`,
               background: brand.bgElevated,
+              ...reveal(step >= i + 1, "right"),
             }}
           >
             <div
@@ -522,6 +556,7 @@ const Derived: React.FC<{
             fontFamily: hand,
             fontSize: 46,
             color: tone.construct,
+            ...reveal(step >= cards.length + 1, "fade"),
           }}
         >
           {note}
@@ -532,43 +567,51 @@ const Derived: React.FC<{
 };
 
 /** The stack, with an arrow from the domain down into infrastructure. */
-const Descent: React.FC = () => (
-  <div style={{ position: "relative" }}>
-    <Layers
-      active={["domain", "infra"]}
-      what={{
-        ai: "another talk",
-        domain: "what the business said",
-        infra: "what it runs on, and what it talks to",
-      }}
-    />
-    <svg width={1700} height={700} style={{ position: "absolute", inset: 0 }}>
-      <path
-        d="M 1560 330 C 1650 380, 1650 470, 1570 520"
-        fill="none"
-        stroke={tone.construct}
-        strokeWidth={5}
-        strokeDasharray="14 10"
+const Descent: React.FC = () => {
+  const step = useSteps(1);
+  return (
+    <div style={{ position: "relative" }}>
+      <Layers
+        active={["domain", "infra"]}
+        what={{
+          ai: "another talk",
+          domain: "what the business said",
+          infra: "what it runs on, and what it talks to",
+        }}
       />
-      <path d="M 1590 498 L 1556 530 L 1600 536 z" fill={tone.construct} />
-    </svg>
-    <div
-      style={{
-        position: "absolute",
-        left: 1470,
-        top: 395,
-        width: 150,
-        fontFamily: hand,
-        fontSize: 44,
-        lineHeight: 1,
-        textAlign: "right",
-        color: tone.construct,
-      }}
-    >
-      Layers
+      <svg
+        width={1700}
+        height={700}
+        style={{ position: "absolute", inset: 0, ...reveal(step >= 1, "fade") }}
+      >
+        <path
+          d="M 1560 330 C 1650 380, 1650 470, 1570 520"
+          fill="none"
+          stroke={tone.construct}
+          strokeWidth={5}
+          strokeDasharray="14 10"
+        />
+        <path d="M 1590 498 L 1556 530 L 1600 536 z" fill={tone.construct} />
+      </svg>
+      <div
+        style={{
+          position: "absolute",
+          left: 1470,
+          top: 395,
+          width: 150,
+          fontFamily: hand,
+          fontSize: 44,
+          lineHeight: 1,
+          textAlign: "right",
+          color: tone.construct,
+          ...reveal(step >= 1, "fade"),
+        }}
+      >
+        Layers
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 /** A business process, the rules it acts through, and the rules that steer it back. */
 const Reach: React.FC = () => {
@@ -602,6 +645,9 @@ const Reach: React.FC = () => {
   ];
   const NW = 132;
   const NY = top(1) + 54;
+  // The process; what it reads; what it sends; its tool; what comes back; and the steer.
+  const step = useSteps(5);
+  const on = (n: number, how: "fade" | "rise" | "slap" = "fade") => reveal(step >= n, how);
   const edge = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed = false) => {
     const a = Math.atan2(y2 - y1, x2 - x1);
     const head = [0.5, -0.5].map(
@@ -656,14 +702,18 @@ const Reach: React.FC = () => {
         </div>
       ))}
       <svg width={W} height={H} style={{ position: "absolute", inset: 0 }}>
-        {edge(90, 150, 82, NY - 4, NOTE.view)}
-        {edge(210, 150, 230, NY - 4, NOTE.command)}
-        {edge(296, NY + 55, 312, NY + 55, NOTE.event)}
-        {edge(444, NY + 55, 460, NY + 55, NOTE.policy)}
-        {edge(526, NY - 4, 400, 156, tone.construct, true)}
-        {edge(430, 104, 474, 104, tone.ai)}
-        {edge(640, 150, 640, top(2) + 60, tone.ai)}
-        {edge(270, top(1) + BAND, 270, top(2) + 60, tone.domain)}
+        <g style={on(1)}>{edge(90, 150, 82, NY - 4, NOTE.view)}</g>
+        <g style={on(2)}>{edge(210, 150, 230, NY - 4, NOTE.command)}</g>
+        <g style={on(4)}>
+          {edge(296, NY + 55, 312, NY + 55, NOTE.event)}
+          {edge(444, NY + 55, 460, NY + 55, NOTE.policy)}
+        </g>
+        <g style={on(5)}>{edge(526, NY - 4, 400, 156, tone.construct, true)}</g>
+        <g style={on(3)}>
+          {edge(430, 104, 474, 104, tone.ai)}
+          {edge(640, 150, 640, top(2) + 60, tone.ai)}
+          {edge(270, top(1) + BAND, 270, top(2) + 60, tone.domain)}
+        </g>
       </svg>
       <div style={{ ...box(tone.ai), left: 16, top: 58, width: 414, height: 92 }}>
         <div style={{ fontFamily: serif, fontSize: 31, fontWeight: 600, color: tone.ai }}>
@@ -671,14 +721,19 @@ const Reach: React.FC = () => {
         </div>
         <div style={{ fontSize: 21, color: brand.fgMuted }}>a business process: prose</div>
       </div>
-      <div style={{ ...box(tone.ai), left: 478, top: 58, width: 196, height: 92 }}>
+      <div
+        style={{ ...box(tone.ai), left: 478, top: 58, width: 196, height: 92, ...on(3, "rise") }}
+      >
         <div style={{ fontFamily: serif, fontSize: 28, fontWeight: 600, color: tone.ai }}>
           SaveReport
         </div>
         <div style={{ fontSize: 21, color: brand.fgMuted }}>a tool</div>
       </div>
       {NOTES.map(([kind, text, x], n) => (
-        <div key={text} style={{ position: "absolute", left: x, top: NY }}>
+        <div
+          key={text}
+          style={{ position: "absolute", left: x, top: NY, ...on([1, 2, 4, 4][n]!, "slap") }}
+        >
           <Sticky kind={kind} w={NW} h={110} size={26} tilt={[-3, 2, -2, 3][n]}>
             {text}
           </Sticky>
@@ -693,17 +748,36 @@ const Reach: React.FC = () => {
           fontSize: 38,
           lineHeight: 1,
           color: tone.construct,
+          ...on(5),
         }}
       >
         steers
       </div>
-      <div style={{ ...box(tone.iac), left: 30, top: top(2) + 62, width: 300, height: 92 }}>
+      <div
+        style={{
+          ...box(tone.iac),
+          left: 30,
+          top: top(2) + 62,
+          width: 300,
+          height: 92,
+          ...on(3, "rise"),
+        }}
+      >
         <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
           Durable Objects
         </div>
         <div style={{ fontSize: 21, color: brand.fgMuted }}>where the model lives</div>
       </div>
-      <div style={{ ...box(tone.iac), left: 434, top: top(2) + 62, width: 240, height: 92 }}>
+      <div
+        style={{
+          ...box(tone.iac),
+          left: 434,
+          top: top(2) + 62,
+          width: 240,
+          height: 92,
+          ...on(3, "rise"),
+        }}
+      >
         <div style={{ fontFamily: serif, fontSize: 30, fontWeight: 600, color: tone.iac }}>
           Reports
         </div>
@@ -732,10 +806,12 @@ const Grounding: React.FC = () => {
   const BH = 150;
   const M = { x: 560, y: 150, w: 520, h: 330 };
   const mid = { x: M.x + M.w / 2, y: M.y + M.h / 2 };
+  // The model alone, then one need at a time, then what joins them.
+  const step = useSteps(WORLD.length + 1);
   return (
     <div style={{ position: "relative", width: 1640, height: 750 }}>
       <svg width={1640} height={750} style={{ position: "absolute", inset: 0 }}>
-        {WORLD.map((b) => {
+        {WORLD.map((b, i) => {
           const below = b.y > M.y + M.h;
           const left = b.x < M.x;
           const [x1, y1] = below
@@ -743,7 +819,7 @@ const Grounding: React.FC = () => {
             : [left ? M.x : M.x + M.w, mid.y + (b.y < mid.y ? -70 : 70)];
           const [x2, y2] = below ? [mid.x, b.y] : [left ? b.x + BW : b.x, b.y + BH / 2];
           return (
-            <g key={b.name}>
+            <g key={b.name} style={reveal(step >= i + 1, "fade")}>
               <line
                 x1={x1}
                 y1={y1}
@@ -786,7 +862,7 @@ const Grounding: React.FC = () => {
           ))}
         </div>
       </div>
-      {WORLD.map((b) => (
+      {WORLD.map((b, i) => (
         <div
           key={b.name}
           style={{
@@ -800,6 +876,7 @@ const Grounding: React.FC = () => {
             borderRadius: 16,
             border: `2px solid ${b.hue}`,
             background: brand.bgElevated,
+            ...reveal(step >= i + 1),
           }}
         >
           <div style={{ fontFamily: serif, fontSize: 38, fontWeight: 600, color: b.hue }}>
@@ -817,6 +894,7 @@ const Grounding: React.FC = () => {
           fontSize: 46,
           lineHeight: 1.05,
           color: tone.construct,
+          ...reveal(step >= WORLD.length + 1, "fade"),
         }}
       >
         every dashed line
@@ -829,102 +907,121 @@ const Grounding: React.FC = () => {
 
 /** One subject's key, and the copies of what it sealed. */
 const COPIES = ["in the event", "in the state", "in every backup"];
-const Shredding: React.FC = () => (
-  <div style={{ width: 1640 }}>
-    <div style={{ display: "flex", marginLeft: 470, marginBottom: 18 }}>
-      {COPIES.map((c) => (
-        <div
-          key={c}
-          style={{
-            width: 390,
-            fontSize: 24,
-            letterSpacing: 3,
-            textTransform: "uppercase",
-            fontWeight: 600,
-            color: brand.fgMuted,
-          }}
-        >
-          {c}
-        </div>
-      ))}
-    </div>
-    {(
-      [
-        ["Sam's key", "deleted", "an address that never opens again", true],
-        ["Alex's key", "one key per customer", "2 Side St", false],
-      ] as const
-    ).map(([key, sub, value, gone]) => {
-      const hue = gone ? tone.bad : tone.construct;
-      return (
-        <div key={key} style={{ display: "flex", alignItems: "center", marginBottom: 44 }}>
+const Shredding: React.FC = () => {
+  // Both keys open what they sealed. Then Sam's is deleted.
+  const step = useSteps(1);
+  const EASE = "all 450ms ease-out";
+  return (
+    <div style={{ width: 1640 }}>
+      <div style={{ display: "flex", marginLeft: 470, marginBottom: 18 }}>
+        {COPIES.map((c) => (
           <div
+            key={c}
             style={{
-              width: 330,
-              boxSizing: "border-box",
-              padding: "22px 28px",
-              borderRadius: 16,
-              border: `3px ${gone ? "dashed" : "solid"} ${hue}`,
-              background: `color-mix(in srgb, ${hue} 12%, ${brand.bg})`,
+              width: 390,
+              fontSize: 24,
+              letterSpacing: 3,
+              textTransform: "uppercase",
+              fontWeight: 600,
+              color: brand.fgMuted,
             }}
           >
+            {c}
+          </div>
+        ))}
+      </div>
+      {(
+        [
+          ["Sam's key", "1 Main St", true],
+          ["Alex's key", "2 Side St", false],
+        ] as const
+      ).map(([key, value, shredded]) => {
+        const gone = shredded && step >= 1;
+        const sub = gone ? "deleted" : "one key per customer";
+        const hue = gone ? tone.bad : tone.construct;
+        return (
+          <div key={key} style={{ display: "flex", alignItems: "center", marginBottom: 44 }}>
             <div
               style={{
-                fontFamily: serif,
-                fontSize: 46,
-                fontWeight: 600,
-                color: hue,
-                textDecoration: gone ? "line-through" : undefined,
+                width: 330,
+                boxSizing: "border-box",
+                padding: "22px 28px",
+                borderRadius: 16,
+                border: `3px ${gone ? "dashed" : "solid"} ${hue}`,
+                background: `color-mix(in srgb, ${hue} 12%, ${brand.bg})`,
+                transition: EASE,
               }}
             >
-              {key}
-            </div>
-            <div style={{ fontFamily: hand, fontSize: 38, lineHeight: 1, color: hue }}>{sub}</div>
-          </div>
-          <div style={{ width: 140, height: 3, background: hue, opacity: gone ? 0.5 : 1 }} />
-          {COPIES.map((c) => (
-            <div key={c} style={{ width: 390 }}>
               <div
                 style={{
-                  width: 356,
-                  boxSizing: "border-box",
-                  padding: "18px 22px",
-                  borderRadius: 12,
-                  border: `2px solid ${gone ? brand.border : hue}`,
-                  background: brand.bgElevated,
+                  fontFamily: serif,
+                  fontSize: 46,
+                  fontWeight: 600,
+                  color: hue,
+                  transition: EASE,
+                  textDecoration: gone ? "line-through" : undefined,
                 }}
               >
-                <div style={{ fontFamily: mono, fontSize: 22, color: brand.fgMuted }}>
-                  AddressSet
-                </div>
+                {key}
+              </div>
+              <div style={{ fontFamily: hand, fontSize: 38, lineHeight: 1, color: hue }}>{sub}</div>
+            </div>
+            <div
+              style={{
+                width: 140,
+                height: 3,
+                background: hue,
+                opacity: gone ? 0.5 : 1,
+                transition: EASE,
+              }}
+            />
+            {COPIES.map((c) => (
+              <div key={c} style={{ width: 390 }}>
                 <div
                   style={{
-                    fontFamily: mono,
-                    fontSize: 26,
-                    marginTop: 6,
-                    color: gone ? brand.fgDim : brand.fg,
+                    width: 356,
+                    boxSizing: "border-box",
+                    padding: "18px 22px",
+                    borderRadius: 12,
+                    border: `2px solid ${gone ? brand.border : hue}`,
+                    background: brand.bgElevated,
+                    transition: EASE,
                   }}
                 >
-                  {gone ? "8f3a·c21e·70bd·…" : `"${value}"`}
-                </div>
-                <div
-                  style={{
-                    fontFamily: hand,
-                    fontSize: 34,
-                    lineHeight: 1.1,
-                    marginTop: 4,
-                    color: hue,
-                  }}
-                >
-                  {gone ? "can't be opened" : "opens"}
+                  <div style={{ fontFamily: mono, fontSize: 22, color: brand.fgMuted }}>
+                    AddressSet
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: mono,
+                      fontSize: 26,
+                      marginTop: 6,
+                      color: gone ? brand.fgDim : brand.fg,
+                      transition: EASE,
+                    }}
+                  >
+                    {gone ? "8f3a·c21e·70bd·…" : `"${value}"`}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: hand,
+                      fontSize: 34,
+                      lineHeight: 1.1,
+                      marginTop: 4,
+                      color: hue,
+                    }}
+                  >
+                    {gone ? "can't be opened" : "opens"}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
-        </div>
-      );
-    })}
-  </div>
-);
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 export const slides: Slide[] = [
   {
@@ -978,10 +1075,10 @@ export const slides: Slide[] = [
           <span style={{ color: tone.runtime }}>the engineers</span>
         </div>
         <Col gap={20}>
-          {SAID.map((s) => (
-            <Bubble key={s.text} who={s.who}>
-              {s.text}
-            </Bubble>
+          {SAID.map((s, i) => (
+            <Reveal key={s.text} at={i} how={s.who === "engineers" ? "right" : "left"}>
+              <Bubble who={s.who}>{s.text}</Bubble>
+            </Reveal>
           ))}
         </Col>
       </div>
@@ -999,12 +1096,17 @@ export const slides: Slide[] = [
     body: () => (
       <Col gap={44} align="center">
         <div style={{ position: "relative", width: 1440, height: 520 }}>
-          {WALL.map((n) => (
-            <div key={n.text} style={{ position: "absolute", left: n.x, top: n.y }}>
+          {WALL.map((n, i) => (
+            <Reveal
+              key={n.text}
+              at={i}
+              how="slap"
+              style={{ position: "absolute", left: n.x, top: n.y }}
+            >
               <Sticky kind={n.kind} tilt={n.tilt} size={n.text.length > 24 ? 33 : 42}>
                 {n.text}
               </Sticky>
-            </div>
+            </Reveal>
           ))}
         </div>
         <div style={{ display: "flex", gap: 40, fontSize: 28 }}>
@@ -1028,9 +1130,10 @@ export const slides: Slide[] = [
     build: "One line at a time: the words, then the note it becomes.",
     body: () => (
       <Col gap={34}>
-        {SENTENCE.map((s) => (
+        {SENTENCE.map((s, i) => (
           <div key={s.word} style={{ display: "flex", alignItems: "center", width: 1640 }}>
-            <div
+            <Reveal
+              at={2 * i}
               style={{
                 flex: 1,
                 fontFamily: serif,
@@ -1040,22 +1143,30 @@ export const slides: Slide[] = [
               }}
             >
               <span style={{ color: NOTE[s.kind] }}>{s.word}</span> {s.rest}
-            </div>
-            <svg width={110} height={20}>
-              <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
-            </svg>
-            <Sticky
-              kind={s.kind}
-              w={230}
-              h={170}
-              size={38}
-              tilt={s.kind === "command" ? 1.5 : -1.5}
+            </Reveal>
+            <Reveal at={2 * i + 1} how="fade">
+              <svg width={110} height={20}>
+                <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
+              </svg>
+            </Reveal>
+            <Reveal at={2 * i + 1} how="slap">
+              <Sticky
+                kind={s.kind}
+                w={230}
+                h={170}
+                size={38}
+                tilt={s.kind === "command" ? 1.5 : -1.5}
+              >
+                {s.note}
+              </Sticky>
+            </Reveal>
+            <Reveal
+              at={2 * i + 1}
+              how="left"
+              style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}
             >
-              {s.note}
-            </Sticky>
-            <div style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}>
               {s.what}
-            </div>
+            </Reveal>
           </div>
         ))}
       </Col>
@@ -1094,12 +1205,13 @@ export const slides: Slide[] = [
     build: "The wall first, as it was. Then the name appears under each note.",
     body: () => (
       <div style={{ position: "relative", width: 1440, height: 580 }}>
-        {WALL.map((n) => (
+        {WALL.map((n, i) => (
           <div key={n.text} style={{ position: "absolute", left: n.x, top: n.y, width: 250 }}>
             <Sticky kind={n.kind} tilt={n.tilt} size={n.text.length > 24 ? 33 : 42}>
               {n.text}
             </Sticky>
-            <div
+            <Reveal
+              at={i + 1}
               style={{
                 marginTop: 18,
                 textAlign: "center",
@@ -1110,7 +1222,7 @@ export const slides: Slide[] = [
               }}
             >
               Domain.{n.kind[0]!.toUpperCase() + n.kind.slice(1)}
-            </div>
+            </Reveal>
           </div>
         ))}
       </div>
@@ -1216,6 +1328,7 @@ export const slides: Slide[] = [
         <Noted
           code={K.STORY}
           size={24}
+          from={3}
           pins={[
             { find: "Story.given", kind: "event", text: "Money deposited", say: "given" },
             { find: "Story.when", kind: "command", text: "Withdraw money", say: "when" },
@@ -1353,7 +1466,7 @@ export const slides: Slide[] = [
     body: () => (
       <Col gap={22} align="flex-start">
         <Diff lines={SWAP} size={25} width={1020} />
-        <Diff lines={CLOUD} size={25} width={1020} />
+        <Diff lines={CLOUD} size={25} width={1020} from={5} />
       </Col>
     ),
   },
@@ -1384,6 +1497,7 @@ export const slides: Slide[] = [
           code={K.LEDGER_DYNAMO}
           size={22}
           labelWidth={400}
+          from={2}
           tints={[{ lines: [4, 8], t: "iac" }]}
           marks={[
             { find: "AWS.DynamoDB.Table(", t: "iac", label: "a resource: a real table" },
@@ -1632,7 +1746,7 @@ export const slides: Slide[] = [
     notes:
       "And then it deploys. Alchemy compares the program with what's in the cloud, plans what has to change, and makes it so: the bucket, the Worker, and the binding between them. Run it again and nothing happens, because the program describes the end state, not the steps. That's what declarative buys you here. It's always safe to run, by you or by an agent.",
     build: "Type the first command and reveal its output, then the second.",
-    body: () => <Terminal lines={AGAIN} />,
+    body: () => <Terminal lines={AGAIN} at={{ [AGAIN.length - 2]: 1, [AGAIN.length - 1]: 2 }} />,
   },
   {
     id: "deploy-test",
@@ -1701,15 +1815,17 @@ export const slides: Slide[] = [
               { find: "SaveReport", t: "ai" },
             ]}
           />
-          <Code
-            code={K.INVESTIGATE_POLICY}
-            size={19}
-            labelWidth={0}
-            marks={[
-              { find: "yield* FraudInvestigation", t: "ai" },
-              { find: ".steer(", t: "construct" },
-            ]}
-          />
+          <Reveal at={4}>
+            <Code
+              code={K.INVESTIGATE_POLICY}
+              size={19}
+              labelWidth={0}
+              marks={[
+                { find: "yield* FraudInvestigation", t: "ai" },
+                { find: ".steer(", t: "construct" },
+              ]}
+            />
+          </Reveal>
         </Col>
         <Reach />
       </div>

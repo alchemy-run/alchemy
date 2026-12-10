@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AbsoluteFill, continueRender, delayRender } from "remotion";
 import { createHighlighter, type ThemedToken } from "shiki";
+import { reveal, useSteps } from "./step.tsx";
 import { brand, CHAR, hand, mono, sans, serif, tone, type Tone } from "./theme.ts";
 
 /** The Alchemy mark (website/public/alchemy-logo-dark.svg). */
@@ -149,6 +150,8 @@ export type Mark = {
   t: Tone;
   kind?: "underline" | "box" | "strike";
   label?: string;
+  /** The step it appears on. Labelled marks are numbered in reading order when this is left out. */
+  at?: number;
 };
 
 export type Tint = { lines: [number, number]; t: Tone };
@@ -215,6 +218,8 @@ export const Code: React.FC<{
   badge?: string;
   /** Width reserved to the right for labels. */
   labelWidth?: number;
+  /** The step its first label appears on; the rest follow, one a step. */
+  from?: number;
 }> = ({
   code,
   file,
@@ -225,6 +230,7 @@ export const Code: React.FC<{
   focus,
   badge,
   labelWidth,
+  from = 1,
 }) => {
   const tokens = useTokens(code, lang);
   const lines = code.split("\n");
@@ -235,7 +241,16 @@ export const Code: React.FC<{
   const codeW = longest * cw + pad * 2;
   const labelled = marks.some((m) => m.label);
   const lw = labelWidth ?? (labelled ? 420 : 0);
-  const located = marks.map((m) => ({ ...m, ...locate(lines, m.find, m.nth) }));
+  const found = marks.map((m) => ({ ...m, ...locate(lines, m.find, m.nth) }));
+  // Labels arrive one a step, top to bottom. A mark without one is there from the start.
+  const order = found
+    .filter((m) => m.label && m.at === undefined)
+    .sort((x, y) => x.line - y.line || x.col - y.col);
+  const located = found.map((m) => ({
+    ...m,
+    at: m.at ?? (m.label ? from + order.indexOf(m) : 0),
+  }));
+  const step = useSteps(Math.max(0, ...located.map((m) => m.at)));
   const isDim = (i: number) => focus && !focus.some(([a, b]) => i + 1 >= a && i + 1 <= b);
 
   return (
@@ -310,7 +325,15 @@ export const Code: React.FC<{
             const c = tone[m.t];
             const kind = m.kind ?? "underline";
             return (
-              <React.Fragment key={i}>
+              <div
+                key={i}
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  pointerEvents: "none",
+                  ...reveal(step >= m.at, "fade"),
+                }}
+              >
                 {kind === "box" ? (
                   <div
                     style={{
@@ -348,7 +371,7 @@ export const Code: React.FC<{
                     }}
                   />
                 )}
-              </React.Fragment>
+              </div>
             );
           })}
         </div>
@@ -372,6 +395,7 @@ export const Code: React.FC<{
               color: tone[m.t],
               display: "flex",
               gap: 10,
+              ...reveal(step >= m.at, "left"),
             }}
           >
             <span>←</span>

@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "studio": "remotion studio src/index.ts",
-    "stills": "node render-stills.ts"
+    "stills": "node render-stills.ts",
+    "present": "bun present.ts"
   },
   "dependencies": {
     "@remotion/bundler": "catalog:",

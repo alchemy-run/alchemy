@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Declare it. Verify it. Deploy it.</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      @keyframes slide-in {
+        from {
+          opacity: 0;
+          transform: translateY(14px);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+    </style>
+    <!-- Fonts and other files in public/ are served under /static by present.ts. -->
+    <script>
+      window.remotion_staticBase = "/static";
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="../src/present.tsx"></script>
+  </body>
+</html>
