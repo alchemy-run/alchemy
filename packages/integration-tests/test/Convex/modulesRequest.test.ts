@@ -15,6 +15,7 @@ import {
   describeModules,
   folderOnly,
   isAnyModule,
+  type ModuleInput,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { rolldownPushRequest } from "@alchemy.run/convex/internal/layers/rolldown";
 import { expect, layer } from "@alchemy.run/test";
@@ -59,6 +60,19 @@ import {
 import { MessagesLive, MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
 import { AddMessage, Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
+import plainCrons from "./fixtures/effect-modules/src/plain/crons.ts";
+import { HashModule } from "./fixtures/effect-modules/src/plain/hash.ts";
+import { sha256 } from "./fixtures/effect-modules/src/plain/hash.ts";
+import { NotesHttp } from "./fixtures/effect-modules/src/plain/http.ts";
+import {
+  add,
+  list,
+  NotesModule,
+  PickedNotesModule,
+} from "./fixtures/effect-modules/src/plain/notes.ts";
+import { RecordModule } from "./fixtures/effect-modules/src/plain/record.ts";
+import plainSchema from "./fixtures/effect-modules/src/plain/schema.ts";
+import { servedModule } from "./fixtures/effect-modules/src/plain/served.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import { HttpInNodeFile, NodeSide } from "./fixtures/effect-modules/src/variants/node-http.ts";
@@ -145,21 +159,21 @@ const chunksOf = (request: PushRequest) =>
 
 /** The app as the props of `Convex.Functions` name it, without a check of the names by the types. */
 type App = Omit<AppInput, "modules" | "components"> & {
-  readonly modules?: Readonly<Record<string, Convex.AnyFunctionModule>>;
+  readonly modules?: Readonly<Record<string, Convex.AnyFunctionModule | Convex.ServedModule>>;
   readonly components?: Readonly<Record<string, Convex.AnyComponent>>;
 };
 
 const listed = (module: Convex.AnyFunctionModule) => module.functions.map((fn) => fn.path);
 
 const inputsOf = (
-  modules: Readonly<Record<string, Convex.AnyFunctionModule>>,
+  modules: Readonly<Record<string, Convex.AnyFunctionModule | Convex.ServedModule>>,
   implemented: (module: Convex.AnyFunctionModule) => ReadonlyArray<string>,
 ) =>
-  Object.entries(modules).map(([name, module]) => ({
-    name,
-    module,
-    implemented: implemented(module),
-  }));
+  Object.entries(modules).map(([name, module]): ModuleInput =>
+    Convex.isServedModule(module)
+      ? { name, served: module }
+      : { name, module, implemented: implemented(module) },
+  );
 
 /** The whole fixture app: three modules of functions, the table, the jobs and the routes. */
 const APP: App = {
@@ -196,6 +210,10 @@ const specOf = (
   });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
+
+/** The hand-written Convex files of the fixture, each with a served class. */
+const PLAIN_DIR = `${MODULES_DIR}/src/plain`;
+const NOTES_FILE = import.meta.resolve("./fixtures/effect-modules/src/plain/notes.ts");
 
 type Refusal = { readonly _tag: string; readonly message: string };
 
@@ -382,6 +400,24 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       ],
     },
   }),
+  // Served modules next to a class, with Convex's own schema and jobs.
+  Convex.Functions("Served", {
+    backend,
+    schema: plainSchema,
+    crons: plainCrons,
+    modules: { notes: NotesModule, messages: MessagesModule, record: RecordModule },
+    http: NotesHttp,
+  }),
+  Convex.Functions("JobOfAnotherModule", {
+    backend,
+    modules: { record: RecordModule },
+    // @ts-expect-error the served module serves only paths under "record:"
+    crons: { tick: Convex.cronJob(Duration.hours(1), AddMessage, { channel: "a", body: "b" }) },
+  }),
+  Convex.Component()("files", {
+    // @ts-expect-error a component that the app defines takes only `Convex.Module` classes
+    modules: { notes: NotesModule },
+  }),
   class NoFunctions extends Convex.Module<NoFunctions>()(
     // @ts-expect-error a module lists at least one function
     { main: import.meta.url, functions: [] },
@@ -487,11 +523,15 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf(APP);
-        expect(spec.modules.map((module) => [module.module, module.name, module.node])).toEqual([
-          ["messages", "MessagesModule", false],
-          ["digest", "DigestModule", true],
-          ["stats/channels", "StatsModule", false],
-        ]);
+        const classOf = (module: (typeof spec.modules)[number]) =>
+          "name" in module ? module.name : undefined;
+        expect(spec.modules.map((module) => [module.module, classOf(module), module.node])).toEqual(
+          [
+            ["messages", "MessagesModule", false],
+            ["digest", "DigestModule", true],
+            ["stats/channels", "StatsModule", false],
+          ],
+        );
         // The schema and the jobs are plain data in the spec, and so in the props.
         expect(spec.schema?.tables).toEqual(["messages"]);
         expect(JSON.parse(spec.schema?.exported ?? "null")).toEqual(EXPORTED_SCHEMA);
@@ -1264,6 +1304,258 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
   );
 
   it.effect(
+    "served modules: a generated module serves each function by name, Convex's own schema and jobs are read as data, both builders push them, and `convex deploy` builds the same request from the folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const app: App = {
+          schema: plainSchema,
+          crons: plainCrons,
+          modules: {
+            notes: NotesModule,
+            hash: HashModule,
+            // A file whose functions are in one object, as a library generates them.
+            record: RecordModule,
+            // A second class of the same file, with some of its functions.
+            "picked/notes": PickedNotesModule,
+            // A `Convex.Module` class next to them.
+            messages: MessagesModule,
+          },
+          http: NotesHttp,
+        };
+        const spec = yield* specOf(app);
+        expect(spec.modules).toEqual([
+          {
+            module: "notes",
+            main: `${PLAIN_DIR}/notes.ts`,
+            name: "NotesModule",
+            node: false,
+            functions: [
+              { path: "notes:add", kind: "mutation" },
+              { path: "notes:addNumber", kind: "mutation" },
+              { path: "notes:list", kind: "query" },
+              { path: "notes:stamp", kind: "mutation" },
+            ],
+          },
+          {
+            module: "hash",
+            main: `${PLAIN_DIR}/hash.ts`,
+            name: "HashModule",
+            node: true,
+            functions: [{ path: "hash:sha256", kind: "action" }],
+          },
+          {
+            module: "record",
+            main: `${PLAIN_DIR}/record.ts`,
+            name: "RecordModule",
+            node: false,
+            functions: [
+              { path: "record:add", kind: "mutation" },
+              { path: "record:count", kind: "query" },
+              { path: "record:delete", kind: "mutation" },
+            ],
+          },
+          {
+            module: "picked/notes",
+            main: `${PLAIN_DIR}/notes.ts`,
+            name: "PickedNotesModule",
+            node: false,
+            functions: [{ path: "picked/notes:list", kind: "query" }],
+          },
+          expect.objectContaining({ module: "messages", name: "MessagesModule" }),
+        ]);
+        expect(spec.http).toEqual({ main: `${PLAIN_DIR}/http.ts`, name: "NotesHttp" });
+        expect(spec.schema?.tables).toEqual(["notes"]);
+        expect(JSON.parse(spec.schema?.exported ?? "{}").tables[0].indexes).toEqual([
+          { indexDescriptor: "by_topic", fields: ["topic"] },
+        ]);
+        // Every kind of schedule that Convex has, as Convex keeps it.
+        expect(spec.crons?.jobs).toEqual([
+          {
+            name: "each second",
+            path: "notes:stamp",
+            args: { topic: "second" },
+            schedule: { type: "interval", seconds: 1 },
+          },
+          {
+            name: "each hour",
+            path: "notes:stamp",
+            args: { topic: "hour" },
+            schedule: { type: "hourly", minuteUTC: 5 },
+          },
+          {
+            name: "each day",
+            path: "notes:stamp",
+            args: { topic: "day" },
+            schedule: { type: "daily", hourUTC: 3, minuteUTC: 5 },
+          },
+          {
+            name: "each week",
+            path: "notes:stamp",
+            args: { topic: "week" },
+            schedule: { type: "weekly", dayOfWeek: "monday", hourUTC: 3, minuteUTC: 5 },
+          },
+          {
+            name: "each month",
+            path: "notes:stamp",
+            args: { topic: "month" },
+            schedule: { type: "monthly", day: 1, hourUTC: 3, minuteUTC: 5 },
+          },
+          {
+            name: "by expression",
+            path: "notes:stamp",
+            args: { topic: "expression" },
+            schedule: { type: "cron", cron: "0 9 * * 1" },
+          },
+        ]);
+        // The spec is plain data: it is a prop of the resource.
+        expect(JSON.parse(JSON.stringify(spec))).toEqual(spec);
+        expect(folderOnly(spec)).toEqual([]);
+
+        const input = { spec, rootDir: MODULES_DIR, name: "request-served" };
+        const appDir = yield* writeGeneratedApp(input);
+        const written = (file: string) => fs.readFileString(`${appDir}/convex/${file}`);
+        expect(yield* written("notes.ts")).toBe(
+          [
+            `import { NotesModule } from "../../../../../src/plain/notes.ts";`,
+            ``,
+            `export const add = NotesModule.serve("add");`,
+            `export const addNumber = NotesModule.serve("addNumber");`,
+            `export const list = NotesModule.serve("list");`,
+            `export const stamp = NotesModule.serve("stamp");`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("hash.ts")).toContain(
+          `import { HashModule } from "../../../../../src/plain/hash.ts";`,
+        );
+        expect(yield* written("hash.ts")).toMatch(/^"use node";/);
+        expect(yield* written("record.ts")).toBe(
+          [
+            `import { RecordModule } from "../../../../../src/plain/record.ts";`,
+            ``,
+            `export const add = RecordModule.serve("add");`,
+            `export const count = RecordModule.serve("count");`,
+            `const served2 = RecordModule.serve("delete");`,
+            `export { served2 as delete };`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("picked/notes.ts")).toBe(
+          [
+            `import { PickedNotesModule } from "../../../../../../src/plain/notes.ts";`,
+            ``,
+            `export const list = PickedNotesModule.serve("list");`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("http.ts")).toBe(
+          [
+            `import { NotesHttp } from "../../../../../src/plain/http.ts";`,
+            ``,
+            `export default NotesHttp.serve();`,
+            ``,
+          ].join("\n"),
+        );
+        expect(yield* written("crons.ts")).toBe(
+          [
+            `import { cronJobs, makeFunctionReference } from "convex/server";`,
+            `import { jsonToConvex } from "convex/values";`,
+            ``,
+            `const crons = cronJobs();`,
+            `crons.interval("each second", {"seconds":1}, makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"second"}));`,
+            `crons.hourly("each hour", {"minuteUTC":5}, makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"hour"}));`,
+            `crons.daily("each day", {"hourUTC":3,"minuteUTC":5}, makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"day"}));`,
+            `crons.weekly("each week", {"dayOfWeek":"monday","hourUTC":3,"minuteUTC":5}, makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"week"}));`,
+            `crons.monthly("each month", {"day":1,"hourUTC":3,"minuteUTC":5}, makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"month"}));`,
+            `crons.cron("by expression", "0 9 * * 1", makeFunctionReference("notes:stamp"), jsonToConvex({"topic":"expression"}));`,
+            ``,
+            `export default crons;`,
+            ``,
+          ].join("\n"),
+        );
+
+        const requests = {
+          folder: yield* folderPushRequest(input),
+          rolldown: yield* rolldownPushRequest(input),
+        };
+        for (const request of Object.values(requests)) {
+          expect(modulesOf(request)).toEqual([
+            "isolate crons.js",
+            "isolate http.js",
+            "isolate messages.js",
+            "isolate notes.js",
+            "isolate picked/notes.js",
+            "isolate record.js",
+            "node hash.js",
+          ]);
+          expect(request.appDefinition.schema?.source).toContain("by_topic");
+          // The Node.js code stays out of the default runtime.
+          expect(importsOf(request, "isolate")).toEqual([]);
+          expect(importsOf(request, "node")).toContain("node:crypto");
+        }
+        // `convex deploy` builds the same request from the generated folder.
+        const asTheCli = yield* buildPushRequest({ appDir });
+        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
+
+        yield* Effect.sync(() =>
+          console.log(
+            `SERVED ${JSON.stringify({ folder: sizeOf(requests.folder), rolldown: sizeOf(requests.rolldown) })}`,
+          ),
+        );
+
+        const refused = (app: App) => refusal(specOf(app));
+        // A class that its file does not export: these checks come before the file is read.
+        expect(yield* refused({ modules: { notes: servedModule(NOTES_FILE, {}) } })).toContain(
+          'the module "notes" has no function.',
+        );
+        expect(
+          yield* refused({ modules: { notes: servedModule(NOTES_FILE, { "add-all": add }) } }),
+        ).toContain('"add-all" cannot be a function of the module "notes"');
+        expect(
+          yield* refused({ modules: { notes: servedModule(NOTES_FILE, { list }, "node") } }),
+        ).toContain(
+          'the module "notes" runs in Node.js, where Convex runs only actions. These are not actions: list (query).',
+        );
+        expect(
+          yield* refused({ modules: { notes: servedModule(NOTES_FILE, { add, list }) } }),
+        ).toContain(
+          'must export the class of the module "notes" one time, and it exports it 0 times.',
+        );
+        // Node.js code and the default runtime do not share a file.
+        expect(
+          yield* refused({
+            modules: { notes: NotesModule, again: servedModule(NOTES_FILE, { sha256 }, "node") },
+          }),
+        ).toContain("and only one of them runs in Node.js.");
+        // A job of Convex's own list needs a module that serves its function.
+        expect(
+          yield* refused({ crons: plainCrons, modules: { notes: PickedNotesModule } }),
+        ).toContain(
+          'The cron job "each second" runs "notes:stamp", and no module in `modules` lists that function.',
+        );
+        expect(
+          yield* refused({ crons: plainCrons, modules: { messages: MessagesModule } }),
+        ).toContain(
+          'The cron job "each second" runs "notes:stamp", and no module in `modules` lists that function.',
+        );
+        expect(
+          yield* refused({
+            components: {
+              files: Convex.Component()("files", {
+                // @ts-expect-error a component that the app defines takes only `Convex.Module` classes
+                modules: { notes: NotesModule },
+              }),
+            },
+          }),
+        ).toContain(
+          'the module "notes" of the component "files" is not made with `Convex.Module`. A component that the app defines takes only such classes.',
+        );
+      }),
+    local,
+  );
+
+  it.effect(
     "sizes and build times of the mixed app",
     () =>
       Effect.gen(function* () {
@@ -1294,7 +1586,8 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
               () => import(`${outside}/${file}`),
             );
             for (const value of Object.values(exports)) {
-              if (!isAnyModule(value) || value.kind !== "functions") continue;
+              if (!isAnyModule(value) || value.kind !== "functions" || Convex.isServedModule(value))
+                continue;
               const [first] = value.functions;
               if (first !== undefined)
                 modules[first.path.slice(0, first.path.indexOf(":"))] = value;

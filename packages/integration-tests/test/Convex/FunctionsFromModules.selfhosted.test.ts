@@ -2,7 +2,7 @@
 // `Convex.Module` classes, one of the default runtime and one of Node.js, and
 // `schema`, `crons`, `http`, `auth`, `components` and `node`, to a
 // self-hosted backend in Docker.
-import { createSign, generateKeyPairSync } from "node:crypto";
+import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import * as Docker from "@alchemy.run/docker";
@@ -37,6 +37,12 @@ import { MarksModule } from "./fixtures/effect-modules/src/marks.ts";
 import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
+import plainCrons from "./fixtures/effect-modules/src/plain/crons.ts";
+import { HashModule } from "./fixtures/effect-modules/src/plain/hash.ts";
+import { NotesHttp } from "./fixtures/effect-modules/src/plain/http.ts";
+import { NotesModule } from "./fixtures/effect-modules/src/plain/notes.ts";
+import { RecordModule } from "./fixtures/effect-modules/src/plain/record.ts";
+import plainSchema from "./fixtures/effect-modules/src/plain/schema.ts";
 import { RawModule } from "./fixtures/effect-modules/src/raw.ts";
 import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
 import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
@@ -537,7 +543,7 @@ test.provider(
         )
         .pipe(Effect.exit);
       expect(Exit.isFailure(routes) ? Cause.pretty(routes.cause) : "").toContain(
-        '`modules` holds under "routes" a class that is not made with `Convex.Module`. Pass the HTTP routes as `http`.',
+        '`modules` holds under "routes" a value that is not a module class. Pass the HTTP routes as `http`.',
       );
       yield* stack.destroy();
     }),
@@ -963,3 +969,110 @@ test.provider(
     }),
   options,
 );
+
+/**
+ * Hand-written Convex files, each with a served class and no Layer: Convex's
+ * own functions, schema, jobs and router.
+ */
+const PLAIN = {
+  schema: plainSchema,
+  crons: plainCrons,
+  modules: { notes: NotesModule, hash: HashModule, record: RecordModule },
+  http: NotesHttp,
+} satisfies Push;
+
+for (const via of WAYS) {
+  test.provider(
+    `served modules are pushed with no Layer and answer: a hand-written file, a Node.js file, an object of functions, the HTTP router, and Convex's own schema and jobs (${via})`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const backend = yield* makeBackend;
+        yield* stack.deploy(app(`files-${via}`, backend));
+        yield* ready(backend);
+        yield* stack.deploy(app(`files-${via}`, backend, { ...PLAIN, via }));
+
+        const client = new ConvexHttpClient(backend.url);
+        const refused = <A>(call: () => Promise<A>) =>
+          Effect.tryPromise({
+            try: call,
+            catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+          }).pipe(Effect.flip);
+
+        // Each named export of the hand-written file is a function.
+        const id: string = yield* Effect.tryPromise(() =>
+          client.mutation(anyApi.notes!.add!, { topic: via, text: "one" }),
+        );
+        expect(typeof id).toBe("string");
+        const list = Effect.tryPromise((): Promise<ReadonlyArray<string>> =>
+          client.query(anyApi.notes!.list!, { topic: via }),
+        );
+        expect(yield* list).toEqual(["one"]);
+        // An internal function is not public, as in a `convex/` folder.
+        expect(
+          yield* refused(() => client.mutation(anyApi.notes!.stamp!, { topic: via })),
+        ).toContain("Could not find public function for 'notes:stamp'");
+
+        // The Node.js action reads through the query of the other file.
+        const hash: string = yield* Effect.tryPromise(() =>
+          client.action(anyApi.hash!.sha256!, { topic: via }),
+        );
+        expect(hash).toBe(createHash("sha256").update("one").digest("hex"));
+
+        // The functions of the object, each under its name. The one that the stack does not name is absent.
+        yield* Effect.tryPromise(() =>
+          client.mutation(anyApi.record!.add!, { topic: via, text: "two" }),
+        );
+        const count = Effect.tryPromise((): Promise<number> =>
+          client.query(anyApi.record!.count!, { topic: via }),
+        );
+        expect(yield* count).toBe(2);
+        expect(yield* refused(() => client.query(anyApi.record!.hidden!, {}))).toContain(
+          "Could not find public function for 'record:hidden'",
+        );
+
+        // Convex's own schema is the active one, and the backend enforces it.
+        expect(JSON.stringify(yield* activeSchema(backend))).toContain("by_topic");
+        expect(
+          yield* refused(() => client.mutation(anyApi.notes!.addNumber!, { topic: via })),
+        ).toContain("does not match the schema");
+
+        // Convex's own router, on the address where the backend serves HTTP actions.
+        const got = yield* Effect.tryPromise(async () => {
+          const response = await fetch(`${backend.siteUrl}/notes/${via}`);
+          return { status: response.status, body: await response.text() };
+        });
+        expect(got).toEqual({ status: 200, body: JSON.stringify(["one", "two"]) });
+
+        // Every job of Convex's own list is there, and the one of each second runs.
+        const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");
+        const { value: jobs } = yield* Schema.decodeUnknownEffect(CronJobs)(answer);
+        expect(jobs.map((job) => job.name).toSorted()).toEqual([
+          "by expression",
+          "each day",
+          "each hour",
+          "each month",
+          "each second",
+          "each week",
+        ]);
+        const stamps = yield* Effect.tryPromise((): Promise<ReadonlyArray<string>> =>
+          client.query(anyApi.notes!.list!, { topic: "second" }),
+        ).pipe(
+          Effect.flatMap((rows) =>
+            rows.length >= 2 ? Effect.succeed(rows) : Effect.fail(new Error(`${rows.length}`)),
+          ),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+        );
+        expect(stamps.every((text) => text === "stamp")).toBe(true);
+
+        // A reserved word as the name of a function.
+        const deleted: number = yield* Effect.tryPromise(() =>
+          client.mutation(anyApi.record!.delete!, { topic: via }),
+        );
+        expect(deleted).toBe(2);
+        expect(yield* count).toBe(0);
+        yield* stack.destroy();
+      }),
+    options,
+  );
+}

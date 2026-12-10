@@ -14,7 +14,7 @@ import {
   QueryRunner,
   type Success,
 } from "./Function.ts";
-import type { AnyFunctionModule, FunctionPaths, ModulesByName } from "./Module.ts";
+import type { AnyFunctionModule, FunctionPaths, ModuleClassesByName } from "./Module.ts";
 import type { Table } from "./Table.ts";
 
 /**
@@ -58,7 +58,7 @@ export interface LocalComponentProps<Modules> {
    * functions start with that name, and do not hold the name of the
    * component.
    */
-  readonly modules: ModulesByName<Modules>;
+  readonly modules: ModuleClassesByName<Modules>;
   /** The tables of the component. Only its own functions read and write them. */
   readonly schema?: ReadonlyArray<Table<any, any, any>>;
   /** The scheduled jobs of the component, each under its name. A job runs a function of the component. */

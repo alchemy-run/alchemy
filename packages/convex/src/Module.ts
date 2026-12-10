@@ -2,7 +2,7 @@ import type { RegisteredAction, RegisteredMutation, RegisteredQuery } from "conv
 import type { ConfigError } from "effect/Config";
 import type * as Context from "effect/Context";
 import type * as Layer from "effect/Layer";
-import type { FunctionDeclaration } from "./Function.ts";
+import type { FunctionDeclaration, FunctionKind } from "./Function.ts";
 import { type DeclarationServices, serve } from "./Serve.ts";
 
 /** A declaration class: the tag a Layer provides, with what it says about the function. */
@@ -59,6 +59,25 @@ export interface AnyFunctionModule extends ModuleBase {
   readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
 }
 
+/**
+ * A class of a module whose functions come from elsewhere, such as from a
+ * library on top of Convex. It knows the names of its functions and gives
+ * each one on `serve`. Alchemy builds no Layer of it at deploy. The key in
+ * `modules` is its name, and the paths of its functions start with it.
+ */
+export interface ServedModule<Name extends string = string> extends ModuleBase {
+  readonly kind: "functions";
+  readonly runtime: ModuleRuntime;
+  /** The functions of the module: the part of each path after the colon, and its kind. */
+  readonly exports: ReadonlyArray<{ readonly name: Name; readonly kind: FunctionKind }>;
+  /** The Convex function `name`. A generated module exports it under `name`. */
+  readonly serve: (name: string) => ServedFunction;
+}
+
+/** Whether a class is a {@link ServedModule}, and not made with {@link Module}. */
+export const isServedModule = (value: unknown): value is ServedModule =>
+  isModule(value) && "exports" in value;
+
 /** The class that {@link Module} makes. */
 export interface ModuleClass<Functions extends Declarations> extends AnyFunctionModule {
   new (_: never): {};
@@ -69,25 +88,48 @@ export interface ModuleClass<Functions extends Declarations> extends AnyFunction
 }
 
 /**
- * `modules` of `Convex.Functions`: each class under the name of its Convex
- * module, such as `messages` or `stats/channels`. The types refuse a class
- * under a name that the paths of its functions do not start with.
+ * `modules` of a component that the app defines: each class under the name
+ * of its Convex module, such as `messages` or `stats/channels`. The types
+ * refuse a class under a name that the paths of its functions do not start
+ * with.
  */
-export type ModulesByName<Modules> = {
+export type ModuleClassesByName<Modules> = {
   readonly [Name in keyof Modules]: Modules[Name] &
     AnyFunctionModule & {
       readonly functions: ReadonlyArray<{ readonly path: `${Name & string}:${string}` }>;
     };
 };
 
-/** The path of every function that the classes in `Modules` list. */
+/**
+ * `modules` of `Convex.Functions`: under the name of each Convex module a
+ * class, as in {@link ModuleClassesByName}, or a {@link ServedModule}.
+ */
+export type ModulesByName<Modules> = {
+  readonly [Name in keyof Modules]: ModuleUnder<Name & string, Modules[Name]>;
+};
+
+/** What `modules` takes under `Name` for a class `Module`. */
+type ModuleUnder<Name extends string, Module> = Module extends ServedModule
+  ? Module
+  : Module &
+      AnyFunctionModule & {
+        readonly functions: ReadonlyArray<{ readonly path: `${Name}:${string}` }>;
+      };
+
+/** The path of every function that the modules in `Modules` list. */
 export type FunctionPaths<Modules> = {
-  [Name in keyof Modules]: Modules[Name] extends {
-    readonly functions: ReadonlyArray<{ readonly path: infer Path extends string }>;
-  }
-    ? Path
-    : never;
+  [Name in keyof Modules]: PathsUnder<Name & string, Modules[Name]>;
 }[keyof Modules];
+
+/** The paths of the functions of a class `Module` under `Name`. */
+type PathsUnder<Name extends string, Module> =
+  Module extends ServedModule<infer Functions>
+    ? `${Name}:${Functions}`
+    : Module extends {
+          readonly functions: ReadonlyArray<{ readonly path: infer Path extends string }>;
+        }
+      ? Path
+      : never;
 
 /** What {@link serve} gives for a declaration that is known only at run time. */
 type ServedFunction =

@@ -95,12 +95,20 @@ export interface HttpModuleProps {
   readonly main: string;
 }
 
-/** What `Convex.Functions` reads from a class made with {@link HttpModule}. */
-export interface AnyHttpModule extends ModuleBase {
+/**
+ * What `Convex.Functions` reads from the class of `http`: its file, and the
+ * default export of `http.ts`. A library on top of Convex can make such a
+ * class too.
+ */
+export interface ServedHttpModule extends ModuleBase {
   readonly kind: "http";
-  readonly routes: HttpRoutes;
   /** The default export of `http.ts`. */
   readonly serve: () => ConvexHttpRouter;
+}
+
+/** A class made with {@link HttpModule}. */
+export interface AnyHttpModule extends ServedHttpModule {
+  readonly routes: HttpRoutes;
 }
 
 /** The class that {@link HttpModule} makes. */
