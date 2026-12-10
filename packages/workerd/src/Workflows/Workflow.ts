@@ -47,6 +47,7 @@ const TypeId = "Workerd.Workflow" as const;
 /** What a workflow body runs with: its event, its steps, and the Worker's bindings. */
 export type WorkflowRunServices = WorkflowEvent | WorkflowStep | WorkerServices | Scope;
 
+/** `RuntimeContext` is the host Worker's, provided per run by `WorkflowBridge.run`. */
 export type WorkflowServices = WorkflowRunServices | PlatformServices | RuntimeContext;
 
 /**

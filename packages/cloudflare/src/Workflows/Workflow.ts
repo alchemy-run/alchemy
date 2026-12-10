@@ -86,6 +86,7 @@ const TypeId = "Cloudflare.Workflow" as const;
  */
 export type WorkflowRunServices = WorkflowEvent | WorkflowStep | WorkerServices | Scope;
 
+/** `RuntimeContext` is the host Worker's, provided per run by `WorkflowBridge.run`. */
 export type WorkflowServices = WorkflowRunServices | PlatformServices | RuntimeContext;
 
 /**

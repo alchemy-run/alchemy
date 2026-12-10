@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 
 /**
@@ -10,6 +11,8 @@ import * as Effect from "effect/Effect";
  *  - `Cloudflare.Workflows.waitForEvent` external event delivery
  *  - `Cloudflare.Workers.WorkerEnvironment` access from inside the body — regression
  *    guard for https://github.com/alchemy-run/alchemy/pull/71
+ *  - `RuntimeContext` access from the body and from inside a `task`:
+ *    a run is in the Runtime phase, so runtime-only code must work there
  */
 export default class TestWorkflow extends Cloudflare.Workflow<TestWorkflow>()(
   "TestWorkflow",
@@ -17,14 +20,17 @@ export default class TestWorkflow extends Cloudflare.Workflow<TestWorkflow>()(
     return Effect.fn(function* (input: { value: string; wait?: boolean }) {
       const env = yield* Cloudflare.Workers.WorkerEnvironment;
       const event = yield* Cloudflare.Workflows.WorkflowEvent;
+      const runtime = yield* RuntimeContext;
 
       const greeted = yield* Cloudflare.Workflows.task(
         "greet",
         Effect.gen(function* () {
           const context = yield* Cloudflare.Workflows.WorkflowStepContext;
+          const stepRuntime = yield* RuntimeContext;
           return {
             text: `Hello, ${input.value}!`,
             attempt: context.attempt,
+            runtimeType: stepRuntime.Type,
           };
         }),
         {
@@ -44,6 +50,8 @@ export default class TestWorkflow extends Cloudflare.Workflow<TestWorkflow>()(
           workflowName: event.workflowName,
           stepAttempt: greeted.attempt,
           instanceId: event.instanceId,
+          runtimeType: runtime.Type,
+          stepRuntimeType: greeted.runtimeType,
         };
       }
 
@@ -57,6 +65,8 @@ export default class TestWorkflow extends Cloudflare.Workflow<TestWorkflow>()(
           workflowName: event.workflowName,
           stepAttempt: greeted.attempt,
           instanceId: event.instanceId,
+          runtimeType: runtime.Type,
+          stepRuntimeType: greeted.runtimeType,
         }),
         {
           rollback: () => Effect.void,
