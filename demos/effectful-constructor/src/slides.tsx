@@ -1560,13 +1560,19 @@ export const slides: Slide[] = [
     act: `${DOMAIN} · declare`,
     title: '"Given the account, when they withdraw, then refuse it or record it"',
     notes:
-      "Then we take those and define an aggregate. Aggregate is a fancy word. Think of it as a domain object: one piece of state you can address by key, with a state machine over it, and a boundary inside which everything is consistent. And how it changes is a pure function. It takes the current state and a command, and returns either a rejection or the events. That's the given in our sentence: given the account, when a withdrawal, then refuse it or record it. And notice there's no yield anywhere. No database, no dependencies. Hold on to that.",
+      "Then we take those and define an aggregate. Aggregate is a fancy word. Think of it as a domain object: one piece of state you can address by key, with a state machine over it, and a boundary inside which everything is consistent. And how it changes is a pure function. It takes the current state and a command, and returns either a rejection or the events. That's decide. And then evolve takes each event and moves the state on: money withdrawn, so the balance is what the event says it is. So the state is only ever what the events add up to. That's the given in our sentence: given the account, when a withdrawal, then refuse it or record it. And notice there's no yield anywhere. No database, no dependencies. Hold on to that.",
     body: () => (
       <Noted
         code={K.AGGREGATE}
-        size={23}
-        tints={[{ lines: [5, 12], t: "domain" }]}
-        marks={[{ find: "decide", t: "domain" }]}
+        size={20}
+        tints={[
+          { lines: [5, 15], t: "domain" },
+          { lines: [16, 21], t: "runtime" },
+        ]}
+        marks={[
+          { find: "decide", t: "domain" },
+          { find: "evolve", t: "runtime" },
+        ]}
         pins={[
           {
             find: "Domain.Aggregate(",
@@ -1590,11 +1596,17 @@ export const slides: Slide[] = [
             find: "new MoneyWithdrawn",
             kind: "event",
             text: "Money withdrawn",
-            say: "or record it. No yield: it\u2019s pure",
+            say: "or record it",
+          },
+          {
+            find: "MoneyWithdrawn: (account, event)",
+            kind: "aggregate",
+            text: "Account",
+            say: "and the event moves the state on. No yield: it\u2019s pure",
           },
         ]}
         w={180}
-        h={112}
+        h={96}
       />
     ),
   }),

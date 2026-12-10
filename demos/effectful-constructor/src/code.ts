@@ -233,9 +233,18 @@ export const AGGREGATE = `export class Account extends Domain.Aggregate("Account
         ? new NotOpen()
         : cmd.amount > account.balance
           ? new InsufficientFunds({ balance: account.balance, requested: cmd.amount })
-          : [new MoneyWithdrawn({ amount: cmd.amount })],
+          : [new MoneyWithdrawn({
+              amount: cmd.amount,
+              balanceAfter: account.balance - cmd.amount,
+            })],
   },
-  // evolve, invariants, …
+  evolve: {
+    MoneyWithdrawn: (account, event) =>
+      account._tag === "Open"
+        ? { ...account, balance: event.balanceAfter }
+        : account,
+  },
+  // invariants, …
 }) {}`;
 
 export const POLICY_LIVE = `export class FraudReview extends Domain.Policy("FraudReview", {
