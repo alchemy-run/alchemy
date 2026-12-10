@@ -727,7 +727,7 @@ export const COUNTEREXAMPLE = [
 
 /** From website/src/content/docs/domain/crypto-shredding.mdx. */
 export const SEALED = `/** A customer's postal address, sealed under the customer's own key. */
-export const Address = Domain.Sealed(Schema.String);
+export class Address extends Domain.Sealed(Schema.String) {}
 
 export class AddressSet extends Domain.Event("AddressSet", { address: Address }) {}
 
