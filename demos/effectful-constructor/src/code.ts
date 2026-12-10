@@ -861,22 +861,6 @@ export const InvestigateLive = Investigate.toLayer(
 
 // ── v10: stepping ────────────────────────────────────────────────────────
 
-/** AGGREGATE's decision and INVARIANTS' first rule, in one snippet for the solver to walk. */
-export const PROVE = `export class Account extends Domain.Aggregate("Account", {
-  decide: {
-    WithdrawMoney: (account, cmd) =>
-      account._tag !== "Open"
-        ? new NotOpen()
-        : cmd.amount > account.balance
-          ? new InsufficientFunds({ … })
-          : [new MoneyWithdrawn({ amount: cmd.amount })],
-  },
-  invariants: {
-    NeverOverdrawn: (account) =>
-      account._tag !== "Open" || account.balance >= 0,
-  },
-}) {}`;
-
 /** LEDGER_DYNAMO, asking for the wrong access. */
 export const LEDGER_WRONG = LEDGER_DYNAMO.replace(
   "AWS.DynamoDB.PutItem(table)",

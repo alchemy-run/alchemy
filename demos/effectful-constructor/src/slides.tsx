@@ -623,34 +623,35 @@ const BANK_RESOURCES = [
   "Bank          Cloudflare.Worker",
 ];
 
-/** The solver, walking the decision a branch at a time. */
+/** The slide before it, with its remarks swapped for the run: the code stays where it was. */
 const Proving: React.FC = () => (
   <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
-    <Code
-      code={K.PROVE}
-      size={22}
-      labelWidth={0}
-      tints={[
-        { lines: [4, 5], t: "construct", at: 1, until: 1 },
-        { lines: [6, 7], t: "construct", at: 2, until: 2 },
-        { lines: [8, 8], t: "construct", at: 3, until: 3 },
-        { lines: [11, 12], t: "good", at: 4 },
-      ]}
-    />
+    <Col gap={28} align="flex-start">
+      <Code
+        code={K.INVARIANTS}
+        size={28}
+        labelWidth={0}
+        tints={[
+          { lines: [4, 5], t: "construct", at: 1, until: 3 },
+          { lines: [4, 5], t: "good", at: 4 },
+          { lines: [8, 9], t: "good", at: 5 },
+        ]}
+      />
+      <Code code={K.VERIFY} size={28} />
+    </Col>
     <Run
-      width={780}
-      size={22}
+      width={620}
+      size={21}
       rows={[
         { mark: "$ ", text: "bun test" },
         { at: 1, gap: true, text: "NeverOverdrawn, after WithdrawMoney", t: "muted" },
-        { at: 1, mark: "  ✓ ", t: "good", text: "not open: refused, nothing changes" },
-        { at: 2, mark: "  ✓ ", t: "good", text: "amount > balance: refused, nothing changes" },
-        { at: 3, mark: "  ✓ ", t: "good", text: "amount ≤ balance: balance − amount ≥ 0" },
+        { at: 1, mark: "  ✓ ", t: "good", text: "not open: refused" },
+        { at: 2, mark: "  ✓ ", t: "good", text: "amount > balance: refused" },
+        { at: 3, mark: "  ✓ ", t: "good", text: "otherwise: balance − amount ≥ 0" },
         { at: 4, gap: true, mark: "Proved: ", t: "good", text: "for every state and every input," },
         { at: 4, text: "        after any number of commands" },
         { at: 4, mark: "  ✓ ", t: "good", text: "Account.NeverOverdrawn" },
         { at: 5, mark: "  ✓ ", t: "good", text: "Account.AClosedAccountStaysClosed" },
-        { at: 5, mark: "  ✓ ", t: "good", text: "Account.MoneyLeavesOnlyByWithdrawalOrTransfer" },
         {
           at: 6,
           gap: true,
@@ -1611,11 +1612,11 @@ export const slides: Slide[] = [
   {
     id: "proved",
     act: `${DOMAIN} · verify`,
-    title: "A solver reads the decision: every branch, for every input",
-    heading: "A solver reads the decision: every branch, for every input",
+    title: "Run it, and a solver reads the decision: every branch, every input",
+    heading: "Run it, and a solver reads the decision: every branch, every input",
     notes:
       "And here's how it's checked. Remember the aggregate is a pure function, so a solver can read it. It takes the rule, never overdrawn, and walks the decision. First branch: the account isn't open. That's refused, nothing changes, the rule holds. Second branch: the amount is more than the balance. Refused again, nothing changes. Third branch: the amount is at most the balance, so the balance minus the amount can't go below zero. That's every branch, so the rule holds for every state and every input. Nobody picked an amount to withdraw. Then the other rules, and the ones that span accounts, which it checks by running every sequence of commands.",
-    build: "One branch lights up a step, and its line appears. Then the report.",
+    build: "The rule lights up and each branch of the decision is ticked. Then the report.",
     body: () => <Proving />,
   },
   {
