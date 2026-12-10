@@ -360,10 +360,6 @@ export const INVARIANTS = `export class Account extends Domain.Aggregate("Accoun
     NeverOverdrawn: (account) =>
       account._tag !== "Open" || account.balance >= 0,
   },
-  transitions: {
-    AClosedAccountStaysClosed: ({ before, after }) =>
-      before._tag !== "Closed" || after._tag === "Closed",
-  },
 }) {}`;
 
 export const VERIFY = `it.effect("the bank keeps its promises", () =>

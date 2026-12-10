@@ -1030,14 +1030,7 @@ const Rules: React.FC<{ labelled?: boolean; tints?: Tint[]; marks?: Mark[] }> = 
       size={VERIFY_SIZE}
       labelWidth={labelled ? 420 : 0}
       tints={tints}
-      marks={
-        labelled
-          ? [
-              { find: "NeverOverdrawn", t: "good", label: "about every state" },
-              { find: "AClosedAccountStaysClosed", t: "good", label: "about every change" },
-            ]
-          : marks
-      }
+      marks={labelled ? [{ find: "NeverOverdrawn", t: "good", label: "about every state" }] : marks}
     />
     <Code code={K.VERIFY} size={VERIFY_SIZE} />
   </Col>
@@ -1048,7 +1041,6 @@ const Proving: React.FC = () => (
       tints={[
         { lines: [12, 13], t: "construct", at: 1, until: 3 },
         { lines: [12, 13], t: "good", at: 4 },
-        { lines: [16, 17], t: "good", at: 5 },
       ]}
       marks={LOOK.map((l) => ({
         ...l,
@@ -1069,16 +1061,15 @@ const Proving: React.FC = () => (
         { at: 4, gap: true, mark: "Proved: ", t: "good", text: "for every state and every input," },
         { at: 4, text: "        after any number of commands" },
         { at: 4, mark: "  ✓ ", t: "good", text: "Account.NeverOverdrawn" },
-        { at: 5, mark: "  ✓ ", t: "good", text: "Account.AClosedAccountStaysClosed" },
         {
-          at: 6,
+          at: 5,
           gap: true,
           mark: "Checked: ",
           t: "good",
           text: "every sequence of up to 2 commands",
         },
-        { at: 6, mark: "  ✓ ", t: "good", text: "Bank.TransfersLoseNoMoney" },
-        { at: 6, mark: "  ✓ ", t: "good", text: "Bank.NoTransferLeftPending" },
+        { at: 5, mark: "  ✓ ", t: "good", text: "Bank.TransfersLoseNoMoney" },
+        { at: 5, mark: "  ✓ ", t: "good", text: "Bank.NoTransferLeftPending" },
       ]}
     />
   </div>
