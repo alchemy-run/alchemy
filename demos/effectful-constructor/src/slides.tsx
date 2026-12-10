@@ -3016,11 +3016,23 @@ export const slides: Slide[] = [
       />
     ),
   }),
+  {
+    id: "saga-loop",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "A saga is a policy with steps, and its steps go round the same loop",
+    heading: "A saga is a policy with steps, and its steps go round the same loop",
+    notes:
+      "And then the business says something with several steps in it. When money moves between two accounts: debit one, then credit the other. And if the credit fails, undo the debit. That's two accounts, so no one account can decide it. It's still the same loop. Someone requests a transfer: a command. The transfer records it: an event, transfer requested. A policy reacts: execute it. But this time the policy doesn't send one command, it starts a saga. And every step of the saga is just a command, round the same loop. Debit Sam's account. Credit Alex's account. And if the credit is refused, refund Sam. Each account decides for itself, exactly like before. A saga is a policy with steps.",
+    build:
+      "The loop's first four notes. Then the saga. Then each step, the refund last, dashed in red.",
+    body: () => <SagaLoop />,
+  },
   keep("saga", {
     act: `${DOMAIN} · declare`,
     title: '"When money moves: debit, then credit. If that fails, undo it"',
     notes:
-      "And then they say something with several steps in it. When money moves between two accounts: debit one, then credit the other. And if the credit fails, undo the debit. That's a saga. Read the code like the sentence. When a transfer starts. Then debit the sender. And if anything after this fails, here's how to undo it: a refund. Then credit the receiver. You didn't write the error handling. You declared what undoing means, and it runs as an Effect workflow, so each step happens once, even if the process restarts.",
+      "Here's that saga in code. Read it like the sentence. When a transfer starts. Then debit the sender. And if anything after this fails, here's how to undo it: a refund. Then credit the receiver. You didn't write the error handling. You declared what undoing means, and it runs as an Effect workflow, so each step happens once, even if the process restarts.",
     body: () => (
       <Code
         code={K.SAGA}
@@ -3048,18 +3060,6 @@ export const slides: Slide[] = [
       />
     ),
   }),
-  {
-    id: "saga-loop",
-    center: true,
-    act: `${DOMAIN} · declare`,
-    title: "A saga is a policy with steps, and its steps go round the same loop",
-    heading: "A saga is a policy with steps, and its steps go round the same loop",
-    notes:
-      "So where does the saga fit in the flywheel? It's the same loop. Someone requests a transfer: a command. The transfer records it: an event, transfer requested. A policy reacts: execute it. But this time the policy doesn't send one command, it starts a saga. And every step of the saga is just a command, round the same loop. Debit Sam's account. Credit Alex's account. And if the credit is refused, refund Sam. Each account decides for itself, exactly like before. A saga is a policy with steps.",
-    build:
-      "The loop's first four notes. Then the saga. Then each step, the refund last, dashed in red.",
-    body: () => <SagaLoop />,
-  },
   {
     id: "every-case",
     center: true,
