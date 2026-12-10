@@ -35,6 +35,19 @@ export const conformanceFetch = (counters: CounterNamespace): HttpEffect<Runtime
         return yield* HttpServerResponse.json({
           keys: yield* counter.listKeys(url.searchParams.get("prefix") ?? ""),
         });
+      case "kv/put-many":
+        yield* counter.putKeys(
+          url.searchParams.get("prefix") ?? "",
+          Number(url.searchParams.get("n") ?? "0"),
+        );
+        return yield* HttpServerResponse.json({ ok: true });
+      case "kv/delete-many":
+        return yield* HttpServerResponse.json({
+          deleted: yield* counter.removeKeys(
+            url.searchParams.get("prefix") ?? "",
+            Number(url.searchParams.get("n") ?? "0"),
+          ),
+        });
       case "kv/delete":
         return yield* HttpServerResponse.json({
           deleted: yield* counter.removeKey(url.searchParams.get("key") ?? ""),
