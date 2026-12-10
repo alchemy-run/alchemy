@@ -128,7 +128,9 @@ export type Deployment = Resource<
  *
  * ### Safety
  * Prod deployments have `deletionProtection` on, so `alchemy destroy` fails
- * rather than deleting their data.
+ * rather than deleting their data. A deployment that became prod outside
+ * Alchemy also fails `alchemy destroy` and a change of `region`, until you
+ * deploy it as `type: "prod"` with `deletionProtection: false`.
  *
  * Changing `project` transfers the deployment, so it keeps its data, name and
  * URL. Changing `region` replaces it.
@@ -342,6 +344,17 @@ export const DeploymentProvider = () =>
                 message: `Replacing deployment ${output.deploymentName} would delete its data, and it has deletionProtection on. Set it to false and deploy first.`,
               });
             }
+            // Protection was last decided for another type.
+            if (
+              output !== undefined &&
+              output.type !== "prod" &&
+              (yield* byName(output.deploymentName))?.deploymentType === "prod"
+            ) {
+              return yield* new DeploymentProtected({
+                deploymentName: output.deploymentName,
+                message: `Replacing deployment ${output.deploymentName} would delete its data, and it is now a prod deployment that was last deployed as ${output.type}. Deploy it as type "prod" with deletionProtection set to false first.`,
+              });
+            }
             // Reference uniqueness means the old one has to go first.
             return { action: "replace", deleteFirst: true } as const;
           }
@@ -463,11 +476,19 @@ export const DeploymentProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* assertTeam(output.teamId, `deployment ${output.deploymentName}`);
           // Protection guards data, and a deployment that is gone has none.
-          if ((yield* byName(output.deploymentName)) === undefined) return;
+          const live = yield* byName(output.deploymentName);
+          if (live === undefined) return;
           if (output.deletionProtection) {
             return yield* new DeploymentProtected({
               deploymentName: output.deploymentName,
               message: `Deployment ${output.deploymentName} has deletionProtection on. Set it to false and deploy before deleting.`,
+            });
+          }
+          // Protection was last decided for another type.
+          if (live.deploymentType === "prod" && output.type !== "prod") {
+            return yield* new DeploymentProtected({
+              deploymentName: output.deploymentName,
+              message: `Deployment ${output.deploymentName} is now a prod deployment, and it was last deployed as ${output.type}. Deploy it as type "prod" with deletionProtection set to false before deleting.`,
             });
           }
           yield* management

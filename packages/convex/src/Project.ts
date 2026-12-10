@@ -1,5 +1,5 @@
 import * as management from "@distilled.cloud/convex/management";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -20,6 +20,13 @@ export class ProjectHasProductionDeployment extends Data.TaggedError(
 )<{
   readonly message: string;
   readonly projectId: number;
+}> {}
+
+/** Several projects have the name, and either none or more than one carries this resource's tag, so there is no telling which is meant. */
+export class AmbiguousProjectName extends Data.TaggedError("AmbiguousProjectName")<{
+  readonly message: string;
+  readonly projectName: string;
+  readonly projectIds: ReadonlyArray<number>;
 }> {}
 
 export interface ProjectProps {
@@ -116,7 +123,9 @@ export type Project = Resource<"Convex.Project", ProjectProps, ProjectAttributes
  * ### Adoption and Deletion
  * Convex allows two projects with one name, so a deploy looks for the name
  * first. A project of that name without Alchemy's tag fails with
- * `OwnedBySomeoneElse` unless you deploy with `--adopt`.
+ * `OwnedBySomeoneElse` unless you deploy with `--adopt`. Several projects of
+ * that name, none of which carries this resource's tag, fail with
+ * `AmbiguousProjectName`, which lists their IDs.
  *
  * Deleting a project deletes its deployments and their data, so a project with
  * a prod deployment refuses until that deployment is gone.
@@ -141,6 +150,30 @@ const toAttrs = (project: management.ProjectResponse): ProjectAttributes => ({
 const findByName = Effect.fn(function* (teamId: number, name: string) {
   const items = yield* Stream.runCollect(management.listProjects.items({ teamId, q: name }));
   return Array.from(items).filter((item) => item.name === name);
+});
+
+/**
+ * The project a name means to this resource: the one carrying its tag, or
+ * else the only one of that name. More than one candidate is never picked
+ * from, because nothing in the list order says which.
+ */
+const select = Effect.fn(function* (teamId: number, name: string, tag: string) {
+  const found = yield* findByName(teamId, name);
+  const tagged = found.filter((project) => project.tags?.includes(tag));
+  const owned = tagged.length > 0;
+  const candidates = owned ? tagged : found;
+  if (candidates.length > 1) {
+    const projectIds = candidates.map((project) => project.id);
+    return yield* new AmbiguousProjectName({
+      projectName: name,
+      projectIds,
+      message: owned
+        ? `Convex has ${candidates.length} projects named "${name}" with this resource's tag (IDs ${projectIds.join(", ")}). Delete or rename the ones this stack doesn't use.`
+        : `Convex has ${candidates.length} projects named "${name}" (IDs ${projectIds.join(", ")}), and none is this resource's. Rename the others, or give this project another name.`,
+    });
+  }
+  const project = candidates[0];
+  return project && { project, owned };
 });
 
 const byId = (projectId: number) =>
@@ -175,12 +208,9 @@ export const ProjectProvider = () =>
             return project && toAttrs(project);
           }
           const name = yield* projectName(id, olds?.name);
-          const teamId = yield* team;
-          const found = yield* findByName(teamId, name);
-          const tag = yield* tagFor(id);
-          const ours = found.find((project) => project.tags?.includes(tag));
-          if (ours) return toAttrs(ours);
-          return found[0] && Unowned(toAttrs(found[0]));
+          const match = yield* select(yield* team, name, yield* tagFor(id));
+          if (match === undefined) return undefined;
+          return match.owned ? toAttrs(match.project) : Unowned(toAttrs(match.project));
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           // A project takes no required props, so `news` may be undefined.
@@ -191,10 +221,23 @@ export const ProjectProvider = () =>
 
           // Observe
           const teamId = yield* team;
-          let project =
-            output !== undefined
-              ? yield* byId(output.projectId)
-              : (yield* findByName(teamId, name))[0];
+          let project: management.ProjectResponse | undefined;
+          if (output !== undefined) {
+            project = yield* byId(output.projectId);
+          } else {
+            // The engine's read found no project, so one without this
+            // resource's tag appeared since, and nothing approved taking it.
+            const match = yield* select(teamId, name, tag);
+            if (match !== undefined && !match.owned) {
+              return yield* new OwnedBySomeoneElse({
+                resourceType: "Convex.Project",
+                logicalId: id,
+                physicalName: String(match.project.id),
+                message: `Convex project "${name}" (ID ${match.project.id}) appeared during this deploy and isn't this resource's. Deploy again, with --adopt to take it over.`,
+              });
+            }
+            project = match?.project;
+          }
 
           // A 404 may mean another team's project, and creating here would leave
           // the original behind with a twin beside it.

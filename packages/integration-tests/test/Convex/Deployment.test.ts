@@ -9,6 +9,7 @@ import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { isActionState, State } from "alchemy/State/State";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import { expectDeleteRefused } from "../expectDeleteRefused.ts";
 import { onDeployment, projectsNamed, testName } from "./support.ts";
 
 const { test } = Test.make({ providers: Convex.providers() });
@@ -29,6 +30,23 @@ const missing = (name: string) =>
     Effect.as(false),
     Effect.catchTag("DeploymentNotFound", () => Effect.succeed(true)),
   );
+
+/**
+ * Runs `effect` after the deployment became prod outside Alchemy. Teardown
+ * refuses that deployment, so it is deleted here if `effect` leaves it.
+ */
+const promoted =
+  (deploymentName: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    management.updateDeployment({ deploymentName, deploymentType: "prod" }).pipe(
+      Effect.andThen(effect),
+      Effect.ensuring(
+        management.deleteDeployment({ deploymentName }).pipe(
+          Effect.catchTag("DeploymentNotFound", () => Effect.void),
+          Effect.orDie,
+        ),
+      ),
+    );
 
 test.provider(
   "creates a preview by stage, destroy removes it",
@@ -115,6 +133,58 @@ test.provider(
       yield* stack.destroy();
       expect(yield* missing(deployment.deploymentName)).toBe(true);
       expect(yield* projectsNamed(name)).toEqual([]);
+    }),
+  options,
+);
+
+test.provider(
+  "destroy refuses a deployment that became prod outside Alchemy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("deployment-became-prod");
+      const { deployment } = yield* stack.deploy(app(name, { type: "dev" }));
+      expect(deployment.deletionProtection).toBe(false);
+
+      yield* Effect.gen(function* () {
+        yield* expectDeleteRefused(stack, { logicalId: "Deployment", tag: "DeploymentProtected" });
+        expect(yield* missing(deployment.deploymentName)).toBe(false);
+
+        yield* stack.deploy(app(name, { type: "prod", deletionProtection: false }));
+        yield* stack.destroy();
+        expect(yield* missing(deployment.deploymentName)).toBe(true);
+        expect(yield* projectsNamed(name)).toEqual([]);
+      }).pipe(promoted(deployment.deploymentName));
+    }),
+  options,
+);
+
+test.provider(
+  "a region change refuses a deployment that became prod outside Alchemy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const name = yield* testName("deployment-prod-region");
+      const { deployment } = yield* stack.deploy(
+        app(name, { type: "dev", region: "aws-eu-west-1" }),
+      );
+
+      yield* Effect.gen(function* () {
+        const refused = yield* stack
+          .deploy(app(name, { type: "dev", region: "aws-us-east-1" }))
+          .pipe(Effect.result);
+        expect(Result.isFailure(refused)).toBe(true);
+        if (Result.isFailure(refused)) expect(refused.failure._tag).toBe("DeploymentProtected");
+        expect(yield* missing(deployment.deploymentName)).toBe(false);
+
+        // The replace never began, so the deploy the error asks for goes through.
+        yield* stack.deploy(
+          app(name, { type: "prod", region: "aws-eu-west-1", deletionProtection: false }),
+        );
+        yield* stack.destroy();
+        expect(yield* missing(deployment.deploymentName)).toBe(true);
+        expect(yield* projectsNamed(name)).toEqual([]);
+      }).pipe(promoted(deployment.deploymentName));
     }),
   options,
 );
