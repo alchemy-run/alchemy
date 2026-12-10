@@ -251,7 +251,7 @@ export const Diff: React.FC<{
   const lh = Math.round(size * 1.75);
   const choices = lines.filter(([sign]) => sign !== "");
   const step = useSteps(from + choices.length - 2);
-  // Stepping, each choice replaces the one before it: the newest is added, the last one removed.
+  // Stepping, each choice replaces the one before it: the newest is added, and the ones before it turn to removed.
   // A still has no steps, and shows the diff as written.
   const stepping = Number.isFinite(step);
   const now = Math.max(0, Math.min(step - from + 1, choices.length - 1));
@@ -261,15 +261,14 @@ export const Diff: React.FC<{
     if (n > now) return { sign: "+" as const, shown: false, faded: false };
     if (n === now)
       return { sign: now === 0 ? ("" as const) : ("+" as const), shown: true, faded: false };
-    // Only the one just replaced stays, struck out; the ones before it have gone.
-    return { sign: "-" as const, shown: n === now - 1, faded: false };
+    return { sign: "-" as const, shown: true, faded: false };
   };
   const row = (shown: boolean): React.CSSProperties => ({
-    height: shown ? lh : 0,
+    // A line keeps its place before it arrives, so nothing moves as the diff fills in.
+    height: lh,
     opacity: shown ? 1 : 0,
-    overflow: "hidden",
     lineHeight: `${lh}px`,
-    transition: "height 300ms ease-out, opacity 320ms ease-out, background 320ms, color 320ms",
+    transition: "opacity 320ms ease-out, background 320ms, border-color 320ms, color 320ms",
   });
   return (
     <div style={{ display: "flex", alignItems: "flex-start", gap: 36 }}>
