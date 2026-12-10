@@ -3,6 +3,7 @@ import * as GitHub from "@alchemy.run/github";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Repos from "@distilled.cloud/github/repos";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { gh } from "./scope.ts";
@@ -49,7 +50,7 @@ const keysMatching = (key: string) =>
     Effect.map((keys) => keys.filter((k) => k.key === stored(key))),
   );
 
-const deployKey = (props: { title: string; key: string; readOnly?: boolean }) =>
+const deployKey = (props: { title: string; key: string; readOnly?: boolean }, adopted = false) =>
   Effect.gen(function* () {
     // `Repository` defaults to `retain`: ensure the shared host repo exists
     // without ever deleting it on destroy.
@@ -60,7 +61,9 @@ const deployKey = (props: { title: string; key: string; readOnly?: boolean }) =>
       visibility: "private",
       autoInit: true,
     });
-    return yield* GitHub.DeployKey("DeployKey", { owner, repository, ...props });
+    return yield* GitHub.DeployKey("DeployKey", { owner, repository, ...props }).pipe(
+      adopt(adopted),
+    );
   });
 
 test.provider.skipIf(!owner)(
@@ -73,11 +76,12 @@ test.provider.skipIf(!owner)(
       yield* stack.destroy();
 
       // An earlier create added the key but its state was lost: the key is
-      // found by its content and adopted instead of failing as "in use".
+      // found by its content and, with `--adopt`, taken over instead of
+      // failing as "in use".
       const orphan = yield* gh(
         Repos.createDeployKey({ ...repo, title, key: KEY_A, read_only: true }),
       ).pipe(Effect.catchTag("DeployKeyAlreadyInUse", () => Effect.undefined));
-      const created = yield* stack.deploy(deployKey({ title, key: KEY_A }));
+      const created = yield* stack.deploy(deployKey({ title, key: KEY_A }, true));
       if (orphan !== undefined) expect(created.keyId).toBe(orphan.id);
       expect(created.readOnly).toBe(true);
       expect(created.key).toBe(stored(KEY_A));
@@ -91,7 +95,7 @@ test.provider.skipIf(!owner)(
       const same = yield* stack.deploy(deployKey({ title, key: KEY_A }));
       expect(same.keyId).toBe(created.keyId);
 
-      // A new title replaces the key (the same public key is removed first).
+      // A new title updates in place: the key is removed and added again.
       const retitled = yield* stack.deploy(deployKey({ title: `${title} renamed`, key: KEY_A }));
       expect(retitled.keyId).not.toBe(created.keyId);
       expect(yield* getKey(created.keyId)).toBeUndefined();

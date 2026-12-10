@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import * as Repos from "@distilled.cloud/github/repos";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -112,15 +113,17 @@ export interface DeployKey extends Resource<
 /**
  * An SSH deploy key that grants a machine access to one repository.
  *
- * GitHub has no endpoint to update a deploy key, so changing any prop
- * replaces it. A key with the same public key is removed before the new one
- * is added, since GitHub allows each public key only once. Deleting the
- * resource removes the key from the repository.
+ * GitHub has no endpoint to update a deploy key, so a new `title` or
+ * `readOnly` removes the key and adds it again (its `keyId` changes), and a
+ * new `key`, `owner`, `repository` or `baseUrl` replaces the resource. A key
+ * with the same public key is removed before the new one is added, since
+ * GitHub allows each public key only once. Deleting the resource removes the
+ * key from the repository.
  *
- * A public key can be in use only once across GitHub. If it is already a
- * deploy key on the same repository (for example after an interrupted
- * deploy), that key is adopted; if it is in use anywhere else, the deploy
- * fails with `DeployKeyInUseElsewhere`.
+ * A public key can be in use only once across GitHub. A key already on the
+ * repository that this stack has no state for (for example after an
+ * interrupted deploy) is taken over only with `--adopt`; a key in use
+ * anywhere else fails the deploy with `DeployKeyInUseElsewhere`.
  *
  * ### Read-Only Access
  * **Example:** Let a Server Clone a Repository
@@ -167,8 +170,6 @@ export class DeployKeyInUseElsewhere extends Data.TaggedError("DeployKeyInUseEls
 
 export const DeployKeyProvider = () =>
   Provider.succeed(DeployKey, {
-    stables: ["keyId", "createdAt", "url"],
-
     diff: Effect.fn(function* ({ news, olds }) {
       if (!isResolved(news)) return;
       if (olds === undefined) return;
@@ -177,8 +178,6 @@ export const DeployKeyProvider = () =>
         !sameKey ||
         news.owner.toLowerCase() !== olds.owner.toLowerCase() ||
         news.repository.toLowerCase() !== olds.repository.toLowerCase() ||
-        news.title !== olds.title ||
-        (news.readOnly ?? true) !== (olds.readOnly ?? true) ||
         (yield* gitHubBaseUrlChanged(olds, news))
       ) {
         // GitHub refuses a public key that is already in use, so the old
@@ -187,12 +186,22 @@ export const DeployKeyProvider = () =>
           ? ({ action: "replace", deleteFirst: true } as const)
           : ({ action: "replace" } as const);
       }
+      // A new title or access level on the same key: reconcile removes the
+      // key and adds it again (GitHub has no update), so `keyId` changes.
+      if (news.title !== olds.title || (news.readOnly ?? true) !== (olds.readOnly ?? true)) {
+        return { action: "update" } as const;
+      }
     }),
 
     read: Effect.fn(
       function* ({ olds, output }) {
         const found = yield* findKey(olds, output?.keyId);
-        return found === undefined ? undefined : yield* attrsOf(found);
+        if (found === undefined) return undefined;
+        const attrs = yield* attrsOf(found);
+        // With no state, the key was added outside this stack (or by a create
+        // whose state was lost): take it over only with `--adopt`, since a
+        // change replaces it and destroying removes it.
+        return output === undefined ? Unowned(attrs) : attrs;
       },
       (effect, { olds }) => effect.pipe(withBaseUrl(olds.baseUrl)),
     ),

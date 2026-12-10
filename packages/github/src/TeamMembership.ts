@@ -134,19 +134,24 @@ export const TeamMembershipProvider = () =>
     reconcile: Effect.fn(
       function* ({ news, olds }) {
         const role = news.role ?? "member";
+
+        // Observe, then PUT only when the user is missing or has another role.
+        let membership = yield* getMembership(news);
+        if (membership === undefined || membership.role !== role) {
+          const put = yield* Teams.addOrUpdateMembershipForUserInOrg({
+            org: news.organization,
+            team_slug: news.teamSlug,
+            username: news.username,
+            role,
+          });
+          membership = { role: put.role, state: put.state };
+        }
+        // Leave the old team only once the new membership exists, so a bad
+        // slug fails the deploy without revoking working access.
         if (olds !== undefined && olds.teamSlug !== news.teamSlug) {
           yield* leaveOldTeam(olds, news);
         }
-        // Observe, then PUT only when the user is missing or has another role.
-        const observed = yield* getMembership(news);
-        if (observed !== undefined && observed.role === role) return observed;
-        const membership = yield* Teams.addOrUpdateMembershipForUserInOrg({
-          org: news.organization,
-          team_slug: news.teamSlug,
-          username: news.username,
-          role,
-        });
-        return { role: membership.role, state: membership.state };
+        return membership;
       },
       (effect, { news }) => effect.pipe(withBaseUrl(news.baseUrl)),
     ),
