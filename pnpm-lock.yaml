@@ -11213,6 +11213,12 @@ importers:
       '@alchemy.run/docker':
         specifier: workspace:*
         version: link:../docker
+      '@confect/core':
+        specifier: 11.1.0
+        version: 11.1.0(convex@1.49.0(react@19.3.1))(effect@4.2.0)
+      '@confect/server':
+        specifier: 11.1.0
+        version: 11.1.0(@confect/core@11.1.0(convex@1.49.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0)))(convex@1.49.0(react@19.3.1))(effect@4.2.0)
       '@distilled.cloud/aws':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/aws
@@ -13089,6 +13095,18 @@ importers:
       yaml:
         specifier: 'catalog:'
         version: 2.9.1
+
+  packages/integration-tests/test/Convex/fixtures/effect-modules:
+    dependencies:
+      '@convex-dev/sharded-counter':
+        specifier: 0.2.4
+        version: 0.2.4(convex@1.49.0(react@19.3.1))
+      camelcase:
+        specifier: 10.0.0
+        version: 10.0.0
+      convex:
+        specifier: 1.49.0
+        version: 1.49.0(react@19.3.1)
 
   packages/kubernetes:
     dependencies:
@@ -18110,6 +18128,30 @@ packages:
   '@colordx/core@7.3.0':
     resolution: {integrity: sha512-LVzTTPhX7wpy7TkGjouA9zbbCBIw92RGm7ZQqSKFE0oYE3sMx2FGXz90eVpgw7k/+wrrY+qJ86nHXifZWMS5jA==}
 
+  '@confect/core@11.1.0':
+    resolution: {integrity: sha512-NSNovHW5Sp0bmfBmpt/cadudC43vMlgDLr2nsWvwYrOsM88I8eyfwXhpYHFkfB+xdbP+cOzhk+Q+0UtgjUMFhg==}
+    engines: {node: '>=24'}
+    peerDependencies:
+      convex: ^1.32.0
+      effect: 4.2.0
+
+  '@confect/server@11.1.0':
+    resolution: {integrity: sha512-n2hi9fn1C/FJhERu4iROTh2cUNXynUytR7SRoAb9Is1B5DEcH3KQ5gaKex3miejNmTAGmovRIJUFd268xYcY2A==}
+    engines: {node: '>=24'}
+    peerDependencies:
+      '@confect/core': ^11.1.0
+      '@effect/platform-node': ~4.2.0
+      convex: ^1.48.0
+      effect: 4.2.0
+    peerDependenciesMeta:
+      '@effect/platform-node':
+        optional: true
+
+  '@convex-dev/sharded-counter@0.2.4':
+    resolution: {integrity: sha512-MUfwqij3guZMnurThVysdx9DxBpGlcqkueaP99VoFyr8AOc/gz4DDiuAj50+u+dSLlhcQzR/aWXPNiFYDUPHfg==}
+    peerDependencies:
+      convex: ^1.25.4
+
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
     engines: {node: '>=12'}
@@ -18302,8 +18344,18 @@ packages:
     peerDependencies:
       effect: 4.2.0
 
+  '@effect/ai-openai-compat@4.2.0':
+    resolution: {integrity: sha512-jXN72dzG3IeKqzpxEz5Ruu/zLSbd3bRWYWp+UA0OLDvVWL/C+JHEJyncs4eILOKxxb/Qz2jOWNPPL//r9ElbPQ==}
+    peerDependencies:
+      effect: 4.2.0
+
   '@effect/ai-openai@4.2.0':
     resolution: {integrity: sha512-kEszw92gQGcPhbRAFfaFuy59fJTxs8SNop6txNZE2aJ0uC2CWYF8pNSnrjc4IxZV394XGzRtj8WTUEuKKQQyhw==}
+    peerDependencies:
+      effect: 4.2.0
+
+  '@effect/ai-openrouter@4.2.0':
+    resolution: {integrity: sha512-JjF0Vfun1LWBPH0QwO0rhxiqacXlGcgKtjwcKLq4v0t97iqsvJ/0tTpSHaGq232vii1FN3eNGnghid6DyuvaXA==}
     peerDependencies:
       effect: 4.2.0
 
@@ -27088,6 +27140,10 @@ packages:
   callsites@3.1.0:
     resolution: {integrity: sha512-P8BjAsXvZS+VIDUI11hHCQEv74YT67YUi5JJFNWIqL235sBmjX4+qx9Muvls5ivyNENctx46xQLQ3aTuE7ssaQ==}
     engines: {node: '>=6'}
+
+  camelcase@10.0.0:
+    resolution: {integrity: sha512-p1wew5BGDCONz/5R+xHF6ByqXQM2V+5r4e+FdlFUeROawuMPimdDOFLw5k2QSqp1rm5h2QAglToqJyvnsl3ArQ==}
+    engines: {node: '>=22'}
 
   camelcase@6.3.0:
     resolution: {integrity: sha512-Gmy6FhYlCY7uOElZUSbxo2UCDH8owEk996gkbrpsgGtrJLM3J7jGxl9Ic7Qwwj4ivOE5AWZWRMecDdF7hqGjFA==}
@@ -36710,6 +36766,25 @@ snapshots:
 
   '@colordx/core@7.3.0': {}
 
+  '@confect/core@11.1.0(convex@1.49.0(react@19.3.1))(effect@4.2.0)':
+    dependencies:
+      convex: 1.49.0(react@19.3.1)
+      effect: 4.2.0
+
+  '@confect/server@11.1.0(@confect/core@11.1.0(convex@1.49.0(react@19.3.1))(effect@4.2.0))(@effect/platform-node@4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0)))(convex@1.49.0(react@19.3.1))(effect@4.2.0)':
+    dependencies:
+      '@confect/core': 11.1.0(convex@1.49.0(react@19.3.1))(effect@4.2.0)
+      '@effect/ai-openai-compat': 4.2.0(effect@4.2.0)
+      '@effect/ai-openrouter': 4.2.0(effect@4.2.0)
+      convex: 1.49.0(react@19.3.1)
+      effect: 4.2.0
+    optionalDependencies:
+      '@effect/platform-node': 4.2.0(effect@4.2.0)(redis@6.2.1(@opentelemetry/api@1.10.0))
+
+  '@convex-dev/sharded-counter@0.2.4(convex@1.49.0(react@19.3.1))':
+    dependencies:
+      convex: 1.49.0(react@19.3.1)
+
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.9
@@ -37185,7 +37260,15 @@ snapshots:
     dependencies:
       effect: 4.2.0
 
+  '@effect/ai-openai-compat@4.2.0(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
+
   '@effect/ai-openai@4.2.0(effect@4.2.0)':
+    dependencies:
+      effect: 4.2.0
+
+  '@effect/ai-openrouter@4.2.0(effect@4.2.0)':
     dependencies:
       effect: 4.2.0
 
@@ -49370,6 +49453,8 @@ snapshots:
       get-intrinsic: 1.3.0
 
   callsites@3.1.0: {}
+
+  camelcase@10.0.0: {}
 
   camelcase@6.3.0: {}
 

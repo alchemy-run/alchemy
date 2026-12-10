@@ -1,5 +1,4 @@
 import * as Convex from "@alchemy.run/convex";
-import { findConvexCli } from "@alchemy.run/convex/internal/cli";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
@@ -271,37 +270,16 @@ test.provider(
 );
 
 test.provider(
-  "findConvexCli finds the binary in a parent folder, or names rootDir",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-cli-" });
-      const empty = yield* findConvexCli(dir).pipe(Effect.flip);
-      expect(empty._tag).toBe("ConvexCliNotFound");
-      expect(empty.message).toContain(dir);
-
-      const bin = path.join(dir, "node_modules/.bin");
-      const rootDir = path.join(dir, "packages/backend");
-      yield* fs.makeDirectory(bin, { recursive: true });
-      yield* fs.makeDirectory(rootDir, { recursive: true });
-      yield* fs.writeFileString(path.join(bin, "convex"), "");
-      expect(yield* findConvexCli(rootDir)).toBe(path.join(bin, "convex"));
-    }),
-  { tags: ["unit", "provider:convex", "local"] },
-);
-
-test.provider(
-  "a missing convex CLI fails at the push, not at plan",
+  "a missing convex package fails at the push, not at plan",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = yield* testName("functions-no-cli");
       const fs = yield* FileSystem.FileSystem;
-      const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-no-cli-" });
+      const rootDir = yield* fs.makeTempDirectoryScoped({ prefix: "convex-no-package-" });
       yield* stack.plan(app(name, rootDir));
       const failed = yield* stack.deploy(app(name, rootDir)).pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "ConvexCliNotFound" });
+      expect(failed).toMatchObject({ _tag: "ConvexPackageNotFound" });
       yield* stack.destroy();
     }),
   options,
@@ -339,7 +317,7 @@ test.provider(
 
       yield* breakApp(rootDir);
       const failed = yield* stack.deploy(app(name, rootDir, { MODE: "two" })).pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(failed).toMatchObject({ _tag: "BundleFailed" });
       expect((yield* variables(deployment.url)).MODE).toBe("one");
       yield* stack.destroy();
     }),
