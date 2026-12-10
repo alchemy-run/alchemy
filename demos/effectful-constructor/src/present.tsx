@@ -118,7 +118,6 @@ const Deck: React.FC = () => {
         alignItems: "center",
         justifyContent: "center",
         background: "#000",
-        cursor: "none",
       }}
     >
       <div
