@@ -3216,6 +3216,16 @@ const projectionObject = Effect.fn(function* (
     yield* clearPrefixes(["in:", "rev:", "rev-wait:", "settled:", INTAKE, CHECKPOINT, TAKEN]);
     yield* state.storage.delete("meta");
   });
+  /** {@link reset}, then {@link readMeta}, reading `meta` once. */
+  const resetAndRead = Effect.gen(function* () {
+    const meta = yield* state.storage.get<ProjectionMeta>("meta");
+    if (meta !== undefined && (meta.generation ?? 0) >= kit.generation) return meta;
+    if (meta !== undefined) {
+      yield* clearPrefixes(["in:", "rev:", "rev-wait:", "settled:", INTAKE, CHECKPOINT, TAKEN]);
+      yield* state.storage.delete("meta");
+    }
+    return { ...emptyProjectionMeta, generation: kit.generation };
+  });
   /**
    * Move the per-source maps an earlier version kept in `meta` to rows,
    * once. Callers hold the exclusive section and its transaction.
@@ -3295,8 +3305,13 @@ const projectionObject = Effect.fn(function* (
     const started = yield* Clock.currentTimeMillis;
     const exit = yield* Effect.exit(
       Effect.gen(function* () {
+        // What the last batch's transaction read and wrote: as fresh as that
+        // transaction, so the next batch needn't read it again. An input
+        // accepted since arms a drain of its own.
+        let written: ProjectionMeta | undefined;
         while (true) {
-          const meta = yield* readMeta;
+          const meta = written ?? (yield* readMeta);
+          written = undefined;
           if (meta.key === null || meta.processed >= meta.accepted) return;
           const now = yield* Clock.currentTimeMillis;
           if (now - started >= PASS_MS) return yield* handOn(now);
@@ -3317,7 +3332,7 @@ const projectionObject = Effect.fn(function* (
           yield* kit.run(meta.key, run);
           // Read and written in one transaction: another copy of the instance
           // may have accepted more inputs since (see `stillAt`).
-          yield* exclusively(
+          written = yield* exclusively(
             state.storage.transaction(
               Effect.gen(function* () {
                 const current = yield* upgrade(yield* readMeta);
@@ -3343,11 +3358,11 @@ const projectionObject = Effect.fn(function* (
                     ahead.push([CHECKPOINT + source, seq]);
                   }
                 }
-                yield* putRows(state.storage, ahead);
-                yield* state.storage.put("meta", {
+                const next = {
                   ...current,
                   processed: Math.max(current.processed, run[run.length - 1]!.position),
-                } satisfies ProjectionMeta);
+                } satisfies ProjectionMeta;
+                yield* putRows<unknown>(state.storage, [...ahead, ["meta", next]]);
                 // A handled input is not kept: the store the handler wrote has it.
                 yield* deleteRows(state.storage, [...rows.keys()]);
                 // Inputs handled on 2.0.0-beta.87 and earlier stayed: a batch of them goes each run.
@@ -3363,6 +3378,7 @@ const projectionObject = Effect.fn(function* (
                   if (handled.size > 0) yield* state.storage.delete([...handled.keys()]);
                   if (handled.size < 128) yield* state.storage.put("in-pruned", true);
                 }
+                return next;
               }),
             ),
           );
@@ -3547,8 +3563,7 @@ const projectionObject = Effect.fn(function* (
         index += 1;
         continue;
       }
-      yield* reset;
-      let meta = yield* upgrade(yield* readMeta);
+      let meta = yield* upgrade(yield* resetAndRead);
       if ((meta.pending ?? 0) > 0) {
         yield* intake(key, first);
         index += 1;
@@ -3567,9 +3582,9 @@ const projectionObject = Effect.fn(function* (
         meta = { ...meta, key, accepted: position };
       }
       if (rows.length === 0) continue;
-      yield* putRows(state.storage, rows);
       yield* armDrain;
       yield* putRows<unknown>(state.storage, [
+        ...rows,
         ["meta", meta],
         ...[...cursors].map(([source, seq]) => [INTAKE + source, seq] as const),
       ]);
@@ -3744,8 +3759,10 @@ const streamObject = Effect.fn(function* (kit: StreamKit, net: Backfill.Network,
             for (const entry of added) rows[`entry:${pad(entry.seq)}`] = entry;
             // Found again by the source event it was appended for, should that be rewritten.
             for (const [row, seq] of indexed) rows[row] = seq;
-            if (added.length > 0) yield* putRows(state.storage, Object.entries(rows));
-            yield* state.storage.put("meta", next);
+            yield* putRows<StreamEntry | number | StreamMeta>(state.storage, [
+              ...Object.entries(rows),
+              ["meta", next],
+            ]);
             yield* list;
           }),
         );

@@ -473,7 +473,12 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
         )
         .toArray(),
     );
-    for (const job of due) {
+    // Whether the last job's own transaction re-armed the alarm: the pass then
+    // ends without another.
+    let rearmed = false;
+    for (const [index, job] of due.entries()) {
+      rearmed = false;
+      const last = index === due.length - 1;
       const callback = registry.callbacks.get(job.callback);
       const retry = callback?.retry ?? defaultRetryPolicy;
       const claimed = yield* storage.transaction(
@@ -567,10 +572,13 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                 job.version,
               ),
             );
-            // The alarm is re-armed once, after the pass (below). Until then it
-            // is no later than this job's new `run_at`: the claim armed it.
+            // The alarm is re-armed once a pass: by its last job, or after it.
+            // Until then it is no later than this job's new `run_at`: the claim
+            // armed it.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
         yield* Effect.logError("Durable Object alarm callback failed", result.cause);
       } else {
         const stored = claimed.recurrence;
@@ -625,13 +633,16 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                     job.version,
                   ),
             );
-            // Re-armed once, after the pass (below). Removing or postponing a
-            // job only moves the earliest wake later, so an instance that dies
-            // first wakes early, finds nothing due, and re-arms then.
+            // Re-armed once a pass: by its last job, or after it. Removing or
+            // postponing a job only moves the earliest wake later, so an
+            // instance that dies first wakes early, finds nothing due, and
+            // re-arms then.
+            if (last) yield* reconcileDurableObjectAlarm(raw);
           }),
         );
+        rearmed = last;
       }
       yield* reportParking(pass);
     }
-    yield* storage.transaction(reconcileDurableObjectAlarm(raw));
+    if (!rearmed) yield* storage.transaction(reconcileDurableObjectAlarm(raw));
   });
