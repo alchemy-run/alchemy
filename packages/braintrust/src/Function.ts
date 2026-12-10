@@ -75,6 +75,14 @@ export const FunctionProvider = () =>
           if (olds.project_id !== news.project_id || olds.slug !== news.slug) {
             return { action: "replace" } as const;
           }
+          if (
+            olds.function_type !== news.function_type ||
+            JSON.stringify(olds.function_schema ?? null) !==
+              JSON.stringify(news.function_schema ?? null) ||
+            JSON.stringify(olds.origin ?? null) !== JSON.stringify(news.origin ?? null)
+          ) {
+            return { action: "replace", deleteFirst: true } as const;
+          }
         }),
         list: () =>
           Stream.runCollect(Functions.getFunction.items({})).pipe(

@@ -1,4 +1,5 @@
 import * as Organizations from "@distilled.cloud/braintrust/organizations";
+import * as ProjectGroups from "@distilled.cloud/braintrust/project_groups";
 import * as Projects from "@distilled.cloud/braintrust/projects";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -68,6 +69,8 @@ export const ProjectProvider = () =>
       const create = yield* Projects.createProject;
       const get = yield* Projects.getProjectByProjectId;
       const getOrg = yield* Organizations.getOrganizationByOrganizationId;
+      const listGroups = yield* ProjectGroups.getProjectGroup;
+      const updateGroup = yield* ProjectGroups.updateProjectGroup;
       const update = yield* Projects.updateProject;
       const del = yield* Projects.deleteProject;
 
@@ -88,11 +91,8 @@ export const ProjectProvider = () =>
               }
             }
           }
-          if (orgChanged || olds.project_group_name !== news.project_group_name) {
-            return {
-              action: "replace",
-              deleteFirst: !orgChanged && olds.name === news.name,
-            } as const;
+          if (orgChanged) {
+            return { action: "replace" } as const;
           }
         }),
         list: () =>
@@ -133,7 +133,7 @@ export const ProjectProvider = () =>
           }
           return undefined;
         }),
-        reconcile: Effect.fn(function* ({ news, output }) {
+        reconcile: Effect.fn(function* ({ olds, news, output }) {
           const observed = output?.id
             ? yield* get({ project_id: output.id }).pipe(catchNotFound)
             : undefined;
@@ -155,6 +155,42 @@ export const ProjectProvider = () =>
               description: news.description,
               settings: news.settings,
             });
+          }
+
+          if (observed !== undefined && olds?.project_group_name !== news.project_group_name) {
+            const orgName = news.org_name ?? olds?.org_name ?? undefined;
+            if (olds?.project_group_name) {
+              const oldGroup = yield* listGroups({
+                project_group_name: olds.project_group_name,
+                org_name: orgName,
+                limit: 10,
+              }).pipe(
+                Effect.map((res) => res.objects.find((g) => g.name === olds.project_group_name)),
+                catchNotFound,
+              );
+              if (oldGroup) {
+                yield* updateGroup({
+                  project_group_id: oldGroup.id,
+                  remove_member_projects: [current.id],
+                });
+              }
+            }
+            if (news.project_group_name) {
+              const newGroup = yield* listGroups({
+                project_group_name: news.project_group_name,
+                org_name: orgName,
+                limit: 10,
+              }).pipe(
+                Effect.map((res) => res.objects.find((g) => g.name === news.project_group_name)),
+                catchNotFound,
+              );
+              if (newGroup) {
+                yield* updateGroup({
+                  project_group_id: newGroup.id,
+                  add_member_projects: [current.id],
+                });
+              }
+            }
           }
 
           return current;

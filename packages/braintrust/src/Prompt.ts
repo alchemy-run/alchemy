@@ -78,6 +78,16 @@ export const PromptProvider = () =>
           if (olds.project_id !== news.project_id) {
             return { action: "replace" } as const;
           }
+          if (
+            olds.function_type !== news.function_type ||
+            JSON.stringify(olds.environment_slugs ?? null) !==
+              JSON.stringify(news.environment_slugs ?? null)
+          ) {
+            return {
+              action: "replace",
+              deleteFirst: olds.slug === news.slug,
+            } as const;
+          }
         }),
         list: () =>
           Stream.runCollect(Prompts.getPrompt.items({})).pipe(
