@@ -3,12 +3,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import {
-  Docker,
-  dockerContextTarget,
-  dockerEndpointFromSpec,
-  dockerPhysicalName,
-} from "./Docker.ts";
+import { Docker, dockerEndpointFromSpec, dockerPhysicalName } from "./Docker.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface ContextProps {
@@ -188,25 +183,21 @@ export const ContextProvider = () =>
             return { action: "update" as const };
           }
 
-          if (output && !(yield* inspect(output.id))) {
-            // A context entry is machine-local metadata, not remote state.
-            // Re-use the persisted managed endpoint on fresh CI runners,
-            // including earlier state snapshots with an inspected SSH/socket
-            // endpoint but no `dockerSpec` field.
-            const previousTarget = dockerContextTarget(output);
-            const desiredTarget = dockerEndpointFromSpec(newDesired.docker);
-            if (
-              (output.dockerSpec && output.dockerSpec === newDesired.docker) ||
-              (previousTarget !== undefined &&
-                typeof previousTarget !== "string" &&
-                desiredTarget !== undefined &&
-                Equal.equals(previousTarget, desiredTarget))
-            ) {
-              return { action: "noop" as const };
-            }
-            return { action: "update" as const };
+          if (!output) return { action: "noop" as const };
+
+          if (newDesired.docker !== undefined) {
+            // State written before the endpoint was recorded gets it once,
+            // so every runner can reach the engine without the CLI context.
+            if (output.dockerSpec !== newDesired.docker) return { action: "update" as const };
+            // Dependents reach the engine through the recorded endpoint; a
+            // CLI context missing on this machine is not drift.
+            return { action: "noop" as const };
           }
 
+          // Without an endpoint, recreate the CLI context this machine lacks.
+          if (!(yield* inspect(output.id))) {
+            return { action: "update" as const };
+          }
           return { action: "noop" as const };
         }),
         reconcile: Effect.fn(function* ({ id, instanceId, news, olds, output }) {

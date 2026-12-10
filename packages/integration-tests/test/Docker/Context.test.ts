@@ -55,14 +55,13 @@ test.provider(
 );
 
 test.provider(
-  "keeps a context deployed before endpoints were persisted on a new runner",
+  "records the endpoint of a TLS context deployed by an earlier release",
   (stack) =>
     Effect.gen(function* () {
       const docker = yield* Docker.Docker;
+      const engine = yield* tlsEngine();
       const program = Effect.gen(function* () {
-        const context = yield* Docker.Context("legacy-context", {
-          docker: "host=unix:///var/run/docker.sock",
-        });
+        const context = yield* Docker.Context("legacy-context", { docker: engine.spec });
         const network = yield* Docker.Network("legacy-network", { context });
         return { context, network };
       });
@@ -84,18 +83,25 @@ test.provider(
         yield* state.set({ stack: stack.name, stage: stack.stage, fqn, value: legacy });
       }
 
-      // A fresh runner has no CLI context, but the socket endpoint in the
-      // old state still reaches the engine.
+      // Old state has no certificate paths, so one update records them...
+      const upgrade = yield* stack.plan(program);
+      expect(upgrade.resources["legacy-context"]).toMatchObject({ action: "update" });
+      const second = yield* stack.deploy(program);
+      expect(second.context.dockerSpec).toBe(engine.spec);
+      expect(second.network.id).toBe(first.network.id);
+
+      // ...after which a runner without the CLI context plans no changes.
       yield* docker.context.remove(first.context.name, true);
       const plan = yield* stack.plan(program);
       expect(plan.resources["legacy-context"]).toMatchObject({ action: "noop" });
       expect(plan.resources["legacy-network"]).toMatchObject({ action: "noop" });
 
       yield* stack.destroy();
-      const gone = yield* docker.network.inspect(first.network.name).pipe(Effect.flip);
+      const target = dockerContextTarget(second.context);
+      const gone = yield* docker.network.inspect(first.network.name, target).pipe(Effect.flip);
       expect(gone.reason._tag).toBe("NotFound");
     }),
-  { tags: ["provider:docker", "provider:docker:context", "local"] },
+  { tags: ["provider:docker", "provider:docker:context", "local"], timeout: 120_000 },
 );
 
 describe(
