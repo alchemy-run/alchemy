@@ -1213,10 +1213,10 @@ const deck: Slide[] = [
   {
     id: "platforms",
     act: `${DOMAIN} · deploy`,
-    title: "Now it has to run somewhere: where is one Layer",
-    heading: "Now it has to run somewhere: where is one Layer",
+    title: "First, where does it live? An actor platform, and a cloud to host it",
+    heading: "First, where does it live? An actor platform, and a cloud to host it",
     notes:
-      "That's all well and good. But no real system is just a few state machines. There's always the outside world. So this is where we come down to infrastructure. I've got a domain model, and I want to run it somewhere. In Alchemy, infrastructure is provided as Layers. So where the model runs is one Layer. Cloudflare Durable Objects. Rivet. Effect Cluster. And under Effect Cluster, where the runners live: ECS on AWS, Compute Engine on GCP, Fly, Kubernetes, Hetzner. The model, its stories and its proofs don't change.",
+      "First: where is it going to live? What actually turns this model into a working system? Every account needs a home of its own: something single-threaded, with its own storage. That's an actor. So we need an actor framework, and that's one Layer. Cloudflare Durable Objects. Rivet. Effect Cluster. Or workerd, or memory for tests. And then those actors need a cloud to host them, and that's a Layer too. ECS on AWS, Compute Engine on GCP, Fly, Kubernetes, Hetzner. Swap a line and it lives somewhere else. The model, its stories and its proofs don't change.",
     body: () => (
       <Col gap={22} align="flex-start">
         <Diff lines={SWAP} size={25} width={1020} />
