@@ -1,16 +1,15 @@
-import { stripVTControlCharacters } from "node:util";
+import * as Retry from "@distilled.cloud/convex/Retry";
+import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { redactText } from "alchemy/Util/Redaction";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import { findConvexCli } from "./cli.ts";
+import { fromDeployment } from "../Credentials.ts";
+import { buildPushRequest, type PushRequest } from "./bundle/pushRequest.ts";
+import { createPolicy } from "./retry.ts";
+import { checkRemovedIndexes, checkSchema } from "./schemaChecks.ts";
 
-/** Where `convex deploy` pushes, and the credential it pushes with. */
+/** Where the push goes, and the key it is sent with. */
 export type PushTarget =
   | { readonly kind: "cloud"; readonly url: string; readonly deployKey: Redacted.Redacted<string> }
   | {
@@ -19,132 +18,223 @@ export type PushTarget =
       readonly adminKey: Redacted.Redacted<string>;
     };
 
-/** `convex deploy` failed, or exited 0 without saying where it pushed. */
+/** A request of the push failed before the commit. The deployment still runs the earlier code. */
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
+  /** What the deployment answered, with every secret removed. */
   readonly message: string;
-  readonly exitCode: number | undefined;
-  /** The last lines of the CLI output, with every secret removed. */
-  readonly outputTail: string;
+  readonly step: "evaluatePush" | "startPush" | "waitForSchema" | "finishPush";
+  /** The kind of failure, such as `InvalidConfig` or `BadAdminKey`. */
+  readonly code: string;
 }> {}
 
-/** The CLI pushed somewhere other than the target. */
-export class PushTargetMismatch extends Data.TaggedError("PushTargetMismatch")<{
+/** Documents in the deployment do not match the pushed schema. Nothing was committed. */
+export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFailed")<{
+  /** What the deployment answered, with every secret removed. */
   readonly message: string;
-  readonly expected: string;
-  readonly actual: string;
+  /** The table with the document that does not match, when the deployment names one. */
+  readonly tableName: string | undefined;
+  /** The component of the schema. Empty for the app. */
+  readonly componentPath: string;
 }> {}
 
-const DEPLOYED_LINE = /Deployed Convex functions to (https?:\/\/\S+)/;
-const TAIL_LINES = 20;
+/** Another push or a change of a variable ran at the same time. Nothing was committed. */
+export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
+  readonly message: string;
+}> {}
+
+/** The commit was sent and no clear answer came back, so the new code may be live. */
+export class PushOutcomeUnknown extends Data.TaggedError("PushOutcomeUnknown")<{
+  readonly message: string;
+  readonly url: string;
+}> {}
+
 const MIN_SECRET_LENGTH = 8;
 
-/** The origin the CLI reports in its "Deployed Convex functions to <url>" line. */
-export const parseDeployedUrl = (output: string): string | undefined => {
-  const match = DEPLOYED_LINE.exec(stripVTControlCharacters(output))?.[1];
-  return match !== undefined && URL.canParse(match) ? new URL(match).origin : undefined;
-};
+/** Answers of `finishPush` that say the deployment committed nothing. */
+const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
+  "BadAdminKey",
+  "MalformedAccessToken",
+  "OperationNotPermitted",
+  "BadJsonBody",
+  "PushMessageTooLong",
+  "BadRequest",
+  "Unauthorized",
+  "Forbidden",
+  "NotFound",
+  "Conflict",
+  "UnprocessableEntity",
+  "TooManyRequests",
+  "Locked",
+  // Raised before anything is sent.
+  "ConfigError",
+  "InvalidInput",
+]);
+
+/** The body of `startPush`, `evaluateSchema` and `evaluatePush`. */
+export const pushBody = (
+  adminKey: Redacted.Redacted<string>,
+  request: PushRequest,
+): Push.StartPushRequest => ({
+  adminKey,
+  dryRun: request.dryRun,
+  functions: request.functions,
+  appDefinition: {
+    ...request.appDefinition,
+    dependencies: [...request.appDefinition.dependencies],
+    changedModules: [...request.appDefinition.changedModules],
+    unchangedModuleHashes: [],
+  },
+  componentDefinitions: request.componentDefinitions.map((component) => ({
+    ...component,
+    dependencies: [...component.dependencies],
+    functions: [...component.functions],
+  })),
+  nodeDependencies: [...request.nodeDependencies],
+  ...(request.nodeVersion === undefined ? {} : { nodeVersion: request.nodeVersion }),
+  ...(request.nodeDefaultMemoryMb === undefined
+    ? {}
+    : { nodeDefaultMemoryMb: request.nodeDefaultMemoryMb }),
+  forCodegen: request.forCodegen,
+});
 
 /**
- * The CLI's environment: this process's variables without any `CONVEX_*`
- * name, which could select another deployment. HOME stays, because Node
- * version managers find `node` through it; the key in the env file takes
- * precedence over a login saved on this machine.
+ * Bundles the app in `rootDir` and pushes it to `target`. `undo` runs when
+ * the push fails and the deployment still runs the earlier code. It does not
+ * run when the commit was sent and its outcome is unknown.
  */
-export const cliEnvironment = (
-  env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(env).filter(
-      (entry): entry is [string, string] =>
-        entry[1] !== undefined && !entry[0].toUpperCase().startsWith("CONVEX_"),
-    ),
-  );
-
-/** The last lines of `output`, without colour codes and with every secret replaced. */
-export const redactOutput = (output: string, secrets: ReadonlyArray<string>): string =>
-  redactText(
-    stripVTControlCharacters(output),
-    secrets.filter((secret) => secret.length >= MIN_SECRET_LENGTH),
-    "[REDACTED]",
-  )
-    .split(/\r?\n|\r/)
-    .filter((line) => line.trim() !== "")
-    .slice(-TAIL_LINES)
-    .join("\n");
-
-const envFileOf = (target: PushTarget) =>
-  target.kind === "cloud"
-    ? `CONVEX_DEPLOY_KEY=${Redacted.value(target.deployKey)}\n`
-    : `CONVEX_SELF_HOSTED_URL=${target.url}\nCONVEX_SELF_HOSTED_ADMIN_KEY=${Redacted.value(target.adminKey)}\n`;
-
-const secretOf = (target: PushTarget) =>
-  Redacted.value(target.kind === "cloud" ? target.deployKey : target.adminKey);
-
-/**
- * Runs the app's own `convex deploy` against `target` and returns the origin
- * it pushed to. The CLI gets its credentials only from an env file in a fresh
- * temporary directory, removed afterwards whatever happens.
- */
-export const runConvexDeploy = Effect.fn(function* (input: {
+export const pushCode = <R, E2 = never, R2 = never>(input: {
   readonly rootDir: string;
+  /** A request built by other means than the bundler of `rootDir`, for an app without a `convex/` folder. */
+  readonly request?: Effect.Effect<PushRequest, E2, R2>;
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */
   readonly secrets: ReadonlyArray<string>;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const cli = yield* findConvexCli(input.rootDir);
-  const secret = secretOf(input.target);
-  const secrets = [secret, secret.slice(secret.indexOf("|") + 1), ...input.secrets];
-  const expected = new URL(input.target.url).origin;
-
-  const result = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-" });
-      const envFile = path.join(dir, "deploy.env");
-      yield* fs.writeFileString(envFile, envFileOf(input.target), { mode: 0o600 });
-      const parent = yield* Effect.sync(() => ({ ...process.env }));
-      const child = yield* spawner.spawn(
-        ChildProcess.make(cli, ["deploy", "--yes", "--env-file", envFile], {
-          cwd: path.resolve(input.rootDir),
-          env: cliEnvironment(parent),
-          extendEnv: false,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        }),
-      );
-      const [exitCode, stdout, stderr] = yield* Effect.all(
-        [
-          child.exitCode,
-          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-        ],
-        { concurrency: "unbounded" },
-      );
-      return { exitCode: Number(exitCode), output: `${stdout}\n${stderr}` };
-    }),
+  readonly skipLargeIndexesCheck: boolean;
+  readonly allowUnstagingSchema: boolean;
+  readonly undo: Effect.Effect<void, never, R>;
+}) => {
+  const { url } = input.target;
+  const adminKey = input.target.kind === "cloud" ? input.target.deployKey : input.target.adminKey;
+  const key = Redacted.value(adminKey);
+  const secrets = [key, key.slice(key.indexOf("|") + 1), ...input.secrets].filter(
+    (secret) => secret.length >= MIN_SECRET_LENGTH,
   );
+  const redact = (text: string) => redactText(text, secrets, "[REDACTED]");
+  // The answer of startPush holds every variable of the deployment, so an
+  // error keeps only the tag and the message of what failed.
+  const failed =
+    (step: CodePushFailed["step"]) =>
+    (error: { readonly _tag: string; readonly message: string }) =>
+      new CodePushFailed({
+        step,
+        code: error._tag,
+        message: redact(`${step} failed on ${url} with ${error._tag}: ${error.message}`),
+      });
+  // No retry, as in the CLI: a repeat could commit this code with the
+  // variable values of the other deploy.
+  const concurrent = (answer: string) =>
+    new ConcurrentPush({
+      message: redact(
+        `Another push or a change of a variable ran on ${url} at the same time (${answer}). Nothing was committed. Deploy again.`,
+      ),
+    });
 
-  const actual = parseDeployedUrl(result.output);
-  if (result.exitCode !== 0 || actual === undefined) {
-    const outputTail = redactOutput(result.output, secrets);
-    return yield* new CodePushFailed({
-      exitCode: result.exitCode,
-      outputTail,
-      message:
-        result.exitCode === 0
-          ? `convex deploy exited 0 but never said where it pushed. Last output:\n${outputTail}`
-          : `convex deploy failed with exit code ${result.exitCode}. Last output:\n${outputTail}`,
+  // The key travels in each body, so the credentials hold only the address.
+  const onTarget = Effect.provide(fromDeployment({ url }));
+
+  // Nothing here is committed: startPush saves the schemas as pending.
+  const prepare = Effect.gen(function* () {
+    const body = pushBody(
+      adminKey,
+      yield* input.request ?? buildPushRequest({ appDir: input.rootDir }),
+    );
+    if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
+      // As in the CLI, a failed evaluation skips the backfill check and the
+      // staged validator check. The deletion check then reads evaluatePush.
+      const evaluation = yield* Push.evaluateSchema(body).pipe(
+        onTarget,
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning(
+              `Skipped the backfill and staged validator checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
+            ),
+            undefined,
+          ),
+        ),
+      );
+      if (evaluation !== undefined) {
+        yield* checkSchema(evaluation, {
+          url,
+          skipLargeIndexesCheck: input.skipLargeIndexesCheck,
+          allowUnstagingSchema: input.allowUnstagingSchema,
+        });
+      } else if (!input.skipLargeIndexesCheck) {
+        const predicted = yield* Push.evaluatePush(body).pipe(
+          onTarget,
+          Effect.mapError(failed("evaluatePush")),
+        );
+        yield* checkRemovedIndexes(predicted, { url });
+      }
+    }
+    const started = yield* Push.startPush(body).pipe(
+      onTarget,
+      Effect.mapError(failed("startPush")),
+    );
+    const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
+      onTarget,
+      Effect.mapError(failed("waitForSchema")),
+    );
+    let schema = yield* wait;
+    while (schema.type === "inProgress") schema = yield* wait;
+    const status: string = schema.type;
+    if (schema.type === "complete") return started;
+    if (schema.type === "failed") {
+      return yield* new SchemaValidationFailed({
+        tableName: schema.tableName ?? undefined,
+        componentPath: schema.componentPath,
+        message: redact(
+          `The documents on ${url} do not match the new schema. ${schema.error}\nChange the schema or the documents, then deploy again.`,
+        ),
+      });
+    }
+    if (schema.type === "raceDetected") {
+      return yield* concurrent("the schema of this push was replaced by another push");
+    }
+    // The commit follows only an explicit `complete`.
+    return yield* failed("waitForSchema")({
+      _tag: "UnexpectedSchemaStatus",
+      message: `the deployment gave the schema status ${status}, which is not complete`,
     });
-  }
-  if (actual !== expected) {
-    return yield* new PushTargetMismatch({
-      expected,
-      actual,
-      message: `convex deploy pushed to ${actual}, not ${expected}. Check that convex.json or .env.local in the app folder does not select another deployment.`,
-    });
-  }
-  return actual;
-});
+  });
+
+  const commit = (started: Push.StartPushResponse) =>
+    Push.finishPush({ adminKey, startPush: started, dryRun: false }).pipe(
+      // Repeated only when the deployment throttled the request, and a
+      // throttled request did nothing. After a lost answer, a repeat could
+      // be refused and hide a commit.
+      Retry.policy(createPolicy),
+      onTarget,
+      Effect.mapError((error) =>
+        error._tag === "SchemaAlreadyOverwritten" || error._tag === "RaceDetected"
+          ? concurrent(error.message)
+          : REFUSALS.has(error._tag)
+            ? failed("finishPush")(error)
+            : new PushOutcomeUnknown({
+                url,
+                message: redact(
+                  `The push to ${url} may have been applied: finishPush gave no clear answer (${error._tag}: ${error.message}). The environment variables were not put back. Deploy again.`,
+                ),
+              }),
+      ),
+      Effect.tapError((error) => (error._tag === "PushOutcomeUnknown" ? Effect.void : input.undo)),
+    );
+
+  // The commit is not interrupted, so its outcome always decides the undo.
+  return Effect.uninterruptibleMask((restore) =>
+    restore(prepare).pipe(
+      Effect.onError(() => input.undo),
+      Effect.flatMap(commit),
+      Effect.asVoid,
+    ),
+  );
+};

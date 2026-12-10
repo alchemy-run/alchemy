@@ -13090,6 +13090,18 @@ importers:
         specifier: 'catalog:'
         version: 2.9.1
 
+  packages/integration-tests/test/Convex/fixtures/effect-modules:
+    dependencies:
+      '@convex-dev/sharded-counter':
+        specifier: 0.2.4
+        version: 0.2.4(convex@1.49.0(react@19.3.1))
+      camelcase:
+        specifier: 10.0.0
+        version: 10.0.0
+      convex:
+        specifier: 1.49.0
+        version: 1.49.0(react@19.3.1)
+
   packages/kubernetes:
     dependencies:
       '@alchemy.run/docker':
@@ -18109,6 +18121,11 @@ packages:
 
   '@colordx/core@7.3.0':
     resolution: {integrity: sha512-LVzTTPhX7wpy7TkGjouA9zbbCBIw92RGm7ZQqSKFE0oYE3sMx2FGXz90eVpgw7k/+wrrY+qJ86nHXifZWMS5jA==}
+
+  '@convex-dev/sharded-counter@0.2.4':
+    resolution: {integrity: sha512-MUfwqij3guZMnurThVysdx9DxBpGlcqkueaP99VoFyr8AOc/gz4DDiuAj50+u+dSLlhcQzR/aWXPNiFYDUPHfg==}
+    peerDependencies:
+      convex: ^1.25.4
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -27088,6 +27105,10 @@ packages:
   callsites@3.1.0:
     resolution: {integrity: sha512-P8BjAsXvZS+VIDUI11hHCQEv74YT67YUi5JJFNWIqL235sBmjX4+qx9Muvls5ivyNENctx46xQLQ3aTuE7ssaQ==}
     engines: {node: '>=6'}
+
+  camelcase@10.0.0:
+    resolution: {integrity: sha512-p1wew5BGDCONz/5R+xHF6ByqXQM2V+5r4e+FdlFUeROawuMPimdDOFLw5k2QSqp1rm5h2QAglToqJyvnsl3ArQ==}
+    engines: {node: '>=22'}
 
   camelcase@6.3.0:
     resolution: {integrity: sha512-Gmy6FhYlCY7uOElZUSbxo2UCDH8owEk996gkbrpsgGtrJLM3J7jGxl9Ic7Qwwj4ivOE5AWZWRMecDdF7hqGjFA==}
@@ -36709,6 +36730,10 @@ snapshots:
       react-is: 17.0.2
 
   '@colordx/core@7.3.0': {}
+
+  '@convex-dev/sharded-counter@0.2.4(convex@1.49.0(react@19.3.1))':
+    dependencies:
+      convex: 1.49.0(react@19.3.1)
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -49370,6 +49395,8 @@ snapshots:
       get-intrinsic: 1.3.0
 
   callsites@3.1.0: {}
+
+  camelcase@10.0.0: {}
 
   camelcase@6.3.0: {}
 
