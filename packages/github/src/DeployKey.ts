@@ -175,8 +175,8 @@ export const DeployKeyProvider = () =>
       const sameKey = normalizeKey(news.key) === normalizeKey(olds.key);
       if (
         !sameKey ||
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
+        news.owner.toLowerCase() !== olds.owner.toLowerCase() ||
+        news.repository.toLowerCase() !== olds.repository.toLowerCase() ||
         news.title !== olds.title ||
         (news.readOnly ?? true) !== (olds.readOnly ?? true) ||
         (yield* gitHubBaseUrlChanged(olds, news))

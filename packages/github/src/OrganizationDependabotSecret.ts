@@ -1,4 +1,5 @@
 import * as Dependabot from "@distilled.cloud/github/dependabot";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -47,6 +48,8 @@ export interface OrganizationDependabotSecret extends Resource<
  * replaces the secret; a new `value`, `visibility` or repository selection
  * updates it in place. Deleting the resource deletes the secret from the
  * organization.
+ * A secret that already exists outside this stack is taken over only
+ * with `--adopt`.
  *
  * The token needs the `admin:org` scope (classic) or the organization
  * "Dependabot secrets" permission (fine-grained / GitHub App).
@@ -104,8 +107,12 @@ export const OrganizationDependabotSecretProvider = () =>
       }
     }),
 
-    read: Effect.fn(function* ({ olds }) {
-      return yield* readSecret(olds);
+    read: Effect.fn(function* ({ olds, output }) {
+      const observed = yield* readSecret(olds);
+      // With no state, the secret was created outside this stack: take it
+      // over only with `--adopt`, since deploying overwrites its value and
+      // destroying deletes it.
+      return observed === undefined || output !== undefined ? observed : Unowned(observed);
     }),
 
     reconcile: Effect.fn(function* ({ news }) {

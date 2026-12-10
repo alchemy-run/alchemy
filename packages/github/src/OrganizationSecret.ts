@@ -1,4 +1,5 @@
 import * as Actions from "@distilled.cloud/github/actions";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -94,6 +95,8 @@ export interface OrganizationSecret extends Resource<
  * `organization`, `name` or `baseUrl` replaces the secret; a new `value`,
  * `visibility` or repository selection updates it in place. Deleting the
  * resource deletes the secret from the organization.
+ * A secret that already exists outside this stack is taken over only
+ * with `--adopt`.
  *
  * The token needs the `admin:org` scope (classic) or the organization
  * "Secrets" permission (fine-grained / GitHub App).
@@ -149,8 +152,12 @@ export const OrganizationSecretProvider = () =>
       }
     }),
 
-    read: Effect.fn(function* ({ olds }) {
-      return yield* readSecret(olds);
+    read: Effect.fn(function* ({ olds, output }) {
+      const observed = yield* readSecret(olds);
+      // With no state, the secret was created outside this stack: take it
+      // over only with `--adopt`, since deploying overwrites its value and
+      // destroying deletes it.
+      return observed === undefined || output !== undefined ? observed : Unowned(observed);
     }),
 
     reconcile: Effect.fn(function* ({ news }) {

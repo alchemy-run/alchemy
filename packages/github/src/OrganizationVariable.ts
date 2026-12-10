@@ -1,4 +1,5 @@
 import * as Actions from "@distilled.cloud/github/actions";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -85,6 +86,8 @@ export interface OrganizationVariable extends Resource<
  * `organization`, `name` or `baseUrl` replaces the variable; a new `value`,
  * `visibility` or repository selection updates it in place. Deleting the
  * resource deletes the variable from the organization.
+ * A variable that already exists outside this stack is taken over only
+ * with `--adopt`.
  *
  * The token needs the `admin:org` scope (classic) or the organization
  * "Variables" permission (fine-grained / GitHub App).
@@ -140,9 +143,12 @@ export const OrganizationVariableProvider = () =>
       }
     }),
 
-    read: Effect.fn(function* ({ olds }) {
+    read: Effect.fn(function* ({ olds, output }) {
       const variable = yield* getVariable(olds);
-      return variable === undefined ? undefined : attributesOf(variable);
+      if (variable === undefined) return undefined;
+      // With no state, the variable was created outside this stack: take it
+      // over only with `--adopt`, since destroying deletes it.
+      return output === undefined ? Unowned(attributesOf(variable)) : attributesOf(variable);
     }),
 
     reconcile: Effect.fn(function* ({ news }) {

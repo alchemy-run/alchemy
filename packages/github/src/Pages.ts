@@ -126,6 +126,8 @@ export interface Pages extends Resource<
  * you omit keep GitHub's current value. Changing `owner`, `repository`, or
  * `baseUrl` replaces the site. Deleting the resource unpublishes the site;
  * the repository and its files are untouched.
+ * A site that already exists outside this stack is taken over only
+ * with `--adopt`.
  *
  * On a free plan, Pages works only on public repositories.
  *
@@ -191,8 +193,8 @@ export const PagesProvider = () =>
       if (!isResolved(news)) return;
       if (olds === undefined) return;
       if (
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
+        news.owner.toLowerCase() !== olds.owner.toLowerCase() ||
+        news.repository.toLowerCase() !== olds.repository.toLowerCase() ||
         (yield* gitHubBaseUrlChanged(olds, news))
       ) {
         return { action: "replace" };

@@ -238,8 +238,8 @@ export const ActionsPermissionsProvider = () =>
       if (!isResolved(news)) return;
       if (olds === undefined) return;
       if (
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
+        news.owner.toLowerCase() !== olds.owner.toLowerCase() ||
+        news.repository.toLowerCase() !== olds.repository.toLowerCase() ||
         (yield* gitHubBaseUrlChanged(olds, news))
       ) {
         return { action: "replace" };
