@@ -978,7 +978,7 @@ const WORLD: { x: number; y: number; name: string; what: string; hue: string }[]
     what: "fraud scoring, for a policy",
     hue: NOTE.policy,
   },
-  { x: 0, y: 400, name: "Keys to keep", what: "for what must be forgotten", hue: tone.construct },
+  { x: 0, y: 400, name: "Encryption keys", what: "to protect personal data", hue: tone.construct },
   { x: 1220, y: 40, name: "A store to write to", what: "a projection fills it", hue: NOTE.event },
   { x: 1220, y: 400, name: "People who ask", what: "a query answers them", hue: NOTE.view },
   { x: 610, y: 590, name: "Somewhere to run", what: "Cloudflare, AWS, GCP, …", hue: tone.runtime },
