@@ -389,8 +389,10 @@ export type SandboxShape = Main<ServerHost>;
  *
  * ### Mounting Disks
  * Archil sandboxes mount disks natively. Each entry names the disk and a
- * `path`, with Archil's own options: `mode` (`exclusive`, `conditional`
- * or `read-only`), `subdirectory`, and `queueMs`.
+ * `path`, with Archil's own options: `mode`, `subdirectory`, and
+ * `queueMs`. Without a `mode`, Archil hands out write delegations by
+ * itself, so several sandboxes can mount and write one disk; `exclusive`
+ * holds the whole disk for one sandbox, and `read-only` never writes.
  *
  * **Example:** Mount two disks, one read-only
  * ```typescript
@@ -404,7 +406,7 @@ export type SandboxShape = Main<ServerHost>;
  *
  * **Example:** Mount from the program with `MountDisk`
  * ```typescript
- * const uploads = yield* Archil.MountDisk(Uploads, { path: "/uploads", mode: "conditional" });
+ * const uploads = yield* Archil.MountDisk(Uploads, { path: "/uploads" });
  * // runtime: the disk is already mounted at uploads.path
  * yield* fs.writeFileString(`${uploads.path}/${id}.txt`, body);
  * ```
@@ -842,7 +844,7 @@ const createOnly = (props: SandboxProps | undefined) => ({
 const exclusiveDisks = (props: SandboxProps | undefined) =>
   new Set(
     (props?.mounts ?? [])
-      .filter((m) => (m.mode ?? "exclusive") === "exclusive")
+      .filter((m) => m.mode === "exclusive")
       .map((m) => mountDiskId(m.disk))
       .filter((id) => id !== undefined),
   );

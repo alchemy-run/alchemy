@@ -1,10 +1,9 @@
-import type * as runtime from "@cloudflare/workers-types";
+import { makeQueueHelpers as makeWorkerdQueueHelpers } from "alchemy/Workers/Workerd/Queues";
 import * as Effect from "effect/Effect";
 import { Worker, WorkerEnvironment } from "../Workers/Worker.ts";
 import type { BindingNameOptions } from "../Workers/WorkerBinding.ts";
 import type { Queue } from "./Queue.ts";
 import { maybeQueueShim } from "./QueueShim.ts";
-import { SendError } from "./QueueTypes.ts";
 
 /**
  * Shared scaffolding for the Worker-binding implementations of the Queue
@@ -60,24 +59,5 @@ export const makeQueueBinding = <Client>(options: {
     });
   });
 
-/** Primitives shared by the Worker-binding producer clients. */
-export const makeQueueHelpers = (env: Record<string, any>, queue: Queue, binding?: string) => {
-  const raw = Effect.sync(
-    () => (env as Record<string, runtime.Queue<unknown>>)[binding ?? queue.LogicalId]!,
-  );
-
-  const tryPromise = <T>(fn: () => Promise<T>): Effect.Effect<T, SendError> =>
-    Effect.tryPromise({
-      try: fn,
-      catch: (error: any) =>
-        new SendError({
-          message: error?.message ?? "Unknown queue error",
-          cause: error,
-        }),
-    });
-
-  const use = <T>(fn: (raw: runtime.Queue<unknown>) => Promise<T>): Effect.Effect<T, SendError> =>
-    raw.pipe(Effect.flatMap((raw) => tryPromise(() => fn(raw))));
-
-  return { raw, use, tryPromise };
-};
+export const makeQueueHelpers = (env: Record<string, any>, queue: Queue, binding?: string) =>
+  makeWorkerdQueueHelpers(env, binding ?? queue.LogicalId);

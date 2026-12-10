@@ -87,6 +87,25 @@ test(
 );
 
 test(
+  "RpcWorker.bind: { entrypoint } sends the rpc to the target's named entrypoint",
+  Effect.gen(function* () {
+    const { callerUrl } = yield* stack;
+    yield* Effect.gen(function* () {
+      const client = yield* RpcClient.make(CallerRpcs);
+      const result = yield* client
+        .ProxyJobsGreet({ name: "alchemy" })
+        .pipe(Effect.tapError(Console.log), retryReadyN(10));
+      // The default export greets without "from Jobs".
+      expect(result.greeting).toBe("hello alchemy from Jobs");
+    }).pipe(Effect.scoped, Effect.provide(clientLayer(callerUrl)));
+  }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 60_000,
+  },
+);
+
+test(
   "RpcWorker.bind: 100 concurrent ProxyGreet calls do not hang",
   Effect.gen(function* () {
     const { callerUrl } = yield* stack;

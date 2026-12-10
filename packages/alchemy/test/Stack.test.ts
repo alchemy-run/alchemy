@@ -9,11 +9,13 @@ import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as EffectExit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Alchemist from "@/Alchemist/index.ts";
 import * as Deploy from "@/Deploy.ts";
 import * as Destroy from "@/Destroy.ts";
 import * as Alchemy from "@/index.ts";
 import * as Output from "@/Output.ts";
 import * as Plan from "@/Plan.ts";
+import * as Stack from "@/Stack.ts";
 import { Stage } from "@/Stage.ts";
 import * as State from "@/State/index.ts";
 import { TestLayers, TestResource } from "./test.resources.ts";
@@ -482,4 +484,140 @@ describe("filtered deployment API", { tags: ["unit", "local"] }, () => {
       yield* api.destroy(program);
     }),
   );
+});
+
+// #4171: a deploy starts its state store's init while the providers build,
+// instead of waiting for the planner to ask for state.
+describe("state store init during deploy", { tags: ["unit", "local"] }, () => {
+  const recorder = () => {
+    const events: Array<string> = [];
+    const mark = (event: string) => Effect.sync(() => void events.push(event));
+    return { events, mark };
+  };
+
+  // Providers that take a moment to build, like AWS's floci emulator.
+  const slowProviders = (mark: (event: string) => Effect.Effect<void>) =>
+    Layer.effectDiscard(
+      Effect.gen(function* () {
+        yield* mark("providers started");
+        yield* Effect.sleep("50 millis");
+        yield* mark("providers built");
+      }),
+    );
+
+  // A store shaped like `Cloudflare.state()`: its cached service effect does
+  // the work (a credential refresh) on first `yield* yield* State`.
+  const slowState = (
+    mark: (event: string) => Effect.Effect<void>,
+    init: Effect.Effect<void> = Effect.sleep("50 millis"),
+  ) =>
+    Layer.effect(
+      State.State,
+      Effect.cached(
+        Effect.gen(function* () {
+          yield* mark("state init started");
+          yield* init;
+          yield* mark("state init done");
+          return yield* State.InMemoryService();
+        }),
+      ),
+    );
+
+  const stackOf = (
+    mark: (event: string) => Effect.Effect<void>,
+    options: {
+      providers?: Layer.Layer<never, never, any>;
+      state?: Layer.Layer<State.State, never, any>;
+    } = {},
+  ) =>
+    Alchemy.Stack(
+      "StateInitDuringDeploy",
+      {
+        providers: options.providers ?? slowProviders(mark),
+        state: options.state ?? slowState(mark),
+      },
+      Effect.gen(function* () {
+        yield* mark("program ran");
+        return { ok: true };
+      }),
+    );
+
+  // `evalStack` provides what `Deploy.deploy`'s type still lists (the stack's
+  // state store, artifacts, auth, interaction), so it runs on its own.
+  const deploy = <A>(options: Deploy.DeployOptions<A>) =>
+    Deploy.deploy(options) as unknown as Effect.Effect<A, unknown>;
+
+  it("starts once, before the providers finish building", async () => {
+    const { events, mark } = recorder();
+    const output = await Effect.runPromise(deploy({ stack: stackOf(mark), stage: "early-state" }));
+    expect(output).toEqual({ ok: true });
+    expect(events).toEqual([
+      "providers started",
+      "state init started",
+      "providers built",
+      "program ran",
+      "state init done",
+    ]);
+  });
+
+  it("starts before the providers finish through Alchemist.plan", async () => {
+    const { events, mark } = recorder();
+    const output = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(
+          Alchemist.plan({ stack: stackOf(mark), operation: "deploy", stage: "early-state" }),
+          Alchemist.apply,
+        ),
+      ).pipe(Effect.provide(Alchemist.layer())),
+    );
+    expect(output).toEqual({ ok: true });
+    expect(events.indexOf("state init started")).toBeLessThan(events.indexOf("providers built"));
+    expect(events.filter((event) => event === "state init started")).toHaveLength(1);
+  });
+
+  it("stays lazy when building without planning", async () => {
+    const { events, mark } = recorder();
+    await Effect.runPromise(
+      Effect.scoped(
+        Stack.build({ name: "Lazy", providers: Layer.empty, state: slowState(mark) }),
+      ).pipe(Effect.provide(Layer.succeed(Stage, "lazy"))) as Effect.Effect<unknown>,
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("reports the providers' failure, not the state store's", async () => {
+    const { mark } = recorder();
+    const exit = await Effect.runPromiseExit(
+      deploy({
+        stack: stackOf(mark, {
+          providers: Layer.effectDiscard(
+            Effect.sleep("50 millis").pipe(Effect.andThen(Effect.die("providers failed"))),
+          ),
+          state: slowState(mark, Effect.die("state failed")),
+        }),
+        stage: "early-state",
+      }),
+    );
+    expect(EffectExit.isFailure(exit)).toBe(true);
+    if (EffectExit.isFailure(exit)) {
+      expect(Cause.pretty(exit.cause)).toContain("providers failed");
+      expect(Cause.pretty(exit.cause)).not.toContain("state failed");
+    }
+  });
+
+  it("hands the planner the state store's own failure", async () => {
+    const { mark } = recorder();
+    const exit = await Effect.runPromiseExit(
+      deploy({
+        stack: stackOf(mark, {
+          state: slowState(mark, Effect.die("state failed")),
+        }),
+        stage: "early-state",
+      }),
+    );
+    expect(EffectExit.isFailure(exit)).toBe(true);
+    if (EffectExit.isFailure(exit)) {
+      expect(Cause.pretty(exit.cause)).toContain("state failed");
+    }
+  });
 });

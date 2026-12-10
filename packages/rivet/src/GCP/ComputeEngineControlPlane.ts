@@ -16,7 +16,7 @@ import { Namespace } from "../Namespace.ts";
 import { Network } from "./Network.ts";
 
 /** The engine release `RivetGCP.ComputeEngineControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 /** Container-Optimized OS: Docker preinstalled, a read-only root. */
 const COS_IMAGE = "projects/cos-cloud/global/images/family/cos-stable";
@@ -73,7 +73,7 @@ export interface ComputeEngineControlPlaneProps {
   zones?: string[];
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**

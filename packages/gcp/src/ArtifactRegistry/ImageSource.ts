@@ -391,6 +391,13 @@ export const makeImageSource = Effect.gen(function* () {
     return { files, hash: bundleOutput.hash };
   });
 
+  /**
+   * Context directory an Effect program's `extraFiles` are copied into,
+   * laid out as they land under `/app`, so one `COPY` places them all,
+   * `dest: "."` included.
+   */
+  const EXTRA_FILES_DIR = "extra-files";
+
   const generateDockerfile = (
     source: BundledImageSource,
     runtime: ContainerRuntimeSettings,
@@ -405,6 +412,9 @@ export const makeImageSource = Effect.gen(function* () {
           : `FROM ${source.image ?? runtime.baseImage}`;
     const layout = containerBundleLayout(runtime);
     const lines = [preamble, `WORKDIR /app`, ...layout.copy];
+    if ((source.extraFiles?.length ?? 0) > 0) {
+      lines.push(`COPY ${EXTRA_FILES_DIR}/ /app/`);
+    }
     if (port !== undefined) {
       lines.push(`ENV PORT=${String(port)}`, `EXPOSE ${String(port)}`);
     }
@@ -447,11 +457,14 @@ export const makeImageSource = Effect.gen(function* () {
       options.port,
       isPathEnv ? "<env>" : undefined,
     );
+    const extraFiles = options.source.extraFiles ?? [];
     const codeHash = (yield* sha256Object({
       bundleHash: bundled.hash,
       dockerfile,
       platform: options.platform,
       ...envIdentity,
+      // Only when set, so programs without extra files keep their hash.
+      ...(extraFiles.length > 0 ? { extraFiles: yield* hashExtraFiles(extraFiles) } : {}),
     })).slice(0, 16);
     return { bundled, dockerfile, codeHash, runtime };
   });
@@ -712,6 +725,16 @@ export const makeImageSource = Effect.gen(function* () {
           content: file.content,
         })),
       });
+      // The context directory is reused across builds: clear the extra
+      // files of an earlier one before copying this build's.
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const extraFilesDir = path.join(contextDir, EXTRA_FILES_DIR);
+      yield* fs.remove(extraFilesDir, { recursive: true, force: true });
+      if ((source.extraFiles?.length ?? 0) > 0) {
+        yield* fs.makeDirectory(extraFilesDir, { recursive: true });
+        yield* copyExtraFiles(extraFilesDir, source.extraFiles);
+      }
       yield* session.note(`Building container image ${imageUri}...`);
       yield* buildAndPushArtifactRegistryImage(docker, {
         imageUri,

@@ -82,18 +82,28 @@ export interface GatewayTarget {
  */
 export type RouteBinder = (
   key: string,
-  worker: unknown,
+  route: GatewayRoute,
   objects: string | undefined,
 ) => Effect.Effect<void, never, any>;
+
+/** The gateway Worker a hosted type is served by, and what hosts it. */
+export interface GatewayRoute {
+  /** The host: a binder binds only its own host's Workers. */
+  readonly host: string;
+  /** The gateway Worker's name. */
+  readonly worker: unknown;
+  /** The pool of nodes the Worker runs on, where its host has them. */
+  readonly pool?: string | undefined;
+}
 
 const routeBinders: Array<RouteBinder> = ((globalThis as Record<symbol, unknown>)[
   Symbol.for("alchemy/Cluster/RouteBinders")
 ] ??= []) as Array<RouteBinder>;
 
 /** The gateway Workers hosted types are served by, while deploying. */
-const routedTypes: Map<string, unknown> = ((globalThis as Record<symbol, unknown>)[
+const routedTypes: Map<string, GatewayRoute> = ((globalThis as Record<symbol, unknown>)[
   Symbol.for("alchemy/Cluster/RoutedTypes")
-] ??= new Map()) as Map<string, unknown>;
+] ??= new Map()) as Map<string, GatewayRoute>;
 
 /** Register a host's {@link RouteBinder}. @internal */
 export const registerRouteBinder = (binder: RouteBinder) => {
@@ -101,8 +111,8 @@ export const registerRouteBinder = (binder: RouteBinder) => {
 };
 
 /** A host's gateway Worker serves `type` (an entity type, or `Workflow/${name}`). @internal */
-export const routeType = (type: string, worker: unknown) => {
-  routedTypes.set(type, worker);
+export const routeType = (type: string, route: GatewayRoute) => {
+  routedTypes.set(type, route);
 };
 
 /**
@@ -112,9 +122,9 @@ export const routeType = (type: string, worker: unknown) => {
  */
 export const bindRoute = (type: string, key: string, objects?: string) =>
   Effect.gen(function* () {
-    const worker = routedTypes.get(type);
-    if (worker === undefined) return undefined;
-    for (const binder of routeBinders) yield* binder(key, worker, objects);
+    const route = routedTypes.get(type);
+    if (route === undefined) return undefined;
+    for (const binder of routeBinders) yield* binder(key, route, objects);
     return key;
   });
 

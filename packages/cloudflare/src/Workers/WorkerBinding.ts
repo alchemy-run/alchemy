@@ -27,6 +27,7 @@ import type { Queue } from "../Queues/Queue.ts";
 import type { Bucket } from "../R2/Bucket.ts";
 import type { S3Credentials } from "../R2/S3Credentials.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
+import type { MediaBinding } from "../Stream/MediaBinding.ts";
 import type { StreamBinding } from "../Stream/StreamBinding.ts";
 import type { Index as VectorizeIndex } from "../Vectorize/VectorizeIndex.ts";
 import type { VpcService } from "../VpcService/VpcService.ts";
@@ -39,13 +40,14 @@ import type { AnyBindingEffect } from "./Binding.ts";
 import type { BrowserBinding } from "./BrowserBinding.ts";
 import cloudflare_workers from "./cloudflare_workers.ts";
 import type { DurableObjectLike } from "./DurableObject.ts";
+import { declareServiceBinding } from "./internal/ServiceBinding.ts";
 import type { RateLimitBinding } from "./RateLimitBinding.ts";
 import { makeRpcStub } from "./Rpc.ts";
 import type { SecretKeyBinding } from "./SecretKeyBinding.ts";
 import type { VersionMetadataBinding } from "./VersionMetadataBinding.ts";
 import type { URLEffect } from "./Worker.ts";
 import { Worker, WorkerEnvironment } from "./Worker.ts";
-import type { WorkerEntrypointBinding } from "./WorkerEntrypoint.ts";
+import type { WorkerEntrypointBinding, WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 import type { WorkerLoader } from "./WorkerLoader.ts";
 
 type DistilledWorkerBinding = Exclude<
@@ -240,6 +242,7 @@ export type WorkerBindingResource =
   | FlagshipApp
   | ImagesBinding
   | StreamBinding
+  | MediaBinding
   | PipelinesStream
   | LegacyPipeline
   | K2Stream
@@ -298,59 +301,84 @@ export interface BindingNameOptions {
 }
 
 /**
- * Bind another Effect-native Worker as a typed RPC client.
+ * Bind another Worker (or this Worker) from an Effect Worker's construction
+ * and get a typed RPC client. Each method returns an Effect.
  *
- * By default the service binding is registered using the target Worker's
- * logical id. If the host already declares the target under a different
- * `env` key, pass `{ binding: "AUTH" }` to read that existing service
- * binding without registering another. Self bindings use the Worker's own
- * `ctx.exports.default` loopback and do not need a binding name.
- *
- * @example Reuse an existing Worker env binding
- * ```typescript
- * // The caller Worker props declare env: { AUTH: AuthWorker }.
- * const auth = yield* Cloudflare.Workers.bindWorker(AuthWorker, { binding: "AUTH" });
- * const result = yield* auth.greet("alice");
- * ```
+ * Without options the client calls the target's default entrypoint and is
+ * typed from the target's RPC shape. With `entrypoint` it calls the named
+ * `WorkerEntrypoint` class the target exports; pass that entrypoint's
+ * Effect-shaped interface as the type argument. Each entrypoint is its own
+ * service binding (`env.<LogicalId>_<entrypoint>`), so one Worker can bind
+ * several entrypoints of the same target. Pass `{ binding: "AUTH" }` to reuse
+ * the default entrypoint's binding declared in the host Worker's `env`.
  */
-export const bindWorker = Effect.fn(function* <Shape, Req = never>(
-  workerEff: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
-  options?: BindingNameOptions,
+export interface BindWorker {
+  <Shape, Req = never>(
+    worker: (Worker & Rpc<Shape>) | Effect.Effect<Worker & Rpc<Shape>, never, Req>,
+    options?: BindingNameOptions,
+  ): Effect.Effect<Shape, never, Worker | Req>;
+  <Shape, Req = never>(
+    worker: Worker | Effect.Effect<Worker, never, Req>,
+    options: WorkerEntrypointOptions & { readonly entrypoint: string },
+  ): Effect.Effect<Shape, never, Worker | Req>;
+}
+
+/**
+ * @internal Bind an entrypoint of `workerEff` and return an Effect of its
+ * native stub: workerd's `ctx.exports` loopback when the Worker is the one
+ * being constructed (callable with `{ props }`), its service binding otherwise.
+ */
+export const bindWorkerSource = Effect.fn(function* <Req = never>(
+  workerEff: Worker | Effect.Effect<Worker, never, Req>,
+  entrypoint: string,
 ) {
   const self = yield* Worker;
   if (isHostWorker(workerEff, self)) {
+    return cloudflare_workers.pipe(
+      Effect.map(({ exports }) => (exports as Record<string, unknown>)[entrypoint]),
+    );
+  }
+  const worker = isYieldableEffectLike(workerEff)
+    ? yield* workerEff as Effect.Effect<Worker, never, Req>
+    : workerEff;
+  const name = yield* declareServiceBinding(self, worker, { entrypoint });
+  return WorkerEnvironment.pipe(Effect.map((env) => (env as Record<string, unknown>)[name]));
+});
+
+export const bindWorker: BindWorker = Effect.fn(function* <Shape, Req = never>(
+  workerEff: Worker | Effect.Effect<Worker, never, Req>,
+  options?: WorkerEntrypointOptions & Partial<BindingNameOptions>,
+) {
+  const self = yield* Worker;
+  const entrypoint = options?.entrypoint;
+  if (isHostWorker(workerEff, self)) {
     // A Worker binding itself. Yielding its own class here would wait on
     // its own construction, and a service binding naming its own script is
-    // unnecessary: workerd's `ctx.exports.default` is a loopback to this
-    // Worker's default entrypoint, so nothing is deployed for the binding.
+    // unnecessary: workerd's `ctx.exports.<name>` is a loopback to this
+    // Worker's entrypoint, so nothing is deployed for the binding.
     return makeRpcStub<Shape>(
       cloudflare_workers.pipe(
-        Effect.map(({ exports }) => (exports as Record<string, unknown>).default),
+        Effect.map(({ exports }) => {
+          const loopback = (exports as Record<string, unknown>)[entrypoint ?? "default"];
+          return options?.props === undefined || typeof loopback !== "function"
+            ? loopback
+            : (loopback as (options: { props: unknown }) => unknown)({ props: options.props });
+        }),
       ),
     );
   }
   // Worker classes and regular Effects are both yieldable here.
   const worker = isYieldableEffectLike(workerEff)
-    ? yield* workerEff as Effect.Effect<Worker & Rpc<Shape>, never, Req>
+    ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
-  if (options === undefined) {
-    yield* self.bind`${worker}`({
-      bindings: [
-        {
-          type: "service",
-          name: worker.LogicalId,
-          service: worker.workerName,
-        },
-      ],
-    });
-  }
+  const name = options?.binding ?? (yield* declareServiceBinding(self, worker, options));
 
   // `bindWorker` runs at *init* phase (both at plantime and at runtime
   // cold-start). `WorkerEnvironment` only exists at exec phase on the
   // deployed worker, so we hand `makeRpcStub` an `Effect<stub>` that
   // resolves the binding lazily on each method call.
   const stubEff = WorkerEnvironment.pipe(
-    Effect.map((env) => (env as Record<string, unknown>)[options?.binding ?? worker.LogicalId]),
+    Effect.map((env) => (env as Record<string, unknown>)[name]),
   );
   return makeRpcStub<Shape>(stubEff);
-});
+}) as BindWorker;
