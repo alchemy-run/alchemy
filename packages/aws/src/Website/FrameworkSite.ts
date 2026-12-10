@@ -142,6 +142,12 @@ export interface FunctionServerProps {
    * @default "nodejs24.x"
    */
   runtime?: FunctionProps["runtime"];
+  /**
+   * Attach the server function to a VPC, e.g. to reach a database that only
+   * accepts private connections. A function in a VPC has no internet access
+   * unless its subnets route through a NAT gateway.
+   */
+  vpc?: FunctionProps["vpc"];
 }
 
 /**
@@ -397,6 +403,7 @@ export const makeFrameworkSite = Effect.fn("AWS.Website.FrameworkSite")(function
     runtime: (props.server === "function" ? props.runtime : undefined) ?? "nodejs24.x",
     architecture: props.server === "function" ? props.architecture : undefined,
     memorySize: (props.server === "function" ? props.memorySize : undefined) ?? 1024,
+    vpc: props.server === "function" ? props.vpc : undefined,
     timeout: props.timeout ?? Duration.seconds(30),
     env: props.env,
     functionUrl: {
