@@ -18,6 +18,7 @@ export type InsertDatasetRequest = Omit<Datasets.CreateDatasetInsertRequest, "da
  *   events: [{ input: "What is 2+2?", expected: "4" }],
  * });
  * ```
+ *
  * @binding
  * @product Datasets
  */

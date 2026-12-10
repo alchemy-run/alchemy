@@ -1046,8 +1046,8 @@ const SECTIONS: Section[] = [
     },
   },
   {
-    name: "Braintrust",
-    description:
+    heading: "Braintrust",
+    intro:
       "AI observability, evaluations, datasets, prompts, functions, and access control as Stack resources and runtime bindings.",
     pages: {
       slugs: ["braintrust/index", "braintrust/what-is-braintrust", "braintrust/setup"],

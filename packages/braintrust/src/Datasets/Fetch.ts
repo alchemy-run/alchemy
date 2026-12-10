@@ -10,6 +10,7 @@ export type FetchDatasetRequest = Omit<Datasets.CreateDatasetFetchRequest, "data
 
 /**
  * Runtime capability to fetch events from a bound Braintrust {@link Dataset}.
+ *
  * @binding
  * @product Datasets
  */

@@ -26,10 +26,13 @@ test.provider(
       expect(fetched.id).toBe(created.id);
       expect(fetched.name).toBe(name);
 
-      // List verification
+      // List & lookup verification
       const provider = yield* Provider.findProvider(Braintrust.Project);
       const all = yield* provider.list();
       expect(all.some((p) => p.id === created.id)).toBe(true);
+
+      const lookedUp = yield* provider.lookup!({ name });
+      expect(lookedUp?.id).toBe(created.id);
 
       // Update in-place
       const updated = yield* stack.deploy(

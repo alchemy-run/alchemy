@@ -13,6 +13,7 @@ export type FeedbackExperimentRequest = Omit<
 
 /**
  * Runtime capability to submit feedback on events in a bound Braintrust {@link Experiment}.
+ *
  * @binding
  * @product Experiments
  */

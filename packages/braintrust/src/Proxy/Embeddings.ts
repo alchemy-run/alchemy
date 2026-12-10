@@ -7,6 +7,7 @@ import { bindBraintrust } from "../BraintrustBindings.ts";
 
 /**
  * Runtime capability to generate embeddings through the Braintrust AI Proxy.
+ *
  * @binding
  * @product Proxy
  */
@@ -15,8 +16,8 @@ export interface Embeddings extends Binding.Service<
   "Braintrust.Proxy.Embeddings",
   () => Effect.Effect<
     (
-      request: Proxy.ProxyembeddingsRequest,
-    ) => Effect.Effect<Proxy.ProxyembeddingsResponse, Proxy.ProxyembeddingsError, RuntimeContext>
+      request: Proxy.ProxyEmbeddingsRequest,
+    ) => Effect.Effect<Proxy.ProxyEmbeddingsResponse, Proxy.ProxyEmbeddingsError, RuntimeContext>
   >
 > {}
 export const Embeddings = Binding.Service<Embeddings>("Braintrust.Proxy.Embeddings");
@@ -26,8 +27,8 @@ export const EmbeddingsHttp = Layer.effect(
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
     return Effect.fn(function* () {
-      return (request: Proxy.ProxyembeddingsRequest) =>
-        auth.authorize(Proxy.proxyembeddings(request));
+      return (request: Proxy.ProxyEmbeddingsRequest) =>
+        auth.authorize(Proxy.proxyEmbeddings(request));
     });
   }),
 );

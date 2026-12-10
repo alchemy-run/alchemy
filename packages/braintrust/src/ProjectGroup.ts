@@ -75,7 +75,7 @@ export const ProjectGroupProvider = () =>
           if (!output?.id) return undefined;
           return yield* get({ project_group_id: output.id }).pipe(catchNotFound);
         }),
-        reconcile: Effect.fn(function* ({ news, olds, output }) {
+        reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id
             ? yield* get({ project_group_id: output.id }).pipe(catchNotFound)
             : undefined;
@@ -90,9 +90,9 @@ export const ProjectGroupProvider = () =>
           }
 
           const desired = new Set(news.member_projects ?? []);
-          const previous = new Set(olds?.member_projects ?? []);
-          const add = [...desired].filter((id) => !previous.has(id));
-          const remove = [...previous].filter((id) => !desired.has(id));
+          const existing = new Set(current.member_projects ?? []);
+          const add = [...desired].filter((id) => !existing.has(id));
+          const remove = [...existing].filter((id) => !desired.has(id));
 
           if (observed !== undefined || add.length > 0 || remove.length > 0) {
             current = yield* update({

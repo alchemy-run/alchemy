@@ -7,6 +7,7 @@ import { bindBraintrust } from "../BraintrustBindings.ts";
 
 /**
  * Runtime capability to call the auto-routing endpoint of the Braintrust AI Proxy.
+ *
  * @binding
  * @product Proxy
  */
@@ -15,8 +16,8 @@ export interface Auto extends Binding.Service<
   "Braintrust.Proxy.Auto",
   () => Effect.Effect<
     (
-      request: Proxy.ProxyautoRequest,
-    ) => Effect.Effect<Proxy.ProxyautoResponse, Proxy.ProxyautoError, RuntimeContext>
+      request: Proxy.ProxyAutoRequest,
+    ) => Effect.Effect<Proxy.ProxyAutoResponse, Proxy.ProxyAutoError, RuntimeContext>
   >
 > {}
 export const Auto = Binding.Service<Auto>("Braintrust.Proxy.Auto");
@@ -26,7 +27,7 @@ export const AutoHttp = Layer.effect(
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
     return Effect.fn(function* () {
-      return (request: Proxy.ProxyautoRequest) => auth.authorize(Proxy.proxyauto(request));
+      return (request: Proxy.ProxyAutoRequest) => auth.authorize(Proxy.proxyAuto(request));
     });
   }),
 );

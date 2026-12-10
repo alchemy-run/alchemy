@@ -6,7 +6,10 @@ import * as Effect from "effect/Effect";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
-export type ViewProps = Views.CreateViewRequest;
+export interface ViewProps extends Omit<Views.CreateViewRequest, "deleted_at"> {
+  /** Whether the view is starred in the UI. */
+  readonly starred?: boolean;
+}
 export type ViewAttrs = Views.View;
 
 export type View = Resource<"Braintrust.View", ViewProps, ViewAttrs, never, Providers>;
@@ -79,6 +82,7 @@ export const ViewProvider = () =>
             view_type: news.view_type,
             name: news.name,
             description: news.description,
+            starred: news.starred,
             view_data: news.view_data,
             options: news.options,
             user_id: news.user_id,

@@ -10,6 +10,7 @@ export type SummarizeDatasetRequest = Omit<Datasets.GetDatasetSummarizeRequest, 
 
 /**
  * Runtime capability to summarize a bound Braintrust {@link Dataset}.
+ *
  * @binding
  * @product Datasets
  */

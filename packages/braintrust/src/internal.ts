@@ -1,3 +1,4 @@
+import type { NotFound, ResourceNotFound } from "@distilled.cloud/braintrust/Errors";
 import * as Effect from "effect/Effect";
 
 /**
@@ -7,20 +8,18 @@ import * as Effect from "effect/Effect";
  */
 export const catchNotFound = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
-) =>
-  effect.pipe(
-    Effect.catchTag("NotFound" as never, () => Effect.undefined),
-    Effect.catchTag("ResourceNotFound" as never, () => Effect.undefined),
-  ) as Effect.Effect<
-    A | undefined,
-    Exclude<E, { readonly _tag: "NotFound" | "ResourceNotFound" }>,
-    R
-  >;
+): Effect.Effect<A | undefined, Exclude<E, NotFound | ResourceNotFound>, R> =>
+  Effect.catch(effect, (e) =>
+    e._tag === "NotFound" || e._tag === "ResourceNotFound"
+      ? Effect.undefined
+      : Effect.fail(e as Exclude<E, NotFound | ResourceNotFound>),
+  );
 
 export const ignoreNotFound = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
-) =>
-  effect.pipe(
-    Effect.catchTag("NotFound" as never, () => Effect.void),
-    Effect.catchTag("ResourceNotFound" as never, () => Effect.void),
-  ) as Effect.Effect<A | void, Exclude<E, { readonly _tag: "NotFound" | "ResourceNotFound" }>, R>;
+): Effect.Effect<A | void, Exclude<E, NotFound | ResourceNotFound>, R> =>
+  Effect.catch(effect, (e) =>
+    e._tag === "NotFound" || e._tag === "ResourceNotFound"
+      ? Effect.void
+      : Effect.fail(e as Exclude<E, NotFound | ResourceNotFound>),
+  );

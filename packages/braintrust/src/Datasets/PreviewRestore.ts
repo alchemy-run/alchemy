@@ -13,6 +13,7 @@ export type PreviewRestoreDatasetRequest = Omit<
 
 /**
  * Runtime capability to preview restoring a bound Braintrust {@link Dataset} to a previous version.
+ *
  * @binding
  * @product Datasets
  */

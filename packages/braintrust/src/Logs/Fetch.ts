@@ -10,6 +10,7 @@ export type FetchProjectLogsRequest = Omit<Logs.CreateProjectLogFetchRequest, "p
 
 /**
  * Runtime capability to fetch log/trace events from a bound Braintrust {@link Project}.
+ *
  * @binding
  * @product Logs
  */

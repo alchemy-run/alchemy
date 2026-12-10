@@ -10,6 +10,7 @@ export type FeedbackProjectLogsRequest = Omit<Logs.CreateProjectLogFeedbackReque
 
 /**
  * Runtime capability to attach feedback/scores to log events in a bound Braintrust {@link Project}.
+ *
  * @binding
  * @product Logs
  */

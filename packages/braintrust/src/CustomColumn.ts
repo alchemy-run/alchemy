@@ -56,14 +56,15 @@ export const CustomColumnProvider = () =>
         object_type: CustomColumns.GetCustomColumnRequestObjectType,
         object_id: string,
         subtype?: CustomColumns.GetCustomColumnRequestSubtype,
+        variant?: unknown,
       ) =>
-        list({ object_type, object_id, subtype }).pipe(
+        list({ object_type, object_id, subtype, variant }).pipe(
           Effect.map((res) => res.objects.find((c) => c.id === id)),
           catchNotFound,
         );
 
       return {
-        stables: ["id", "object_type", "object_id", "subtype", "created"],
+        stables: ["id", "object_type", "object_id", "subtype", "variant", "created"],
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return undefined;
           if (
@@ -72,7 +73,7 @@ export const CustomColumnProvider = () =>
             olds.subtype !== news.subtype ||
             olds.variant !== news.variant
           ) {
-            return { action: "replace" } as const;
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         read: Effect.fn(function* ({ output }) {
@@ -82,6 +83,7 @@ export const CustomColumnProvider = () =>
             output.object_type as CustomColumns.GetCustomColumnRequestObjectType,
             output.object_id,
             output.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+            output.variant,
           );
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
@@ -91,6 +93,7 @@ export const CustomColumnProvider = () =>
                 news.object_type as CustomColumns.GetCustomColumnRequestObjectType,
                 news.object_id,
                 news.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+                news.variant,
               )
             : undefined;
 

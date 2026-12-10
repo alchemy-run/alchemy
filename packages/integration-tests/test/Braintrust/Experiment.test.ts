@@ -36,13 +36,21 @@ test.provider(
             project_id: project.id,
             name: expName,
             description: "Updated experiment",
+            public: false,
+            metadata: { env: "test" },
           });
         }),
       );
       expect(updated.id).toBe(created.id);
       expect(updated.description).toBe("Updated experiment");
+      expect(updated.public).toBe(false);
 
       yield* stack.destroy();
+
+      const gone = yield* Experiments.getExperimentByExperimentId({
+        experiment_id: created.id,
+      }).pipe(Effect.catchTag("ResourceNotFound", () => Effect.undefined));
+      expect(gone).toBeUndefined();
     }).pipe(logLevel),
   {
     tags: ["provider:braintrust", "provider:braintrust:experiment", "live"],

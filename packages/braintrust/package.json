@@ -90,6 +90,7 @@
         "worker": "./src/Proxy/index.ts",
         "default": "./lib/Proxy/index.js"
       },
+      "./internal": null,
       "./*": {
         "types": "./lib/*.d.ts",
         "bun": "./src/*.ts",

@@ -18,6 +18,7 @@ export type InsertProjectLogsRequest = Omit<Logs.CreateProjectLogInsertRequest, 
  *   events: [{ input: "hello", output: "world" }],
  * });
  * ```
+ *
  * @binding
  * @product Logs
  */

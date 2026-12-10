@@ -62,8 +62,9 @@ export const bindBraintrust = Effect.gen(function* () {
 
   const credentials = Effect.gen(function* () {
     const resolvedBaseUrl = yield* boundBaseUrl;
+    const rawKey = yield* boundKey;
     return {
-      apiKey: yield* boundKey,
+      apiKey: Redacted.isRedacted(rawKey) ? rawKey : Redacted.make(String(rawKey)),
       apiBaseUrl: resolvedBaseUrl || DEFAULT_API_BASE_URL,
     };
   });

@@ -30,9 +30,9 @@ export default Alchemy.Stack(
 );
 ```
 
-Run `alchemy profile edit --add Braintrust` and enter your API key (plus optional organization name and API base URL for EU Cloud `https://api-eu.braintrust.dev` or BYOC). Credentials are stored under `~/.alchemy/credentials/<profile>/`.
+Run `alchemy profile edit --add Braintrust` and enter your API key (plus optional API base URL for EU Cloud `https://api-eu.braintrust.dev` or BYOC). Credentials are stored under `~/.alchemy/credentials/<profile>/`. If your key belongs to multiple organizations, pass `org_name` on org-scoped resources.
 
-In CI (`CI=true`), profiles are bypassed. Set `BRAINTRUST_API_KEY`; `BRAINTRUST_ORG_NAME` and `BRAINTRUST_API_URL` are optional.
+In CI (`CI=true`), profiles are bypassed. Set `BRAINTRUST_API_KEY`; `BRAINTRUST_API_URL` is optional. Note that runtime bindings pass the bound API key into the host, so use a scoped key for production deployments.
 
 See [Profiles](/environments/profiles) for how credentials are stored and switched.
 

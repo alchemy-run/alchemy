@@ -7,6 +7,7 @@ import { bindBraintrust } from "../BraintrustBindings.ts";
 
 /**
  * Runtime capability to call chat completions through the Braintrust AI Proxy.
+ *
  * @binding
  * @product Proxy
  */
@@ -15,10 +16,10 @@ export interface ChatCompletions extends Binding.Service<
   "Braintrust.Proxy.ChatCompletions",
   () => Effect.Effect<
     (
-      request: Proxy.ProxychatCompletionsRequest,
+      request: Proxy.ProxyChatCompletionsRequest,
     ) => Effect.Effect<
-      Proxy.ProxychatCompletionsResponse,
-      Proxy.ProxychatCompletionsError,
+      Proxy.ProxyChatCompletionsResponse,
+      Proxy.ProxyChatCompletionsError,
       RuntimeContext
     >
   >
@@ -30,8 +31,8 @@ export const ChatCompletionsHttp = Layer.effect(
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
     return Effect.fn(function* () {
-      return (request: Proxy.ProxychatCompletionsRequest) =>
-        auth.authorize(Proxy.proxychatCompletions(request));
+      return (request: Proxy.ProxyChatCompletionsRequest) =>
+        auth.authorize(Proxy.proxyChatCompletions(request));
     });
   }),
 );

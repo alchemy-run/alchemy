@@ -81,17 +81,17 @@ export const IngestKeyProvider = () =>
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id ? yield* findById(news.project_id, output.id) : undefined;
 
-          if (observed !== undefined && output !== undefined) {
+          if (observed !== undefined) {
             return {
               ...observed,
-              url: output.url,
+              url: output!.url,
             };
           }
 
           const created = yield* create(news);
           return {
             ...created,
-            url: Redacted.make(created.url),
+            url: Redacted.isRedacted(created.url) ? created.url : Redacted.make(created.url),
           };
         }),
         delete: Effect.fn(function* ({ output }) {

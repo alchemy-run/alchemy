@@ -13,6 +13,7 @@ export type FetchExperimentRequest = Omit<
 
 /**
  * Runtime capability to fetch events from a bound Braintrust {@link Experiment}.
+ *
  * @binding
  * @product Experiments
  */

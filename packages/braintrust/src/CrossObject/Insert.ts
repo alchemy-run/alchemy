@@ -8,6 +8,7 @@ import { bindBraintrust } from "../BraintrustBindings.ts";
 /**
  * Runtime capability to insert events across multiple Braintrust objects
  * (project logs, experiments, datasets) in a single batched request.
+ *
  * @binding
  * @product CrossObject
  */

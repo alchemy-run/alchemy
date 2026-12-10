@@ -90,17 +90,17 @@ export const ServiceTokenProvider = () =>
             ? yield* get({ service_token_id: output.id }).pipe(catchNotFound)
             : undefined;
 
-          if (observed !== undefined && output !== undefined) {
+          if (observed !== undefined) {
             return {
               ...observed,
-              key: output.key,
+              key: output!.key,
             };
           }
 
           const created = yield* create(news);
           return {
             ...created,
-            key: Redacted.make(created.key),
+            key: Redacted.isRedacted(created.key) ? created.key : Redacted.make(created.key),
           };
         }),
         delete: Effect.fn(function* ({ output }) {

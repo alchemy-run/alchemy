@@ -13,6 +13,7 @@ export type InsertExperimentRequest = Omit<
 
 /**
  * Runtime capability to insert events into a bound Braintrust {@link Experiment}.
+ *
  * @binding
  * @product Experiments
  */

@@ -10,6 +10,7 @@ export type RestoreDatasetRequest = Omit<Datasets.CreateDatasetRestoreRequest, "
 
 /**
  * Runtime capability to restore a bound Braintrust {@link Dataset} to a previous version.
+ *
  * @binding
  * @product Datasets
  */

@@ -1,4 +1,5 @@
 import * as Projects from "@distilled.cloud/braintrust/projects";
+import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -72,7 +73,10 @@ export const ProjectProvider = () =>
         stables: ["id", "org_id", "created"],
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return undefined;
-          if (olds.org_name !== news.org_name) {
+          if (
+            olds.org_name !== news.org_name ||
+            olds.project_group_name !== news.project_group_name
+          ) {
             return { action: "replace" } as const;
           }
         }),
@@ -95,9 +99,24 @@ export const ProjectProvider = () =>
           }
           return undefined;
         }),
-        read: Effect.fn(function* ({ output }) {
-          if (!output?.id) return undefined;
-          return yield* get({ project_id: output.id }).pipe(catchNotFound);
+        read: Effect.fn(function* ({ olds, output }) {
+          if (output?.id) {
+            return yield* get({ project_id: output.id }).pipe(catchNotFound);
+          }
+          if (olds?.name) {
+            const existing = yield* Projects.getProject({
+              project_name: olds.name,
+              org_name: olds.org_name ?? undefined,
+              limit: 10,
+            }).pipe(
+              Effect.map((res) => res.objects.find((p) => p.name === olds.name)),
+              catchNotFound,
+            );
+            if (existing) {
+              return Unowned(existing);
+            }
+          }
+          return undefined;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const observed = output?.id

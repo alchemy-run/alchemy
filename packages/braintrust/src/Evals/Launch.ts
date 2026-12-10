@@ -10,6 +10,7 @@ export type LaunchEvalRequest = Omit<Evals.EvalLaunchRequest, "project_id">;
 
 /**
  * Runtime capability to launch an evaluation run inside a bound Braintrust {@link Project}.
+ *
  * @binding
  * @product Evals
  */

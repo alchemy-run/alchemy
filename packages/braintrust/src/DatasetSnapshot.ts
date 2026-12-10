@@ -55,7 +55,7 @@ export const DatasetSnapshotProvider = () =>
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return undefined;
           if (olds.dataset_id !== news.dataset_id || olds.xact_id !== news.xact_id) {
-            return { action: "replace" } as const;
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         list: () =>

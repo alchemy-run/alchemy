@@ -7,6 +7,7 @@ import { bindBraintrust } from "../BraintrustBindings.ts";
 
 /**
  * Runtime capability to call legacy completions through the Braintrust AI Proxy.
+ *
  * @binding
  * @product Proxy
  */
@@ -15,8 +16,8 @@ export interface Completions extends Binding.Service<
   "Braintrust.Proxy.Completions",
   () => Effect.Effect<
     (
-      request: Proxy.ProxycompletionsRequest,
-    ) => Effect.Effect<Proxy.ProxycompletionsResponse, Proxy.ProxycompletionsError, RuntimeContext>
+      request: Proxy.ProxyCompletionsRequest,
+    ) => Effect.Effect<Proxy.ProxyCompletionsResponse, Proxy.ProxyCompletionsError, RuntimeContext>
   >
 > {}
 export const Completions = Binding.Service<Completions>("Braintrust.Proxy.Completions");
@@ -26,8 +27,8 @@ export const CompletionsHttp = Layer.effect(
   Effect.gen(function* () {
     const auth = yield* bindBraintrust;
     return Effect.fn(function* () {
-      return (request: Proxy.ProxycompletionsRequest) =>
-        auth.authorize(Proxy.proxycompletions(request));
+      return (request: Proxy.ProxyCompletionsRequest) =>
+        auth.authorize(Proxy.proxyCompletions(request));
     });
   }),
 );

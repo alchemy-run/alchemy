@@ -10,6 +10,7 @@ export type FeedbackDatasetRequest = Omit<Datasets.CreateDatasetFeedbackRequest,
 
 /**
  * Runtime capability to submit feedback on records in a bound Braintrust {@link Dataset}.
+ *
  * @binding
  * @product Datasets
  */

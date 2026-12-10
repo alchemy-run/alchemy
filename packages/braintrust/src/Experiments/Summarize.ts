@@ -13,6 +13,7 @@ export type SummarizeExperimentRequest = Omit<
 
 /**
  * Runtime capability to summarize a bound Braintrust {@link Experiment}.
+ *
  * @binding
  * @product Experiments
  */

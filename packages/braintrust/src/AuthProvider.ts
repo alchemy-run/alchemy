@@ -18,7 +18,6 @@ export interface BraintrustResolvedCredentials {
   readonly type: "apiKey";
   readonly apiKey: Redacted.Redacted<string>;
   readonly apiBaseUrl: string;
-  readonly orgName?: string;
   readonly source: { type: BraintrustAuthConfig["method"] | "env"; details?: string };
 }
 
@@ -33,12 +32,10 @@ const readEnvironment = Effect.gen(function* () {
     (yield* getEnv("BRAINTRUST_API_URL")) ??
     (yield* getEnv("BRAINTRUST_API_BASE_URL")) ??
     DEFAULT_API_BASE_URL;
-  const orgName = yield* getEnv("BRAINTRUST_ORG_NAME");
   return {
     type: "apiKey" as const,
     apiKey,
     apiBaseUrl,
-    orgName,
     source: { type: "env" as const },
   };
 });
@@ -52,11 +49,6 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
       secret: true,
     },
     {
-      name: "orgName",
-      label: "Braintrust Organization Name (required if in multiple orgs)",
-      optional: true,
-    },
-    {
       name: "apiBaseUrl",
       label: "Braintrust API Base URL",
       optional: true,
@@ -67,7 +59,6 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
     type: "apiKey",
     apiKey: storedSecret(values.apiKey) ?? Redacted.make(""),
     apiBaseUrl: storedValueText(values.apiBaseUrl) ?? DEFAULT_API_BASE_URL,
-    orgName: storedValueText(values.orgName),
     source: { type: source },
   }),
   readEnvironment,
@@ -77,11 +68,6 @@ const braintrustAuth = makeStoredAuthProvider<BraintrustResolvedCredentials>({
       required: true,
       secret: true,
       description: "Braintrust API key (Settings -> API keys).",
-    },
-    {
-      name: "BRAINTRUST_ORG_NAME",
-      required: false,
-      description: "Organization name; required when the user belongs to multiple organizations.",
     },
     {
       name: "BRAINTRUST_API_URL",

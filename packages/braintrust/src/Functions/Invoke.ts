@@ -16,6 +16,7 @@ export type InvokeFunctionRequest = Omit<Functions.CreateFunctionInvokeRequest, 
  * const invoke = yield* Braintrust.Functions.Invoke(fn);
  * const result = yield* invoke({ input: "Hello, world!" });
  * ```
+ *
  * @binding
  * @product Functions
  */

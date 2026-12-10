@@ -8,16 +8,13 @@ import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface EnvVarProps extends Omit<EnvVars.CreateEnvVarRequest, "value"> {
-  /** Secret value of the environment variable. */
-  readonly value: string | Redacted.Redacted<string>;
+  /** Secret value of the environment variable (must be `Redacted`). */
+  readonly value: Redacted.Redacted<string>;
 }
 
 export type EnvVarAttrs = EnvVars.EnvVar;
 
 export type EnvVar = Resource<"Braintrust.EnvVar", EnvVarProps, EnvVarAttrs, never, Providers>;
-
-const unwrapValue = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * A Braintrust environment variable — an encrypted key/value pair scoped to a
@@ -61,7 +58,7 @@ export const EnvVarProvider = () =>
             olds.object_id !== news.object_id ||
             olds.secret_category !== news.secret_category
           ) {
-            return { action: "replace" } as const;
+            return { action: "replace", deleteFirst: true } as const;
           }
         }),
         read: Effect.fn(function* ({ output }) {
@@ -76,14 +73,14 @@ export const EnvVarProvider = () =>
           if (observed === undefined) {
             return yield* create({
               ...news,
-              value: unwrapValue(news.value),
+              value: Redacted.value(news.value),
             });
           }
 
           return yield* update({
             env_var_id: observed.id,
             name: news.name,
-            value: unwrapValue(news.value),
+            value: Redacted.value(news.value),
             metadata: news.metadata,
             secret_type: news.secret_type,
           });
