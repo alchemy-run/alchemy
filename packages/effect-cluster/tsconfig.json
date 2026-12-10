@@ -39,6 +39,9 @@
     },
     {
       "path": "../railway/tsconfig.json"
+    },
+    {
+      "path": "../workerd/tsconfig.json"
     }
   ]
 }

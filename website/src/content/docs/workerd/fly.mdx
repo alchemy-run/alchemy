@@ -1,0 +1,61 @@
+---
+title: Fly
+description: Run a workerd pool on Fly Machines — one App whose Machines cluster over its private IPv6 network, with each Worker's port published with TLS on the App's hostname.
+---
+
+`WorkerdFly.MachinePool` runs a pool as one Fly App. Each Machine is one workerd instance, and Fly's proxy publishes every Worker's port on the App's hostname with TLS.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdCloudflare from "@alchemy.run/workerd/Cloudflare";
+import * as WorkerdFly from "@alchemy.run/workerd/Fly";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdCloudflare.R2Bucket("State");
+
+export const Default = WorkerdFly.MachinePool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+Install `@alchemy.run/fly` and `@alchemy.run/cloudflare`, finish [Fly setup](/fly/setup), and add their providers next to workerd's. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+## Where callers reach a Worker
+
+A Worker's `url` is `https://<app>.fly.dev:<port>`. Fly terminates TLS on that port and forwards plain HTTP to the Machines, so a Worker needs no certificate of its own.
+
+```typescript title="src/api.ts"
+export default class Api extends Workerd.Worker<Api>()(
+  "Api",
+  { main: import.meta.url, port: 8443 },
+  Effect.gen(function* () {
+    return { fetch: Effect.succeed(HttpServerResponse.text("ok")) };
+  }).pipe(Effect.provide(Default)),
+) {}
+```
+
+## The private network
+
+The Machines reach each other on port 7000 of the App's private network, which is IPv6. Each Machine finds its own address among the App's `.internal` addresses and joins the cluster with it. Only Apps on the same Fly private network can reach that port, and the pool takes a network for the stack and stage unless you name one:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdFly.MachinePool("Default", { network: "my-cluster" }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+## The bucket
+
+Fly has no bucket a Machine can reach as its own identity, so the Machines sign in with a key. `WorkerdCloudflare.R2Bucket` declares an R2 bucket and an API token that reaches that bucket's objects and nothing else. See [Buckets and keys](/workerd/buckets-and-keys) for a bucket you already have.
+
+## Size and region
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdFly.MachinePool("Default", {
+  region: "fra",
+  guest: { cpus: 2, memoryMb: 2048 },
+}).pipe(Layer.provide(Bucket));
+```
+
+An instance runs JavaScript on one thread, so a Machine uses about one CPU. Add Machines, not CPUs.
+
+The Machines never stop when idle: a Machine that stops leaves the cluster, and its Durable Objects move to the others.

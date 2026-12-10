@@ -1,0 +1,130 @@
+---
+title: Data Explorer
+description: Run Azure Data Explorer — a Kusto cluster and database with retention and caching, tables and mappings from a KQL script, continuous ingestion from Event Hubs, and database roles.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+**Azure Data Explorer** is a database for large volumes of logs, events
+and time series, queried with KQL (Kusto Query Language), the same
+language as [Log Analytics](/azure/observability/monitor). A **cluster**
+is the compute and storage. It holds **databases**, each with a
+retention period and a **hot cache**: the most recent data, kept on local
+SSD for fast queries. **Data connections** stream data in continuously
+from Event Hubs, IoT Hub, Blob Storage or Cosmos DB.
+
+<Tree
+  areas={["hub adx"]}
+  phoneAreas={["hub", "adx"]}
+  colGap={4}
+  nodes={[
+    { id: "hub", label: "Events", type: "Event Hub", icon: "send" },
+    { id: "adx", label: "Adx", type: "Data Explorer cluster", icon: "chart-column", areas: ["db"] },
+    { id: "db", label: "Telemetry", type: "database", parent: "adx", tone: "accent", icon: "database", specs: [["retention", "365 days"], ["hot cache", "31 days"], ["table", "Events"]] },
+  ]}
+  links={[{ from: "hub", to: "db", label: "ingests" }]}
+  caption="A data connection reads the Event Hub and writes each event into the Events table. Data stays for its retention period, and the last 31 days are cached for fast queries."
+/>
+
+## Create a cluster and a database
+
+```typescript
+// src/adx.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Adx = Azure.Kusto.Cluster("Adx");
+
+export const Telemetry = Effect.gen(function* () {
+  const cluster = yield* Adx;
+  return yield* Azure.Kusto.Database("Telemetry", {
+    cluster: cluster.clusterName,
+    softDeletePeriod: "P365D",
+    hotCachePeriod: "P31D",
+  });
+});
+```
+
+The default is the Dev SKU: one instance, no SLA, the cheapest cluster.
+Creating a cluster takes 10 to 20 minutes. `cluster.uri` is the query
+endpoint.
+
+:::caution[Changing `name`, `location` or `zones` replaces the cluster]
+Every database and its data are deleted with the old cluster.
+:::
+
+## Create tables
+
+A **script** runs KQL control commands against the database. It runs
+again whenever its content changes, so write it with commands that can
+run twice:
+
+```typescript
+const cluster = yield* Adx;
+const db = yield* Telemetry;
+yield* Azure.Kusto.Script("Schema", {
+  cluster: cluster.clusterName,
+  database: db.databaseName,
+  content: [
+    ".create-merge table Events (Timestamp: datetime, Name: string)",
+    ".create-or-alter table Events ingestion json mapping 'EventsMapping' '[{\"column\":\"Timestamp\",\"path\":\"$.ts\"},{\"column\":\"Name\",\"path\":\"$.name\"}]'",
+  ].join("\n"),
+});
+```
+
+Destroying the script leaves its tables in the database.
+
+## Ingest from Event Hubs
+
+```typescript
+const namespace = yield* Azure.EventHub.Namespace("Events");
+const hub = yield* Azure.EventHub.EventHub("Events", {
+  namespace: namespace.namespaceName,
+});
+yield* Azure.Kusto.DataConnection("Events", {
+  cluster: cluster.clusterName,
+  database: db.databaseName,
+  kind: "EventHub",
+  eventHubResourceId: hub.eventHubId,
+  consumerGroup: "$Default",
+  tableName: "Events",
+  mappingRuleName: "EventsMapping",
+  dataFormat: "JSON",
+});
+```
+
+The table and mapping must exist first, so create the script before the
+connection. Give the connection its own consumer group when other
+readers share the hub. See [Event Hubs](/azure/messaging/event-hubs).
+
+## Grant access
+
+A principal assignment gives a user, group or app one database role:
+`Viewer` to query, `Ingestor` to load data, `Admin` for everything:
+
+```typescript
+const identity = yield* Azure.ManagedIdentity.UserAssignedIdentity("Reports");
+yield* Azure.Kusto.DatabasePrincipalAssignment("Reports", {
+  cluster: cluster.clusterName,
+  database: db.databaseName,
+  principalId: identity.clientId,
+  principalType: "App",
+  role: "Viewer",
+});
+```
+
+Alchemy has no query binding for Data Explorer yet. Query it from the
+Azure portal, or with a Kusto client signed in as that identity.
+
+## Stop it when idle
+
+A cluster bills per hour while it runs. Azure stops a cluster that sees
+no queries or ingestion for days (`enableAutoStop`, on by default). The
+`StopCluster` and `StartCluster` bindings let a scheduled Function stop
+and start it on your schedule.
+
+## Where next
+
+- [Logs & queries](/azure/observability/monitor) — KQL over your apps'
+  logs, with no cluster to run.
+- [Kusto reference](/providers/azure/kusto) — every prop.

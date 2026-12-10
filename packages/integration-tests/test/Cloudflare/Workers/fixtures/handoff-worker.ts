@@ -34,9 +34,9 @@ export const HandoffObjectLive = HandoffObject.make(
   }),
 );
 
-export class HandoffWorker extends Cloudflare.Worker<HandoffWorker, {}, HandoffObject>()(
-  "HandoffWorker",
-) {}
+export class HandoffWorker extends Cloudflare.Worker<HandoffWorker>()("HandoffWorker", {
+  objects: [HandoffObject],
+}) {}
 
 export default HandoffWorker.make(
   Effect.sync(() => ({
