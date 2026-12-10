@@ -745,7 +745,7 @@ export const SHRED = `export const EraseCustomerLive = EraseCustomer.toLayer(
     return Effect.fn(function* ({ key }) {
       yield* Activity.make({
         name: "shred-key",
-        execute: vault.shred(key).pipe(Effect.orDie),
+        execute: vault.shred(key),
       });
       // then the rewrites, …
     });
