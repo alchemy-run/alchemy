@@ -122,8 +122,9 @@ export interface DeployKey extends Resource<
  *
  * A public key can be in use only once across GitHub. A key already on the
  * repository that this stack has no state for (for example after an
- * interrupted deploy) is taken over only with `--adopt`; a key in use
- * anywhere else fails the deploy with `DeployKeyInUseElsewhere`.
+ * interrupted deploy) is taken over only with `--adopt`, and destroy leaves
+ * it in place: deploy with `--adopt`, then destroy, to remove it. A key in
+ * use anywhere else fails the deploy with `DeployKeyInUseElsewhere`.
  *
  * ### Read-Only Access
  * **Example:** Let a Server Clone a Repository
