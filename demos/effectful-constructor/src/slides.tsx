@@ -1421,6 +1421,129 @@ const Cases: React.FC = () => {
   );
 };
 
+/** Events flow out of the model, and a projection writes them wherever they're needed. */
+const OUT: { name: string; what: string; at: number }[] = [
+  { name: "A ledger table", what: "a database, for one query", at: 1 },
+  { name: "A search index", what: "for support to find things", at: 2 },
+  { name: "Another team", what: "a queue, a webhook, …", at: 2 },
+];
+const Outflow: React.FC = () => {
+  const step = useSteps(3);
+  const STREAM = ["Money deposited", "Money withdrawn", "Money withdrawn", "Money deposited"];
+  const PX = 1000;
+  const DX = 1310;
+  const dy = (i: number) => 30 + i * 215;
+  const arrow = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed: boolean) => {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const head = [0.5, -0.5].map(
+      (d) => `${x2 - 18 * Math.cos(a + d)},${y2 - 18 * Math.sin(a + d)}`,
+    );
+    return (
+      <>
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={hue}
+          strokeWidth={4}
+          strokeDasharray={dashed ? "12 9" : undefined}
+        />
+        <polygon points={`${x2},${y2} ${head[0]} ${head[1]}`} fill={hue} />
+      </>
+    );
+  };
+  return (
+    <div style={{ position: "relative", width: 1640, height: 760 }}>
+      <svg width={1640} height={760} style={{ position: "absolute", inset: 0 }}>
+        <g style={reveal(step >= 1, "fade")}>{arrow(950, 315, PX - 10, 315, NOTE.event, false)}</g>
+        {OUT.map((o, i) => (
+          <g key={o.name} style={reveal(step >= o.at, "fade")}>
+            {arrow(PX + 240, 315, DX - 10, dy(i) + 60, NOTE.view, i > 0)}
+          </g>
+        ))}
+      </svg>
+      <div style={{ position: "absolute", left: 0, top: 230 }}>
+        <Sticky kind="aggregate" w={230} h={170} size={40} tilt={-2}>
+          Account
+        </Sticky>
+      </div>
+      {STREAM.map((e, i) => (
+        <div key={i} style={{ position: "absolute", left: 290 + i * 160, top: 255 + (i % 2) * 14 }}>
+          <Sticky kind="event" w={150} h={115} size={26} tilt={[-3, 2, -1, 3][i]}>
+            {e}
+          </Sticky>
+        </div>
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: 290,
+          top: 420,
+          fontFamily: hand,
+          fontSize: 38,
+          color: NOTE.event,
+        }}
+      >
+        what the model records
+      </div>
+      <Reveal at={1} how="slap" style={{ position: "absolute", left: PX, top: 230 }}>
+        <Sticky kind="view" w={230} h={170} size={40} tilt={2}>
+          Ledger
+        </Sticky>
+        <div
+          style={{
+            fontFamily: hand,
+            fontSize: 38,
+            color: NOTE.view,
+            textAlign: "center",
+            marginTop: 18,
+          }}
+        >
+          a projection
+        </div>
+      </Reveal>
+      {OUT.map((o, i) => (
+        <Reveal
+          key={o.name}
+          at={o.at}
+          how="right"
+          style={{
+            position: "absolute",
+            left: DX,
+            top: dy(i),
+            width: 330,
+            boxSizing: "border-box",
+            padding: "16px 24px",
+            borderRadius: 14,
+            border: `2px ${i > 0 ? "dashed" : "solid"} ${NOTE.view}`,
+            background: brand.bgElevated,
+          }}
+        >
+          <div style={{ fontFamily: serif, fontSize: 32, fontWeight: 600 }}>{o.name}</div>
+          <div style={{ fontSize: 22, color: brand.fgMuted, marginTop: 4 }}>{o.what}</div>
+        </Reveal>
+      ))}
+      <Reveal
+        at={3}
+        how="fade"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 690,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 46,
+          color: tone.construct,
+        }}
+      >
+        events in, anything out: the model never knows where they go
+      </Reveal>
+    </div>
+  );
+};
+
 /** The stack, with an arrow from the domain down into infrastructure. */
 const Descent: React.FC = () => {
   const step = useSteps(1);
@@ -2448,11 +2571,23 @@ export const slides: Slide[] = [
       </Col>
     ),
   },
+  {
+    id: "outflow",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "Sooner or later, the events have to go somewhere else",
+    heading: "Sooner or later, the events have to go somewhere else",
+    notes:
+      "Next: the model records events, and sooner or later they have to leave it. Some other system needs them. Say a ledger in a database, because that store is good at one particular query. That's a projection: it takes the events, and writes them somewhere. And it doesn't have to be one place. A search index, so support can find things. Another team's queue, a webhook, a data warehouse. Events in, anything out, and the model never knows where they go.",
+    build:
+      "The events. Then the projection and the ledger table. Then the other places, dashed. Then the line under them.",
+    body: () => <Outflow />,
+  },
   keep("projection", {
     act: `${DOMAIN} · deploy`,
     title: '"Whenever money moves, write it to the ledger"',
     notes:
-      "Next: eventually you have to break out of the model and send its events to some other system. Say a ledger in a database, because that store is good at one particular query. That's a projection. You declare which events it takes. And you implement it as a Layer: grab your LedgerStore, take a batch of events, write them. That's it.",
+      "Here's the ledger projection in code. You declare which events it takes. And you implement it as a Layer: grab your LedgerStore, take a batch of events, write them. That's it.",
   }),
   {
     id: "ledger-store",
