@@ -22,6 +22,7 @@ import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { Scope } from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -1223,16 +1224,27 @@ export const ProviderLive = () =>
       yield* Effect.logInfo(`Cloudflare Workflow reconcile: ${workflowName}`);
       // Cloudflare's `putWorkflow` is a true PUT-as-upsert: identical
       // payloads converge to the same state and a missing workflow is
-      // created on the spot.
-      const result = yield* workflows.putWorkflow({
-        accountId: acct,
-        workflowName,
-        className: news.className,
-        scriptName,
-        limits: news.limits,
-        schedules: toPutSchedules(schedules),
-        jurisdiction: news.jurisdiction,
-      });
+      // created on the spot. Right after a host Worker is created or renamed,
+      // the Workflows control plane can briefly lag behind script upload and
+      // answer with a transient `WorkflowInternalError` (code `10001`,
+      // `workflows.api.error.internal_server`) until the script is visible.
+      const result = yield* workflows
+        .putWorkflow({
+          accountId: acct,
+          workflowName,
+          className: news.className,
+          scriptName,
+          limits: news.limits,
+          schedules: toPutSchedules(schedules),
+          jurisdiction: news.jurisdiction,
+        })
+        .pipe(
+          Effect.retry({
+            while: (error) => error._tag === "WorkflowInternalError",
+            schedule: Schedule.exponential("100 millis"),
+            times: 8,
+          }),
+        );
       return {
         workflowId: result.id,
         workflowName: result.name,
