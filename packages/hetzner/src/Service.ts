@@ -2,7 +2,7 @@ import { Docker } from "@alchemy.run/docker/Docker";
 import { buildImageArchive, hashImageArchive } from "@alchemy.run/docker/ImageArchive";
 import * as Servers from "@distilled.cloud/hetzner/servers";
 import * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripEffects } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
@@ -274,7 +274,16 @@ export const ServiceProvider = () =>
         // parent-keyed resources (Provider.list).
         nuke: { dependsOn: ["Hetzner.Server"] },
         list: () => Effect.succeed([]),
-        diff: Effect.fn(function* ({ id, news, output }) {
+        diff: Effect.fn(function* ({ id, news: desired, output }) {
+          // Effect-native runtime exports remain unevaluated during planning.
+          // Their identity is represented by the code hash, so they must not
+          // prevent source changes from reaching the hash comparison below.
+          const news =
+            typeof desired === "object" && desired !== null && "exports" in desired
+              ? (Object.assign({}, desired, {
+                  exports: stripEffects(desired.exports),
+                }) as typeof desired)
+              : desired;
           if (!isResolved(news)) return undefined;
           const nextServer = serverIdOf(news.server);
           if (output !== undefined && nextServer !== undefined && output.serverId !== nextServer) {
