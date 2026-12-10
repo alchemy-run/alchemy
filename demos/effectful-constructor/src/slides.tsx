@@ -1439,16 +1439,48 @@ const Cases: React.FC = () => {
 };
 
 /** Events flow out of the model, and a projection writes them wherever they're needed. */
-const OUT: { name: string; what: string; at: number }[] = [
-  { name: "A ledger table", what: "a database, for one query", at: 1 },
-  { name: "A search index", what: "for support to find things", at: 2 },
-  { name: "Another team", what: "a queue, a webhook, …", at: 2 },
+/** Where a projection can write. Icons on Lucide's 24-unit grid: database, search, send. */
+const OUT: { name: string; what: string; at: number; icon: React.ReactNode }[] = [
+  {
+    name: "A ledger table",
+    what: "a database, for one query",
+    at: 1,
+    icon: (
+      <>
+        <ellipse cx="12" cy="5" rx="9" ry="3" />
+        <path d="M3 5V19A9 3 0 0 0 21 19V5" />
+        <path d="M3 12A9 3 0 0 0 21 12" />
+      </>
+    ),
+  },
+  {
+    name: "A search index",
+    what: "for support to find things",
+    at: 2,
+    icon: (
+      <>
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </>
+    ),
+  },
+  {
+    name: "Another team",
+    what: "a queue, a webhook, …",
+    at: 2,
+    icon: (
+      <>
+        <path d="m22 2-7 20-4-9-9-4Z" />
+        <path d="M22 2 11 13" />
+      </>
+    ),
+  },
 ];
 const Outflow: React.FC = () => {
   const step = useSteps(3);
   const STREAM = ["Money deposited", "Money withdrawn", "Money withdrawn", "Money deposited"];
-  const PX = 1000;
-  const DX = 1310;
+  const PX = 890;
+  const DX = 1230;
   const dy = (i: number) => 30 + i * 215;
   const arrow = (x1: number, y1: number, x2: number, y2: number, hue: string, dashed: boolean) => {
     const a = Math.atan2(y2 - y1, x2 - x1);
@@ -1473,7 +1505,7 @@ const Outflow: React.FC = () => {
   return (
     <div style={{ position: "relative", width: 1640, height: 760 }}>
       <svg width={1640} height={760} style={{ position: "absolute", inset: 0 }}>
-        <g style={reveal(step >= 1, "fade")}>{arrow(950, 315, PX - 10, 315, NOTE.event, false)}</g>
+        <g style={reveal(step >= 1, "fade")}>{arrow(845, 315, PX - 10, 315, NOTE.event, false)}</g>
         {OUT.map((o, i) => (
           <g key={o.name} style={reveal(step >= o.at, "fade")}>
             {arrow(PX + 240, 315, DX - 10, dy(i) + 60, NOTE.view, i > 0)}
@@ -1486,7 +1518,7 @@ const Outflow: React.FC = () => {
         </Sticky>
       </div>
       {STREAM.map((e, i) => (
-        <div key={i} style={{ position: "absolute", left: 290 + i * 160, top: 255 + (i % 2) * 14 }}>
+        <div key={i} style={{ position: "absolute", left: 270 + i * 140, top: 255 + (i % 2) * 14 }}>
           <Sticky kind="event" w={150} h={115} size={26} tilt={[-3, 2, -1, 3][i]}>
             {e}
           </Sticky>
@@ -1495,7 +1527,7 @@ const Outflow: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          left: 290,
+          left: 270,
           top: 420,
           fontFamily: hand,
           fontSize: 38,
@@ -1529,16 +1561,34 @@ const Outflow: React.FC = () => {
             position: "absolute",
             left: DX,
             top: dy(i),
-            width: 330,
+            width: 410,
             boxSizing: "border-box",
-            padding: "16px 24px",
+            padding: "16px 22px",
+            display: "flex",
+            alignItems: "center",
+            gap: 20,
             borderRadius: 14,
             border: `2px ${i > 0 ? "dashed" : "solid"} ${NOTE.view}`,
             background: brand.bgElevated,
           }}
         >
-          <div style={{ fontFamily: serif, fontSize: 32, fontWeight: 600 }}>{o.name}</div>
-          <div style={{ fontSize: 22, color: brand.fgMuted, marginTop: 4 }}>{o.what}</div>
+          <svg
+            width={64}
+            height={64}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke={NOTE.view}
+            strokeWidth={1.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{ flexShrink: 0 }}
+          >
+            {o.icon}
+          </svg>
+          <div>
+            <div style={{ fontFamily: serif, fontSize: 32, fontWeight: 600 }}>{o.name}</div>
+            <div style={{ fontSize: 22, color: brand.fgMuted, marginTop: 4 }}>{o.what}</div>
+          </div>
         </Reveal>
       ))}
       <Reveal
