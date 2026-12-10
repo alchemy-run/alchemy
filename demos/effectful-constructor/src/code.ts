@@ -802,15 +802,24 @@ export const AccountLedgerLive = AccountLedger.toLayer(
 
 // ── v8: infrastructure arrives gradually ─────────────────────────────────
 
-/** The adapter of PORT, with the database it runs on declared inside it. */
-export const LEDGER_D1 = `export const D1LedgerStore = Layer.effect(
+/**
+ * The ledger's port on DynamoDB, with its table declared inside the Layer.
+ * Written for the slide: Table, PutItem and Query are the bindings in
+ * packages/aws/src/DynamoDB; toItem and pageOf stand for the mapping.
+ */
+export const LEDGER_DYNAMO = `export const DynamoLedgerStore = Layer.effect(
   LedgerStore,
   Effect.gen(function* () {
-    const database = yield* Cloudflare.D1.Database("LedgerDatabase");
-    const db = yield* Cloudflare.D1.QueryDatabase(database);
+    const table = yield* AWS.DynamoDB.Table("Ledger", {
+      partitionKey: "account",
+      sortKey: "seq",
+      attributes: { account: "S", seq: "N" },
+    });
+    const put = yield* AWS.DynamoDB.PutItem(table);
+    const query = yield* AWS.DynamoDB.Query(table);
     return {
-      record: (rows) => db.batch(rows.map(insert(db))),
-      forAccount: (id, page) => selectPage(db, id, page),
+      record: (rows) => Effect.forEach(rows, (row) => put({ Item: toItem(row) })),
+      forAccount: (id, page) => query(pageOf(id, page)),
     };
   }),
 );`;

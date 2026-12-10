@@ -422,7 +422,7 @@ const Report: React.FC = () => (
 const Derived: React.FC<{
   code: string;
   size: number;
-  cards: { find: string; title: string; t: Tone; lines: string[] }[];
+  cards: { find: string; also?: string; title: string; t: Tone; lines: [string, string][] }[];
   note: string;
 }> = ({ code, size, cards, note }) => {
   const lh = Math.round(size * 1.55);
@@ -444,7 +444,9 @@ const Derived: React.FC<{
         code={code}
         size={size}
         labelWidth={0}
-        marks={cards.map((c) => ({ find: c.find, t: c.t }))}
+        marks={cards.flatMap((c) =>
+          [c.find, ...(c.also ? [c.also] : [])].map((find) => ({ find, t: c.t })),
+        )}
       />
       <div style={{ position: "relative", flex: 1, minWidth: 560, height }}>
         <svg width={LEAD} height={height} style={{ position: "absolute", left: 0, top: 0 }}>
@@ -459,6 +461,19 @@ const Derived: React.FC<{
                 strokeWidth={3}
               />
               <circle cx={5} cy={at(c.find)} r={6} fill={tone[c.t]} />
+              {c.also ? (
+                <>
+                  <line
+                    x1={4}
+                    y1={at(c.also)}
+                    x2={LEAD}
+                    y2={tops[i]! + 40}
+                    stroke={tone[c.t]}
+                    strokeWidth={3}
+                  />
+                  <circle cx={5} cy={at(c.also)} r={6} fill={tone[c.t]} />
+                </>
+              ) : null}
             </g>
           ))}
         </svg>
@@ -489,8 +504,13 @@ const Derived: React.FC<{
             >
               {c.title}
             </div>
-            <div style={{ fontFamily: mono, fontSize: 25, lineHeight: "38px", whiteSpace: "pre" }}>
-              {c.lines.join("\n")}
+            <div style={{ fontFamily: mono, fontSize: 23, lineHeight: "38px", whiteSpace: "pre" }}>
+              {c.lines.map(([key, value]) => (
+                <div key={key + value}>
+                  <span style={{ color: brand.fgMuted }}>{key}</span>
+                  {value}
+                </div>
+              ))}
             </div>
           </div>
         ))}
@@ -1233,31 +1253,36 @@ const deck: Slide[] = [
   {
     id: "ledger-store",
     act: `${DOMAIN} · deploy`,
-    title: "The ledger store is an interface, and a Layer puts it on a database",
-    heading: "The ledger store is an interface, and a Layer puts it on a database",
+    title: "The ledger store is an interface, and a Layer puts it on DynamoDB",
+    heading: "The ledger store is an interface, and a Layer puts it on DynamoDB",
     notes:
-      "So what is that LedgerStore? In the domain it's just an interface: record some rows, read an account's page. The model doesn't know more than that. And here's the Layer that makes it real. First real infrastructure of the talk. It declares a D1 database. That's a resource. It asks for the right to query it. That's a binding. And it returns the two methods, closing over them. So the Layer carries its own infrastructure with it. Provide this Layer, and you get the database.",
+      "So what is that LedgerStore? In the domain it's just an interface: record some rows, read an account's page. The model doesn't know more than that. And here's a Layer that makes it real, on AWS. First real infrastructure of the talk. It declares a DynamoDB table. That's a resource. It asks for the right to put items in it, and the right to query it. Those are bindings. And it returns the two methods, closing over them. So the Layer carries its own infrastructure with it. Provide this Layer, and you get the table.",
     body: () => (
       <Col gap={22} align="flex-start">
         <Code
           code={K.LEDGER_PORT}
-          size={23}
-          labelWidth={430}
+          size={22}
+          labelWidth={400}
           marks={[
             { find: "Context.Service<LedgerStore", t: "domain", label: "all the model knows" },
           ]}
         />
         <Code
-          code={K.LEDGER_D1}
-          size={23}
-          labelWidth={430}
-          tints={[{ lines: [4, 4], t: "iac" }]}
+          code={K.LEDGER_DYNAMO}
+          size={22}
+          labelWidth={400}
+          tints={[{ lines: [4, 8], t: "iac" }]}
           marks={[
-            { find: "Cloudflare.D1.Database(", t: "iac", label: "a resource: a real database" },
+            { find: "AWS.DynamoDB.Table(", t: "iac", label: "a resource: a real table" },
             {
-              find: "Cloudflare.D1.QueryDatabase(",
+              find: "AWS.DynamoDB.PutItem(table)",
               t: "construct",
-              label: "a binding: the right to query it",
+              label: "a binding: the right to write to it",
+            },
+            {
+              find: "AWS.DynamoDB.Query(table)",
+              t: "construct",
+              label: "a binding: the right to read from it",
             },
             { find: "record: (rows)", t: "runtime", label: "what runs, per batch" },
           ]}
@@ -1271,24 +1296,35 @@ const deck: Slide[] = [
     title: "And the configuration comes from that code. Nobody writes it",
     heading: "And the configuration comes from that code. Nobody writes it",
     notes:
-      "And here's what you get for declaring it that way. You've all written the stuff on the right by hand, in a config file, and then kept it in step with the code. Here nobody writes it. The resource becomes a D1 database, created on deploy. The binding becomes a d1 binding on whatever Worker runs this Layer, with that database's id filled in. It comes from the code, so it can't drift from the code. And the code asked to query one database, so that's all it gets.",
+      "And here's what you get for declaring it that way. You've all written the YAML on the right by hand, and then kept it in step with the code. Here nobody writes it. The resource becomes a DynamoDB table with those keys. The two bindings become an IAM policy on whatever runs this Layer: allow PutItem and Query, on this one table, and nothing else. It comes from the code, so it can't drift from the code. And least privilege isn't something you review afterwards. It's what you get by default.",
     body: () => (
       <Derived
-        code={K.LEDGER_D1}
-        size={23}
+        code={K.LEDGER_DYNAMO}
+        size={22}
         note="derived, so it can’t drift"
         cards={[
           {
-            find: "Cloudflare.D1.Database(",
-            title: "created on deploy",
+            find: "AWS.DynamoDB.Table(",
+            title: "resource",
             t: "iac",
-            lines: ["D1 database", "  LedgerDatabase"],
+            lines: [
+              ["Ledger:", ""],
+              ["  Type: ", "AWS::DynamoDB::Table"],
+              ["  KeySchema: ", "account, seq"],
+            ],
           },
           {
-            find: "Cloudflare.D1.QueryDatabase(",
-            title: "bound to the Worker",
+            find: "AWS.DynamoDB.PutItem(table)",
+            also: "AWS.DynamoDB.Query(table)",
+            title: "IAM policy",
             t: "construct",
-            lines: ['{ type: "d1",', '  name: "LedgerDatabase",', "  databaseId: \u2026 }"],
+            lines: [
+              ["- Effect: ", "Allow"],
+              ["  Action:", ""],
+              ["    - ", "dynamodb:PutItem"],
+              ["    - ", "dynamodb:Query"],
+              ["  Resource: ", "!GetAtt Ledger.Arn"],
+            ],
           },
         ]}
       />
