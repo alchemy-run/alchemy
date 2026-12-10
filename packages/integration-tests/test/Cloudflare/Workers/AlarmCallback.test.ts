@@ -192,6 +192,21 @@ describe.concurrent.each([
     );
 
     test(
+      "a wake runs at once though jobs scheduled after it are due later",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/wake`;
+        yield* json<BatchResult>(`${base}/wake-before-later-jobs`, "POST");
+        // Within the poll's 20 seconds, not when the minute-out job is due.
+        const woken = yield* poll<Snapshot>(`${base}/snapshot`, (snapshot) =>
+          deliveries(snapshot).includes("wake:woken"),
+        );
+        expect(deliveries(woken)).toEqual(["wake:woken"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
       "a job scheduled after the object empties its storage is stored and delivered",
       Effect.gen(function* () {
         const { url } = yield* stack;

@@ -26,6 +26,7 @@ export const forgetAlarmTables = (storage: cf.DurableObjectStorage) => {
   ready.delete(storage);
   withRecurrence.delete(storage);
   withoutLegacyEvents.delete(storage);
+  jobsDueAt.delete(storage);
 };
 
 /**
@@ -38,6 +39,7 @@ export const withoutLegacyEvents = new WeakSet<cf.DurableObjectStorage>();
 /** `scheduleEvent` wrote a row: the next alarm looks again. */
 export const mayHaveLegacyEvents = (storage: cf.DurableObjectStorage) => {
   withoutLegacyEvents.delete(storage);
+  jobsDueAt.delete(storage);
 };
 
 export const ensureAlarmTables = (storage: cf.DurableObjectStorage) =>
@@ -129,12 +131,28 @@ const ensureRecurrenceColumn = (storage: cf.DurableObjectStorage) => {
   else storage.sql.exec("ALTER TABLE alchemy_alarm_callbacks ADD COLUMN recurrence TEXT");
 };
 
+/**
+ * Storages woken (a `Wake`) since their alarm last ran its wakes. The wake
+ * armed the native alarm for now; re-arming for the earliest job must not
+ * put it off, so a storage here is due now. Held in memory: a wake whose
+ * instance dies keeps the native alarm it set, which nothing re-armed later.
+ */
+export const pendingWakes = new WeakSet<cf.DurableObjectStorage>();
+
+/**
+ * When a storage's earliest job or `scheduleEvent` row is due (`null`: none),
+ * as an alarm pass found it once it committed. Every write of a job re-arms,
+ * and every re-arm forgets it, so until then a pass of wakes alone needn't
+ * look for due jobs, and re-arms for this time with no query.
+ */
+export const jobsDueAt = new WeakMap<cf.DurableObjectStorage, number | null>();
+
 // Both schedulers share the Durable Object's single native alarm. Inside a
 // transaction, workerd defers the native wake to commit and rolls it back
 // with the transaction.
 export const reconcileDurableObjectAlarm = (storage: cf.DurableObjectStorage) =>
   Effect.gen(function* () {
-    const next = yield* Effect.sync(
+    const scheduled = yield* Effect.sync(
       () =>
         storage.sql
           .exec<{ run_at: number | null }>(`
@@ -147,8 +165,12 @@ export const reconcileDurableObjectAlarm = (storage: cf.DurableObjectStorage) =>
           .one().run_at,
     );
     const now = yield* Clock.currentTimeMillis;
+    // Maybe inside a transaction that rolls back: the pass sets it once committed.
+    jobsDueAt.delete(storage);
+    const next = pendingWakes.has(storage) ? Math.min(scheduled ?? now, now) : scheduled;
     // A continuation must use a new timestamp, not the alarm currently being acknowledged.
     yield* Effect.promise(() =>
       next === null ? storage.deleteAlarm() : storage.setAlarm(Math.max(next, now + 1)),
     );
+    return scheduled;
   });

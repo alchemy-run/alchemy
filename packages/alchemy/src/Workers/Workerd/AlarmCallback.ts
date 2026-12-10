@@ -18,11 +18,15 @@ import {
   type CallbackRecurrence,
   type CallbackScheduleOptions,
   type CallbackStatus,
+  type Wake,
+  type WakeFactory,
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
 import {
   ensureAlarmTables,
+  pendingWakes,
   reconcileDurableObjectAlarm,
+  jobsDueAt,
   withoutLegacyEvents,
 } from "./DurableObjectAlarmStorage.ts";
 import {
@@ -94,6 +98,8 @@ interface RegisteredCallback {
 }
 interface CallbackRegistry {
   readonly callbacks: Map<string, RegisteredCallback>;
+  /** Handlers each alarm runs first (see `Wake`): they find their own work. */
+  readonly wakes: Map<string, Effect.Effect<unknown, unknown, InvocationServices>>;
   open: boolean;
 }
 type AlarmRow = {
@@ -178,7 +184,7 @@ export const outsideAlarmPass = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 /** @internal */
 export const initializeAlarmCallbacks = (state: cf.DurableObjectState) => {
-  const registry: CallbackRegistry = { callbacks: new Map(), open: true };
+  const registry: CallbackRegistry = { callbacks: new Map(), wakes: new Map(), open: true };
   registries.set(state, registry);
   return () => {
     registry.open = false;
@@ -203,6 +209,66 @@ export const makeDurableObjectCallbackFactory = (
   const state = fromDurableObjectState(raw as unknown as NativeDurableObjectState);
   return (name, handler, retry) => makeAlarmCallback(state, stateTag, random, name, handler, retry);
 };
+
+/**
+ * The wake factory of one Durable Object instance (see `Wake`): a wake sets
+ * the native alarm for now, and each alarm runs every wake's handler before
+ * its due jobs. No job row is written, claimed or deleted.
+ *
+ * @internal
+ */
+export const makeDurableObjectWakeFactory =
+  (raw: cf.DurableObjectState, stateTag: Context.Key<any, any>): WakeFactory =>
+  <R>(name: string, handler: Effect.Effect<unknown, never, R>) =>
+    Effect.gen(function* () {
+      const context = (yield* Effect.context<Exclude<R, Scope.Scope>>()).pipe(
+        Context.omit(
+          ActiveStorageTransactions,
+          CurrentAlarmPass,
+          stateTag,
+          RuntimeContext,
+          Scope.Scope,
+          Tracer.ParentSpan,
+          Tracer.Tracer,
+          Logger.CurrentLoggers,
+        ),
+      );
+      const registry = registries.get(raw);
+      if (!registry?.open || !name || registry.wakes.has(name)) {
+        return yield* Effect.die(
+          new CallbackError({
+            callback: name,
+            message: !registry?.open
+              ? "Alarm callbacks must be registered during Durable Object instance initialization"
+              : "Wake names must be non-empty and unique within an instance",
+          }),
+        );
+      }
+      yield* Effect.sync(() =>
+        registry.wakes.set(
+          name,
+          Effect.gen(function* () {
+            const invocation = yield* Effect.context<InvocationServices>();
+            return yield* handler.pipe(
+              Effect.scoped,
+              Effect.provide(Context.merge(invocation, context) as Context.Context<R>),
+            );
+          }),
+        ),
+      );
+      const storage = raw.storage;
+      const wake: Wake["wake"] = Effect.gen(function* () {
+        pendingWakes.add(storage);
+        // A new timestamp: the alarm being acknowledged may hold this one.
+        const at = (yield* Clock.currentTimeMillis) + 1;
+        yield* Effect.tryPromise({
+          try: () => storage.setAlarm(at),
+          catch: (cause) =>
+            new CallbackError({ callback: name, message: "Could not arm the alarm", cause }),
+        });
+      });
+      return { wake } satisfies Wake;
+    });
 
 const makeAlarmCallback = <Payload, E, R>(
   state: WorkerdDurableObjectState,
@@ -438,6 +504,28 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     const registry = registries.get(state);
     if (!registry) return;
     const raw = state.storage;
+    // Wakes first: each finds its own work. One woken while they run is
+    // pending again, and the alarm is re-armed for it below.
+    if (registry.wakes.size > 0) {
+      pendingWakes.delete(raw);
+      for (const handler of registry.wakes.values()) {
+        const exit = yield* Effect.exit(handler);
+        if (Exit.isFailure(exit)) {
+          if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
+          yield* Effect.logError("Durable Object wake failed", exit.cause);
+        }
+      }
+    }
+    // No job due yet, as the last pass found and nothing has written one
+    // since: arm for the earliest, or for a wake requested while the wakes
+    // ran. The alarm that ran this pass is cleared once it returns.
+    const knownDue = jobsDueAt.get(raw);
+    const passNow = yield* Clock.currentTimeMillis;
+    if (knownDue !== undefined && (knownDue === null || knownDue > passNow)) {
+      const at = pendingWakes.has(raw) ? passNow + 1 : knownDue;
+      if (at !== null) yield* Effect.promise(() => raw.setAlarm(at));
+      return;
+    }
     if (registry.callbacks.size === 0) {
       const hasJobs = yield* Effect.sync(
         () =>
@@ -447,7 +535,14 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
             )
             .toArray().length > 0,
       );
-      if (!hasJobs) return;
+      if (!hasJobs) {
+        // No jobs to re-arm for: only a wake requested while the wakes ran.
+        if (pendingWakes.has(raw)) {
+          const at = (yield* Clock.currentTimeMillis) + 1;
+          yield* Effect.promise(() => raw.setAlarm(at));
+        }
+        return;
+      }
     }
     const storage = fromDurableObjectStorage(raw);
     yield* ensureAlarmTables(raw);
@@ -644,5 +739,9 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
       }
       yield* reportParking(pass);
     }
-    if (!rearmed) yield* storage.transaction(reconcileDurableObjectAlarm(raw));
+    if (!rearmed) {
+      const scheduled = yield* storage.transaction(reconcileDurableObjectAlarm(raw));
+      // Committed: a pass of wakes alone before then needn't look for jobs.
+      jobsDueAt.set(raw, scheduled);
+    }
   });

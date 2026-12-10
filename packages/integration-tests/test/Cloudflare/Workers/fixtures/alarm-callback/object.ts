@@ -258,6 +258,20 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
               { delay: "1 second" },
             );
 
+      // A wake writes no job row: its handler finds its work in storage.
+      const onWake = yield* Alchemy.makeWake(
+        "wake",
+        Effect.gen(function* () {
+          const pending = yield* storage.get<string>("wake-pending");
+          if (pending === undefined) return;
+          yield* storage.delete("wake-pending");
+          yield* record("wake", pending);
+        }).pipe(Effect.orDie),
+      );
+      if (onWake === undefined) {
+        return yield* Effect.die(new Error("DurableObjectCallbacks provides wakes"));
+      }
+
       const onTick = yield* Alchemy.makeCallback(
         "tick",
         Effect.fn(function* (payload: { value: string }) {
@@ -389,6 +403,25 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
          * it), then schedule another: it must be stored and delivered. Two
          * before the reset: the first creates the tables, the second finds them.
          */
+        /**
+         * Wake inside a transaction while a job is pending a minute out, then
+         * schedule another: re-arming for the jobs mustn't put the wake off.
+         */
+        wakeBeforeLaterJobs: Effect.fn(function* () {
+          yield* onArchive.schedule("later", { after: "1 minute", payload: { value: "later" } });
+          yield* storage.transaction(
+            Effect.gen(function* () {
+              yield* storage.put("wake-pending", "woken");
+              yield* onWake.wake;
+            }),
+          );
+          yield* onArchive.schedule("later-2", {
+            after: "2 minutes",
+            payload: { value: "later-2" },
+          });
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
         scheduleAfterDeleteAll: Effect.fn(function* () {
           for (const id of ["before-reset-1", "before-reset-2"]) {
             yield* onArchive.schedule(id, { after: "1 minute", payload: { value: id } });
