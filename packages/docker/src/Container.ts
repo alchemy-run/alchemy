@@ -280,7 +280,10 @@ export declare namespace Container {
     readOnly?: boolean;
     /** Create a missing source directory on the daemon host. @default false */
     createHostPath?: boolean;
-    /** Linux-only bind propagation; unsupported by Docker Desktop. */
+    /**
+     * Linux bind propagation. Shared and slave modes need a source on a
+     * shared mount, which Docker Desktop's file sharing does not provide.
+     */
     propagation?: "private" | "rprivate" | "shared" | "rshared" | "slave" | "rslave";
     /** Recursive bind behavior; readonly requires Linux kernel >= 5.12. */
     recursive?: "enabled" | "disabled" | "writable" | "readonly";
@@ -859,12 +862,6 @@ export const ContainerProvider = () =>
             return yield* invalidContainerOption(
               path,
               "bind propagation and recursive settings require Linux",
-            );
-          }
-          if (mount.propagation !== undefined && dockerDesktop) {
-            return yield* invalidContainerOption(
-              `${path}.propagation`,
-              "is not supported by Docker Desktop",
             );
           }
           // Docker Engine 25 added bind-recursive; readonly additionally

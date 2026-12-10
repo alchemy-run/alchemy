@@ -2580,6 +2580,13 @@ interface InspectedMount {
   RW: boolean;
 }
 
+/**
+ * Docker Desktop reports a bind source as the VM's view of the host path
+ * (`/host_mnt/private/var/...`); a Linux daemon reports it unchanged.
+ */
+const daemonPath = (source: string) =>
+  expect.stringMatching(new RegExp(`${source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+
 const inspectMounts = (docker: Docker.Docker["Service"], container: string) =>
   docker
     .run(["container", "inspect", "--format", "{{json .Mounts}}", container])
@@ -2743,7 +2750,11 @@ test.provider(
             Destination: "/data",
             RW: false,
           }),
-          expect.objectContaining({ Type: "bind", Source: source, Destination: "/config" }),
+          expect.objectContaining({
+            Type: "bind",
+            Source: daemonPath(source),
+            Destination: "/config",
+          }),
           expect.objectContaining({ Type: "tmpfs", Destination: "/memory" }),
         ]),
       );
@@ -2876,7 +2887,12 @@ test.provider(
         }),
       );
       expect(yield* inspectMounts(docker, container.name)).toEqual([
-        expect.objectContaining({ Type: "bind", Source: source, Destination: "/input", RW: false }),
+        expect.objectContaining({
+          Type: "bind",
+          Source: daemonPath(source),
+          Destination: "/input",
+          RW: false,
+        }),
       ]);
     }),
   { tags: mountTags },
@@ -3053,7 +3069,7 @@ test.provider(
       }>;
       expect(mount?.BindOptions?.Propagation).toBe("rprivate");
       expect(mount?.BindOptions?.NonRecursive).toBe(true);
-      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toBe(source);
+      expect((yield* inspectMounts(docker, container.name))[0]?.Source).toEqual(daemonPath(source));
     }),
   { tags: mountTags },
 );
