@@ -1,10 +1,12 @@
 import * as crypto from "node:crypto";
 import * as GitHub from "@alchemy.run/github";
+import { Credentials } from "@alchemy.run/github/Credentials";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Repos from "@distilled.cloud/github/repos";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { gh } from "./scope.ts";
 
@@ -16,28 +18,40 @@ const repository = process.env.GITHUB_TEST_REPOSITORY ?? "test-repo";
 const repo = { owner, repo: repository };
 
 // A public key may be used only once across GitHub, so each stage gets its
-// own: an ed25519 key whose seed is derived from the stage, the same on every
-// run. Only the public half is used.
+// own: an ed25519 key whose seed is derived from the stage and the test
+// token, the same on every run. Mixing in the token keeps the private half
+// underivable from public information; only the public half is used.
 const stageKey = (stage: string, label: string) =>
-  Effect.sync(() => {
-    const seed = crypto
-      .createHash("sha256")
-      .update(`alchemy-deploy-key:${stage}:${label}`)
-      .digest();
-    const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
-    const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
-    const raw = crypto
-      .createPublicKey(privateKey)
-      .export({ format: "der", type: "spki" })
-      .subarray(-32);
-    const field = (bytes: Buffer) => {
-      const length = Buffer.alloc(4);
-      length.writeUInt32BE(bytes.length);
-      return Buffer.concat([length, bytes]);
-    };
-    const blob = Buffer.concat([field(Buffer.from("ssh-ed25519")), field(raw)]);
-    return `ssh-ed25519 ${blob.toString("base64")} alchemy-deploy-key-${label}`;
+  Effect.gen(function* () {
+    const credentials = yield* gh(
+      Effect.gen(function* () {
+        return yield* yield* Credentials;
+      }),
+    );
+    return yield* Effect.sync(() =>
+      ed25519PublicKey(stage, label, Redacted.value(credentials.token)),
+    );
   });
+
+const ed25519PublicKey = (stage: string, label: string, secret: string) => {
+  const seed = crypto
+    .createHmac("sha256", secret)
+    .update(`alchemy-deploy-key:${stage}:${label}`)
+    .digest();
+  const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+  const privateKey = crypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+  const raw = crypto
+    .createPublicKey(privateKey)
+    .export({ format: "der", type: "spki" })
+    .subarray(-32);
+  const field = (bytes: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(bytes.length);
+    return Buffer.concat([length, bytes]);
+  };
+  const blob = Buffer.concat([field(Buffer.from("ssh-ed25519")), field(raw)]);
+  return `ssh-ed25519 ${blob.toString("base64")} alchemy-deploy-key-${label}`;
+};
 const stored = (key: string) => key.split(" ").slice(0, 2).join(" ");
 
 const getKey = (keyId: number) =>

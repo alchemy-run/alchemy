@@ -717,9 +717,9 @@ export const RepositoryProvider = () =>
 
         // Sync — converge settings (and the name on a rename) against the live
         // repository. GitHub's update is an idempotent PATCH, so we always issue
-        // it with the desired settings. `archived` is applied in a separate,
-        // later PATCH because an archived repository rejects any other settings
-        // change in the same call.
+        // it with the desired settings. `archived` is never sent here: an
+        // archived repository rejects any other change, so it is unarchived
+        // first and archived last, each in its own PATCH.
         const repoName = observed.name;
         // Unarchive first: an archived repository rejects every other change.
         if (news.archived === false && observed.archived) {
@@ -811,14 +811,6 @@ export const RepositoryProvider = () =>
           }
         }
 
-        // Sync — apply `archived` in its own PATCH. Use the confirmed
-        // post-rename name from the first update so the call targets the right
-        // repo. Archiving is one-directional in this PATCH: only send it when
-        // explicitly provided.
-        if (news.archived === true) {
-          yield* Repos.update({ owner: news.owner, repo: updated.name, archived: true });
-        }
-
         // Sync — topics are managed via a dedicated endpoint. The provided list
         // fully replaces existing topics, so removing the field (defined -> undefined)
         // must clear them. Use the confirmed post-rename name from the first PATCH.
@@ -828,6 +820,13 @@ export const RepositoryProvider = () =>
             repo: updated.name,
             names: news.topics ?? [],
           });
+        }
+
+        // Sync — archive last, in its own PATCH: an archived repository is
+        // read-only and rejects every other change. Use the confirmed
+        // post-rename name. Unarchiving happened before the settings PATCH.
+        if (news.archived === true) {
+          yield* Repos.update({ owner: news.owner, repo: updated.name, archived: true });
         }
 
         return attrsOf(updated);
