@@ -1,0 +1,118 @@
+---
+title: Docker
+description: Run a workerd pool on a Docker swarm — on your machine with a store of the pool's own, or on a remote swarm with a bucket you bring.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+`WorkerdDocker.SwarmPool` runs a pool as a swarm service. Each task is one workerd instance, and the swarm publishes every Worker's port.
+
+```typescript title="src/cluster.ts"
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Layer from "effect/Layer";
+
+export const Bucket = WorkerdDocker.VersityBucket("State");
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(Bucket),
+);
+```
+
+`WorkerdDocker.VersityBucket` runs an S3-compatible store on the swarm as the cluster's bucket. Provide the pool to each Worker's Effect, as [Workers](/workerd/workers#give-it-a-pool) shows.
+
+Install `@alchemy.run/docker`, turn swarm mode on (`docker swarm init`), and add its providers next to workerd's:
+
+```typescript title="alchemy.run.ts"
+import * as Docker from "@alchemy.run/docker";
+import * as Workerd from "@alchemy.run/workerd";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/api.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Layer.mergeAll(Docker.providers(), Workerd.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);
+```
+
+## What the pool runs
+
+<Tree
+  nodes={[
+    { id: "caller", label: "you", type: "localhost:8080", icon: "circle-user-round" },
+    { id: "swarm", label: "Docker swarm", icon: "brand:docker", areas: ["pool store"], phoneAreas: ["pool", "store"], colGap: 6 },
+    { id: "pool", label: "Default", type: "3 workerd tasks", parent: "swarm", icon: "server" },
+    { id: "store", label: "DefaultState", type: "S3 store · volume", parent: "swarm", icon: "database" },
+  ]}
+  areas={["caller swarm"]}
+  phoneAreas={["caller", "swarm"]}
+  colGap={6}
+  links={[
+    { from: "caller", to: "pool", label: "port" },
+    { from: "pool", to: "store", label: "writes" },
+  ]}
+  caption="The swarm publishes each Worker's port and spreads requests over the pool's tasks. The tasks keep the cluster's state in a store on the swarm."
+/>
+
+A deploy builds the node image on the Docker engine and starts the service. `api.url` is `http://localhost:<port>`, on the port the pool chose for the Worker.
+
+## The store beside the pool
+
+`WorkerdDocker.VersityBucket` runs [Versity S3 Gateway](https://github.com/versity/versitygw), an S3-compatible store, as one task with one volume. That is enough to run a cluster on one machine.
+
+It has no redundancy. Losing the volume loses every Durable Object, and the cluster stops while the task restarts. For anything you want to keep, give the pool a bucket:
+
+```typescript title="src/cluster.ts"
+import * as Workerd from "@alchemy.run/workerd";
+import * as WorkerdDocker from "@alchemy.run/workerd/Docker";
+import * as Config from "effect/Config";
+import * as Layer from "effect/Layer";
+
+const State = Workerd.ExternalBucket({
+  url: "s3://my-cluster",
+  endpoint: Config.String("R2_ENDPOINT"),
+  region: "auto",
+  accessKeyId: Config.String("R2_ACCESS_KEY_ID"),
+  secretAccessKey: Config.Redacted("R2_SECRET_ACCESS_KEY"),
+});
+
+export const Default = WorkerdDocker.SwarmPool("Default", { replicas: 3 }).pipe(
+  Layer.provide(State),
+);
+```
+
+## Develop locally
+
+`alchemy dev` deploys the pool to your machine's swarm and prints each Worker's URL:
+
+```sh
+alchemy dev
+```
+
+There is no separate local emulation: the instances you develop against are a real cluster, with the same Workers, Durable Objects and bindings it has anywhere else.
+
+## Run on a remote swarm
+
+Name a Docker context, and the hostname callers reach the swarm at:
+
+```typescript title="src/cluster.ts"
+export const Default = WorkerdDocker.SwarmPool("Default", {
+  context: "vps",
+  hostname: "vps.example.com",
+  replicas: 2,
+}).pipe(Layer.provide(Bucket));
+```
+
+Create the context once with `docker context create vps --docker host=ssh://deploy@vps`.
+
+## Networks and ports
+
+The tasks reach each other on an overlay network only the pool's services join. Each Worker's port is published on every swarm node. Docker publishes ports past a host firewall such as ufw, so on a machine with a public address, put the swarm behind a proxy that terminates TLS.

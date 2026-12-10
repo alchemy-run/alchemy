@@ -1,11 +1,15 @@
 import { Query, type UnwrapPlan } from "@distilled.cloud/core/query";
 import { Railway, type ServiceDomain as RailwayServiceDomain } from "@distilled.cloud/railway";
+import { isResolved } from "alchemy/Diff";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import { waitUntilDeleted } from "./GraphQL.ts";
+import { environmentPatchCommit, waitUntilDeleted } from "./GraphQL.ts";
 import { sanitizeRailwayName } from "./Metadata.ts";
+import type { Providers } from "./Providers.ts";
 import { withEnvironmentConfigLock } from "./transient.ts";
 
 const domainFields = <E>(domain: Query<RailwayServiceDomain, E>) => ({
@@ -42,11 +46,6 @@ const serviceDomainUpdate = Query.fn(
 );
 
 const serviceDomainDelete = Query.fn((id: string) => Railway.serviceDomainDelete({ id }));
-
-const environmentPatchCommit = Query.fn(
-  (input: { environmentId: string; commitMessage: string; patch: Record<string, unknown> }) =>
-    Railway.environmentPatchCommit(input),
-);
 
 /**
  * A Railway-generated `*.up.railway.app` hostname on a Service. Created
@@ -493,3 +492,212 @@ export const ensureServiceDomain = Effect.fn(function* (input: {
 
   return toRecord(current);
 });
+
+/** The Service a generated domain is on: a `Railway.Service`, or its ids. */
+export type ServiceDomainService = {
+  readonly serviceId: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+};
+
+export interface ServiceDomainProps {
+  /**
+   * The Service the domain is on. Accepts a `Railway.Service` or its
+   * `{ serviceId, projectId, environmentId }`. Changing it replaces the
+   * domain.
+   */
+  service: ServiceDomainService | Effect.Effect<ServiceDomainService, never, Providers>;
+  /**
+   * The port of the Service the domain sends requests to.
+   */
+  targetPort: number;
+  /**
+   * DNS label to claim, so the URL is `https://{subdomain}.up.railway.app`
+   * and known before the domain exists. The label is global across
+   * Railway: a label another service holds fails the deploy.
+   * @default the name Railway generates
+   */
+  subdomain?: string;
+}
+
+export type ServiceDomain = Resource<
+  "Railway.ServiceDomain",
+  ServiceDomainProps,
+  {
+    /** Railway service domain id. */
+    domainId: string;
+    /** The generated hostname (`*.up.railway.app`). */
+    domain: string;
+    /** Public `https://{domain}` URL. */
+    url: string;
+    /** The port of the Service the domain sends requests to. */
+    targetPort: number | undefined;
+    /** Service the domain is on. */
+    serviceId: string;
+    /** Project of the Service. */
+    projectId: string;
+    /** Environment the domain lives in. */
+    environmentId: string;
+  },
+  never,
+  Providers
+>;
+
+/**
+ * A generated `*.up.railway.app` domain on a Service, beside the one the
+ * Service manages itself. Each domain sends requests to one port, so a
+ * Service that listens on several ports takes one domain for each.
+ *
+ * @see https://docs.railway.com/networking/domains/working-with-domains
+ *
+ * ### A second port
+ * A `Railway.Service` publishes its `port` on a domain of its own. Add a
+ * `ServiceDomain` for each further port.
+ *
+ * **Example:** An admin port on its own domain
+ * ```typescript
+ * const site = yield* Railway.Project("Site");
+ * const api = yield* Railway.Service("Api", {
+ *   project: site,
+ *   image: "ghcr.io/acme/api:1",
+ *   port: 8080,
+ * });
+ * const admin = yield* Railway.ServiceDomain("Admin", {
+ *   service: api,
+ *   targetPort: 9000,
+ * });
+ * // admin.url: https://….up.railway.app, sent to port 9000
+ * ```
+ *
+ * ### A name known up front
+ * `subdomain` claims the domain's first label, so its URL can be written
+ * down before the deploy.
+ *
+ * **Example:** A claimed label
+ * ```typescript
+ * const admin = yield* Railway.ServiceDomain("Admin", {
+ *   service: api,
+ *   targetPort: 9000,
+ *   subdomain: "acme-admin",
+ * });
+ * // admin.url: https://acme-admin.up.railway.app
+ * ```
+ *
+ * :::caution[Changing `service` replaces the domain]
+ * A new domain is created on the new Service, and the old one is deleted.
+ * `targetPort` and `subdomain` change in place.
+ * :::
+ *
+ * @resource
+ * @product Networking
+ */
+export const ServiceDomain = Resource<ServiceDomain>("Railway.ServiceDomain");
+
+/** A `ServiceDomain` was given no Service to attach to. */
+export class ServiceDomainTargetMissing extends Data.TaggedError(
+  "Railway.ServiceDomainTargetMissing",
+)<{
+  message: string;
+}> {}
+
+const serviceOf = (value: unknown): ServiceDomainService | undefined => {
+  if (value === null || typeof value !== "object") return undefined;
+  const { serviceId, projectId, environmentId } = value as Partial<ServiceDomainService>;
+  return typeof serviceId === "string" &&
+    typeof projectId === "string" &&
+    typeof environmentId === "string"
+    ? { serviceId, projectId, environmentId }
+    : undefined;
+};
+
+const toAttributes = (
+  record: ServiceDomainRecord,
+  service: ServiceDomainService,
+): ServiceDomain["Attributes"] => ({
+  domainId: record.id,
+  domain: record.domain,
+  url: record.url,
+  targetPort: record.targetPort,
+  serviceId: service.serviceId,
+  projectId: service.projectId,
+  environmentId: service.environmentId,
+});
+
+/** The live domain this resource owns: the one it recorded, or the one holding its label. */
+const observeOwned = Effect.fn(function* (input: {
+  service: ServiceDomainService;
+  domainId: string | undefined;
+  subdomain: string | undefined;
+}) {
+  const rows = yield* listServiceDomains(
+    input.service.projectId,
+    input.service.environmentId,
+    input.service.serviceId,
+  );
+  const label =
+    input.subdomain === undefined ? undefined : `${sanitizeRailwayName(input.subdomain)}.`;
+  return (
+    rows.find((row) => row.id === input.domainId) ??
+    (label === undefined ? undefined : rows.find((row) => row.domain.startsWith(label)))
+  );
+});
+
+export const ServiceDomainProvider = () =>
+  Provider.succeed(ServiceDomain, {
+    stables: ["domainId", "serviceId", "projectId", "environmentId"],
+
+    diff: Effect.fn(function* ({ news, output }) {
+      if (news === undefined || !isResolved(news) || output === undefined) return undefined;
+      const service = serviceOf(news.service);
+      if (service !== undefined && service.serviceId !== output.serviceId) {
+        return { action: "replace" as const };
+      }
+      return undefined;
+    }),
+
+    read: Effect.fn(function* ({ olds, output }) {
+      const service = output ?? serviceOf(olds?.service);
+      if (service === undefined) return undefined;
+      const found = yield* observeOwned({
+        service,
+        domainId: output?.domainId,
+        subdomain: olds?.subdomain,
+      });
+      return found === undefined ? undefined : toAttributes(toRecord(found), service);
+    }),
+
+    reconcile: Effect.fn(function* ({ news, output }) {
+      const service = serviceOf(news.service) ?? output;
+      if (service === undefined) {
+        return yield* new ServiceDomainTargetMissing({
+          message: "ServiceDomain requires a service with its project and environment",
+        });
+      }
+      // Observe: the domain recorded, or one already holding the label
+      // (a create whose state was never saved).
+      const owned = yield* observeOwned({
+        service,
+        domainId: output?.domainId,
+        subdomain: news.subdomain,
+      });
+      // Ensure and sync: `null` creates a domain rather than taking the
+      // Service's own; the label and the port are then set in place.
+      const record = yield* ensureServiceDomain({
+        ...service,
+        domainId: owned?.id ?? null,
+        subdomain: news.subdomain,
+        targetPort: news.targetPort,
+      });
+      return toAttributes(record, service);
+    }),
+
+    delete: Effect.fn(function* ({ output }) {
+      yield* deleteOwnedServiceDomain({
+        projectId: output.projectId,
+        environmentId: output.environmentId,
+        serviceId: output.serviceId,
+        domainId: output.domainId,
+        domain: output.domain,
+      });
+    }),
+  });

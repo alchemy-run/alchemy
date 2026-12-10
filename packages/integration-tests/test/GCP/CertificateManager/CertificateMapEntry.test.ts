@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as certificatemanager from "@distilled.cloud/gcp/certificatemanager_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -123,6 +124,19 @@ test.provider(
       expect(created.entry.hostname).toEqual("alchemy-ssl-a.test");
       expect(created.entry.certificates).toContain(created.certA.name);
       expect(created.entry.createTime).toEqual(expect.any(String));
+      // `state` and `updateTime` change asynchronously on Google's side.
+      expect(created.entry).not.toHaveProperty("state");
+      expect(created.entry).not.toHaveProperty("updateTime");
+      expect(created.certA).not.toHaveProperty("usedBy");
+
+      // Attaching the entry populates `usedBy` on the certificate and transitions
+      // entry `state`; drift detection must still report all resources unchanged.
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.FrontendMap?.action).toEqual("unchanged");
+      expect(drift.resources.TlsA?.action).toEqual("unchanged");
+      expect(drift.resources.Www?.action).toEqual("unchanged");
 
       const fetched =
         yield* certificatemanager.getProjectsLocationsCertificateMapsCertificateMapEntries({

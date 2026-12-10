@@ -1,0 +1,128 @@
+---
+title: "Part 1: Track usage"
+description: Create a Worker that reports AI token usage to Polar, and a meter that adds it up.
+sidebar:
+  order: 1
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+Across five parts you'll sell an AI API: $20 a month with 100,000 tokens included, then $0.00002 a token. The finished app is [`examples/polar-usage-billing`](https://github.com/alchemy-run/alchemy/tree/main/examples/polar-usage-billing). This part sends usage to Polar and meters it.
+
+You need a Polar sandbox organization connected in a profile (see [Setup](/polar/setup)) and a Cloudflare account (see [Cloudflare setup](/cloudflare/setup)).
+
+## Create the project
+
+<PackageManagers add="alchemy effect @alchemy.run/polar @alchemy.run/cloudflare" />
+
+## Declare the Stack
+
+```typescript title="alchemy.run.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Polar from "@alchemy.run/polar";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import Api from "./src/Api.ts";
+
+export default Alchemy.Stack(
+  "PolarUsageBilling",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), Polar.providers()),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url.as<string>() };
+  }),
+);
+```
+
+The Stack deploys one Worker, with both providers registered.
+
+## Write the Worker
+
+```typescript title="src/Api.ts"
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Polar from "@alchemy.run/polar";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        return HttpServerResponse.text("AI API");
+      }),
+    };
+  }),
+) {}
+```
+
+The Worker answers every request with text for now.
+
+## Meter the tokens
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const aiTokens = yield* Polar.Meter("AiTokens", {
++    name: "AI tokens",
++    filter: {
++      conjunction: "and",
++      clauses: [{ property: "name", operator: "eq", value: "ai_usage" }],
++    },
++    aggregation: { func: "sum", property: "total_tokens" },
++  });
+  return { fetch };
+})
+```
+
+The meter adds up `total_tokens` from every `ai_usage` event, per customer. Declaring it inside the Worker deploys it with the Worker.
+
+## Give the Worker the ingest binding
+
+```diff lang="typescript"
+Effect.gen(function* () {
++  const ingest = yield* Polar.IngestEvents();
+  return { fetch };
+}).pipe(Effect.provide(Polar.IngestEventsHttp))
+```
+
+`ingest` sends events to Polar from inside the Worker, with the deploy's token bound in as a secret.
+
+## Report usage
+
+```diff lang="typescript"
+fetch: Effect.gen(function* () {
++  const request = yield* HttpServerRequest;
++  const url = new URL(request.url, "http://x");
++  const user = url.searchParams.get("user") ?? "";
++  if (url.pathname === "/generate" && request.method === "POST") {
++    const result = yield* ingest({
++      events: [
++        {
++          name: "ai_usage",
++          external_customer_id: user,
++          metadata: { model: "my-model", total_tokens: Number(url.searchParams.get("tokens")) },
++        },
++      ],
++    });
++    return yield* HttpServerResponse.json({ inserted: result.inserted });
++  }
+  return HttpServerResponse.text("AI API");
+}).pipe(Effect.orDie)
+```
+
+`POST /generate?user=user-42&tokens=77` records 77 tokens for `user-42`. `user` stands in for your app's signed-in user id. The customer doesn't need to exist yet: Polar links the events once it does.
+
+## Deploy and send usage
+
+<PackageManagers script={`{run} alchemy deploy
+curl -X POST "$URL/generate?user=user-42&tokens=77"`} />
+
+Open **Usage → Meters** in the sandbox dashboard: the AI tokens meter shows 77.
+
+**Next:** [Part 2: Set up the catalog](/polar/tutorial/part-2).

@@ -3,6 +3,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { WorkerProps } from "@alchemy.run/cloudflare/Workers/Worker";
 import * as Telemetry from "alchemy/Telemetry";
 import * as Config from "effect/Config";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -35,6 +36,9 @@ export class TracingTarget extends Cloudflare.DurableObject<TracingTarget>()(
 ) {}
 
 /** A request-scoped store entered by JavaScript code around Effect code (`/als`). */
+/** The failing span's error: its tag is the span's `exception.type`. */
+class Boom extends Data.TaggedError("Boom")<{ message: string }> {}
+
 const requestStore = new AsyncLocalStorage<string>();
 
 /** Sampled flag of the span the surrounding `withSpan` opened. */
@@ -130,7 +134,7 @@ export const tracedWorkerImpl = Effect.gen(function* () {
         // that is interrupted while sleeping.
         yield* operation(
           Effect.gen(function* () {
-            yield* Effect.fail(new Error("boom")).pipe(
+            yield* Effect.fail(new Boom({ message: "boom" })).pipe(
               Effect.withSpan("failing.child"),
               Effect.ignore,
             );
