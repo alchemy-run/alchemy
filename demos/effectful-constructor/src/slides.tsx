@@ -175,6 +175,141 @@ const SAID: { who: "business" | "engineers"; text: string }[] = [
   { who: "business", text: "I just want it to work this way." },
 ];
 
+/** Two sides of the table, and the workshop that sits between them. */
+const SIDES: { who: string; hue: string; words: string[]; mono?: boolean }[] = [
+  {
+    who: "the business",
+    hue: tone.domain,
+    words: ["customers", "withdrawals", "fraud", "refunds"],
+  },
+  {
+    who: "the engineers",
+    hue: tone.runtime,
+    words: ["row locks", "queues", "databases", "retries"],
+    mono: true,
+  },
+];
+const Bridge: React.FC = () => {
+  const step = useSteps(2);
+  const side = (s: (typeof SIDES)[number]) => (
+    <div
+      style={{
+        width: 440,
+        padding: "30px 38px 36px",
+        boxSizing: "border-box",
+        borderRadius: 18,
+        border: `2px solid ${s.hue}`,
+        background: `color-mix(in srgb, ${s.hue} 10%, ${brand.bg})`,
+      }}
+    >
+      <div
+        style={{
+          fontSize: 24,
+          letterSpacing: 3,
+          textTransform: "uppercase",
+          fontWeight: 600,
+          color: s.hue,
+          marginBottom: 18,
+        }}
+      >
+        {s.who}
+      </div>
+      {s.words.map((w) => (
+        <div
+          key={w}
+          style={{
+            fontSize: s.mono ? 32 : 38,
+            fontFamily: s.mono ? mono : undefined,
+            lineHeight: 1.5,
+            color: brand.fg,
+          }}
+        >
+          {w}
+        </div>
+      ))}
+    </div>
+  );
+  const MINI: [keyof typeof NOTE, number, number, number][] = [
+    ["command", 0, 40, -3],
+    ["aggregate", 112, 20, 2],
+    ["event", 224, 44, -2],
+    ["view", 336, 0, 3],
+    ["policy", 336, 110, -2],
+  ];
+  return (
+    <div style={{ position: "relative", width: 1640, height: 560 }}>
+      <div style={{ position: "absolute", left: 0, top: 70 }}>{side(SIDES[0]!)}</div>
+      <div style={{ position: "absolute", right: 0, top: 70 }}>{side(SIDES[1]!)}</div>
+      <svg
+        width={1640}
+        height={560}
+        style={{ position: "absolute", inset: 0, ...reveal(step >= 1, "fade") }}
+      >
+        {[
+          [450, 600, tone.domain],
+          [1190, 1040, tone.runtime],
+        ].map(([x1, x2, hue]) => (
+          <line
+            key={String(x1)}
+            x1={x1}
+            y1={290}
+            x2={x2}
+            y2={290}
+            stroke={String(hue)}
+            strokeWidth={4}
+            strokeDasharray="12 10"
+          />
+        ))}
+      </svg>
+      <div
+        style={{
+          position: "absolute",
+          left: 600,
+          top: 150,
+          width: 440,
+          ...reveal(step >= 1, "rise"),
+        }}
+      >
+        <div style={{ position: "relative", height: 230, marginLeft: 6 }}>
+          {MINI.map(([kind, x, y, tilt]) => (
+            <div key={kind} style={{ position: "absolute", left: x, top: y }}>
+              <Sticky kind={kind} w={92} h={92} tilt={tilt}>
+                {" "}
+              </Sticky>
+            </div>
+          ))}
+        </div>
+        <div
+          style={{
+            fontFamily: serif,
+            fontSize: 50,
+            fontWeight: 600,
+            textAlign: "center",
+            marginTop: 8,
+          }}
+        >
+          Event storming
+        </div>
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 480,
+          textAlign: "center",
+          fontFamily: hand,
+          fontSize: 50,
+          color: tone.construct,
+          ...reveal(step >= 2, "fade"),
+        }}
+      >
+        one language both sides can read
+      </div>
+    </div>
+  );
+};
+
 const Bubble: React.FC<{ who: "business" | "engineers"; children: React.ReactNode }> = ({
   who,
   children,
@@ -1339,13 +1474,24 @@ export const slides: Slide[] = [
     ),
   },
   {
-    id: "storming",
+    id: "bridge",
     center: true,
     act: ROOM,
     title: "So consultants sold a workshop: event storming",
     heading: "So consultants sold a workshop: event storming",
     notes:
-      "So people came up with a consulting process for this, and sold it. It's called event storming. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Time runs left to right: what happens first is on the left. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
+      "So there's a problem in pretty much every business. On one side of the table, the business, talking about customers, withdrawals, fraud. On the other side, the engineers, talking about locks, queues and databases. Different concerns, different language. And out of the boring part of software, the consulting part, came a workshop for exactly this. It's called event storming, and consultants sold it. The whole point of it is a common language: something the business and the engineers can both read, and agree on.",
+    build: "The two sides first. Then the workshop between them, then what it gives them.",
+    body: () => <Bridge />,
+  },
+  {
+    id: "storming",
+    center: true,
+    act: ROOM,
+    title: "Everyone at one wall, saying what happens",
+    heading: "Everyone at one wall, saying what happens",
+    notes:
+      "Here's how it works. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Time runs left to right: what happens first is on the left. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is the object it happens to, the account, and it's the one that decides. Green is what people look at. Purple is a policy: whenever this happens, do that. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
     build: "Stick the notes on one at a time, in the order a workshop would.",
     body: () => (
       <Col gap={28} align="center">
