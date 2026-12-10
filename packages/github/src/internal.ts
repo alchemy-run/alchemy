@@ -28,11 +28,11 @@ export type OrganizationVisibility = "all" | "private" | "selected";
 export class SelectedRepositoriesWithoutSelectedVisibility extends Data.TaggedError(
   "SelectedRepositoriesWithoutSelectedVisibility",
 )<{
-  readonly name: string;
+  readonly secretName: string;
   readonly visibility: OrganizationVisibility;
 }> {
   override get message(): string {
-    return `${this.name} sets selectedRepositoryIds with visibility "${this.visibility}"; set visibility to "selected" to choose repositories`;
+    return `${this.secretName} sets selectedRepositoryIds with visibility "${this.visibility}"; set visibility to "selected" to choose repositories`;
   }
 }
 
@@ -49,7 +49,7 @@ export const desiredVisibility = (props: {
   const visibility = props.visibility ?? "private";
   return visibility !== "selected" && props.selectedRepositoryIds !== undefined
     ? Effect.fail(
-        new SelectedRepositoriesWithoutSelectedVisibility({ name: props.name, visibility }),
+        new SelectedRepositoriesWithoutSelectedVisibility({ secretName: props.name, visibility }),
       )
     : Effect.succeed(visibility);
 };
