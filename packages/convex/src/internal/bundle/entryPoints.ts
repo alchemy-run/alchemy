@@ -1,0 +1,119 @@
+// Ported from convex 1.48.0, src/bundler/index.ts (walkDir, entryPoints, determineEnvironment).
+// This code is the same in convex 1.51.1.
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import type { PlatformError } from "effect/PlatformError";
+import { InvalidConvexProject } from "./errors.ts";
+import { hasUseNodeDirective } from "./useNode.ts";
+
+/** Where a Convex module runs. */
+export type Environment = "isolate" | "node";
+
+export interface EntryPoints {
+  /** Absolute paths, in the CLI's order. */
+  readonly isolate: ReadonlyArray<string>;
+  readonly node: ReadonlyArray<string>;
+}
+
+const ENTRY_POINT_EXTENSIONS = [".js", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".jsx"];
+
+/** Whether the file at `relPath` (from the functions folder, with `/`) is a module by its name. */
+export const isEntryPointPath = (relPath: string): boolean => {
+  const base = relPath.slice(relPath.lastIndexOf("/") + 1);
+  return (
+    ENTRY_POINT_EXTENSIONS.some((extension) => relPath.endsWith(extension)) &&
+    !relPath.startsWith("_generated/") &&
+    !base.startsWith(".") &&
+    !base.startsWith("#") &&
+    base !== "schema.ts" &&
+    base !== "schema.js" &&
+    // Keeps out `auth.config.ts`, `convex.config.ts` and test files such as `x.test.ts`.
+    base.split(".").length <= 2 &&
+    !relPath.includes(" ")
+  );
+};
+
+/** A TypeScript file without `import` or `export` is not a module, and the CLI skips it. */
+export const isTypeScriptModule = (relPath: string, source: string): boolean =>
+  (!relPath.endsWith(".ts") && !relPath.endsWith(".tsx")) ||
+  /^\s{0,100}(import|export)/m.test(source);
+
+/** These modules run only in the Convex runtime. */
+const mustBeIsolate = (relPath: string): boolean =>
+  ["http", "crons", "schema", "auth.config"].includes(relPath.replace(/\.[^/.]+$/, ""));
+
+/** The environment of the module at `relPath`, or the CLI's error text for a module in a wrong place. */
+export const environmentOf = (
+  relPath: string,
+  source: string,
+): { readonly environment: Environment } | { readonly error: string } => {
+  if (hasUseNodeDirective(source)) {
+    return mustBeIsolate(relPath)
+      ? { error: `"use node" directive is not allowed for ${relPath}.` }
+      : { environment: "node" };
+  }
+  return relPath.startsWith("actions/")
+    ? {
+        error: `${relPath} is in the actions/ subfolder but has no "use node" directive. Convex requires the directive for every file in that folder.`,
+      }
+    : { environment: "isolate" };
+};
+
+/**
+ * The files below `dir`, each folder in character code order. A folder with a
+ * `convex.config.ts` is a component and is left out. Symbolic links are left
+ * out, as in the CLI.
+ */
+const walk: (
+  dir: string,
+) => Effect.Effect<ReadonlyArray<string>, PlatformError, FileSystem.FileSystem | Path.Path> =
+  Effect.fn(function* (dir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const entries = yield* fs.readDirectoryEntries(dir);
+    const files: Array<string> = [];
+    for (const entry of entries.toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )) {
+      const child = path.join(dir, entry.name);
+      if (entry.type === "File") {
+        files.push(child);
+      } else if (entry.type === "Directory") {
+        if (yield* fs.exists(path.join(child, "convex.config.ts"))) continue;
+        files.push(...(yield* walk(child)));
+      }
+    }
+    return files;
+  });
+
+/** The modules of the functions folder `dir`, split by the environment they run in. */
+export const findEntryPoints = Effect.fn(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const candidates: Array<{ readonly file: string; readonly relPath: string }> = [];
+  for (const file of yield* walk(dir)) {
+    const relPath = path.relative(dir, file).split(path.sep).join("/");
+    if (relPath.startsWith("_deps/")) {
+      return yield* new InvalidConvexProject({
+        path: file,
+        message: `${file} is in the "_deps" folder, which is reserved for bundled dependencies. Move the file to another folder.`,
+      });
+    }
+    if (isEntryPointPath(relPath)) candidates.push({ file, relPath });
+  }
+
+  const isolate: Array<string> = [];
+  const node: Array<string> = [];
+  for (const { file, relPath } of candidates) {
+    const source = yield* fs.readFileString(file);
+    if (!isTypeScriptModule(relPath, source)) continue;
+    const result = environmentOf(relPath, source);
+    if ("error" in result) {
+      return yield* new InvalidConvexProject({ path: file, message: result.error });
+    }
+    (result.environment === "node" ? node : isolate).push(file);
+  }
+  const entryPoints: EntryPoints = { isolate, node };
+  return entryPoints;
+});

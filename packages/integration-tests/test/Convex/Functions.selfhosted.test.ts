@@ -1,10 +1,14 @@
 import * as Convex from "@alchemy.run/convex";
 import { fromDeployment } from "@alchemy.run/convex/Credentials";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
+import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
+import { pushBody } from "@alchemy.run/convex/internal/push";
+import { blockingIndexes, droppedIndexes } from "@alchemy.run/convex/internal/schemaChecks";
 import * as Docker from "@alchemy.run/docker";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as deployments from "@distilled.cloud/convex/deployment";
+import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
 import { ConvexHttpClient } from "convex/browser";
@@ -18,10 +22,16 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
-import { scratchApp } from "./support.ts";
+import {
+  addExternalPackage,
+  convexCli,
+  EFFECT_FIXTURE_DIR,
+  PUSH_REQUEST_FIXTURE_DIR,
+  scratchApp,
+} from "./support.ts";
 
 // A self-hosted backend in Docker, so the push path runs on this machine with
-// no cloud account: the CLI runner, variable ordering, rollback and ownership.
+// no cloud account: the push requests, variable ordering, rollback and ownership.
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
@@ -60,6 +70,10 @@ const app = (
     rootDir: string;
     env?: Record<string, string | Redacted.Redacted<string>>;
     adopting?: boolean;
+    /** Another address of the same backend, such as a proxy in front of it. */
+    url?: string;
+    allowUnstagingSchema?: boolean;
+    skipLargeIndexesCheck?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -75,13 +89,26 @@ const app = (
         // Through the container, so the push waits for it and destroy removes
         // the variables before the container goes.
         backend: {
-          url: Output.map(container.id, () => backend.url),
+          url: Output.map(container.id, () => functions.url ?? backend.url),
           adminKey: backend.adminKey,
         },
         rootDir: functions.rootDir,
         env: functions.env,
+        allowUnstagingSchema: functions.allowUnstagingSchema,
+        skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
       }).pipe(adopt(functions.adopting ?? false));
     }
+  });
+
+const ready = (backend: Backend) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    yield* client.get(`${backend.url}/version`).pipe(
+      Effect.flatMap((response) =>
+        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
+    );
   });
 
 /** Deploys the container alone, and waits for the backend to answer. */
@@ -92,13 +119,7 @@ const startBackend = (
 ) =>
   Effect.gen(function* () {
     yield* stack.deploy(app(suffix, backend));
-    const client = yield* HttpClient.HttpClient;
-    yield* client.get(`${backend.url}/version`).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    );
+    yield* ready(backend);
   });
 
 const variables = (backend: Backend) =>
@@ -112,12 +133,90 @@ const hello = (backend: Backend) =>
 
 const READS_AUTH_DOMAIN = `export default { providers: [{ domain: process.env.AUTH_DOMAIN, applicationID: "convex" }] };\n`;
 
+/** Makes the backend refuse the app once TOKEN is set, with an error that repeats its value. */
 const breakApp = Effect.fn(function* (rootDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const file = path.join(rootDir, "convex/hello.ts");
-  yield* fs.writeFileString(file, `${yield* fs.readFileString(file)}import "./does-not-exist";\n`);
+  yield* fs.writeFileString(
+    file,
+    `${yield* fs.readFileString(file)}if (process.env.TOKEN !== undefined) throw new Error("refused with " + process.env.TOKEN);\n`,
+  );
 });
+
+const FINISH_PUSH = "/api/deploy2/finish_push";
+const EVALUATE_SCHEMA = "/api/deploy2/evaluate_schema";
+
+/**
+ * A proxy in front of the backend. After `loseCommitAnswer`, it still passes
+ * the commit of a push on, but answers 502 in place of the backend's answer.
+ * After `changeVariableBeforeCommit`, it sets a variable on the backend
+ * before it passes the commit on, as another deploy could. After
+ * `refuseSchemaEvaluation`, it answers 404 to a schema evaluation, as a
+ * backend without that route does.
+ */
+const lossyProxy = (backend: Backend) =>
+  Effect.gen(function* () {
+    const state = {
+      loseCommitAnswer: false,
+      changeVariableBeforeCommit: false,
+      refuseSchemaEvaluation: false,
+    };
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        Bun.serve({
+          port: 0,
+          hostname: "127.0.0.1",
+          fetch: async (request) => {
+            const { pathname, search } = new URL(request.url);
+            if (state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA) {
+              return new Response("not found", { status: 404 });
+            }
+            const headers = new Headers();
+            for (const name of ["content-type", "authorization"]) {
+              const value = request.headers.get(name);
+              if (value !== null) headers.set(name, value);
+            }
+            if (state.changeVariableBeforeCommit && pathname === FINISH_PUSH) {
+              await fetch(`${backend.url}/api/v1/update_environment_variables`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Convex ${Redacted.value(backend.adminKey)}`,
+                },
+                body: JSON.stringify({ changes: [{ name: "OTHER", value: "theirs" }] }),
+              });
+            }
+            const answer = await fetch(`${backend.url}${pathname}${search}`, {
+              method: request.method,
+              headers,
+              body: request.method === "GET" ? undefined : await request.arrayBuffer(),
+            });
+            const body = await answer.arrayBuffer();
+            return state.loseCommitAnswer && pathname === FINISH_PUSH && answer.ok
+              ? new Response("bad gateway", { status: 502 })
+              : new Response(body, {
+                  status: answer.status,
+                  headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
+                });
+          },
+        }),
+      ),
+      (server) => Effect.sync(() => void server.stop(true)),
+    );
+    return {
+      url: `http://127.0.0.1:${server.port}`,
+      loseCommitAnswer: Effect.sync(() => {
+        state.loseCommitAnswer = true;
+      }),
+      changeVariableBeforeCommit: Effect.sync(() => {
+        state.changeVariableBeforeCommit = true;
+      }),
+      refuseSchemaEvaluation: Effect.sync(() => {
+        state.refuseSchemaEvaluation = true;
+      }),
+    };
+  });
 
 test.provider(
   "pushes to a self-hosted backend and a query answers",
@@ -130,6 +229,28 @@ test.provider(
       yield* stack.deploy(app("push", backend, { rootDir, env: { MODE: "one" } }));
       expect(yield* hello(backend)).toBe("hello from the fixture");
       expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "functions declared with Effect Schema and served from Layers are pushed and answer",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-effect", EFFECT_FIXTURE_DIR);
+      yield* startBackend(stack, "effect", backend);
+      yield* stack.deploy(app("effect", backend, { rootDir, env: { MESSAGE_PREFIX: "> " } }));
+      const client = new ConvexHttpClient(backend.url);
+      const id: unknown = yield* Effect.tryPromise(() =>
+        client.mutation(anyApi.messages!.add!, { channel: "general", body: "hello" }),
+      );
+      const listed: unknown = yield* Effect.tryPromise(() =>
+        client.query(anyApi.messages!.list!, { channel: "general" }),
+      );
+      expect(listed).toMatchObject([{ _id: id, channel: "general", body: "> hello" }]);
       yield* stack.destroy();
     }),
   options,
@@ -179,14 +300,411 @@ test.provider(
           }),
         )
         .pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "CodePushFailed" });
+      expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       const text = `${String(failed)} ${JSON.stringify(failed)}`;
-      expect(text).toContain("does-not-exist");
+      // The backend's answer repeats the value, and the error text must not.
+      expect(text).toContain("refused with [REDACTED]");
       expect(text).not.toContain(secret);
       expect(text).not.toContain(Redacted.value(backend.adminKey).split("|")[1]);
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a schema that existing documents do not match fails the push and puts the variables back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-schema");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* startBackend(stack, "schema", backend);
+      yield* stack.deploy(app("schema", backend, { rootDir, env: { MODE: "one" } }));
+      // The backend's answer quotes the document that does not match.
+      const secret = "s3cr3t-value-456";
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: secret }),
+      );
+
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(
+        schema,
+        (yield* fs.readFileString(schema)).replace("body: v.string()", "body: v.number()"),
+      );
+      const failed = yield* stack
+        .deploy(
+          app("schema", backend, { rootDir, env: { MODE: "two", TOKEN: Redacted.make(secret) } }),
+        )
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "SchemaValidationFailed", tableName: "messages" });
+      const text = `${String(failed)} ${JSON.stringify(failed)}`;
+      expect(text).not.toContain(secret);
+      expect(text).toContain(`Value: "[REDACTED]"`);
+      const after = yield* variables(backend);
+      expect(after.MODE).toBe("one");
+      expect(after).not.toHaveProperty("TOKEN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a commit with a lost answer leaves the variables as they are",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-unknown");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "unknown", backend);
+      yield* stack.deploy(
+        app("unknown", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }),
+      );
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      yield* fs.writeFileString(
+        file,
+        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
+      );
+      yield* proxy.loseCommitAnswer;
+      const failed = yield* stack
+        .deploy(app("unknown", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
+      // The backend committed the push, so the new code needs the new value.
+      expect(yield* hello(backend)).toBe("hello again");
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a variable that changes during the push fails the push and puts the variables back",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-race");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      yield* startBackend(stack, "race", backend);
+      yield* stack.deploy(app("race", backend, { rootDir, env: { MODE: "one" }, url: proxy.url }));
+
+      const file = path.join(rootDir, "convex/hello.ts");
+      yield* fs.writeFileString(
+        file,
+        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
+      );
+      yield* proxy.changeVariableBeforeCommit;
+      const failed = yield* stack
+        .deploy(app("race", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      expect((yield* variables(backend)).MODE).toBe("one");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+const schemaOf = (table: string) => `import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export default defineSchema({ messages: ${table} });
+`;
+
+const MESSAGES = `defineTable({ body: v.string(), tag: v.optional(v.string()) })`;
+
+test.provider(
+  "the checks before a push find a dropped and an added index of a table with documents",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-indexes");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* startBackend(stack, "indexes", backend);
+      yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+      );
+
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_tag", ["tag"])`));
+      const evaluation = yield* Push.evaluateSchema(
+        pushBody(backend.adminKey, yield* buildPushRequest({ appDir: rootDir })),
+      ).pipe(Effect.provide(fromDeployment({ url: backend.url })));
+      // The table has one document, so the size of a large table is 1 here.
+      expect(droppedIndexes(evaluation, 1)).toEqual([
+        { componentPath: "", name: "messages.by_body", documents: 1 },
+      ]);
+      expect(blockingIndexes(evaluation, 1)).toEqual([
+        { componentPath: "", name: "messages.by_tag", documents: 1 },
+      ]);
+      expect(droppedIndexes(evaluation, 2)).toEqual([]);
+      expect(blockingIndexes(evaluation, 2)).toEqual([]);
+      // With the real size, the deploy runs the same checks and pushes.
+      yield* stack.deploy(app("indexes", backend, { rootDir }));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "without a schema evaluation, a push that drops an index stops until it is confirmed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-unsized");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const proxy = yield* lossyProxy(backend);
+      const schema = path.join(rootDir, "convex/schema.ts");
+      const file = path.join(rootDir, "convex/hello.ts");
+      const say = Effect.fn(function* (from: string, to: string) {
+        yield* fs.writeFileString(file, (yield* fs.readFileString(file)).replace(from, to));
+      });
+      const deploy = (mode: string, skipLargeIndexesCheck?: boolean) =>
+        stack.deploy(
+          app("unsized", backend, {
+            rootDir,
+            env: { MODE: mode },
+            url: proxy.url,
+            skipLargeIndexesCheck,
+          }),
+        );
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* startBackend(stack, "unsized", backend);
+      yield* proxy.refuseSchemaEvaluation;
+      // No index is dropped, so the push goes on.
+      yield* deploy("one");
+      yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
+      );
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      yield* say("hello from the fixture", "hello again");
+      const failed = yield* deploy("two").pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "LargeIndexDeletion",
+        indexes: [{ componentPath: "", name: "messages.by_body" }],
+      });
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+      expect((yield* variables(backend)).MODE).toBe("one");
+
+      yield* deploy("two", true);
+      expect(yield* hello(backend)).toBe("hello again");
+      expect((yield* variables(backend)).MODE).toBe("two");
+
+      yield* say("hello again", "hello once more");
+      yield* deploy("three");
+      expect(yield* hello(backend)).toBe("hello once more");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+const SEED = `import { mutationGeneric } from "convex/server";
+import { v } from "convex/values";
+
+export const many = mutationGeneric({
+  args: { count: v.number() },
+  handler: async (ctx, { count }) => {
+    for (let i = 0; i < count; i++) await ctx.db.insert("messages", { body: "seed" });
+  },
+});
+`;
+
+test.provider(
+  "a push that adds or drops an index of a table with 100,000 documents stops, as `convex deploy` does",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-large-index");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
+      yield* fs.writeFileString(path.join(rootDir, "convex/seed.ts"), SEED);
+      yield* startBackend(stack, "large-index", backend);
+      yield* stack.deploy(app("large-index", backend, { rootDir }));
+      const client = new ConvexHttpClient(backend.url);
+      // The backend limits the bytes written per second, so a batch waits and tries again.
+      for (let batch = 0; batch < 50; batch++) {
+        yield* Effect.tryPromise(() => client.mutation(anyApi.seed!.many!, { count: 2000 })).pipe(
+          Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 120 }),
+        );
+      }
+
+      // The real CLI, with no terminal, on the same backend and the same files.
+      const home = yield* fs.makeTempDirectoryScoped();
+      const cliDeploy = convexCli(
+        ["deploy"],
+        {
+          CI: "1",
+          HOME: home,
+          CONVEX_SELF_HOSTED_URL: backend.url,
+          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(backend.adminKey),
+        },
+        rootDir,
+      );
+      const deploy = stack.deploy(app("large-index", backend, { rootDir })).pipe(Effect.flip);
+
+      yield* fs.writeFileString(
+        schema,
+        schemaOf(`${MESSAGES}.index("by_body", ["body"]).index("by_tag", ["tag"])`),
+      );
+      const cliAdds = yield* cliDeploy;
+      expect(cliAdds.code).toBe(1);
+      expect(cliAdds.output).toContain("backfilling");
+      expect(cliAdds.output).toContain("--skip-large-indexes-check");
+      expect(yield* deploy).toMatchObject({
+        _tag: "LargeIndexBackfill",
+        indexes: [{ componentPath: "", name: "messages.by_tag", documents: 100_000 }],
+      });
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      const cliDrops = yield* cliDeploy;
+      expect(cliDrops.code).toBe(1);
+      expect(cliDrops.output).toContain("be backfilled again");
+      expect(cliDrops.output).toContain("--skip-large-indexes-check");
+      expect(yield* deploy).toMatchObject({
+        _tag: "LargeIndexDeletion",
+        indexes: [{ componentPath: "", name: "messages.by_body", documents: 100_000 }],
+      });
+
+      yield* stack.deploy(app("large-index", backend, { rootDir, skipLargeIndexesCheck: true }));
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push that discards a staged validator fails before the push, and passes when allowed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("selfhosted-staged");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const schema = path.join(rootDir, "convex/schema.ts");
+      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.staged({ tag: v.string() })`));
+      yield* startBackend(stack, "staged", backend);
+      yield* stack.deploy(app("staged", backend, { rootDir, env: { MODE: "one" } }));
+
+      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
+      const failed = yield* stack
+        .deploy(app("staged", backend, { rootDir, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "StagedValidatorDeletion",
+        tables: [{ componentPath: "", tableName: "messages" }],
+      });
+      expect((yield* variables(backend)).MODE).toBe("one");
+
+      yield* stack.deploy(
+        app("staged", backend, { rootDir, env: { MODE: "two" }, allowUnstagingSchema: true }),
+      );
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a push leaves the same modules on a backend as `convex deploy`",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const viaCli = yield* makeBackend;
+      const viaResource = yield* makeBackend;
+      // The same app in two folders: the CLI writes generated code into its folder.
+      const cliDir = yield* scratchApp("selfhosted-parity-cli", PUSH_REQUEST_FIXTURE_DIR);
+      const rootDir = yield* scratchApp("selfhosted-parity", PUSH_REQUEST_FIXTURE_DIR);
+      yield* addExternalPackage(cliDir);
+      yield* addExternalPackage(rootDir);
+      const both = (push: boolean) =>
+        Effect.gen(function* () {
+          yield* Docker.Container("BackendA", {
+            name: "alchemy-test-convex-push-parity-a",
+            image: BACKEND_IMAGE,
+            environment: { INSTANCE_NAME, INSTANCE_SECRET },
+            ports: [{ external: viaCli.port, internal: 3210 }],
+            start: true,
+          });
+          const container = yield* Docker.Container("BackendB", {
+            name: "alchemy-test-convex-push-parity-b",
+            image: BACKEND_IMAGE,
+            environment: { INSTANCE_NAME, INSTANCE_SECRET },
+            ports: [{ external: viaResource.port, internal: 3210 }],
+            start: true,
+          });
+          if (!push) return;
+          yield* Convex.Functions("Functions", {
+            backend: {
+              url: Output.map(container.id, () => viaResource.url),
+              adminKey: viaResource.adminKey,
+            },
+            rootDir,
+          });
+        });
+      yield* stack.deploy(both(false));
+      yield* ready(viaCli);
+      yield* ready(viaResource);
+
+      const cli = yield* convexCli(
+        ["deploy"],
+        {
+          // No Sentry client and no Convex login of this machine.
+          CI: "1",
+          HOME: yield* fs.makeTempDirectoryScoped(),
+          CONVEX_SELF_HOSTED_URL: viaCli.url,
+          CONVEX_SELF_HOSTED_ADMIN_KEY: Redacted.value(viaCli.adminKey),
+        },
+        cliDir,
+      );
+      expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
+      yield* stack.deploy(both(true));
+
+      // The whole answer: the functions folder, the Convex and Node.js versions,
+      // and the path, environment and hash of each module of the app. Only
+      // the order of the modules is not compared.
+      const deployed = (backend: Backend) =>
+        Push.getConfigHashes({ adminKey: backend.adminKey }).pipe(
+          Effect.provide(fromDeployment({ url: backend.url })),
+          Effect.map((answer) => ({
+            ...answer,
+            moduleHashes: answer.moduleHashes.toSorted((a, b) =>
+              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+            ),
+          })),
+        );
+      const fromCli = yield* deployed(viaCli);
+      expect(fromCli.moduleHashes.map((module) => module.path)).toContain("nodeTools.js");
+      expect(yield* deployed(viaResource)).toEqual(fromCli);
+
+      // The hashes cover only the app's modules, so one call goes through the components.
+      const measured = (backend: Backend) =>
+        Effect.tryPromise(() =>
+          new ConvexHttpClient(backend.url).mutation(anyApi.notes!.measured!, { name: "four" }),
+        );
+      expect(yield* measured(viaCli)).toBe(4);
+      expect(yield* measured(viaResource)).toBe(4);
       yield* stack.destroy();
     }),
   options,

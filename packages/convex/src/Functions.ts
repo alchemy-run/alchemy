@@ -22,25 +22,41 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import { fromDeployment } from "./Credentials.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
-import { type PushTarget, runConvexDeploy } from "./internal/push.ts";
+import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import type { Providers } from "./Providers.ts";
 import type { DeclarationServices } from "./Serve.ts";
 
-export { CodePushFailed, PushTargetMismatch } from "./internal/push.ts";
-export { ConvexCliNotFound } from "./internal/cli.ts";
+export {
+  BundleFailed,
+  ConvexPackageNotFound,
+  EsbuildNotFound,
+  GeneratedCodeMissing,
+  InvalidConvexProject,
+  UnsupportedConvexVersion,
+} from "./internal/bundle/errors.ts";
+export {
+  CodePushFailed,
+  ConcurrentPush,
+  PushOutcomeUnknown,
+  SchemaValidationFailed,
+} from "./internal/push.ts";
+export {
+  LargeIndexBackfill,
+  LargeIndexDeletion,
+  StagedValidatorDeletion,
+} from "./internal/schemaChecks.ts";
 
 /** How long the key minted for one push works. Long enough for a slow push with index backfills. */
 export const PUSH_KEY_LIFETIME_MS = 2 * 60 * 60 * 1000;
 
-/** What `convex deploy` needs: the push, and reading and writing variables. */
+/** What one deploy needs: the push, and reading and writing variables. */
 const PUSH_ACTIONS = ["deployment:deploy", "deployment:env:view", "deployment:env:write"];
 
 /** A variable in `env` already holds another value that this resource never set. */
@@ -83,6 +99,22 @@ export type FunctionsProps = FunctionsTarget & {
    * @default true
    */
   memo?: MemoOptions | boolean;
+  /**
+   * Push when it drops an index of a table with 100,000 documents or more,
+   * or adds one that is not staged to such a table. Without it the deploy
+   * fails before the push, as `convex deploy` does without
+   * `--skip-large-indexes-check`. When the deployment gives no table sizes,
+   * it also fails for a push that drops any index.
+   * @default false
+   */
+  skipLargeIndexesCheck?: boolean;
+  /**
+   * Push when it discards the validation of a staged validator. Without it
+   * the deploy fails before the push, as `convex deploy` does without
+   * `--allow-unstaging-schema`.
+   * @default false
+   */
+  allowUnstagingSchema?: boolean;
 };
 
 export interface FunctionsAttributes {
@@ -105,10 +137,12 @@ export type Functions = Resource<
 >;
 
 /**
- * Sets a deployment's environment variables, then pushes its Convex functions
- * with the project's own `convex` CLI. Skips the push when nothing changed.
+ * Sets a deployment's environment variables, then bundles and pushes its
+ * Convex functions. Skips the push when nothing changed.
  *
- * Needs `convex` installed in or above `rootDir`. Runs on the deploying machine.
+ * Needs `convex` installed in or above `rootDir`: the bundle is made with that
+ * package's esbuild, as `convex deploy` makes it. No `convex` command runs.
+ * Runs on the deploying machine.
  *
  * @see https://docs.convex.dev/production/hosting
  *
@@ -122,9 +156,25 @@ export type Functions = Resource<
  * });
  * ```
  *
- * The push fails with `PushTargetMismatch` if the CLI reports any other
- * deployment, and the CLI never sees a `CONVEX_*` variable or a Convex login
- * from the deploying machine, so `.env.local` can't redirect it.
+ * The push goes to the URL of `deployment` or `backend` and nowhere else. A
+ * `CONVEX_*` variable, a Convex login or `.env.local` on the deploying
+ * machine has no effect on it.
+ *
+ * The push differs from `convex deploy` in these points:
+ * - It does not generate code. If the app imports from `convex/_generated`,
+ *   run `convex codegen` before the deploy, or the push fails with
+ *   `GeneratedCodeMissing`.
+ * - It does not check types.
+ * - It does not set up WorkOS AuthKit: `authKit` in `convex.json` gets a
+ *   warning, and the variables of AuthKit must be set by other means.
+ * - It stops with `InvalidConvexProject` for a key of `convex.json` that it
+ *   does not know, where `convex deploy` warns and goes on.
+ * - It sends all modules in one plain JSON request.
+ *
+ * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
+ * `UnsupportedConvexVersion`. The push request was compared with the request
+ * of `convex deploy` for 1.48.0, 1.49.0 and 1.51.1. With a newer version the
+ * deploy logs a warning, because the request can differ.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
@@ -139,6 +189,44 @@ export type Functions = Resource<
  *   deployment,
  *   rootDir: ".",
  *   env: { RESEND_API_KEY: secret },
+ * });
+ * ```
+ *
+ * ### Failed Pushes
+ * Convex makes the new code live in one last request. A failure before it,
+ * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
+ * match the new schema, or `ConcurrentPush` when another push ran at the
+ * same time, leaves the earlier code running and puts the variables back.
+ * If that last request gets no clear answer, the deploy fails with
+ * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
+ * they are. Deploy again.
+ *
+ * ### Checks Before the Push
+ * As `convex deploy` without a terminal, the deploy stops before the push
+ * when the push drops an index of a table with 100,000 documents or more
+ * (`LargeIndexDeletion`), adds an index that is not staged to such a table
+ * and would wait for its backfill (`LargeIndexBackfill`), or discards the
+ * validation of a staged validator (`StagedValidatorDeletion`).
+ *
+ * A deployment that cannot evaluate the schema gives no table sizes. The
+ * deploy then stops with `LargeIndexDeletion` when the push drops any index,
+ * and the other two checks do not run.
+ *
+ * **Example:** Allow a push that changes indexes of large tables
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   rootDir: ".",
+ *   skipLargeIndexesCheck: true,
+ * });
+ * ```
+ *
+ * **Example:** Allow a push that discards staged validation
+ * ```typescript
+ * yield* Convex.Functions("Functions", {
+ *   deployment,
+ *   rootDir: ".",
+ *   allowUnstagingSchema: true,
  * });
  * ```
  *
@@ -341,9 +429,7 @@ export const FunctionsProvider = () =>
   Provider.effect(
     FunctionsResource,
     Effect.gen(function* () {
-      const services = yield* Effect.context<
-        FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-      >();
+      const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
       /** A key for one push, deleted afterwards whatever happens. */
       const withPushKey = <A, E, R>(
@@ -402,6 +488,9 @@ export const FunctionsProvider = () =>
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
           const desired = plain(news.env);
+          // Hashed before the push: a file that changes while the push runs
+          // makes the next plan push again.
+          const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
 
           const url = yield* withTarget(news, (target) =>
             Effect.gen(function* () {
@@ -442,15 +531,15 @@ export const FunctionsProvider = () =>
               }
 
               yield* session.note("Pushing functions...");
-              const pushed = yield* runConvexDeploy({
+              yield* pushCode({
                 rootDir: news.rootDir,
                 target,
                 secrets: secretsOf(news.env),
-              }).pipe(
-                Effect.provide(services),
+                skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
+                allowUnstagingSchema: news.allowUnstagingSchema ?? false,
                 // Keep the deployment in step with state: the push error is
                 // the one to report, so a failed undo is only logged.
-                Effect.onError(() =>
+                undo:
                   plan.restore.length === 0
                     ? Effect.void
                     : write(plan.restore).pipe(
@@ -460,8 +549,7 @@ export const FunctionsProvider = () =>
                           ),
                         ),
                       ),
-                ),
-              );
+              }).pipe(Effect.provide(services));
 
               // The new code no longer needs these. If Convex refuses, state
               // keeps the old names and the next deploy tries again.
@@ -469,12 +557,10 @@ export const FunctionsProvider = () =>
                 yield* session.note(`Removing ${plan.after.length} environment variables...`);
                 yield* write(plan.after);
               }
-              return pushed;
+              return originOf(target.url);
             }),
           );
 
-          // Hashed after the push, so files the CLI regenerates don't push again.
-          const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
           return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
         }),
         // Variables live on their deployment and go with it.
