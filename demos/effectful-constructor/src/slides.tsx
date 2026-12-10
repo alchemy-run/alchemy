@@ -777,8 +777,8 @@ const Descent: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          left: 1470,
-          top: 395,
+          left: 1430,
+          top: 400,
           width: 150,
           fontFamily: hand,
           fontSize: 44,
