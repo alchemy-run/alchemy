@@ -471,6 +471,33 @@ const scanAhead = (kind: AgedKind, scan: AgedScan | undefined, key: string) => {
 const makeAging = (retention: Retention | false): Aging => {
   if (retention === false) return { stamp: () => Effect.void, prune: () => Effect.void };
   const windows = retentionWindows(retention);
+  /**
+   * What each object's storage has shown it, kept in memory to spare reads:
+   * the kinds whose scan read as done (never undone), and, per kind, a time
+   * before which nothing can expire. Every row is stamped when it's written,
+   * so a row written later expires later than the oldest one listed.
+   */
+  const hints = new WeakMap<
+    object,
+    { readonly done: Set<AgedKind>; readonly quietUntil: Map<AgedKind, number> }
+  >();
+  const hintsOf = (storage: object) => {
+    let found = hints.get(storage);
+    if (found === undefined) {
+      found = { done: new Set(), quietUntil: new Map() };
+      hints.set(storage, found);
+    }
+    return found;
+  };
+  /** The scan's progress through an older instance's rows; `"done"` once read is remembered. */
+  const scanState = Effect.fn(function* (kind: AgedKind) {
+    const state = yield* ObjectState;
+    const hint = hintsOf(state.storage);
+    if (hint.done.has(kind)) return "done" as const;
+    const stored = yield* state.storage.get<AgedScan>(agedScanKey(kind));
+    if (stored === "done") hint.done.add(kind);
+    return stored;
+  });
   const stampRows = (kind: AgedKind, at: number, key: string): Array<[string, unknown]> =>
     restamped(kind)
       ? [
@@ -481,7 +508,7 @@ const makeAging = (retention: Retention | false): Aging => {
   const stamp = Effect.fn(function* (kind: AgedKind, key: string) {
     const state = yield* ObjectState;
     // A row the scan has yet to reach gets its stamp from the scan.
-    if (scanAhead(kind, yield* state.storage.get<AgedScan>(agedScanKey(kind)), key)) return;
+    if (scanAhead(kind, yield* scanState(kind), key)) return;
     const at = yield* Clock.currentTimeMillis;
     // A row stamped again: its window starts again, and its last index row goes.
     if (kind === "deliveries") {
@@ -494,7 +521,7 @@ const makeAging = (retention: Retention | false): Aging => {
   /** Stamp a batch of the rows an older instance kept before stamps. */
   const scan = Effect.fn(function* (kind: AgedKind) {
     const state = yield* ObjectState;
-    const stored = yield* state.storage.get<AgedScan>(agedScanKey(kind));
+    const stored = yield* scanState(kind);
     if (stored === "done") return;
     const prefixes = AGED_PREFIXES[kind];
     let prefix = stored?.prefix ?? 0;
@@ -529,15 +556,23 @@ const makeAging = (retention: Retention | false): Aging => {
     if (window === undefined) return;
     const state = yield* ObjectState;
     const now = yield* Clock.currentTimeMillis;
+    const hint = hintsOf(state.storage);
+    if (now < (hint.quietUntil.get(kind) ?? 0)) return;
     const prefix = `aged:${kind}:`;
-    const rows = yield* state.storage.list({
-      prefix,
-      end: `${prefix}${agedStamp(now - window)}`,
-      limit: PRUNE_BATCH,
-    });
-    if (rows.size === 0) return;
+    // The oldest few, past their window or not: the first one not past it
+    // says when the next can be.
+    const end = `${prefix}${agedStamp(now - window)}`;
+    const oldest = yield* state.storage.list({ prefix, limit: PRUNE_BATCH });
+    const rows = [...oldest.keys()].filter((index) => index < end);
+    if (rows.length === 0) {
+      const first = oldest.keys().next().value;
+      const stamped =
+        first === undefined ? now : Number(first.slice(prefix.length, prefix.length + 16));
+      hint.quietUntil.set(kind, stamped + window);
+      return;
+    }
     const deletes: Array<string> = [];
-    for (const index of rows.keys()) {
+    for (const index of rows) {
       deletes.push(index);
       const stamped = index.slice(prefix.length);
       const key = stamped.slice(17);
@@ -809,12 +844,17 @@ const queue = Effect.fn(function* <Row>(
     stage: Effect.fn(function* (rows: ReadonlyArray<Row>) {
       if (rows.length === 0) return;
       const last = ((yield* state.storage.get<number>(`${name}-seq`)) ?? 0) + rows.length;
-      yield* putRows(
-        state.storage,
-        rows.map((row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row]),
-      );
-      yield* state.storage.put(`${name}-seq`, last);
-      yield* callback.schedule("drain", { after: 0, payload: {}, progress: yield* advance });
+      // As `advance` counts it, from the `seq` just staged: one past both.
+      const progress =
+        Math.max((yield* state.storage.get<number>(`${name}-progress`)) ?? 0, last) + 1;
+      yield* putRows<unknown>(state.storage, [
+        ...rows.map(
+          (row, index) => [`${prefix}${pad(last - rows.length + index + 1)}`, row] as const,
+        ),
+        [`${name}-seq`, last],
+        [`${name}-progress`, progress],
+      ]);
+      yield* callback.schedule("drain", { after: 0, payload: {}, progress });
     }),
     /** Process staged rows now, and wait (unless another drain holds the lease). */
     flush: drain,
@@ -1244,9 +1284,23 @@ const REGISTER_AFTER_MS = 1;
  * List an instance in the directory, so every instance with an event can be
  * reached when a consumer is added later.
  */
+/**
+ * Objects whose storage read as listed in the directory. Listing is never
+ * undone, so a read that found it needn't be repeated; only a read is
+ * remembered, never a write, which a transaction can roll back.
+ */
+const seenRegistered = new WeakSet<object>();
+const isRegistered = Effect.gen(function* () {
+  const state = yield* ObjectState;
+  if (seenRegistered.has(state.storage)) return true;
+  const registered = (yield* state.storage.get<boolean>("registered")) === true;
+  if (registered) seenRegistered.add(state.storage);
+  return registered;
+});
+
 const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfill.SourceRef) {
   const state = yield* ObjectState;
-  if (yield* state.storage.get<boolean>("registered")) return;
+  if (yield* isRegistered) return;
   yield* net.node.register(Backfill.leafOf(ref), ref);
   yield* state.storage.put({ registered: true, [ID_KEY]: ref.id });
 });
@@ -1263,7 +1317,7 @@ const ensureRegistered = Effect.fn(function* (net: Backfill.Network, ref: Backfi
  */
 const listAfterCommit = Effect.fn(function* (jobs: Backfill.Jobs, id: string) {
   const state = yield* ObjectState;
-  if (yield* state.storage.get<boolean>("registered")) return;
+  if (yield* isRegistered) return;
   yield* state.storage.put({ [ID_KEY]: id });
   yield* jobs.schedule(REGISTER_JOB, REGISTER_AFTER_MS);
 });
@@ -3143,6 +3197,8 @@ const projectionObject = Effect.fn(function* (
   random: Random,
 ) {
   const state = yield* ObjectState;
+  /** Whether inputs handled by 2.0.0-beta.87 and earlier are pruned: read once true. */
+  let pruned = false;
   // A log built by an earlier generation of the projection reads as empty.
   const readMeta = state.storage
     .get<ProjectionMeta>("meta")
@@ -3295,7 +3351,10 @@ const projectionObject = Effect.fn(function* (
                 // A handled input is not kept: the store the handler wrote has it.
                 yield* deleteRows(state.storage, [...rows.keys()]);
                 // Inputs handled on 2.0.0-beta.87 and earlier stayed: a batch of them goes each run.
-                if (!(yield* state.storage.get<boolean>("in-pruned"))) {
+                // Read once true: pruned is never undone (a write isn't trusted, as
+                // this transaction can roll it back).
+                if (!pruned && (yield* state.storage.get<boolean>("in-pruned"))) pruned = true;
+                if (!pruned) {
                   const handled = yield* state.storage.list({
                     prefix: "in:",
                     end: `in:${pad(current.processed + 1)}`,
@@ -3348,7 +3407,8 @@ const projectionObject = Effect.fn(function* (
    */
   const armDrain = Effect.gen(function* () {
     const at = (yield* Clock.currentTimeMillis) + waitMillis;
-    const armed = yield* callback.getStatus("drain");
+    // With no wait the drain is due now: one armed earlier is due already.
+    const armed = waitMillis > 0 ? yield* callback.getStatus("drain") : undefined;
     yield* callback.schedule("drain", {
       at: armed !== undefined && armed.scheduledAt < at ? armed.scheduledAt : at,
       payload: {},
