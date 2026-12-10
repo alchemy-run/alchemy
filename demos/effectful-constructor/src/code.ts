@@ -623,3 +623,179 @@ export const SAGA = `export const ExecuteTransferLive = ExecuteTransfer.toLayer(
     });
   }),
 );`;
+
+// ── v8: declare, then verify, at every layer ─────────────────────────────
+
+/** The read-only client has no put; the message is how TypeScript reports a missing member. */
+export const LEAST_PRIVILEGE = `Layer.effect(Storage, Effect.gen(function* () {
+  const bucket = yield* R2.Bucket("Uploads");
+  const uploads = yield* R2.ReadBucket(bucket);
+
+  return {
+    get: (key) => uploads.get(key),
+    put: (key, file) => uploads.put(key, file),
+  };
+}));`;
+
+export const LEAST_PRIVILEGE_ERROR = `Property 'put' does not exist on type 'ReadBucketClient'.`;
+
+export const STACK_NO_PROVIDERS = `export default Alchemy.Stack(
+  "App",
+  {
+    providers: Layer.empty,
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    const api = yield* Api;
+    return { url: api.url };
+  }),
+);`;
+
+/** Illustrative: the real message is longer. */
+export const STACK_ERROR = `Type 'Provider<R2.Bucket> | Provider<Worker>' is not assignable to type 'never'.`;
+
+/** The shape of every fixture test in the repo (AGENTS.md, "Test shape"). */
+export const DEPLOY_TEST = `const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Cloudflare.providers(),
+});
+
+const stack = beforeAll(deploy(Stack));
+afterAll(destroy(Stack));
+
+test(
+  "a stored file can be read back",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const client = yield* HttpClient.HttpClient;
+
+    const res = yield* client.get(\`\${url}/hello.txt\`);
+    expect(res.status).toBe(200);
+  }),
+);`;
+
+/** From website/src/content/docs/domain/command.mdx. */
+export const COMMAND = `export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
+  input: { accountId: AccountId, amount: Schema.Int },
+  events: [MoneyWithdrawn],
+  rejects: [NotOpen, InsufficientFunds],
+  reply: { balance: Schema.Int },
+}) {}
+
+export class MoneyWithdrawn extends Domain.Event("MoneyWithdrawn", {
+  amount: Schema.Int,
+  balanceAfter: Schema.Int,
+}) {}
+
+export class InsufficientFunds extends Domain.Rejection("InsufficientFunds", {
+  balance: Schema.Int,
+  requested: Schema.Int,
+}) {}`;
+
+/** The platform Layers named in the domain docs' cloudflare, rivet, effect-cluster and workerd pages. */
+export const PLATFORM = `const BankLive = Bank.layer(BankHandlers).pipe(
+  Layer.provide(DomainCloudflare.layerDurableObjects()),
+);`;
+
+// ── v6: from the wall to the cloud ───────────────────────────────────────
+
+/** From the report in website/src/content/docs/domain/verifying-models.mdx. */
+export const COUNTEREXAMPLE = [
+  "Checked: in every sequence of up to 3 commands on a new instance",
+  "  ✓ NeverOverdrawn",
+  '      not proved: Capture { id: "" } breaks it from { balance: 0, reserved: 1 },',
+  "      a state the rules allow",
+  "      Every command keeps this, and with it the rule is proved. Add it to the invariants:",
+  "        ReservedWithinBalance: (hold) => hold.reserved <= hold.balance,",
+];
+
+/** From website/src/content/docs/domain/crypto-shredding.mdx. */
+export const SEALED = `/** A customer's postal address, sealed under the customer's own key. */
+export const Address = Domain.Sealed(Schema.String);
+
+export class AddressSet extends Domain.Event("AddressSet", { address: Address }) {}
+
+export class SetAddress extends Domain.Command("SetAddress", {
+  input: { customerId: CustomerId, address: Address },
+  events: [AddressSet],
+  rejects: [NotYourAddress],
+}) {}`;
+
+/** Abridged from the saga in website/src/content/docs/domain/erasing-personal-data.mdx. */
+export const SHRED = `export const EraseCustomerLive = EraseCustomer.toLayer(
+  Effect.gen(function* () {
+    const vault = yield* Domain.Vault;
+
+    return Effect.fn(function* ({ key }) {
+      yield* Activity.make({
+        name: "shred-key",
+        execute: vault.shred(key).pipe(Effect.orDie),
+      });
+      // then the rewrites, …
+    });
+  }),
+);`;
+
+export const SHRED_STORY = `it.effect("an address stops opening once its key is shredded", () =>
+  story(
+    Story.when(new SetAddress({ customerId: sam, address: Address.plain(sam, "1 Main St") })),
+    Story.query(CustomerAddress, { customerId: sam }, { address: "1 Main St" }),
+    Story.shred(sam),
+    Story.query(CustomerAddress, { customerId: sam }, { address: null }),
+  ),
+);`;
+
+/** From "Keep the keys on AWS" in website/src/content/docs/domain/crypto-shredding.mdx. */
+export const VAULT_AWS = `export const Keys = AWS.DynamoDB.Table("VaultKeys", {
+  partitionKey: "subject",
+  attributes: { subject: "S" },
+});
+export const RootKey = AWS.KMS.Key("VaultRootKey");
+
+export const Sealing = Domain.VaultLive.pipe(
+  Layer.provide(Layer.merge(DomainAWS.DynamoKeyStore(Keys), DomainAWS.KmsKeyWrap(RootKey))),
+  Layer.provide(
+    Layer.mergeAll(
+      AWS.DynamoDB.GetItemHttp,
+      AWS.DynamoDB.PutItemHttp,
+      AWS.DynamoDB.DeleteItemHttp,
+      AWS.KMS.GenerateDataKeyHttp,
+      AWS.KMS.DecryptHttp,
+    ),
+  ),
+);`;
+
+// ── v7: after the first talk-through ─────────────────────────────────────
+
+/** From "Fix what breaks" in website/src/content/docs/domain/verifying-models.mdx. */
+export const BROKEN = [
+  "✗ Shop.NoOrderIsHeld breaks",
+  '    1. Order "A" Place { id: "A", total: 100 }  → OrderPlaced',
+  "       ↳ Review asks Risk.score  → { risk: 1.5 }",
+  '       ↳ Review: Order "A" Hold { id: "A" }  → OrderHeld',
+  "",
+  "    As a story, to keep as a test:",
+  "",
+  "    story(",
+  '      Story.when(new Place({ id: "A", total: 100 })),',
+  "      Story.call(Risk.score, {}),",
+  "      Story.succeed(Risk.score, { risk: 1.5 }),",
+  '      Story.then(Order.ref("A"), new OrderPlaced({ total: 100 }), new OrderHeld({})),',
+  "    )",
+];
+
+/** Trimmed from website/src/content/docs/domain/query.mdx: the session and the owner check are left out. */
+export const QUERY = `export class AccountLedger extends Domain.Query("AccountLedger", {
+  input: { account: AccountId },
+  success: LedgerRow,
+  paged: true,
+  waitsFor: [Ledger],
+}) {}
+
+export const AccountLedgerLive = AccountLedger.toLayer(
+  Effect.gen(function* () {
+    const store = yield* LedgerStore;
+    return Effect.fn(function* ({ account }, page) {
+      return yield* store.forAccount(account, page);
+    });
+  }),
+);`;

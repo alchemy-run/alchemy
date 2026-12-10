@@ -27,8 +27,10 @@ export const Frame: React.FC<{
   act?: string;
   title?: React.ReactNode;
   n?: number;
+  /** Centre the body. Otherwise it starts at the left margin, so code doesn't move between slides. */
+  center?: boolean;
   children?: React.ReactNode;
-}> = ({ act, title, n, children }) => (
+}> = ({ act, title, n, center, children }) => (
   <AbsoluteFill style={{ background: brand.bg, color: brand.fg, fontFamily: sans }}>
     <div
       style={{
@@ -84,7 +86,7 @@ export const Frame: React.FC<{
         bottom: 80,
         display: "flex",
         alignItems: "center",
-        justifyContent: "center",
+        justifyContent: center || !title ? "center" : "flex-start",
         gap: 56,
       }}
     >

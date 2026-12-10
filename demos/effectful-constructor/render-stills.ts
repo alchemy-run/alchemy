@@ -50,7 +50,7 @@ for (const { id, composition } of ids) {
 }
 
 const md = [
-  "# The Effectful Constructor: slides and speaker notes",
+  "# Declare it. Verify it. Deploy it.: slides and speaker notes",
   "",
   ...ids.flatMap(({ s, id }) => [
     `## ${id.slice(1, 3)}. ${s.heading}`,
@@ -65,7 +65,7 @@ const md = [
 writeFileSync(path.join(out, "TALK.md"), md);
 
 const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-const html = `<!doctype html><html><head><meta charset="utf-8"><title>Effectful Constructor slides</title>
+const html = `<!doctype html><html><head><meta charset="utf-8"><title>Declare it. Verify it. Deploy it. slides</title>
 <style>body{background:#14110d;color:#faf6ec;font:16px/1.5 Inter,system-ui,sans-serif;margin:0;padding:24px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));gap:28px}
 figure{margin:0}img{width:100%;border:1px solid #3a3327;border-radius:8px;display:block}

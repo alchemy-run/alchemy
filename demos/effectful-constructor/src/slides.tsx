@@ -1,205 +1,653 @@
 import React from "react";
 import * as K from "./code.ts";
-import { DomainGraph } from "./domain.tsx";
+import { Layers, type Slide } from "./slides-v2.tsx";
+import {
+  AGAIN,
+  CLOUD,
+  Diff,
+  Failing,
+  keep,
+  LEGEND,
+  NOTE,
+  SWAP,
+  Terminal,
+  WALL,
+} from "./slides-v3.tsx";
 import { brand, hand, mono, serif, tone, type Tone } from "./theme.ts";
-import { C, Code, Col, Diagram, Statement, type Tint } from "./ui.tsx";
+import { C, Code, Col, type Mark, Statement, type Tint } from "./ui.tsx";
+
+export type { Slide } from "./slides-v2.tsx";
 
 /**
- * Deck v2: a company as code, built up a few slides at a time.
- * The first deck (the history-led version) is kept in slides-v1.tsx.
+ * Deck v4: from a wall of sticky notes to a running system. It opens in the
+ * room where the business and the engineers talk past each other, turns what
+ * they say into a model, and only then goes down to the infrastructure under
+ * it. AI is shown as the top of the stack, and left for another talk.
+ * Slide bodies that didn't change come from slides-v2.tsx and slides-v3.tsx.
  */
-export type Slide = {
-  id: string;
-  act?: string;
-  title?: React.ReactNode;
-  /** The plain-text title used in TALK.md. */
-  heading: string;
-  /** What to say. */
-  notes: string;
-  /** Plan for what this slide becomes when it's animated. Not said aloud. */
-  build?: string;
-  body: () => React.ReactNode;
+
+const ROOM = "The room";
+const DOMAIN = "Domain";
+const INFRA = "Infrastructure";
+
+/** One sticky note. */
+const Sticky: React.FC<{
+  kind: keyof typeof NOTE;
+  children: React.ReactNode;
+  w?: number;
+  h?: number;
+  size?: number;
+  tilt?: number;
+}> = ({ kind, children, w = 250, h = 210, size = 42, tilt = 0 }) => (
+  <div
+    style={{
+      width: w,
+      height: h,
+      flexShrink: 0,
+      boxSizing: "border-box",
+      padding: 20,
+      background: NOTE[kind],
+      color: "#1c1814",
+      fontFamily: hand,
+      fontSize: size,
+      lineHeight: 1.1,
+      transform: `rotate(${tilt}deg)`,
+      boxShadow: "0 10px 24px rgba(0,0,0,0.45)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      textAlign: "center",
+    }}
+  >
+    {children}
+  </div>
+);
+
+/** The code colour that goes with each kind of note. */
+const INK: Record<keyof typeof NOTE, Tone> = {
+  command: "runtime",
+  aggregate: "construct",
+  event: "domain",
+  policy: "ai",
+  view: "good",
+  rejection: "bad",
 };
 
-const STEPS: { what: string; how: string; t: Tone }[] = [
-  { what: "Deploy", how: "the resource graph, and each grant it asked for", t: "iac" },
-  { what: "Runtime", how: "the real clients", t: "runtime" },
-  { what: "Gateway", how: "credentials a sandbox never sees", t: "construct" },
-  { what: "Test", how: "swap the Layers, keep the graph", t: "domain" },
-  { what: "Verify", how: "rules checked for every state and input", t: "good" },
-];
+type Pin = {
+  /** The code the note belongs to. */
+  find: string;
+  kind: keyof typeof NOTE;
+  /** What's written on the note. */
+  text: string;
+  /** A few words beside it. */
+  say?: string;
+};
 
-const PLACES: { where: string; what: string; t: Tone }[] = [
-  { where: "At deploy", what: "the GitHub token goes to the gateway", t: "iac" },
-  { where: "In the gateway", what: "builds the real client, and keeps the token", t: "construct" },
-  { where: "In the sandbox", what: "a stand-in that calls the gateway", t: "bad" },
-];
-
-const DERIVED: { title: string; line: number; top: number; t: Tone; yaml: [string, string][] }[] = [
-  {
-    title: "resource",
-    line: 2,
-    top: 10,
-    t: "iac",
-    yaml: [
-      ["Jobs:", ""],
-      ["  Type: ", "AWS::SQS::Queue"],
-      ["  VisibilityTimeout: ", "30"],
-    ],
-  },
-  {
-    title: "IAM policy",
-    line: 4,
-    top: 237,
-    t: "construct",
-    yaml: [
-      ["- Effect: ", "Allow"],
-      ["  Action: ", "sqs:SendMessage"],
-      ["  Resource: ", "!GetAtt Jobs.Arn"],
-    ],
-  },
-  {
-    title: "event source",
-    line: 7,
-    top: 464,
-    t: "construct",
-    yaml: [
-      ["Type: ", "AWS::Lambda::EventSourceMapping"],
-      ["EventSourceArn: ", "!GetAtt Jobs.Arn"],
-      ["BatchSize: ", "10"],
-    ],
-  },
-];
-
-/** The plan format follows the docs; the names match the Api stack on the slides before it. */
-const TERMINAL: [string, string, Tone?][] = [
-  ["$ ", "alchemy deploy"],
-  ["", ""],
-  ["", "Plan: 2 to create", "muted"],
-  ["", ""],
-  ["+ ", "Uploads (Cloudflare.R2.Bucket)", "good"],
-  ["+ ", "Api (Cloudflare.Worker)", "good"],
-  ["", ""],
-  ["✓ ", "Uploads (Cloudflare.R2.Bucket)", "good"],
-  ["✓ ", "Api (Cloudflare.Worker)", "good"],
-  ["", ""],
-  ["", "url: https://api.example.workers.dev", "runtime"],
-];
-
-type LayerId = "infra" | "domain" | "ai";
-const LAYERS: { id: LayerId; name: string; what: string; t: Tone }[] = [
-  { id: "ai", name: "AI", what: "agentic processes, tools, sandboxes", t: "ai" },
-  {
-    id: "domain",
-    name: "Domain",
-    what: "business rules and behaviour, cloud agnostic",
-    t: "domain",
-  },
-  { id: "infra", name: "Infrastructure", what: "resources and bindings, on any cloud", t: "iac" },
-];
-
-/** Three platforms, one on top of the other. The talk climbs them from the bottom. */
-const Layers: React.FC<{ active: LayerId | "all" }> = ({ active }) => {
-  const W = 860;
-  const H = 250;
-  const T = 46;
-  const STEP = 196;
-  const cx = 480;
+/**
+ * Code with the sticky notes it came from stuck onto its right edge, each beside
+ * its line. The notes are the ones on the wall, so the colours carry over.
+ */
+const Noted: React.FC<{
+  code: string;
+  size: number;
+  pins: Pin[];
+  tints?: Tint[];
+  marks?: Mark[];
+  w?: number;
+  h?: number;
+}> = ({ code, size, pins, tints, marks = [], w = 200, h = 150 }) => {
+  const lh = Math.round(size * 1.55);
+  const lines = code.split("\n");
+  const at = (find: string) => 25 + lh * lines.findIndex((l) => l.includes(find)) + lh / 2;
+  const ys = pins.map((p) => at(p.find));
+  // Each note sits on its line, pushed down when the one above is in the way.
+  const tops: number[] = [];
+  for (const y of ys) tops.push(Math.max(y - h / 2, (tops.at(-1) ?? -Infinity) + h + 12));
+  // Then the stack is moved back up so it's centred on the lines it belongs to.
+  const drift = tops.reduce((sum, t, i) => sum + (t + h / 2 - ys[i]!), 0) / tops.length;
+  const placed = tops.map((t) => t - drift);
+  const cw = size * 0.6;
+  const codeW = Math.max(...lines.map((l) => l.length)) * cw + 64;
+  // Stuck on by hand: no two at quite the same angle, or quite in line.
+  const TILT = [-4, 3, -2, 5, -3];
+  const NUDGE = [0, 14, -8, 10, -4];
+  const lefts = pins.map((p, i) => {
+    const text = lines.find((l) => l.includes(p.find))!;
+    // Over the edge of the snippet, but never over the words on its own line.
+    return Math.max(codeW - 64, 32 + text.length * cw + 28) + NUDGE[i % NUDGE.length]!;
+  });
+  const edge = Math.max(...lefts) + w;
+  const room = 1728 - edge - 30;
   return (
-    <div style={{ position: "relative", width: 1700, height: 2 * STEP + H + T + 10 }}>
-      <svg width={1700} height={2 * STEP + H + T + 10} style={{ position: "absolute", inset: 0 }}>
-        {[...LAYERS].reverse().map((layer) => {
-          const y = LAYERS.indexOf(layer) * STEP + 4;
-          const on = active === "all" || active === layer.id;
-          const hue = tone[layer.t];
-          const top = `${cx},${y} ${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx - W / 2},${y + H / 2}`;
-          const left = `${cx - W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx - W / 2},${y + H / 2 + T}`;
-          const right = `${cx + W / 2},${y + H / 2} ${cx},${y + H} ${cx},${y + H + T} ${cx + W / 2},${y + H / 2 + T}`;
-          const stroke = on ? hue : brand.border;
+    <div style={{ position: "relative", width: edge + Math.max(room, 0) + 30, flexShrink: 0 }}>
+      <Code
+        code={code}
+        size={size}
+        labelWidth={0}
+        tints={tints}
+        marks={[...pins.map((p) => ({ find: p.find, t: INK[p.kind] })), ...marks]}
+      />
+      {pins.map((p, i) => (
+        <React.Fragment key={p.find}>
+          <div style={{ position: "absolute", left: lefts[i], top: placed[i] }}>
+            <Sticky
+              kind={p.kind}
+              w={w}
+              h={h}
+              size={p.text.length > 22 ? 28 : 34}
+              tilt={TILT[i % TILT.length]}
+            >
+              {p.text}
+            </Sticky>
+          </div>
+          {p.say && room >= 200 ? (
+            <div
+              style={{
+                position: "absolute",
+                left: edge + 30,
+                top: placed[i]!,
+                height: h,
+                width: room,
+                display: "flex",
+                alignItems: "center",
+                fontFamily: hand,
+                fontSize: 36,
+                lineHeight: 1.05,
+                color: NOTE[p.kind],
+              }}
+            >
+              {p.say}
+            </div>
+          ) : null}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+};
+
+/** What was said in the meeting, and by which side of the table. */
+const SAID: { who: "business" | "engineers"; text: string }[] = [
+  { who: "business", text: "When a customer takes out more than they have, refuse it." },
+  { who: "engineers", text: "Is that a row lock, or optimistic concurrency?" },
+  { who: "business", text: "…and tell them what their balance is." },
+  { who: "engineers", text: "Which database are we even on? We'll need a queue for that." },
+  { who: "business", text: "I just want it to work this way." },
+];
+
+const Bubble: React.FC<{ who: "business" | "engineers"; children: React.ReactNode }> = ({
+  who,
+  children,
+}) => {
+  const right = who === "engineers";
+  const hue = right ? tone.runtime : tone.domain;
+  return (
+    <div style={{ display: "flex", justifyContent: right ? "flex-end" : "flex-start" }}>
+      <div
+        style={{
+          maxWidth: 1060,
+          padding: "20px 34px",
+          fontSize: 38,
+          lineHeight: 1.25,
+          borderRadius: 28,
+          borderBottomLeftRadius: right ? 28 : 4,
+          borderBottomRightRadius: right ? 4 : 28,
+          border: `2px solid ${hue}`,
+          background: `color-mix(in srgb, ${hue} 14%, ${brand.bg})`,
+          fontFamily: right ? mono : undefined,
+          ...(right ? { fontSize: 31 } : {}),
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+};
+
+/** The sentence everyone in the room can say, and the note each part becomes. */
+const SENTENCE: {
+  word: string;
+  rest: string;
+  kind: keyof typeof NOTE;
+  note: string;
+  what: string;
+}[] = [
+  {
+    word: "Given",
+    rest: "an account with 50 in it,",
+    kind: "event",
+    note: "Money deposited",
+    what: "what has happened",
+  },
+  {
+    word: "when",
+    rest: "the customer withdraws 80,",
+    kind: "command",
+    note: "Withdraw money",
+    what: "what is asked for",
+  },
+  {
+    word: "then",
+    rest: "it's refused: they only have 50.",
+    kind: "rejection",
+    note: "Insufficient funds",
+    what: "what comes of it",
+  },
+];
+
+/** Who says what should happen, and who builds it: before, and now. */
+const Seat: React.FC<{ name: string; you?: boolean }> = ({ name, you }) => (
+  <div
+    style={{
+      width: 520,
+      height: 150,
+      boxSizing: "border-box",
+      borderRadius: 18,
+      border: `3px solid ${you ? tone.construct : brand.border}`,
+      background: you ? `color-mix(in srgb, ${tone.construct} 16%, ${brand.bg})` : brand.bgElevated,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      fontFamily: serif,
+      fontSize: 60,
+      fontWeight: 600,
+      color: you ? tone.construct : brand.fgMuted,
+    }}
+  >
+    {name}
+  </div>
+);
+const Inverted: React.FC = () => {
+  const COL = [260, 1000];
+  const ROW = [90, 400];
+  return (
+    <div style={{ position: "relative", width: 1560, height: 590 }}>
+      {["says what should happen", "builds it"].map((role, c) => (
+        <div
+          key={role}
+          style={{
+            position: "absolute",
+            left: COL[c],
+            top: 0,
+            width: 520,
+            textAlign: "center",
+            fontSize: 26,
+            letterSpacing: 3,
+            textTransform: "uppercase",
+            fontWeight: 600,
+            color: brand.fgMuted,
+          }}
+        >
+          {role}
+        </div>
+      ))}
+      {["before", "now"].map((when, r) => (
+        <div
+          key={when}
+          style={{
+            position: "absolute",
+            left: 0,
+            top: ROW[r]! + 44,
+            fontFamily: serif,
+            fontSize: 50,
+            fontWeight: 600,
+            color: r ? brand.fg : brand.fgDim,
+          }}
+        >
+          {when}
+        </div>
+      ))}
+      <svg width={1560} height={590} style={{ position: "absolute", inset: 0 }}>
+        <defs>
+          <marker id="head" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill={tone.construct} />
+          </marker>
+          <marker id="dim" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill={brand.fgDim} />
+          </marker>
+        </defs>
+        {ROW.map((y) => (
+          <line
+            key={y}
+            x1={COL[0]! + 540}
+            y1={y + 75}
+            x2={COL[1]! - 22}
+            y2={y + 75}
+            stroke={brand.fgDim}
+            strokeWidth={3}
+            markerEnd="url(#dim)"
+          />
+        ))}
+        {/* You change seats. */}
+        <line
+          x1={COL[1]! + 150}
+          y1={ROW[0]! + 160}
+          x2={COL[0]! + 400}
+          y2={ROW[1]! - 14}
+          stroke={tone.construct}
+          strokeWidth={4}
+          strokeDasharray="12 10"
+          markerEnd="url(#head)"
+        />
+      </svg>
+      <div style={{ position: "absolute", left: COL[0], top: ROW[0] }}>
+        <Seat name="The business" />
+      </div>
+      <div style={{ position: "absolute", left: COL[1], top: ROW[0] }}>
+        <Seat name="You" you />
+      </div>
+      <div style={{ position: "absolute", left: COL[0], top: ROW[1] }}>
+        <Seat name="You" you />
+      </div>
+      <div style={{ position: "absolute", left: COL[1], top: ROW[1] }}>
+        <Seat name="An agent" />
+      </div>
+      <div
+        style={{
+          position: "absolute",
+          left: COL[1]! - 40,
+          top: ROW[0]! + 215,
+          fontFamily: hand,
+          fontSize: 46,
+          color: tone.construct,
+        }}
+      >
+        you changed seats
+      </div>
+    </div>
+  );
+};
+
+/** Where a Vault keeps each subject's key. Layers from domain/crypto-shredding.mdx. */
+const KEYS: typeof SWAP = [
+  ["", "const Sealing = Domain.VaultLive.pipe("],
+  ["", "  Layer.provide(Layer.merge("],
+  ["-", "    Domain.MemoryKeyStore, Domain.NoKeyWrap,", "in memory, for tests"],
+  ["+", "    DomainAWS.DynamoKeyStore(Keys), DomainAWS.KmsKeyWrap(RootKey),", "DynamoDB and KMS"],
+  [
+    "+",
+    "    DomainGCP.FirestoreKeyStore(Keys), DomainGCP.KmsKeyWrap(RootKey),",
+    "Firestore and Cloud KMS",
+  ],
+  ["+", "    Domain.HostKeyStore, DomainCloudflare.SecretKeyWrap(RootKey),", "Cloudflare"],
+  ["+", "    SqlKeyStore(), Domain.RootKeyWrap(rootKey),", "Postgres"],
+  ["", "  )),"],
+  ["", ");"],
+];
+
+/** The report, with what to notice written beside the two lines that matter. */
+const BROKEN_NOTES: Record<number, [string, "bad" | "good"]> = {
+  1: ["the shortest sequence that breaks it", "bad"],
+  7: ["a regression test, written for you", "good"],
+};
+const Report: React.FC = () => (
+  <div
+    style={{
+      fontFamily: mono,
+      fontSize: 25,
+      lineHeight: 1.62,
+      padding: "30px 44px",
+      width: 1640,
+      boxSizing: "border-box",
+      background: brand.bgElevated,
+      border: `1px solid ${brand.border}`,
+      borderRadius: 14,
+      whiteSpace: "pre",
+    }}
+  >
+    {K.BROKEN.map((line, i) => {
+      const note = BROKEN_NOTES[i];
+      return (
+        <div key={i} style={{ minHeight: "1.62em", color: i >= 7 ? tone.good : brand.fg }}>
+          {i === 0 ? <C t="bad">{line}</C> : i === 5 ? <C t="muted">{line}</C> : line}
+          {note ? (
+            <span
+              style={{
+                fontFamily: hand,
+                fontSize: 40,
+                lineHeight: 1,
+                marginLeft: 32,
+                color: tone[note[1]],
+              }}
+            >
+              ← {note[0]}
+            </span>
+          ) : null}
+        </div>
+      );
+    })}
+  </div>
+);
+
+/** What the model needs from the world, and the part of the talk that gives it. */
+const WORLD: { x: number; y: number; name: string; what: string; hue: string }[] = [
+  {
+    x: 0,
+    y: 40,
+    name: "An outside service",
+    what: "fraud scoring, for a policy",
+    hue: NOTE.policy,
+  },
+  { x: 0, y: 400, name: "Keys to keep", what: "for what must be forgotten", hue: tone.construct },
+  { x: 1220, y: 40, name: "A store to write to", what: "a projection fills it", hue: NOTE.event },
+  { x: 1220, y: 400, name: "People who ask", what: "a query answers them", hue: NOTE.view },
+  { x: 610, y: 590, name: "Somewhere to run", what: "Cloudflare, AWS, GCP, …", hue: tone.runtime },
+];
+const Grounding: React.FC = () => {
+  const BW = 420;
+  const BH = 150;
+  const M = { x: 560, y: 150, w: 520, h: 330 };
+  const mid = { x: M.x + M.w / 2, y: M.y + M.h / 2 };
+  return (
+    <div style={{ position: "relative", width: 1640, height: 750 }}>
+      <svg width={1640} height={750} style={{ position: "absolute", inset: 0 }}>
+        {WORLD.map((b) => {
+          const below = b.y > M.y + M.h;
+          const left = b.x < M.x;
+          const [x1, y1] = below
+            ? [mid.x, M.y + M.h]
+            : [left ? M.x : M.x + M.w, mid.y + (b.y < mid.y ? -70 : 70)];
+          const [x2, y2] = below ? [mid.x, b.y] : [left ? b.x + BW : b.x, b.y + BH / 2];
           return (
-            <g key={layer.id}>
-              <polygon
-                points={left}
-                style={{ fill: on ? `color-mix(in srgb, ${hue} 55%, black)` : brand.bgElevated }}
-                stroke={stroke}
-                strokeWidth={3}
-                strokeLinejoin="round"
-              />
-              <polygon
-                points={right}
-                style={{ fill: on ? `color-mix(in srgb, ${hue} 38%, black)` : brand.bg }}
-                stroke={stroke}
-                strokeWidth={3}
-                strokeLinejoin="round"
-              />
-              <polygon
-                points={top}
-                style={{ fill: on ? hue : brand.panel }}
-                stroke={stroke}
-                strokeWidth={3}
-                strokeLinejoin="round"
-              />
+            <g key={b.name}>
               <line
-                x1={cx + W / 2 + 12}
-                y1={y + H / 2 + T / 2}
-                x2={1010}
-                y2={y + H / 2 + T / 2}
-                stroke={stroke}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={b.hue}
                 strokeWidth={3}
-                strokeDasharray={on ? undefined : "4 8"}
+                strokeDasharray="10 10"
               />
+              <circle cx={x2} cy={y2} r={7} fill={b.hue} />
             </g>
           );
         })}
       </svg>
-      {LAYERS.map((layer, i) => {
-        const on = active === "all" || active === layer.id;
-        return (
+      <div
+        style={{
+          position: "absolute",
+          left: M.x,
+          top: M.y,
+          width: M.w,
+          height: M.h,
+          boxSizing: "border-box",
+          borderRadius: 28,
+          border: `3px solid ${tone.domain}`,
+          background: `color-mix(in srgb, ${tone.domain} 10%, ${brand.bg})`,
+          padding: "22px 28px",
+        }}
+      >
+        <div style={{ fontFamily: serif, fontSize: 46, fontWeight: 600, color: tone.domain }}>
+          The model
+        </div>
+        <div style={{ fontSize: 26, color: brand.fgMuted, marginTop: 2 }}>
+          declared, verified, and running nowhere
+        </div>
+        <div style={{ display: "flex", gap: 16, marginTop: 26 }}>
+          {(["command", "aggregate", "event", "policy"] as const).map((k, n) => (
+            <Sticky key={k} kind={k} w={104} h={104} size={24} tilt={n % 2 ? 2 : -2}>
+              {k}
+            </Sticky>
+          ))}
+        </div>
+      </div>
+      {WORLD.map((b) => (
+        <div
+          key={b.name}
+          style={{
+            position: "absolute",
+            left: b.x,
+            top: b.y,
+            width: BW,
+            height: BH,
+            boxSizing: "border-box",
+            padding: "22px 28px",
+            borderRadius: 16,
+            border: `2px solid ${b.hue}`,
+            background: brand.bgElevated,
+          }}
+        >
+          <div style={{ fontFamily: serif, fontSize: 38, fontWeight: 600, color: b.hue }}>
+            {b.name}
+          </div>
+          <div style={{ fontSize: 27, color: brand.fg, marginTop: 4 }}>{b.what}</div>
+        </div>
+      ))}
+      <div
+        style={{
+          position: "absolute",
+          left: 1100,
+          top: 600,
+          fontFamily: hand,
+          fontSize: 46,
+          lineHeight: 1.05,
+          color: tone.construct,
+        }}
+      >
+        every dashed line
+        <br />
+        is a Layer
+      </div>
+    </div>
+  );
+};
+
+/** One subject's key, and the copies of what it sealed. */
+const COPIES = ["in the event", "in the state", "in every backup"];
+const Shredding: React.FC = () => (
+  <div style={{ width: 1640 }}>
+    <div style={{ display: "flex", marginLeft: 470, marginBottom: 18 }}>
+      {COPIES.map((c) => (
+        <div
+          key={c}
+          style={{
+            width: 390,
+            fontSize: 24,
+            letterSpacing: 3,
+            textTransform: "uppercase",
+            fontWeight: 600,
+            color: brand.fgMuted,
+          }}
+        >
+          {c}
+        </div>
+      ))}
+    </div>
+    {(
+      [
+        ["Sam's key", "deleted", "an address that never opens again", true],
+        ["Alex's key", "one key per customer", "2 Side St", false],
+      ] as const
+    ).map(([key, sub, value, gone]) => {
+      const hue = gone ? tone.bad : tone.construct;
+      return (
+        <div key={key} style={{ display: "flex", alignItems: "center", marginBottom: 44 }}>
           <div
-            key={layer.id}
             style={{
-              position: "absolute",
-              left: 1034,
-              top: i * STEP + 4 + H / 2 + T / 2 - 58,
-              width: 660,
+              width: 330,
+              boxSizing: "border-box",
+              padding: "22px 28px",
+              borderRadius: 16,
+              border: `3px ${gone ? "dashed" : "solid"} ${hue}`,
+              background: `color-mix(in srgb, ${hue} 12%, ${brand.bg})`,
             }}
           >
             <div
               style={{
                 fontFamily: serif,
-                fontSize: 68,
+                fontSize: 46,
                 fontWeight: 600,
-                lineHeight: 1.05,
-                color: on ? tone[layer.t] : brand.fgDim,
+                color: hue,
+                textDecoration: gone ? "line-through" : undefined,
               }}
             >
-              {layer.name}
+              {key}
             </div>
-            <div style={{ fontSize: 30, marginTop: 6, color: on ? brand.fg : brand.fgDim }}>
-              {layer.what}
-            </div>
+            <div style={{ fontFamily: hand, fontSize: 38, lineHeight: 1, color: hue }}>{sub}</div>
           </div>
-        );
-      })}
-    </div>
-  );
-};
+          <div style={{ width: 140, height: 3, background: hue, opacity: gone ? 0.5 : 1 }} />
+          {COPIES.map((c) => (
+            <div key={c} style={{ width: 390 }}>
+              <div
+                style={{
+                  width: 356,
+                  boxSizing: "border-box",
+                  padding: "18px 22px",
+                  borderRadius: 12,
+                  border: `2px solid ${gone ? brand.border : hue}`,
+                  background: brand.bgElevated,
+                }}
+              >
+                <div style={{ fontFamily: mono, fontSize: 22, color: brand.fgMuted }}>
+                  AddressSet
+                </div>
+                <div
+                  style={{
+                    fontFamily: mono,
+                    fontSize: 26,
+                    marginTop: 6,
+                    color: gone ? brand.fgDim : brand.fg,
+                  }}
+                >
+                  {gone ? "8f3a·c21e·70bd·…" : `"${value}"`}
+                </div>
+                <div
+                  style={{
+                    fontFamily: hand,
+                    fontSize: 34,
+                    lineHeight: 1.1,
+                    marginTop: 4,
+                    color: hue,
+                  }}
+                >
+                  {gone ? "can't be opened" : "opens"}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    })}
+  </div>
+);
 
 export const slides: Slide[] = [
   {
     id: "title",
-    heading: "The Effectful Constructor",
+    heading: "Declare it. Verify it. Deploy it.",
     notes:
-      "Hi, I'm Sam, I build Alchemy. This talk is about my favourite pattern in Effect, the effectful constructor, and how we use that one pattern in Alchemy to build a whole service: its infrastructure, its business domain, and its AI.",
+      "Hi, I'm Sam, I created Alchemy. Today I want to talk about the vision behind Alchemy Domain, and how it fits with Alchemy's infrastructure so you can build production-ready systems very quickly. I was going to talk about the effectful constructor. Then I met a lot of you, went home last night, and reworked it. So let's see how this goes. I want to start with the boring part of software. Or what we used to call boring.",
     body: () => (
       <div style={{ textAlign: "center" }}>
-        <div style={{ fontFamily: serif, fontSize: 140, fontWeight: 600, lineHeight: 1.05 }}>
-          The Effectful
+        <div style={{ fontFamily: serif, fontSize: 124, fontWeight: 600, lineHeight: 1.05 }}>
+          Declare it.
           <br />
-          Constructor
+          <C t="good">Verify it.</C>
+          <br />
+          <C t="runtime">Deploy it.</C>
         </div>
         <div style={{ fontSize: 38, color: brand.fgMuted, marginTop: 48 }}>
-          one pattern for infrastructure, domain and AI
+          from a wall of sticky notes to a running system
         </div>
         <div style={{ fontFamily: mono, fontSize: 26, color: brand.fgDim, marginTop: 72 }}>
           Sam Goodwin · Alchemy · Effect Days 2026
@@ -207,1016 +655,262 @@ export const slides: Slide[] = [
       </div>
     ),
   },
+
+  // ── The room ───────────────────────────────────────────────────────────
   {
-    id: "layers",
-    title: "A service, in three layers",
-    heading: "A service, in three layers",
+    id: "room",
+    center: true,
+    act: ROOM,
+    title: "A meeting you've sat through",
+    heading: "A meeting you've sat through",
     notes:
-      "Here's what we're going to build. A whole service, in three layers. Infrastructure at the bottom: resources and the bindings between them, on any cloud. The domain in the middle: the rules and behaviour of the business, which doesn't know what cloud it's on. And AI on top: agentic processes that work across both. Three layers, and one pattern builds all of them. So first, the pattern.",
-    build: "Stack the platforms from the bottom up.",
-    body: () => <Layers active="all" />,
-  },
-  {
-    id: "class",
-    act: "The pattern",
-    title: "An effectful constructor is a class, written as an Effect",
-    heading: "An effectful constructor is a class, written as an Effect",
-    notes:
-      "Let's start somewhere familiar: a class, on the left. The constructor takes what the object needs, here a database, and it runs once. The methods use what the constructor took, and they run every time someone calls them. On the right is an effectful constructor, and it's the same thing written as an Effect. The body is the constructor: it takes the database and runs once. What it returns is the methods, closing over what the body took. Line for line, the same shape. One difference: the class takes arguments, which somebody has to pass in. The Effect takes dependencies. It asks for them with a yield, and something else provides them.",
-    build:
-      "Show the class first, then slide the Effect in beside it and light up the matching rows.",
-    body: () => {
-      const tints: Tint[] = [
-        { lines: [2, 2], t: "construct" },
-        { lines: [4, 6], t: "runtime" },
-      ];
-      const note = (text: string) => (
-        <div
-          style={{
-            fontFamily: hand,
-            fontSize: 40,
-            color: tone.construct,
-            textAlign: "center",
-            marginTop: 14,
-          }}
-        >
-          {text}
-        </div>
-      );
-      return (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 44 }}>
-          <div style={{ display: "flex", gap: 56, alignItems: "flex-start" }}>
-            <div>
-              <Code
-                code={K.STORAGE_CLASS}
-                size={30}
-                file="a class"
-                tints={tints}
-                marks={[{ find: "private db: Database", t: "construct" }]}
-              />
-              {note("takes arguments")}
-            </div>
-            <div>
-              <Code
-                code={K.CONSTRUCTOR}
-                size={30}
-                file="an effectful constructor"
-                tints={tints}
-                marks={[{ find: "yield* Database", t: "construct" }]}
-              />
-              {note("takes dependencies")}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 56, fontSize: 30 }}>
-            <span>
-              <C t="construct">■</C> runs once: takes what it needs
-            </span>
-            <span>
-              <C t="runtime">■</C> runs per call: methods that close over it
-            </span>
-          </div>
-        </div>
-      );
-    },
-  },
-  {
-    id: "pair",
-    act: "The pattern",
-    title: "It typically comes in a pair, like an interface and its class",
-    heading: "It typically comes in a pair, like an interface and its class",
-    notes:
-      "On its own it's just a closure. What you want is to abstract over it, and you already know how that goes in TypeScript: you write an interface, and a class that implements it. Callers use the interface. Effect gives you the same pair. Context.Service is the interface: a tag, with what it promises. It's static, and it names no database. Layer is the class that implements it, and its body is that effectful constructor. It doesn't have to come as a pair, but it typically does, and you've all written this one.",
-    build:
-      "Show the interface and class first, then the service and Layer beside them, lighting up matching rows.",
-    body: () => {
-      const tints: Tint[] = [
-        { lines: [1, 3], t: "good" },
-        { lines: [6, 6], t: "construct" },
-        { lines: [8, 10], t: "runtime" },
-      ];
-      const note = (text: string) => (
-        <div
-          style={{
-            fontFamily: hand,
-            fontSize: 38,
-            color: tone.good,
-            textAlign: "center",
-            marginTop: 12,
-          }}
-        >
-          {text}
-        </div>
-      );
-      return (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 30 }}>
-          <div style={{ display: "flex", gap: 48, alignItems: "flex-start" }}>
-            <div>
-              <Code code={K.INTERFACE_AND_CLASS} size={24} file="TypeScript" tints={tints} />
-              {note("an interface, and a class")}
-            </div>
-            <div>
-              <Code code={K.SERVICE_AND_LAYER} size={24} file="Effect" tints={tints} />
-              {note("a service, and a Layer")}
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 48, fontSize: 28 }}>
-            <span>
-              <C t="good">■</C> the declaration
-            </span>
-            <span>
-              <C t="construct">■</C> takes what it needs, once
-            </span>
-            <span>
-              <C t="runtime">■</C> methods that close over it
-            </span>
-          </div>
-        </div>
-      );
-    },
-  },
-  {
-    id: "encapsulation",
-    act: "The pattern",
-    title: "Programs depend on the interface, never on what's behind it",
-    heading: "Programs depend on the interface, never on what's behind it",
-    notes:
-      "And the point of the pair is the same as in any language: you program against the interface. Here's a program that uses Storage. Its type says it needs Storage, and nothing else. It has no idea there's a database. Then somebody provides the Layer, and look at the type: Storage is satisfied, and what the Layer needed, the Database, takes its place. The requirement moved up to whoever provides next. Remember that, because it's how everything in this talk fits together.",
+      "There's a manager in the room, someone who actually runs the business. And there are the engineers. The manager says: when a customer takes out more than they have, refuse it. And an engineer says: is that a row lock or optimistic concurrency? The manager says: and tell them their balance. And the engineers are now arguing with each other about which database, and whether it needs a queue. The manager isn't in that conversation any more. They just want the system to work this way. Both sides are right, and they're talking past each other.",
+    build: "Bubbles arrive one at a time. The engineers' ones overlap each other.",
     body: () => (
-      <Code
-        code={K.CONSUMER}
-        size={32}
-        labelWidth={460}
-        marks={[
-          { find: "yield* Storage", t: "good", label: "asks for the interface" },
-          {
-            find: "Effect<File, NotFound, Storage>",
-            t: "good",
-            kind: "box",
-            label: "needs Storage: no Database",
-          },
-          { find: "Effect.provide(StorageLive)", t: "construct", label: "plug in the Layer" },
-          {
-            find: "Effect<File, NotFound, Database>",
-            t: "construct",
-            kind: "box",
-            label: "now it needs what the Layer needs",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "layer-infra",
-    title: "The bottom layer: infrastructure",
-    heading: "The bottom layer: infrastructure",
-    notes:
-      "So that's the pattern, as Effect gives it to you. Now let's build that service with it, from the bottom up. I've been saying Layer with a capital L, and here's the other kind. The bottom layer is infrastructure: resources, and the bindings between them.",
-    build: "Raise and light the active platform; the others stay dim.",
-    body: () => <Layers active="infra" />,
-  },
-  {
-    id: "extend",
-    act: "Infrastructure",
-    title: "Alchemy extends this to arbitrary graph building",
-    heading: "Alchemy extends this to arbitrary graph building",
-    notes:
-      "Everything so far is the dependency injection we all know and love. For infrastructure, Alchemy takes the pattern a step further, and uses it to build a graph. Nodes and edges get properties. What you yield can be a resource: an SQS queue, declared right here with its settings. That's a node. And you can yield a binding, which is an edge to that node. This one says I may send to the queue. This one says I consume from it, ten messages at a time, so the edge has properties too. And it's still an effectful constructor: it returns an interface, enqueue, that closes over send. So the code on the left is the graph on the right. And it type-checks: you can't write enqueue without the send binding in scope.",
-    build:
-      "Reveal the graph one element at a time as each line is highlighted: queue node, write edge, consume edge, interface node.",
-    body: () => {
-      // Line centres of the code block at size 26: 45 + 40 * (0-based line).
-      const y = (line: number) => 45 + 40 * line;
-      const lead = (line: number, to: number, color: string) => (
-        <line
-          x1={0}
-          y1={y(line)}
-          x2={to}
-          y2={y(line)}
-          stroke={color}
-          strokeWidth={2}
-          strokeDasharray="4 7"
-          opacity={0.7}
-        />
-      );
-      const box = (top: number, color: string, name: string, sub: string) => (
+      <div style={{ width: 1640 }}>
         <div
           style={{
-            position: "absolute",
-            left: 200,
-            top,
-            width: 420,
-            height: 100,
-            boxSizing: "border-box",
-            border: `3px solid ${color}`,
-            borderRadius: 14,
-            background: brand.panel,
             display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
+            justifyContent: "space-between",
+            fontSize: 24,
+            letterSpacing: 3,
+            textTransform: "uppercase",
+            fontWeight: 600,
+            marginBottom: 22,
           }}
         >
-          <div style={{ fontSize: 32, fontWeight: 600 }}>{name}</div>
-          <div style={{ fontFamily: mono, fontSize: 21, color, whiteSpace: "nowrap" }}>{sub}</div>
+          <span style={{ color: tone.domain }}>the business</span>
+          <span style={{ color: tone.runtime }}>the engineers</span>
         </div>
-      );
-      return (
-        <div style={{ display: "flex", alignItems: "flex-start" }}>
-          <Code
-            code={K.EXTEND}
-            size={26}
-            labelWidth={0}
-            marks={[
-              { find: 'AWS.SQS.Queue("Jobs", {', t: "iac" },
-              { find: "AWS.SQS.SendMessage(jobs)", t: "construct" },
-              { find: "AWS.SQS.consumeQueueMessages(", t: "construct" },
-              { find: "{ batchSize: 10 }", t: "construct" },
-              { find: "enqueue: (job: Job) => send(", t: "runtime" },
-            ]}
-          />
-          <div style={{ position: "relative", width: 640, height: 650, flexShrink: 0 }}>
-            <svg width={640} height={650} style={{ position: "absolute", inset: 0 }}>
-              <defs>
-                <marker
-                  id="tip"
-                  markerUnits="userSpaceOnUse"
-                  markerWidth="18"
-                  markerHeight="18"
-                  refX="15"
-                  refY="9"
-                  orient="auto"
-                >
-                  <path d="M0,0 L18,9 L0,18 z" fill={tone.construct} />
-                </marker>
-              </defs>
-              {lead(2, 200, tone.iac)}
-              {lead(4, 260, tone.construct)}
-              {lead(7, 560, tone.construct)}
-              {lead(12, 200, tone.runtime)}
-              <line
-                x1={260}
-                y1={475}
-                x2={260}
-                y2={180}
-                stroke={tone.construct}
-                strokeWidth={4}
-                markerEnd="url(#tip)"
-              />
-              <line
-                x1={560}
-                y1={175}
-                x2={560}
-                y2={470}
-                stroke={tone.construct}
-                strokeWidth={4}
-                markerEnd="url(#tip)"
-              />
-            </svg>
-            {box(75, tone.iac, "Jobs", "SQS · visibilityTimeout: 30s")}
-            {box(475, tone.runtime, "enqueue", "the returned interface")}
+        <Col gap={20}>
+          {SAID.map((s) => (
+            <Bubble key={s.text} who={s.who}>
+              {s.text}
+            </Bubble>
+          ))}
+        </Col>
+      </div>
+    ),
+  },
+  {
+    id: "storming",
+    center: true,
+    act: ROOM,
+    title: "So consultants sold a workshop: event storming",
+    heading: "So consultants sold a workshop: event storming",
+    notes:
+      "So people came up with a consulting process for this, and sold it. It's called event storming. You take the databases away. You put everyone in front of a wall with sticky notes, and you only talk about what happens in the business. Orange is an event: something that happened, in the past tense. Money withdrawn. Blue is a command: something someone asks for. Yellow is who decides. Purple is a policy: whenever this happens, do that. Green is what people look at. And it works, because both sides can read the wall. The engineers can finally talk to the business.",
+    build: "Stick the notes on one at a time, in the order a workshop would.",
+    body: () => (
+      <Col gap={44} align="center">
+        <div style={{ position: "relative", width: 1440, height: 520 }}>
+          {WALL.map((n) => (
+            <div key={n.text} style={{ position: "absolute", left: n.x, top: n.y }}>
+              <Sticky kind={n.kind} tilt={n.tilt} size={n.text.length > 24 ? 33 : 42}>
+                {n.text}
+              </Sticky>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: "flex", gap: 40, fontSize: 28 }}>
+          {LEGEND.map(([kind, what]) => (
+            <span key={kind} style={{ whiteSpace: "nowrap" }}>
+              <span style={{ color: NOTE[kind] }}>■</span> {what}
+            </span>
+          ))}
+        </div>
+      </Col>
+    ),
+  },
+  {
+    id: "given-when-then",
+    center: true,
+    act: ROOM,
+    title: "It works because people already talk this way: given, when, then",
+    heading: "It works because people already talk this way: given, when, then",
+    notes:
+      "And the reason it works is that it's how people already describe a system. Nobody says: update the balance column. They say: given an account with 50 in it, when the customer withdraws 80, then it's refused, because they only have 50. Given, when, then. The given is what has already happened: events. The when is what someone asks for: a command. The then is what comes of it: more events, or a refusal. Everything the business knows about how it works can be said in sentences of that shape.",
+    build: "One line at a time: the words, then the note it becomes.",
+    body: () => (
+      <Col gap={34}>
+        {SENTENCE.map((s) => (
+          <div key={s.word} style={{ display: "flex", alignItems: "center", width: 1640 }}>
             <div
               style={{
-                position: "absolute",
-                left: 278,
-                top: y(4) - 8,
-                fontFamily: hand,
-                fontSize: 36,
-                color: tone.construct,
+                flex: 1,
+                fontFamily: serif,
+                fontSize: 54,
+                fontWeight: 600,
                 whiteSpace: "nowrap",
               }}
             >
-              sqs:SendMessage
+              <span style={{ color: NOTE[s.kind] }}>{s.word}</span> {s.rest}
             </div>
-            <div
-              style={{
-                position: "absolute",
-                left: 278,
-                top: y(7) + 6,
-                fontFamily: hand,
-                fontSize: 36,
-                color: tone.construct,
-                whiteSpace: "nowrap",
-              }}
+            <svg width={110} height={20}>
+              <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
+            </svg>
+            <Sticky
+              kind={s.kind}
+              w={230}
+              h={170}
+              size={38}
+              tilt={s.kind === "command" ? 1.5 : -1.5}
             >
-              batchSize: 10
+              {s.note}
+            </Sticky>
+            <div style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}>
+              {s.what}
             </div>
           </div>
-        </div>
-      );
-    },
-  },
-  {
-    id: "infra",
-    act: "Infrastructure",
-    title: "The configuration is derived from the code",
-    heading: "The configuration is derived from the code",
-    notes:
-      "And this graph isn't a picture, it's what gets deployed. You've all written the YAML on the right by hand. Here nobody writes it. The resource becomes an SQS queue with that timeout. The send binding becomes an IAM statement on whatever hosts this code: allow SendMessage, on this queue and nothing else. The consumer becomes an event source mapping with that batch size. Each binding asks for exactly the access it uses, so least privilege is the default. And the policy can't drift from the code, because it's derived from the code.",
-    build: "Highlight each line in turn and draw its connector and YAML block.",
-    body: () => {
-      // Line centres of the code block at size 26: 45 + 40 * (0-based line).
-      const y = (line: number) => 45 + 40 * line;
-      const GAP = 110;
-      return (
-        <div style={{ display: "flex", alignItems: "flex-start" }}>
-          <Code
-            code={K.EXTEND}
-            size={26}
-            labelWidth={0}
-            marks={[
-              { find: 'AWS.SQS.Queue("Jobs", {', t: "iac" },
-              { find: "AWS.SQS.SendMessage(jobs)", t: "construct" },
-              { find: "AWS.SQS.consumeQueueMessages(", t: "construct" },
-              { find: "{ batchSize: 10 }", t: "construct" },
-            ]}
-          />
-          <div style={{ position: "relative", width: GAP + 800, height: 650, flexShrink: 0 }}>
-            <svg width={GAP} height={650} style={{ position: "absolute", left: 0, top: 0 }}>
-              {DERIVED.map((d) => (
-                <path
-                  key={d.title}
-                  d={`M0,${y(d.line)} C${GAP * 0.55},${y(d.line)} ${GAP * 0.45},${d.top + 88} ${GAP},${d.top + 88}`}
-                  fill="none"
-                  stroke={tone[d.t]}
-                  strokeWidth={3}
-                />
-              ))}
-            </svg>
-            {DERIVED.map((d) => (
-              <div
-                key={d.title}
-                style={{
-                  position: "absolute",
-                  left: GAP,
-                  top: d.top,
-                  width: 800,
-                  height: 176,
-                  boxSizing: "border-box",
-                  padding: "14px 28px",
-                  background: brand.bgElevated,
-                  border: `1px solid ${brand.border}`,
-                  borderLeft: `6px solid ${tone[d.t]}`,
-                  borderRadius: 10,
-                  fontFamily: mono,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 19,
-                    letterSpacing: 2,
-                    textTransform: "uppercase",
-                    color: tone[d.t],
-                    marginBottom: 4,
-                  }}
-                >
-                  {d.title}
-                </div>
-                {d.yaml.map(([key, value]) => (
-                  <div key={key} style={{ fontSize: 28, lineHeight: 1.4, whiteSpace: "pre" }}>
-                    <span style={{ color: brand.fgMuted }}>{key}</span>
-                    {value}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      );
-    },
-  },
-  {
-    id: "phases",
-    act: "Infrastructure",
-    title: "The constructor runs in two phases",
-    heading: "The constructor runs in two phases",
-    notes:
-      "So when does this code run? Twice. The body of the constructor, the gold part, runs at deploy. Nothing is live yet. Each yield just records a node or an edge, and that's where the configuration on the last slide came from. Then the same body runs again when the deployed function starts. This time each yield hands back something real: the queue, a client that can send to it. The blue part, the methods, only ever runs in the deployed function, once per request. One piece of code, two phases. That's how the infrastructure and the code that uses it can never disagree: they're the same lines.",
-    build: "Light up the gold block twice, once per phase, then the blue block.",
-    body: () => {
-      // Line centres of the code block at size 26: 45 + 40 * (0-based line).
-      const y = (line: number) => 45 + 40 * line;
-      const GAP = 110;
-      const cards: {
-        t: Tone;
-        from: number;
-        top: number;
-        h: number;
-        name: string;
-        rows: [string, string][];
-      }[] = [
-        {
-          t: "construct",
-          from: 5,
-          top: 60,
-          h: 290,
-          name: "construct",
-          rows: [
-            ["at deploy", "records the graph: resources and bindings"],
-            ["at startup", "builds the real clients"],
-          ],
-        },
-        {
-          t: "runtime",
-          from: 12,
-          top: 430,
-          h: 190,
-          name: "runtime",
-          rows: [["per request", "uses what the constructor took"]],
-        },
-      ];
-      return (
-        <div style={{ display: "flex", alignItems: "flex-start" }}>
-          <Code
-            code={K.EXTEND}
-            size={26}
-            labelWidth={0}
-            tints={[
-              { lines: [2, 10], t: "construct" },
-              { lines: [12, 14], t: "runtime" },
-            ]}
-          />
-          <div style={{ position: "relative", width: GAP + 800, height: 650, flexShrink: 0 }}>
-            <svg width={GAP} height={650} style={{ position: "absolute", left: 0, top: 0 }}>
-              {cards.map((c) => (
-                <path
-                  key={c.name}
-                  d={`M0,${y(c.from)} C${GAP * 0.55},${y(c.from)} ${GAP * 0.45},${c.top + c.h / 2} ${GAP},${c.top + c.h / 2}`}
-                  fill="none"
-                  stroke={tone[c.t]}
-                  strokeWidth={3}
-                />
-              ))}
-            </svg>
-            {cards.map((c) => (
-              <div
-                key={c.name}
-                style={{
-                  position: "absolute",
-                  left: GAP,
-                  top: c.top,
-                  width: 800,
-                  height: c.h,
-                  boxSizing: "border-box",
-                  padding: "22px 32px",
-                  background: brand.panel,
-                  borderLeft: `8px solid ${tone[c.t]}`,
-                  borderRadius: 14,
-                }}
-              >
-                <div style={{ fontFamily: serif, fontSize: 48, fontWeight: 600, color: tone[c.t] }}>
-                  {c.name}
-                </div>
-                {c.rows.map(([when, what]) => (
-                  <div key={when} style={{ marginTop: 14, fontSize: 32 }}>
-                    <span style={{ fontFamily: mono, fontSize: 26, color: tone[c.t] }}>{when}</span>
-                    <div>{what}</div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      );
-    },
-  },
-  {
-    id: "constructor",
-    act: "Infrastructure",
-    title: "Your own service: declare it once, implement it on R2",
-    heading: "Your own service: declare it once, implement it on R2",
-    notes:
-      "Now put an interface in front of it. Same Storage interface as before. This Layer builds it on an R2 bucket: it yields the bucket, a resource, and read access to it, a binding, and get closes over them. The interface says nothing about a bucket. But the Layer's type does. It still needs two things from whoever uses it: an implementation of that read binding, and a provider, which is the code that knows how to create an R2 bucket. So the Layer carries its infrastructure requirements with it.",
-    body: () => (
-      <Code
-        code={K.STORAGE_R2_TYPED}
-        size={26}
-        labelWidth={480}
-        tints={[
-          { lines: [6, 7], t: "construct" },
-          { lines: [8, 8], t: "runtime" },
-        ]}
-        marks={[
-          {
-            find: "Effect<File, NotFound>",
-            t: "good",
-            kind: "box",
-            label: "the interface: no bucket",
-          },
-          { find: 'R2.Bucket("Uploads")', t: "iac", label: "a resource" },
-          { find: "R2.ReadBucket(bucket)", t: "construct", label: "a binding: may read it" },
-          {
-            find: "R2.BucketRead | Provider<R2.Bucket>",
-            t: "bad",
-            label: "what this Layer still needs",
-          },
-        ]}
-      />
+        ))}
+      </Col>
     ),
   },
   {
-    id: "s3",
-    act: "Infrastructure",
-    title: "…or on S3: a different Layer, with different requirements",
-    heading: "…or on S3: a different Layer, with different requirements",
+    id: "twist",
+    center: true,
+    act: ROOM,
+    title: "You used to be the engineer. Now you're the business",
+    heading: "You used to be the engineer. Now you're the business",
     notes:
-      "And here's the same Storage on S3. Nothing that uses Storage changes. What changes is the Layer, and what it needs: an implementation of S3's GetObject, and a provider that can create an S3 bucket. So the difference between two clouds is in the Layer's requirements, and nowhere in the interface.",
-    body: () => (
-      <Code
-        code={K.STORAGE_S3_TYPED}
-        size={28}
-        labelWidth={460}
-        tints={[
-          { lines: [2, 3], t: "construct" },
-          { lines: [4, 4], t: "runtime" },
-        ]}
-        marks={[
-          {
-            find: "S3.GetObject(bucket)",
-            t: "construct",
-            label: "a different resource and binding",
-          },
-          {
-            find: "S3.GetObject | Provider<S3.Bucket>",
-            t: "bad",
-            label: "so it needs different things",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "api-worker",
-    act: "Infrastructure",
-    title: "A Worker picks the Layers and returns fetch",
-    heading: "A Worker picks the Layers and returns fetch",
-    notes:
-      "So far those are components. Now we wrap them in something that runs. A Worker is an effectful constructor too: its body yields Storage, the interface, and it returns fetch, which closes over it. Then at the bottom, one line provides the Layers: Storage on R2, and the implementation of the read binding it asked for. That line is the only place that knows which cloud. Swap it for the S3 Layer and this Worker reads from AWS. One requirement is still left over: the providers. Those go one level up.",
-    body: () => (
-      <Code
-        code={K.API_WORKER}
-        size={24}
-        labelWidth={440}
-        tints={[
-          { lines: [5, 5], t: "construct" },
-          { lines: [7, 10], t: "runtime" },
-        ]}
-        marks={[
-          { find: "yield* Storage", t: "good", label: "codes against the declaration" },
-          {
-            find: "StorageR2.pipe(Layer.provide(R2.ReadBucketBinding))",
-            t: "construct",
-            label: "Storage on R2, plus the binding it needs",
-          },
-        ]}
-      />
-    ),
+      "Now, this used to be a niche. It took a particular kind of consultant engineer to care about this stuff. But look at what's happened. Before, the business said what should happen, and you, the engineer, built it. Now you're the one saying what should happen, and an agent builds it. You changed seats. You're the manager now. So you sit there describing how the system should behave, and the agent tries to turn that into working software. And without something to hold on to, it trips over itself.",
+    build: "The 2013 row first. Then it fades, and the seats are relabelled.",
+    body: () => <Inverted />,
   },
   {
     id: "stack",
-    act: "Infrastructure",
-    title: "The Stack provides the providers",
-    heading: "The Stack provides the providers",
+    center: true,
+    title: "Alchemy: say what you want at every layer, and have it checked",
+    heading: "Alchemy: say what you want at every layer, and have it checked",
     notes:
-      "And the top level is one more effectful constructor: the Stack. It yields the Worker. What's still unsatisfied at this point is the providers: the code that creates a Worker, that creates a bucket. The Stack provides them, and now nothing is left. If I'd used the S3 Layer and only provided Cloudflare here, this wouldn't compile. So the type checker verifies the infrastructure is complete before anything deploys. Same shape three times now: a service, a program that runs, and the whole stack.",
-    body: () => (
-      <Code
-        code={K.API_STACK}
-        size={30}
-        labelWidth={480}
-        tints={[{ lines: [4, 4], t: "iac" }]}
-        marks={[
-          {
-            find: "Cloudflare.providers()",
-            t: "iac",
-            label: "satisfies Provider<R2.Bucket>, Provider<Worker>",
-          },
-          {
-            find: "yield* Api",
-            t: "construct",
-            label: "the Worker, and everything it closed over",
-          },
-        ]}
-      />
-    ),
+      "That's what Alchemy is for. It's a declarative programming framework for the whole stack. You declare what you want: the infrastructure at the bottom, the business domain in the middle, and AI on top. And because it's declared, something other than you can verify it. I'm not going to cover the AI layer today, there isn't time. We'll do the bottom two. And we'll start in the middle, with the domain, because that's where the sentences from the wall go.",
+    body: () => <Layers active={["domain", "infra"]} what={{ ai: "another talk" }} />,
   },
+
+  // ── Domain ─────────────────────────────────────────────────────────────
   {
-    id: "alchemy-deploy",
-    act: "Infrastructure",
-    title: "And now it deploys",
-    heading: "And now it deploys",
+    id: "wall-code",
+    center: true,
+    act: `${DOMAIN} · declare`,
+    title: "Alchemy Domain: every note on the wall is a declaration",
+    heading: "Alchemy Domain: every note on the wall is a declaration",
     notes:
-      "And that's a complete program, so deploy it. Alchemy runs the constructors, works out the plan, and creates the bucket and the Worker, with the binding between them. One command, and there's a URL. Nobody wrote a config file.",
-    build: "Type the command, then reveal the plan and the results line by line.",
+      "So let's start with Alchemy Domain. Here's the wall from the workshop again, and under each note is what it is in code. The blue note is a Domain.Command. The yellow one is a Domain.Aggregate. Orange is a Domain.Event, green is a Domain.View, purple is a Domain.Policy. That's the whole idea: the way you'd map a system out on a wall maps directly onto code. Nobody translates it into something else. Let's go through them with the sentence we had.",
+    build: "The wall first, as it was. Then the name appears under each note.",
     body: () => (
-      <div
-        style={{
-          fontFamily: mono,
-          fontSize: 34,
-          lineHeight: 1.6,
-          padding: "36px 52px",
-          width: 1300,
-          background: brand.bgElevated,
-          border: `1px solid ${brand.border}`,
-          borderRadius: 14,
-          whiteSpace: "pre",
-        }}
-      >
-        {TERMINAL.map(([mark, text, t], i) => (
-          <div key={i} style={{ minHeight: "1.6em" }}>
-            <span style={{ color: t ? tone[t] : brand.fgDim }}>{mark}</span>
-            <span
-              style={{ color: mark === "$ " ? brand.fg : t === "muted" ? brand.fgMuted : brand.fg }}
+      <div style={{ position: "relative", width: 1440, height: 580 }}>
+        {WALL.map((n) => (
+          <div key={n.text} style={{ position: "absolute", left: n.x, top: n.y, width: 250 }}>
+            <Sticky kind={n.kind} tilt={n.tilt} size={n.text.length > 24 ? 33 : 42}>
+              {n.text}
+            </Sticky>
+            <div
+              style={{
+                marginTop: 18,
+                textAlign: "center",
+                fontFamily: mono,
+                fontSize: 25,
+                whiteSpace: "nowrap",
+                color: NOTE[n.kind],
+              }}
             >
-              {text}
-            </span>
+              Domain.{n.kind[0]!.toUpperCase() + n.kind.slice(1)}
+            </div>
           </div>
         ))}
       </div>
     ),
   },
   {
-    id: "layer-domain",
-    title: "The middle layer: the domain model",
-    heading: "The middle layer: the domain model",
+    id: "command",
+    act: `${DOMAIN} · declare`,
+    title: '"When they withdraw…": a command, then an event or a refusal',
+    heading: '"When they withdraw…": a command, then an event or a refusal',
     notes:
-      "So that's the bottom layer: effectful constructors abstracting the infrastructure. Up one. The domain model is the business itself: its rules and its behaviour. It doesn't know which cloud it's on. It reaches the layer below only through interfaces, and Layers plug the two together.",
-    build: "Raise and light the active platform; the others stay dim.",
-    body: () => <Layers active="domain" />,
-  },
-  {
-    id: "domain-intro",
-    act: "The domain, built on top",
-    title: "A domain model: the business, in its own terms",
-    heading: "A domain model: the business, in its own terms",
-    notes:
-      "Alchemy Domain models a business in its own terms. A command asks for a change: withdraw money. An aggregate decides, and what happened is recorded as an event: money withdrawn. Then three things follow each event. A view answers questions. A projection feeds your own stores. A policy decides what happens next. And a saga runs a process that takes several steps, as an Effect workflow, sending commands as it goes. Five building blocks. Let's look at each, and watch where the effectful constructor shows up.",
+      "When the customer withdraws 80. In Alchemy that's just schemas. A command, WithdrawMoney: what it carries, which events it may record, how it can be refused. Then an event, MoneyWithdrawn, in the past tense, because it's a fact. And an error, which I call a rejection: InsufficientFunds, and it carries the evidence. These are the business's words. Read the names to the manager in that meeting and they'd say: yes, that's what happens.",
     body: () => (
-      <DomainGraph
-        nodes={[
-          {
-            id: "c",
-            kind: "command",
-            label: "WithdrawMoney",
-            type: "a command: a request",
-            col: 0,
-            row: 1,
-          },
-          {
-            id: "a",
-            kind: "aggregate",
-            label: "Account",
-            type: "an aggregate: decides",
-            col: 1,
-            row: 1,
-          },
-          {
-            id: "e",
-            kind: "event",
-            label: "MoneyWithdrawn",
-            type: "an event: what happened",
-            col: 2,
-            row: 1,
-          },
-          {
-            id: "v",
-            kind: "view",
-            label: "AccountSummary",
-            type: "a view: answers reads",
-            col: 3,
-            row: 0,
-          },
-          {
-            id: "p",
-            kind: "projection",
-            label: "Ledger",
-            type: "a projection: feeds stores",
-            col: 3,
-            row: 1,
-          },
-          {
-            id: "f",
-            kind: "policy",
-            label: "FraudReview",
-            type: "a policy: what happens next",
-            col: 3,
-            row: 2,
-          },
-          {
-            id: "s",
-            kind: "saga",
-            label: "ExecuteTransfer",
-            type: "a saga: an Effect workflow",
-            col: 1,
-            row: 2,
-          },
+      <Noted
+        code={K.COMMAND}
+        size={23}
+        w={190}
+        tints={[
+          { lines: [1, 6], t: "runtime" },
+          { lines: [8, 11], t: "domain" },
+          { lines: [13, 16], t: "bad" },
         ]}
-        edges={[
-          { from: "c", to: "a" },
-          { from: "a", to: "e" },
-          { from: "e", to: "v" },
-          { from: "e", to: "p" },
-          { from: "e", to: "f" },
-          { from: "s", to: "a", label: "sends commands" },
+        pins={[
+          {
+            find: "Domain.Command(",
+            kind: "command",
+            text: "Withdraw money",
+            say: "when: it can be refused",
+          },
+          {
+            find: "Domain.Event(",
+            kind: "event",
+            text: "Money withdrawn",
+            say: "then: a fact, past tense",
+          },
+          {
+            find: "Domain.Rejection(",
+            kind: "rejection",
+            text: "Insufficient funds",
+            say: "or: a refusal, with the evidence",
+          },
         ]}
       />
     ),
   },
-  {
-    id: "rules",
-    act: "The domain, built on top",
-    title: "The aggregate decides: a declaration, and nothing else",
-    heading: "The aggregate decides: a declaration, and nothing else",
+  keep("rules", {
+    act: `${DOMAIN} · declare`,
+    title: '"Given the account, when they withdraw, then refuse it or record it"',
     notes:
-      "First, the aggregate. It holds the rules. Given the account's state and a command, it decides: refuse, or record these events. And notice there's no Layer here. An aggregate is the one building block that never gets one. No yield, no constructor. The only way to reach the outside world is an effectful constructor, and this doesn't have one, so it can't. The rules of the bank are pure, and that's a guarantee, not a convention. Hold on to that for the end of the talk.",
+      "Then we take those and define an aggregate. Aggregate is a fancy word. Think of it as a domain object: one piece of state you can address by key, with a state machine over it, and a boundary inside which everything is consistent. And how it changes is a pure function. It takes the current state and a command, and returns either a rejection or the events. That's the given in our sentence: given the account, when a withdrawal, then refuse it or record it. And notice there's no yield anywhere. No database, no dependencies. Hold on to that.",
     body: () => (
-      <Code
+      <Noted
         code={K.AGGREGATE}
-        size={26}
-        labelWidth={420}
+        size={23}
         tints={[{ lines: [5, 12], t: "domain" }]}
-        marks={[
-          { find: "decide", t: "domain", label: "state and a command in, events or a refusal out" },
+        marks={[{ find: "decide", t: "domain" }]}
+        pins={[
+          { find: "Domain.Aggregate(", kind: "aggregate", text: "Account", say: "who decides" },
+          {
+            find: "WithdrawMoney: (account, cmd)",
+            kind: "command",
+            text: "Withdraw money",
+            say: "given the state, when this",
+          },
           {
             find: "new InsufficientFunds",
-            t: "bad",
-            label: "no yield: no edges, so no side effects",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "view",
-    act: "The domain, built on top",
-    title: "A view answers questions: a pure fold, and who may read it",
-    heading: "A view answers questions: a pure fold, and who may read it",
-    notes:
-      "A view folds events into an answer: this account's owner and balance. The fold is pure, so it's in the declaration, like the aggregate's rules. But clients read a view, so something has to decide who may. That touches the world, so it goes in a Layer: the constructor yields an access-control service, once, and returns the check that runs on every read. Pure part in the declaration, everything else in a constructor.",
-    body: () => (
-      <Code
-        code={K.VIEW}
-        size={23}
-        labelWidth={420}
-        tints={[
-          { lines: [6, 9], t: "good" },
-          { lines: [14, 14], t: "construct" },
-          { lines: [16, 18], t: "runtime" },
-        ]}
-        marks={[
-          { find: "evolve", t: "good", label: "the fold: pure, in the declaration" },
-          { find: "yield* AccessControl", t: "construct", label: "takes a service, once" },
-          {
-            find: "Effect.fn(function* (request, summary)",
-            t: "runtime",
-            label: "who may read: runs on every read",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "projection",
-    act: "The domain, built on top",
-    title: "A projection feeds your stores: here's the constructor",
-    heading: "A projection feeds your stores: here's the constructor",
-    notes:
-      "A projection is different. It writes events somewhere you can query, so it has to touch the world, and here's the constructor. The declaration says which events it follows. The Layer yields a LedgerStore, once, and returns the handler that records each batch. And LedgerStore is exactly the kind of service we built earlier: an interface, with a Layer on a database behind it.",
-    body: () => (
-      <Code
-        code={K.PROJECTION}
-        size={26}
-        labelWidth={440}
-        tints={[
-          { lines: [1, 5], t: "good" },
-          { lines: [9, 9], t: "construct" },
-          { lines: [10, 12], t: "runtime" },
-        ]}
-        marks={[
-          { find: "Domain.Projection(", t: "good", label: "the declaration: which events" },
-          { find: "yield* LedgerStore", t: "construct", label: "takes a store, once" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "policy",
-    act: "The domain, built on top",
-    title: "A policy decides what happens next",
-    heading: "A policy decides what happens next",
-    notes:
-      "A policy reacts to an event. The declaration says what it reacts to: an account's daily outflow was exceeded. The Layer says what to do, and it's an effectful constructor again: it yields a fraud-scoring service and the accounts, once, and returns the handler that runs for each event.",
-    body: () => (
-      <Code
-        code={K.POLICY_LIVE}
-        size={22}
-        labelWidth={440}
-        tints={[
-          { lines: [1, 4], t: "good" },
-          { lines: [8, 9], t: "construct" },
-          { lines: [11, 14], t: "runtime" },
-        ]}
-        marks={[
-          { find: "Domain.Policy(", t: "good", label: "the declaration: what it reacts to" },
-          { find: "yield* FraudCheck", t: "construct", label: "takes an outside service, once" },
-          {
-            find: "Effect.fn(function* ({ source, event })",
-            t: "runtime",
-            label: "runs for each event",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "saga",
-    act: "The domain, built on top",
-    title: "A saga is an Effect workflow",
-    heading: "A saga is an Effect workflow",
-    notes:
-      "And a saga is a process that takes several steps, like moving money between two accounts. It's declared like the others, and its Layer is an effectful constructor: it yields the accounts, once, and returns the process. The process is an Effect workflow. Each step is an Activity, so it's durable: if the process restarts, a finished step isn't run again. And a step can carry a compensation. The debit's compensation is a refund. If the credit is refused, the workflow fails and the refund runs, so money is never lost in between. So across the whole domain model the rule holds: if it's pure, it's in the declaration. If it touches anything, it's in an effectful constructor.",
-    body: () => (
-      <Code
-        code={K.SAGA}
-        size={20}
-        labelWidth={420}
-        tints={[
-          { lines: [3, 3], t: "construct" },
-          { lines: [5, 22], t: "runtime" },
-        ]}
-        marks={[
-          { find: "yield* Account", t: "construct", label: "takes the accounts, once" },
-          { find: "Activity.make({", t: "runtime", label: "a step: durable, never run twice" },
-          {
-            find: "ExecuteTransfer.withCompensation(",
-            t: "bad",
-            label: "its undo, if a later step fails",
-          },
-          { find: 'name: "credit"', t: "runtime", label: "if this is refused, the refund runs" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "layer-ai",
-    title: "The top layer: AI",
-    heading: "The top layer: AI",
-    notes:
-      "Up one more. The top layer is AI: agentic processes that work across everything below. They call the domain's commands, they use tools, they run code in sandboxes. And it's built the way the other two were.",
-    build: "Raise and light the active platform; the others stay dim.",
-    body: () => <Layers active="ai" />,
-  },
-  {
-    id: "tool",
-    act: "AI, across all of it",
-    title: "Giving AI a tool: a declaration and a constructor",
-    heading: "Giving AI a tool: a declaration and a constructor",
-    notes:
-      "Start with a tool. A tool's declaration is its name and its arguments, which is all the model sees. Its implementation is an effectful constructor: it yields a bucket and permission to write to it, once, and returns the function that runs on every call. The model can call the tool. It can't see the bucket.",
-    body: () => (
-      <Code
-        code={K.TOOL}
-        size={26}
-        labelWidth={440}
-        tints={[
-          { lines: [5, 5], t: "construct" },
-          { lines: [7, 9], t: "runtime" },
-        ]}
-        marks={[
-          {
-            find: "AWS.S3.PutObject(yield* Statements)",
-            t: "construct",
-            label: "takes a bucket and its permission, once",
+            kind: "rejection",
+            text: "Insufficient funds",
+            say: "then refuse it",
           },
           {
-            find: "Effect.fn(function* ({ accountId, markdown })",
-            t: "runtime",
-            label: "returns what runs per call",
+            find: "new MoneyWithdrawn",
+            kind: "event",
+            text: "Money withdrawn",
+            say: "or record it. No yield: it\u2019s pure",
           },
         ]}
+        w={180}
+        h={112}
       />
     ),
-  },
-  {
-    id: "gateway",
-    act: "AI, across all of it",
-    title: "Giving AI a sandbox: add one Layer",
-    heading: "Giving AI a sandbox: add one Layer",
+  }),
+  keep("story", {
+    act: `${DOMAIN} · verify`,
+    title: '"Given 50, when Sam withdraws 80, it\'s refused", as a test',
     notes:
-      "An agent also needs somewhere to run code, and that's a sandbox. A sandbox runs code you don't trust: an agent's shell, a model's tool calls. Say it needs to create a GitHub issue. Normally the binding's token would sit in the sandbox's environment, where anything in there can read it. Look at this program. It's the one you'd write for a Worker: yield the binding, use it in fetch. The only new thing is one Layer at the bottom: a sandbox gateway. That deploys a small Worker next to the sandbox, and moves the bindings to it.",
+      "Now, when I'm sitting there saying this to my agent, it turns into those definitions. But more interestingly, it turns directly into this. A story test. Given an account with 50 in it. When Sam withdraws 80. It's rejected: balance 50, requested 80. That's the sentence from the meeting, and it runs against the real model, in memory, with nothing deployed. Back in that meeting I could have handed this to the manager. And the manager is you now. So the agent hands you this, and you look at it and say: yes, that's what I meant. Agents are very good at writing these, and they're very easy for a human to review.",
     body: () => (
-      <Code
-        code={K.SANDBOX}
-        size={23}
-        labelWidth={440}
-        tints={[
-          { lines: [5, 5], t: "construct" },
-          { lines: [7, 10], t: "runtime" },
-        ]}
-        marks={[
-          {
-            find: "GitHub.CreateIssue(MyRepo)",
-            t: "construct",
-            label: "the same binding as in a Worker",
-          },
-          {
-            find: "Layer.provide(Cloudflare.Workers.SandboxGateway)",
-            t: "bad",
-            label: "the only new line",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "three-places",
-    act: "AI, across all of it",
-    title: "One line, run in three places",
-    heading: "One line, run in three places",
-    notes:
-      "Here's what that Layer does. You saw the constructor run in two phases: at deploy, and in the host. A gateway adds a third, running the very same code, and this one line means something different in each. At deploy, the GitHub token goes to the gateway, not the sandbox. In the gateway, it builds the real client, and keeps it. In the sandbox, it's a stand-in that calls the gateway. So the untrusted code can create an issue, and it never holds the token. I didn't change the program. The constructor just ran in one more place.",
-    body: () => (
-      <div style={{ display: "flex", flexDirection: "column", gap: 20, alignItems: "center" }}>
-        <Code code={K.SANDBOX_LINE} size={34} />
-        <div
-          style={{ display: "flex", flexDirection: "column", gap: 16, width: 1500, marginTop: 20 }}
-        >
-          {PLACES.map((x) => (
-            <div
-              key={x.where}
-              style={{
-                display: "flex",
-                alignItems: "baseline",
-                gap: 28,
-                padding: "22px 36px",
-                background: brand.panel,
-                borderRadius: 14,
-                borderLeft: `8px solid ${tone[x.t]}`,
-              }}
-            >
-              <span
-                style={{
-                  fontFamily: serif,
-                  fontSize: 50,
-                  fontWeight: 600,
-                  color: tone[x.t],
-                  width: 440,
-                  flexShrink: 0,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {x.where}
-              </span>
-              <span style={{ fontSize: 36 }}>{x.what}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: "process",
-    act: "AI, across all of it",
-    title: "An AI process: prose that mentions the declarations",
-    heading: "An AI process: prose that mentions the declarations",
-    notes:
-      "And a process sits on top of all of it. This one is a little different: there's no constructor to write. It's prose, and each mention is one of the declarations we've seen: a command of the bank, a tool. So the document is type-checked, and the agent can only do what it mentions. You provide its tools and its sandbox as Layers, like everything else, and it deploys in a Worker.",
-    body: () => (
-      <Code
-        code={K.PROCESS}
-        size={30}
-        labelWidth={440}
-        tints={[{ lines: [8, 10], t: "ai" }]}
-        marks={[
-          { find: "Bank.DepositMoney", t: "domain", label: "a command of the bank" },
-          { find: "SaveStatement", t: "ai", label: "a tool" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "layer-all",
-    title: "Three layers, one type-safe stack",
-    heading: "Three layers, one type-safe stack",
-    notes:
-      "So that's a whole service. Agentic processes on top. The business in the middle. Infrastructure underneath. Three layers, and every piece in every one of them is a declaration and an effectful constructor. So it's one program. It type-checks as one unit, and it deploys as one unit. And because of that, there's one more thing we can do with it, and it's the one I'm most excited about: we can verify it as one unit.",
-    build: "Raise and light the active platform; the others stay dim.",
-    body: () => <Layers active="all" />,
-  },
-  {
-    id: "story",
-    act: "Verify · story tests",
-    title: "In a test: swap the Layers, keep the graph",
-    heading: "In a test: swap the Layers, keep the graph",
-    notes:
-      "Start with tests. Every edge to the outside world lives in a constructor, so a test swaps the constructors. The ledger in memory, the fraud service stubbed. Then a story runs the real model: given an account with 50 in it, when Sam withdraws 80, it's refused, and the refusal says why. It reads like the conversation you'd have with the person who does the work, and nothing was deployed to run it.",
-    body: () => (
-      <Col gap={24}>
+      <Col gap={24} align="flex-start">
         <Code
           code={K.STORY_MAKE}
           size={24}
           labelWidth={420}
           marks={[
-            { find: "MemoryLedgerStore", t: "construct", label: "another Layer for the same node" },
+            { find: "MemoryLedgerStore", t: "construct", label: "the ledger, in memory" },
             {
               find: "stub: [FraudCheck, Payments]",
               t: "construct",
@@ -1224,323 +918,403 @@ export const slides: Slide[] = [
             },
           ]}
         />
-        <Code
+        <Noted
           code={K.STORY}
           size={24}
-          labelWidth={420}
-          marks={[
-            { find: "Story.given", t: "muted", label: "given this history" },
-            { find: "Story.when", t: "runtime", label: "when this is asked" },
-            { find: "Story.rejected", t: "bad", label: "then it's refused" },
+          pins={[
+            { find: "Story.given", kind: "event", text: "Money deposited", say: "given" },
+            { find: "Story.when", kind: "command", text: "Withdraw money", say: "when" },
+            { find: "Story.rejected", kind: "rejection", text: "Insufficient funds", say: "then" },
           ]}
+          w={170}
+          h={92}
         />
       </Col>
     ),
-  },
-  {
-    id: "invariants",
-    act: "Verify · invariants",
-    title: "Pure code can be read by a solver: say what must always be true",
-    heading: "Pure code can be read by a solver: say what must always be true",
+  }),
+  keep("policy", {
+    act: `${DOMAIN} · declare`,
+    title: '"Whenever daily outflow is exceeded, then review it for fraud"',
     notes:
-      "Now the part I've been building to. Remember the aggregate: no yield, so no side effects. Pure code can be read by a solver. So you state what must always be true: an account is never overdrawn, a closed account stays closed. One test asks for all of it to be verified. Whatever sits behind a constructor is treated as something that can answer anything.",
+      "The business keeps talking. Whenever an account's daily outflow is exceeded, review it for fraud. That's a policy, the purple note. Whenever this event happens: daily outflow exceeded. Then do this: score it, and if it's risky, send a command, freeze the account. So you get a flywheel. Commands record events, events trigger policies, policies send commands, and it runs on its own. And notice where the outside world is. The sentence is the declaration. The fraud service is in a Layer.",
     body: () => (
-      <Col gap={28} align="center">
-        <Code
-          code={K.INVARIANTS}
-          size={28}
-          labelWidth={420}
-          marks={[
-            { find: "NeverOverdrawn", t: "good", label: "about every state" },
-            { find: "AClosedAccountStaysClosed", t: "good", label: "about every change" },
-          ]}
-        />
-        <Code code={K.VERIFY} size={28} />
+      <Noted
+        code={K.POLICY_LIVE}
+        size={21}
+        tints={[
+          { lines: [1, 4], t: "ai" },
+          { lines: [8, 9], t: "construct" },
+        ]}
+        marks={[{ find: "yield* FraudCheck", t: "construct" }]}
+        pins={[
+          {
+            find: "Domain.Policy(",
+            kind: "policy",
+            text: "Whenever daily outflow is exceeded, review for fraud",
+            say: "whenever…, then…",
+          },
+          {
+            find: "on: [DailyOutflowExceeded]",
+            kind: "event",
+            text: "Daily outflow exceeded",
+            say: "whenever this happens",
+          },
+          {
+            find: "new FreezeAccount",
+            kind: "command",
+            text: "Freeze account",
+            say: "then do this",
+          },
+        ]}
+        h={140}
+      />
+    ),
+  }),
+  keep("saga", {
+    act: `${DOMAIN} · declare`,
+    title: '"When money moves: debit, then credit. If that fails, undo it"',
+    notes:
+      "And then they say something with several steps in it. When money moves between two accounts: debit one, then credit the other. And if the credit fails, undo the debit. That's a saga. Read the code like the sentence. When a transfer starts. Then debit the sender. And if anything after this fails, here's how to undo it: a refund. Then credit the receiver. You didn't write the error handling. You declared what undoing means, and it runs as an Effect workflow, so each step happens once, even if the process restarts.",
+    body: () => (
+      <Code
+        code={K.SAGA}
+        size={20}
+        labelWidth={440}
+        tints={[
+          { lines: [6, 9], t: "runtime" },
+          { lines: [10, 17], t: "bad" },
+          { lines: [19, 22], t: "runtime" },
+        ]}
+        marks={[
+          {
+            find: "Effect.fn(function* ({ key, from, to, amount })",
+            t: "construct",
+            label: "when money moves",
+          },
+          { find: 'name: "debit"', t: "runtime", label: "then debit one account" },
+          {
+            find: "ExecuteTransfer.withCompensation(",
+            t: "bad",
+            label: "if a later step fails, undo it",
+          },
+          { find: 'name: "credit"', t: "runtime", label: "then credit the other" },
+        ]}
+      />
+    ),
+  }),
+  keep("invariants", {
+    act: `${DOMAIN} · verify`,
+    title: '"And an account must never be overdrawn"',
+    notes:
+      "Here's where it gets interesting. The business leader says: an account must never be overdrawn. Don't you dare. That's not an example, it's a promise about every case. So you write it down, as an invariant on the aggregate. And because the aggregate is a pure function, we can run it through formal verification. It reads the code and checks every branch with a solver, and it explores sequences of commands. You run it as part of your tests: one line.",
+  }),
+  keep("proved", {
+    act: `${DOMAIN} · verify`,
+    title: "Then it's verified: for every state and every input",
+    notes:
+      "And you get this back. Every invariant, for every state and every input, after any number of commands. Nobody picked an amount to withdraw. A solver showed there's no way the account ends up in that state.",
+  }),
+  {
+    id: "broken",
+    act: `${DOMAIN} · verify`,
+    title: "And when you get it wrong, it finds the story that breaks the rule",
+    heading: "And when you get it wrong, it finds the story that breaks the rule",
+    notes:
+      "And if you mess up, or your agent does, the invariant finds you. You don't just get a red cross. You get the shortest sequence of commands that breaks the rule. Here a shop says no order is ever held, and a policy holds one whenever the risk service says it's risky. And then it writes that sequence out as a story. Same given, when, then. So that goes straight back to your agent. It pastes the story in as a regression test, fixes the code, and runs it again. Everything started as a sentence someone said, and every step from there is checked.",
+    body: () => <Report />,
+  },
+
+  {
+    id: "grounding",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "So far it's only a model. Now it has to live in the world",
+    heading: "So far it's only a model. Now it has to live in the world",
+    notes:
+      "OK, great. I've got this little domain model. It's declared, it's verified, and it's completely isolated. It isn't running anywhere, and it isn't connected to anything. Until it is, it's theoretical. So now I need to ground it in the world. It needs somewhere to run. It needs a store to write its events to, and a way for people to ask it questions. That policy needs a real fraud service. And those privacy rules need real keys. In Alchemy, every one of those connections is a Layer. Let's plug them in, one at a time.",
+    build: "The model alone first. Then each box arrives, and its dashed line reaches in.",
+    body: () => <Grounding />,
+  },
+
+  // ── The domain, on infrastructure ──────────────────────────────────────
+  {
+    id: "platforms",
+    act: `${DOMAIN} · deploy`,
+    title: "Now it has to run somewhere: where is one Layer",
+    heading: "Now it has to run somewhere: where is one Layer",
+    notes:
+      "That's all well and good. But no real system is just a few state machines. There's always the outside world. So this is where we come down to infrastructure. I've got a domain model, and I want to run it somewhere. In Alchemy, infrastructure is provided as Layers. So where the model runs is one Layer. Cloudflare Durable Objects. Rivet. Effect Cluster. And under Effect Cluster, where the runners live: ECS on AWS, Compute Engine on GCP, Fly, Kubernetes, Hetzner. The model, its stories and its proofs don't change.",
+    body: () => (
+      <Col gap={22} align="flex-start">
+        <Diff lines={SWAP} size={25} width={1020} />
+        <Diff lines={CLOUD} size={25} width={1020} />
       </Col>
     ),
   },
-  {
-    id: "proved",
-    act: "Verify · invariants",
-    title: "Verified: for every state and every input",
-    heading: "Verified: for every state and every input",
+  keep("projection", {
+    act: `${DOMAIN} · deploy`,
+    title: '"Whenever money moves, write it to the ledger"',
     notes:
-      "And this is what comes back. Proved: for every state and every input, after any number of commands. Nobody picked an amount to withdraw. A solver read the TypeScript and showed no input breaks the rule. The rules that span many instances are checked by running every sequence of commands. So before any infrastructure exists, the business logic is verified.",
+      "Next: eventually you have to break out of the model and send its events to some other system. Say a ledger in a database, because that store is good at one particular query. That's a projection. You declare which events it takes. And you implement it as a Layer: grab your LedgerStore, take a batch of events, write them. That's it.",
+  }),
+  {
+    id: "query",
+    act: `${DOMAIN} · deploy`,
+    title: '"When a customer asks, show them their ledger"',
+    heading: '"When a customer asks, show them their ledger"',
+    notes:
+      "And to go full circle: a query. It's the read side. You declare what it takes and what it returns, and the Layer reads through the very LedgerStore the projection writes to. waitsFor says: don't answer until the ledger has caught up. So that's a read-only interface someone can call, over a store you chose. And LedgerStore itself is just an interface. A Layer puts it on D1, or Postgres, or memory in a story.",
     body: () => (
-      <div
-        style={{
-          fontFamily: mono,
-          fontSize: 30,
-          lineHeight: 1.7,
-          padding: "36px 48px",
-          background: brand.bgElevated,
-          border: `1px solid ${brand.border}`,
-          borderRadius: 14,
-          whiteSpace: "pre",
+      <Code
+        code={K.QUERY}
+        size={27}
+        labelWidth={440}
+        marks={[
+          { find: "Domain.Query(", t: "domain", label: "what it takes, and what it returns" },
+          { find: "waitsFor: [Ledger]", t: "domain", label: "after the projection has caught up" },
+          {
+            find: "yield* LedgerStore",
+            t: "construct",
+            label: "the store the projection writes to",
+          },
+        ]}
+      />
+    ),
+  },
+  {
+    id: "sealed",
+    act: `${DOMAIN} · deploy`,
+    title: '"When a customer asks to be forgotten, forget them"',
+    heading: '"When a customer asks to be forgotten, forget them"',
+    notes:
+      "There are other things a business has to say about its system. Privacy is a big one. Say legal walks into the room: when a customer asks to be forgotten, we have to forget them. That's GDPR. And the engineers panic, because events are facts. You never change them, and they're in every backup. Here's how you declare it. An address is a Domain.Sealed. You put it in your schema like any other field. It's encrypted under a key that belongs to that one customer. The model stores it and carries it, and can't read it.",
+    body: () => (
+      <Noted
+        code={K.SEALED}
+        size={26}
+        marks={[{ find: "Domain.Sealed(Schema.String)", t: "construct" }]}
+        pins={[
+          {
+            find: "extends Domain.Event(",
+            kind: "event",
+            text: "Address set",
+            say: "recorded sealed: the model can\u2019t read it",
+          },
+          { find: "extends Domain.Command(", kind: "command", text: "Set address" },
+        ]}
+        w={180}
+        h={130}
+      />
+    ),
+  },
+  {
+    id: "shredding",
+    center: true,
+    act: `${DOMAIN} · deploy`,
+    title: "Every customer gets a key. Delete the key, and every copy is gone",
+    heading: "Every customer gets a key. Delete the key, and every copy is gone",
+    notes:
+      "Here's the idea. Every customer, every subject, gets a key of their own. Everything personal about them is encrypted under it: in the event, in the state, in last night's backup. So to forget Sam, you don't go hunting for every copy. You delete one key. Every copy is still there, and none of them can be opened. Alex is untouched. That's called crypto-shredding, and it's a common way to meet a GDPR deletion request.",
+    build: "Both rows open. Then Sam's key is struck out, and Sam's three copies go dark.",
+    body: () => <Shredding />,
+  },
+  {
+    id: "shred",
+    act: `${DOMAIN} · deploy`,
+    title: '"…then shred their key": one step of a saga',
+    heading: '"…then shred their key": one step of a saga',
+    notes:
+      "So in code, forgetting a customer is one step of a saga, the workflow we saw before. It gets the Vault, which holds the keys, and the step shreds this customer's key. It's an Activity, so it's durable: it happens once, even if the process restarts.",
+    body: () => (
+      <Code
+        code={K.SHRED}
+        size={28}
+        labelWidth={460}
+        marks={[
+          { find: "yield* Domain.Vault", t: "construct", label: "where the keys are: a Layer" },
+          { find: "Activity.make", t: "runtime", label: "a durable step of an Effect workflow" },
+          { find: "vault.shred(key)", t: "bad", label: "delete the customer's key" },
+        ]}
+      />
+    ),
+  },
+  {
+    id: "shred-story",
+    act: `${DOMAIN} · verify`,
+    title: '"Given an address, when the key is shredded, then nothing opens"',
+    heading: '"Given an address, when the key is shredded, then nothing opens"',
+    notes:
+      "And you can say that as a story too. When Sam sets an address, the query returns it. When Sam's key is shredded, the query returns nothing. You could read that to the lawyer.",
+    body: () => (
+      <Code
+        code={K.SHRED_STORY}
+        size={24}
+        labelWidth={330}
+        marks={[
+          { find: "Story.when", t: "runtime", label: "when Sam sets an address" },
+          { find: '{ address: "1 Main St" }),', t: "good", label: "then it opens" },
+          { find: "Story.shred(sam)", t: "bad", label: "when the key is shredded" },
+          { find: "{ address: null }", t: "good", label: "then nothing opens" },
+        ]}
+      />
+    ),
+  },
+  {
+    id: "keys",
+    act: `${DOMAIN} · deploy`,
+    title: "Where the keys live is your choice: a Layer",
+    heading: "Where the keys live is your choice: a Layer",
+    notes:
+      "And this is where infrastructure comes back in. Where do those keys live? You choose, and it's a Layer. In that story they were in memory. If you're smart, you store them in DynamoDB and have KMS make and wrap each customer's key. Or Firestore and Cloud KMS. Or Cloudflare, or Postgres. It's very declarative: you're just saying, I want Dynamo to store the keys and KMS to manage them. The sentence from legal didn't change, and neither did the model.",
+    body: () => <Diff lines={KEYS} size={25} width={1160} />,
+  },
+  {
+    id: "vault-aws",
+    act: `${DOMAIN} · deploy`,
+    title: "And that Layer declares its own infrastructure",
+    heading: "And that Layer declares its own infrastructure",
+    notes:
+      "Here's the AWS one in full, and look what's in it. A DynamoDB table. A KMS key. Those are resources: real infrastructure, declared right here next to the Layer that uses them. And at the bottom, the access it needs: get, put and delete an item, generate a data key, decrypt. Those are bindings. Nobody wrote an IAM policy, and nobody wrote any YAML. So a privacy rule that started as a sentence from legal ends up as a KMS key with exactly the right permissions. To see how, we have to go down a layer.",
+    body: () => (
+      <Code
+        code={K.VAULT_AWS}
+        size={25}
+        labelWidth={380}
+        tints={[
+          { lines: [1, 5], t: "iac" },
+          { lines: [11, 15], t: "runtime" },
+        ]}
+        marks={[
+          { find: "AWS.DynamoDB.Table(", t: "iac", label: "a resource" },
+          { find: "AWS.KMS.Key(", t: "iac", label: "a resource" },
+          {
+            find: "AWS.DynamoDB.GetItemHttp",
+            t: "runtime",
+            label: "bindings: only the access it needs",
+          },
+        ]}
+      />
+    ),
+  },
+
+  // ── Infrastructure ─────────────────────────────────────────────────────
+  keep("layer-infra", {
+    notes:
+      "The bottom layer is infrastructure: resources, and the bindings between them. It's declared the same way the domain is.",
+  }),
+  keep("extend", {
+    act: `${INFRA} · declare`,
+    title: "Declare resources, and the bindings between them",
+    notes:
+      "Here's infrastructure, declared. What you yield can be a resource: an SQS queue, with its settings. That's a node. And you can yield a binding, which is an edge to that node. This one says I may send to the queue. This one says I consume from it, ten messages at a time. And it returns an interface, enqueue, that closes over send. So the code on the left is the graph on the right. You didn't say how to create a queue, or in what order. You said what should exist.",
+  }),
+  keep("infra", {
+    act: `${INFRA} · declare`,
+    notes:
+      "And the configuration is derived from that. You've all written the YAML on the right by hand. Here nobody writes it. The resource becomes an SQS queue with that timeout. The send binding becomes an IAM statement on whatever hosts this code: allow SendMessage, on this queue and nothing else. The consumer becomes an event source mapping. Each binding asks for exactly the access it uses, so least privilege is the default, and the policy can't drift from the code, because it comes from the code.",
+  }),
+  {
+    id: "least-privilege",
+    act: `${INFRA} · verify`,
+    title: "Verified by the type checker: the code can't do more than it asked for",
+    heading: "Verified by the type checker: the code can't do more than it asked for",
+    notes:
+      "And what checks it. The binding asked for read access, so what it hands back is a read-only client. Try to add put, and it doesn't compile: there is no put on that client. So the policy and the code can't disagree in either direction. Your agent can't quietly use access it didn't ask for, and it finds out in the editor, not in production with an access denied. Least privilege isn't reviewed afterwards. It's a type error.",
+    body: () => (
+      <Failing
+        code={K.LEAST_PRIVILEGE}
+        size={32}
+        find="uploads.put(key, file)"
+        error={K.LEAST_PRIVILEGE_ERROR}
+        note="so the client has no put"
+        cause={{ find: "R2.ReadBucket(bucket)", label: "asks for read access" }}
+      />
+    ),
+  },
+  {
+    id: "stack-error",
+    act: `${INFRA} · verify`,
+    title: "Verified by the type checker: nothing the Stack needs is missing",
+    heading: "Verified by the type checker: nothing the Stack needs is missing",
+    notes:
+      "The Stack is the top of the program: it yields the Worker, and it lists the providers, the code that knows how to create each kind of resource. Because it yields the Worker, its type knows every resource underneath: a Worker, an R2 bucket. Take the providers away and it doesn't compile, and the error names what's missing. Same if you forget a binding's Layer. So an incomplete stack can't be deployed, because it can't be built.",
+    body: () => (
+      <Failing
+        code={K.STACK_NO_PROVIDERS}
+        size={36}
+        find="providers: Layer.empty"
+        error={K.STACK_ERROR}
+        note="the Stack knows every resource beneath it"
+      />
+    ),
+  },
+  {
+    id: "reconcile",
+    act: `${INFRA} · declare`,
+    title: "Declarative means reconciled: deploy makes the cloud match",
+    heading: "Declarative means reconciled: deploy makes the cloud match",
+    notes:
+      "And then it deploys. Alchemy compares the program with what's in the cloud, plans what has to change, and makes it so: the bucket, the Worker, and the binding between them. Run it again and nothing happens, because the program describes the end state, not the steps. That's what declarative buys you here. It's always safe to run, by you or by an agent.",
+    build: "Type the first command and reveal its output, then the second.",
+    body: () => <Terminal lines={AGAIN} />,
+  },
+  {
+    id: "deploy-test",
+    act: `${INFRA} · verify`,
+    title: "Verified by a test: deploy the Stack, use it, destroy it",
+    heading: "Verified by a test: deploy the Stack, use it, destroy it",
+    notes:
+      "And for what types can't tell you: does it work. Because the whole stack is one value, a test can deploy it. deploy(Stack) stands up a copy in a stage of its own, the test uses it the way a user would, over HTTP, and destroy takes it all down afterwards. Real cloud, real permissions, nothing shared and nothing left behind.",
+    body: () => (
+      <Code
+        code={K.DEPLOY_TEST}
+        size={25}
+        labelWidth={430}
+        marks={[
+          { find: "beforeAll(deploy(Stack))", t: "iac", label: "the same Stack, in its own stage" },
+          { find: "afterAll(destroy(Stack))", t: "bad", label: "nothing left behind" },
+          {
+            find: "client.get(`${url}/hello.txt`)",
+            t: "runtime",
+            label: "used the way a user would",
+          },
+        ]}
+      />
+    ),
+  },
+
+  // ── Close ──────────────────────────────────────────────────────────────
+  {
+    id: "verified",
+    center: true,
+    title: "You say it. It's declared. Something else checks it",
+    heading: "You say it. It's declared. Something else checks it",
+    notes:
+      "So that's two layers. The domain: declared in the words the business uses, checked by stories and by a solver. Infrastructure: declared as resources and bindings, checked by the type checker and by tests that deploy it. And it's one program, so a sentence from legal can end up as a KMS key, and every step in between is checked. The top layer is AI: agents declared the same way, with what they can reach in their types. That's another talk.",
+    body: () => (
+      <Layers
+        active={["domain", "infra"]}
+        what={{ ai: "another talk" }}
+        verified={{
+          domain: "story tests · a solver",
+          infra: "the type checker · tests that deploy it",
         }}
-      >
-        {K.REPORT.map((line, i) => (
-          <div key={i} style={{ minHeight: "1.7em" }}>
-            {line.startsWith("  ✓") ? (
-              <>
-                <C t="good">{"  ✓"}</C>
-                {line.slice(3)}
-              </>
-            ) : (
-              <span style={{ color: brand.fgMuted }}>
-                <C t="good">{line.split(":")[0]}</C>
-                {line.includes(":") ? `:${line.split(":").slice(1).join(":")}` : ""}
-              </span>
-            )}
-          </div>
-        ))}
-      </div>
+      />
     ),
   },
   {
     id: "close",
-    heading: "Declare the graph. Verify it. Project it anywhere.",
+    heading: "Declare it. Verify it. Deploy it.",
     notes:
-      "So that's the effectful constructor. A closure that takes what it needs and returns an interface. Pair it with a declaration and it composes. Give its nodes and edges properties and you've declared a graph: an application, a platform, eventually a whole company. Then verify it, and project it anywhere. Thank you.",
+      "So you're the manager now. Say what you want, the way you'd say it in that room. Have it declared, in those words. Have something other than you verify it. And then deploy it, on whatever cloud you like. Thank you.",
     body: () => (
       <Statement sub={<span style={{ fontFamily: mono, fontSize: 32 }}>alchemy.run</span>}>
-        <C t="construct">Declare the graph.</C>
+        <C t="construct">Declare it.</C>
         <br />
         <C t="good">Verify it.</C>
         <br />
-        <C t="runtime">Project it anywhere.</C>
+        <C t="runtime">Deploy it.</C>
       </Statement>
-    ),
-  },
-];
-
-/** Cut: the whole bank in one Worker. */
-export const cut: Slide[] = [
-  {
-    id: "worker",
-    act: "Build the graph",
-    title: "A Worker: its Layer closes over the whole bank",
-    heading: "A Worker: its Layer closes over the whole bank",
-    notes:
-      "Last one. The Worker is an effectful constructor too. It yields the customer API, and it yields the Assistant: a whole AI agent, as a dependency. fetch closes over both. Look at what isn't here: no bucket, no database, no permissions. They're all in there, closed over, one pair inside another. And that's the whole graph declared.",
-    body: () => (
-      <Code
-        code={K.BANK_WORKER}
-        size={21}
-        labelWidth={460}
-        tints={[
-          { lines: [5, 6], t: "construct" },
-          { lines: [7, 16], t: "runtime" },
-        ]}
-        marks={[
-          { find: "yield* Assistant", t: "ai", label: "a whole AI agent, as a dependency" },
-          { find: "Effect.provide(Live)", t: "construct", label: "everything below, closed over" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "graph",
-    act: "The whole system",
-    title: "It all comes together as one graph",
-    heading: "It all comes together as one graph",
-    notes:
-      "So let's put it together. An AI process on the left. It can use a tool, send commands to the bank, and run code in a sandbox. Each of those reaches further: the tool writes to a bucket, the account feeds a ledger in a database, the sandbox calls out through its gateway. Infrastructure, the business, and AI, in one program. Every box is a declaration. Every arrow is something an effectful constructor took and closed over. And because it's all declared this way, there's one more thing we can do with it, and it's the one I'm most excited about: we can verify it.",
-    body: () => (
-      <DomainGraph
-        nodes={[
-          {
-            id: "assistant",
-            kind: "process",
-            label: "Assistant",
-            type: "an AI process",
-            col: 0,
-            row: 1,
-          },
-          { id: "tool", kind: "tool", label: "SaveStatement", type: "a tool", col: 1, row: 0 },
-          {
-            id: "account",
-            kind: "aggregate",
-            label: "Account",
-            type: "an aggregate",
-            col: 1,
-            row: 1,
-          },
-          {
-            id: "sandbox",
-            kind: "sandbox",
-            label: "Sandbox",
-            type: "runs untrusted code",
-            col: 1,
-            row: 2,
-          },
-          { id: "bucket", kind: "resource", label: "Statements", type: "a bucket", col: 2, row: 0 },
-          {
-            id: "ledger",
-            kind: "projection",
-            label: "Ledger",
-            type: "a projection",
-            col: 2,
-            row: 1,
-          },
-          {
-            id: "gateway",
-            kind: "resource",
-            label: "Gateway",
-            type: "holds the credentials",
-            col: 2,
-            row: 2,
-          },
-          {
-            id: "db",
-            kind: "resource",
-            label: "LedgerDatabase",
-            type: "a database",
-            col: 3,
-            row: 1,
-          },
-        ]}
-        edges={[
-          { from: "assistant", to: "tool" },
-          { from: "assistant", to: "account" },
-          { from: "assistant", to: "sandbox" },
-          { from: "tool", to: "bucket" },
-          { from: "account", to: "ledger" },
-          { from: "sandbox", to: "gateway" },
-          { from: "ledger", to: "db" },
-        ]}
-      />
-    ),
-  },
-];
-
-/** The cloud-language preamble, cut from the talk. Kept so it can be restored. */
-export const preamble: Slide[] = [
-  {
-    id: "memory",
-    act: "A language for the cloud",
-    title: "In memory, you declare a thing and use it",
-    heading: "In memory, you declare a thing and use it",
-    notes:
-      "So how do you write a graph down? Think about how easy this is in memory. You declare a map. You declare a queue. You use them. Nobody writes a permission, nobody wires anything up. It just works.",
-    body: () => <Code code={K.MEMORY} size={38} />,
-  },
-  {
-    id: "dream",
-    act: "A language for the cloud",
-    title: "I've always wanted that for the cloud",
-    heading: "I've always wanted that for the cloud",
-    notes:
-      "I've always wanted exactly that for the cloud. Same code, but the map is a real bucket and the queue is a real queue. And a compiler reads it and works out the graph: this function calls bucket.get, so it may read that bucket. It calls queue.send, so it may send. Nobody writes a policy.",
-    body: () => (
-      <Code
-        code={K.PSEUDO}
-        size={36}
-        badge="pseudo-code"
-        labelWidth={420}
-        marks={[
-          { find: "bucket.get(req.key)", t: "good", label: "an edge: may read the bucket" },
-          { find: "queue.send(file)", t: "good", label: "an edge: may send to the queue" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "eager",
-    act: "A language for the cloud",
-    title: "But the same line means two different things",
-    heading: "But the same line means two different things",
-    notes:
-      "There's a catch, and it's easy to see. What if I read the bucket right after declaring it? At that point we're still describing the system. Nothing is deployed, so there's no bucket to read. The same call inside fetch is fine, because by then it exists. So there are two kinds of code hiding in this file.",
-    body: () => (
-      <Code
-        code={K.EAGER}
-        size={36}
-        badge="pseudo-code"
-        labelWidth={500}
-        marks={[
-          { find: 'bucket.get("config")', t: "bad", label: "✗ nothing is deployed yet" },
-          { find: "bucket.get(req.key)", t: "good", label: "✓ in a request, it exists" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "phases",
-    act: "A language for the cloud",
-    title: "So the language needs two keywords",
-    heading: "So the language needs two keywords",
-    notes:
-      "So the language needs two keywords, two colours of function. Construct code describes the graph, and runs once. Runtime code uses the graph, and runs on every request. And the compiler keeps them apart. Remember these two colours. I'd love to build this language one day.",
-    body: () => (
-      <Code
-        code={K.COLORED}
-        size={36}
-        badge="pseudo-code"
-        labelWidth={460}
-        tints={[
-          { lines: [1, 3], t: "construct" },
-          { lines: [5, 8], t: "runtime" },
-        ]}
-        marks={[
-          {
-            find: "construct",
-            t: "construct",
-            kind: "box",
-            label: "runs once: declares the graph",
-          },
-          { find: "runtime", t: "runtime", kind: "box", label: "runs per request: uses it" },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "requirement",
-    act: "In TypeScript, today",
-    title: "Without a new language: put it in the Effect's requirements",
-    heading: "Without a new language: put it in the Effect's requirements",
-    notes:
-      "But I don't have that language, I have TypeScript. So how do I get what that compiler would have inferred? Effect gives me a place to put it: R, the requirements. Reading a bucket returns an Effect that says, in its type, I need permission to get objects from Uploads. Type inference does the job of the static analysis.",
-    body: () => (
-      <Code
-        code={K.REQUIREMENT}
-        size={34}
-        badge="my first design"
-        labelWidth={460}
-        marks={[
-          {
-            find: "R2.GetObject<Uploads>",
-            t: "construct",
-            kind: "box",
-            label: "what the compiler would infer, as a type",
-          },
-        ]}
-      />
-    ),
-  },
-  {
-    id: "leak",
-    act: "In TypeScript, today",
-    title: "But a requirement on a method leaks to every caller",
-    heading: "But a requirement on a method leaks to every caller",
-    notes:
-      "It works, and then it doesn't. Follow that requirement. A Storage service calls bucket.get inside its get method, so its get carries the requirement too, and now Storage has to name R2 in its own interface. Nobody can implement Storage on S3. Every caller of Storage knows what's inside it. The requirement is on the wrong colour: it's on runtime code.",
-    body: () => (
-      <Code
-        code={K.LEAK}
-        size={24}
-        badge="my first design"
-        labelWidth={440}
-        marks={[
-          {
-            find: "R2.GetObject<Uploads>",
-            t: "bad",
-            kind: "box",
-            label: "an edge, in the contract",
-          },
-          { find: "const StorageS3", t: "bad", label: "so this can't implement it" },
-        ]}
-      />
     ),
   },
 ];

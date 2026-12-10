@@ -16,7 +16,7 @@ export const Root: React.FC = () => (
         height={VIDEO.height}
         defaultProps={{ heading: s.heading, notes: s.notes, build: s.build ?? "" }}
         component={() => (
-          <Frame act={s.act} title={s.title} n={i + 1}>
+          <Frame act={s.act} title={s.title} n={i + 1} center={s.center}>
             {s.body()}
           </Frame>
         )}
