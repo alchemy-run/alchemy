@@ -41,7 +41,18 @@ const worker = yield* Docker.Container("worker", {
 
 ## Pin execution and memory allocation
 
-On a Linux Docker engine with CPU-set support, `cpuSet: "0,2-4"` restricts execution to the listed CPUs, while `memoryNodes: "0"` restricts allocation to that NUMA node. Use IDs available to the target daemon. Alchemy validates the list syntax; only the daemon can validate availability. Check the target before changing these settings on a running container, since Alchemy replaces it. These settings are independent of `cpus`, which limits CPU time without choosing where the container runs.
+`cpus` limits how much CPU time a container gets; `cpuSet` and `memoryNodes` choose where it runs:
+
+```typescript
+const worker = yield* Docker.Container("pinned-worker", {
+  image: "ghcr.io/acme/worker:latest",
+  cpus: 2, // at most two cores' worth of time
+  cpuSet: "0,2-4", // only on CPUs 0, 2, 3 and 4
+  memoryNodes: "0", // allocate memory from NUMA node 0
+});
+```
+
+These need a Linux engine, and the IDs must exist on the daemon; Alchemy checks only the syntax. Changing either replaces the container.
 
 ## Drop privileges
 
