@@ -11,6 +11,7 @@ import * as Output from "alchemy/Output";
 import { isResourceState, State } from "alchemy/State";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { testName } from "../../names.ts";
 
 const { test } = Test.make({ providers: AWS.providers() });
 const waitPolicy = {
@@ -66,7 +67,7 @@ const canonical = (configuration: S3.NotificationConfiguration) => ({
 const readNotifications = (bucketName: string) =>
   S3.getBucketNotificationConfiguration({ Bucket: bucketName });
 
-const readEventBridgeOwner = (bucketName: string) =>
+const readLegacyEventBridgeOwner = (bucketName: string) =>
   S3.getBucketTagging({ Bucket: bucketName }).pipe(
     Effect.map(
       (response) =>
@@ -241,7 +242,7 @@ test.provider(
 );
 
 test.provider(
-  "mixed notification bindings keep stable IDs across reordering and preserve foreign configurations on removal",
+  "mixed notification bindings keep stable IDs across reordering and remove foreign configurations",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -419,20 +420,20 @@ test.provider(
       });
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(combined));
 
+      // The plan sees the foreign entries, and the deploy converges to the bindings.
+      const plan = yield* stack.plan(definition("all", true));
+      expect(plan.resources.Bucket?.action).toBe("update");
       yield* stack.deploy(definition("all", true));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(combined));
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(owned));
       // Exercise the provider's no-change notification sync, not only an engine noop.
       yield* stack.deploy(definition("all", true, "noop"));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(combined));
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(owned));
       yield* stack.deploy(definition("without-queue", true, "noop"));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(
-        canonical({
-          ...combined,
-          QueueConfigurations: foreign.QueueConfigurations,
-        }),
+        canonical({ ...owned, QueueConfigurations: [] }),
       );
       yield* stack.deploy(definition("none", true, "noop"));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(foreign));
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
 
       yield* stack.destroy();
       yield* Effect.all(
@@ -486,17 +487,13 @@ test.provider(
       const bucket = yield* stack.deploy(definition(["First", "Second"]));
       const enabled = canonical({ EventBridgeConfiguration: {} });
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(enabled);
-      const owner = yield* readEventBridgeOwner(bucket.bucketName);
-      expect(owner).toBeTruthy();
       yield* stack.deploy(definition(["Second"]));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(enabled);
       // Force tag sync while keeping the remaining notification binding unchanged.
       yield* stack.deploy(definition(["Second"], "tag-sync"));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(enabled);
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBe(owner);
       yield* stack.deploy(definition([], "tag-sync"));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
       yield* stack.destroy();
       yield* assertBucketDeleted(bucket.bucketName);
     }),
@@ -504,16 +501,19 @@ test.provider(
 );
 
 test.provider(
-  "adding and removing identical bindings does not claim a foreign queue target or EventBridge",
+  "foreign targets and EventBridge are removed, including on an adopted bucket",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const definition = (enabled: boolean) =>
         Effect.gen(function* () {
-          const bucket = yield* AWS.S3.Bucket("Bucket", {});
+          // Named, so the bucket keeps its identity once its state row is lost.
+          const bucket = yield* AWS.S3.Bucket("Bucket", {
+            bucketName: testName("alchemy-notifications-adopt"),
+          });
           const queue = yield* notificationQueue("Queue", bucket);
           if (enabled) {
-            yield* bucket.bind("MatchingNotifications", {
+            yield* bucket.bind("Notifications", {
               notificationConfiguration: {
                 QueueConfigurations: [
                   {
@@ -522,14 +522,12 @@ test.provider(
                     Filter: filter("shared/"),
                   },
                 ],
-                EventBridgeConfiguration: {},
               },
             });
           }
           return { bucket, queue };
         });
       const { bucket, queue } = yield* stack.deploy(definition(false));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
       const foreign: S3.NotificationConfiguration = {
         QueueConfigurations: [
           {
@@ -538,6 +536,12 @@ test.provider(
             Events: ["s3:ObjectCreated:Put"],
             Filter: filter("shared/"),
           },
+          {
+            Id: "external-unrelated-target",
+            QueueArn: queue.queueArn,
+            Events: ["s3:ObjectRemoved:*"],
+            Filter: filter("other/"),
+          },
         ],
         EventBridgeConfiguration: {},
       };
@@ -545,14 +549,43 @@ test.provider(
         Bucket: bucket.bucketName,
         NotificationConfiguration: foreign,
       });
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(foreign));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      // Lose the bucket's state row, so the next deploy adopts the bucket.
+      yield* Effect.gen(function* () {
+        const state = yield* yield* State;
+        yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "Bucket" });
+      }).pipe(Effect.provide(stack.state));
+      const adoption = yield* stack.plan(definition(true));
+      expect(adoption.resources.Bucket?.action).toBe("adopted");
+
       yield* stack.deploy(definition(true));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(foreign));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      const converged = yield* readNotifications(bucket.bucketName);
+      expect(converged.EventBridgeConfiguration).toBeUndefined();
+      expect(converged.QueueConfigurations).toHaveLength(1);
+      const [managed] = converged.QueueConfigurations!;
+      expect(managed!.Id).toMatch(/^alchemy-notification-/);
+      expect(canonical(converged)).toEqual(
+        canonical({
+          QueueConfigurations: [{ ...foreign.QueueConfigurations![0]!, Id: managed!.Id }],
+        }),
+      );
+      expect((yield* stack.plan(definition(true))).resources.Bucket?.action).toBe("noop");
+
+      // A target added out of band later is drift the next deploy removes.
+      yield* S3.putBucketNotificationConfiguration({
+        Bucket: bucket.bucketName,
+        NotificationConfiguration: {
+          QueueConfigurations: [
+            ...converged.QueueConfigurations!,
+            foreign.QueueConfigurations![1]!,
+          ],
+        },
+      });
+      expect((yield* stack.plan(definition(true))).resources.Bucket?.action).toBe("update");
+      yield* stack.deploy(definition(true));
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(converged));
+
       yield* stack.deploy(definition(false));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(foreign));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
       yield* stack.destroy();
       yield* Effect.all(
         [assertBucketDeleted(bucket.bucketName), assertQueueDeleted(queue.queueUrl)],
@@ -566,7 +599,7 @@ test.provider(
 );
 
 test.provider(
-  "legacy Lambda notifications migrate from persisted bindings without claiming new identical external bindings",
+  "legacy Lambda notifications without Alchemy ids converge to the declared bindings",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -678,32 +711,21 @@ test.provider(
 
       yield* stack.deploy(definition("updated"));
       const updated = yield* readNotifications(bucket.bucketName);
-      const managedId = updated.LambdaFunctionConfigurations?.find(
-        (target) => target.Id !== foreign.Id,
-      )?.Id;
-      expect(managedId).toMatch(/^alchemy-notification-/);
-      expect(canonical(updated)).toEqual(
-        canonical({
-          LambdaFunctionConfigurations: [
-            {
-              Id: managedId,
-              LambdaFunctionArn: fn.functionArn,
-              Events: ["s3:ObjectCreated:Put"],
-              Filter: filter("owned/updated/"),
-            },
-            foreign,
-          ],
-        }),
-      );
+      expect(updated.LambdaFunctionConfigurations).toHaveLength(2);
       for (const target of updated.LambdaFunctionConfigurations!) {
+        expect(target.Id).toMatch(/^alchemy-notification-/);
         expect(legacyIds).not.toContain(target.Id);
       }
+      expect(
+        updated
+          .LambdaFunctionConfigurations!.map((target) => target.Filter?.Key?.FilterRules)
+          .map((rules) => rules?.find((rule) => rule.Name?.toLowerCase() === "prefix")?.Value)
+          .sort(),
+      ).toEqual(["external/", "owned/updated/"]);
       yield* stack.deploy(definition("updated"));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical(updated));
       yield* stack.deploy(definition("none"));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(
-        canonical({ LambdaFunctionConfigurations: [foreign] }),
-      );
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
       yield* stack.destroy();
       yield* assertBucketDeleted(bucket.bucketName);
       const gone = yield* Lambda.getFunction({
@@ -722,50 +744,40 @@ test.provider(
 );
 
 test.provider(
-  "clears a stale EventBridge ownership marker when notifications and withdrawn bindings already match",
+  "removes the EventBridge ownership tag earlier releases wrote",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const definition = (enabled: boolean) =>
-        Effect.gen(function* () {
-          const bucket = yield* AWS.S3.Bucket("Bucket", {
-            tags: { purpose: "eventbridge-marker-recovery" },
-          });
-          if (enabled) {
-            yield* bucket.bind("EventBridge", {
-              notificationConfiguration: { EventBridgeConfiguration: {} },
-            });
-          }
-          return bucket;
-        });
-      const bucket = yield* stack.deploy(definition(true));
-      const owner = yield* readEventBridgeOwner(bucket.bucketName);
-      expect(owner).toBeTruthy();
-      yield* S3.putBucketNotificationConfiguration({
+      const definition = AWS.S3.Bucket("Bucket", {
+        tags: { purpose: "eventbridge-marker-cleanup" },
+      }).pipe(
+        Effect.tap((bucket) =>
+          bucket.bind("EventBridge", {
+            notificationConfiguration: { EventBridgeConfiguration: {} },
+          }),
+        ),
+      );
+      const bucket = yield* stack.deploy(definition);
+      expect(yield* readLegacyEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      // Earlier releases tagged the bucket to record EventBridge ownership.
+      yield* S3.putBucketTagging({
         Bucket: bucket.bucketName,
-        NotificationConfiguration: {},
+        Tagging: {
+          TagSet: [
+            ...(yield* S3.getBucketTagging({ Bucket: bucket.bucketName })).TagSet,
+            { Key: "alchemy:notifications:eventbridge", Value: "legacy-owner" },
+          ],
+        },
       });
-      // Model withdrawn bindings with a lost snapshot and an uncleared cloud marker.
-      yield* Effect.gen(function* () {
-        const state = yield* yield* State;
-        const key = { stack: stack.name, stage: stack.stage, fqn: "Bucket" };
-        const row = yield* state.get(key);
-        if (!row || !isResourceState(row) || !row.attr) {
-          return yield* Effect.fail(new Error("Expected persisted bucket attributes"));
-        }
-        const attr = { ...row.attr };
-        delete attr.managedNotificationConfiguration;
-        yield* state.set({ ...key, value: { ...row, attr, bindings: [] } });
-      }).pipe(Effect.provide(stack.state));
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBe(owner);
-      const retained = yield* stack.deploy(definition(false));
-      expect(retained.bucketName).toBe(bucket.bucketName);
-      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      expect((yield* stack.plan(definition)).resources.Bucket?.action).toBe("update");
+      yield* stack.deploy(definition);
+      expect(yield* readLegacyEventBridgeOwner(bucket.bucketName)).toBeUndefined();
+      expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(
+        canonical({ EventBridgeConfiguration: {} }),
+      );
       expect((yield* S3.getBucketTagging({ Bucket: bucket.bucketName })).TagSet).toContainEqual({
         Key: "purpose",
-        Value: "eventbridge-marker-recovery",
+        Value: "eventbridge-marker-cleanup",
       });
       yield* stack.destroy();
       yield* assertBucketDeleted(bucket.bucketName);
@@ -774,7 +786,7 @@ test.provider(
 );
 
 test.provider(
-  "EventBridge binding removal recovers ownership after losing the committed notification snapshot",
+  "EventBridge binding removal converges after losing the committed notification snapshot",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -793,8 +805,6 @@ test.provider(
       const bucket = yield* stack.deploy(definition(true));
       const enabled = canonical({ EventBridgeConfiguration: {} });
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(enabled);
-      const owner = yield* readEventBridgeOwner(bucket.bucketName);
-      expect(owner).toBeTruthy();
 
       // Model a lost attributes commit without deleting the live bucket or its state row.
       yield* Effect.gen(function* () {
@@ -812,12 +822,10 @@ test.provider(
         expect(persisted.attr.bucketName).toBe(bucket.bucketName);
       }).pipe(Effect.provide(stack.state));
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(enabled);
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBe(owner);
 
       const retained = yield* stack.deploy(definition(false));
       expect(retained.bucketName).toBe(bucket.bucketName);
       expect(canonical(yield* readNotifications(bucket.bucketName))).toEqual(canonical({}));
-      expect(yield* readEventBridgeOwner(bucket.bucketName)).toBeUndefined();
       expect((yield* S3.getBucketTagging({ Bucket: bucket.bucketName })).TagSet).toContainEqual({
         Key: "purpose",
         Value: "notifications-crash-recovery",

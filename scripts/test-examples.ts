@@ -40,6 +40,7 @@ const examples = [
   "./examples/cloudflare-dev",
   "./examples/cloudflare-worker",
   "./examples/cloudflare-worker-async",
+  "./examples/polar-usage-billing",
   "./examples/cloudflare-convex-worker",
   "./examples/cloudflare-convex-tanstack-start",
   "./examples/cloudflare-website-tanstack-start",

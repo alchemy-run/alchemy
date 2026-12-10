@@ -46,18 +46,18 @@ A mount change updates the same sandbox: it stops, then starts with the new moun
 
 ## Pick a mount mode
 
-An entry takes Archil's own options: `mode` (`exclusive`, `conditional`, or `read-only`), `subdirectory`, and `queueMs`:
+An entry takes Archil's own options: `mode` (`exclusive` or `read-only`), `subdirectory`, and `queueMs`. Without a `mode`, several sandboxes can mount and write the same disk, and Archil moves the write lock to whichever one is writing:
 
 ```typescript
 export const Box = Archil.Sandbox("Box", {
   mounts: [
-    { disk: Workspace, path: "/workspace", mode: "conditional" },
+    { disk: Workspace, path: "/workspace" },
     { disk: Dataset, path: "/data", mode: "read-only", subdirectory: "exports" },
   ],
 });
 ```
 
-`exclusive` (the default) lets one client write the whole disk. `conditional` lets several write at once. Branches and the `shared` mode belong to the FUSE client, so they work in [mounts on your own hosts](/archil/storage/mounting), not in a sandbox.
+`exclusive` holds the whole disk for one sandbox: another sandbox that mounts it fails to start, unless `queueMs` gives it time to wait. Branches and `force` belong to the FUSE client, so they work in [mounts on your own hosts](/archil/storage/mounting), not in a sandbox.
 
 ## Create sandboxes at run time
 

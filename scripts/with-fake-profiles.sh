@@ -61,6 +61,7 @@ export PRISMA_SERVICE_TOKEN=alchemy-fake-local-prisma-token
 export PRISMA_API_TOKEN="$PRISMA_SERVICE_TOKEN"
 export RAILWAY_API_TOKEN=alchemy-fake-local-railway-token
 export STRIPE_API_KEY=sk_test_alchemy_fake_local
+export POLAR_ACCESS_TOKEN=polar_oat_alchemy_fake_local
 
 # exec preserves arguments, signals, and the wrapped command's exit status.
 exec "$@"
