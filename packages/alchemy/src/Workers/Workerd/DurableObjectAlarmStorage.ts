@@ -12,8 +12,37 @@ export class UnsupportedAlarmSchemaVersion extends Data.TaggedError(
   readonly supportedVersion: number;
 }> {}
 
+/**
+ * Storages whose tables were seen at the current schema, with the recurrence
+ * column: every schedule and alarm checks, so each storage looks once.
+ * Cached only once seen, as `withRecurrence` is: a transaction that creates
+ * the tables can roll them back. `deleteAll` drops the tables, and forgets
+ * the storage (see {@link forgetAlarmTables}).
+ */
+const ready = new WeakSet<cf.DurableObjectStorage>();
+
+/** The storage's tables are gone (`deleteAll`): the next schedule creates them again. */
+export const forgetAlarmTables = (storage: cf.DurableObjectStorage) => {
+  ready.delete(storage);
+  withRecurrence.delete(storage);
+  withoutLegacyEvents.delete(storage);
+};
+
+/**
+ * Storages whose `scheduleEvent` table read as empty. Every alarm checks it,
+ * so each storage looks once, until `scheduleEvent` writes a row (see
+ * {@link mayHaveLegacyEvents}).
+ */
+export const withoutLegacyEvents = new WeakSet<cf.DurableObjectStorage>();
+
+/** `scheduleEvent` wrote a row: the next alarm looks again. */
+export const mayHaveLegacyEvents = (storage: cf.DurableObjectStorage) => {
+  withoutLegacyEvents.delete(storage);
+};
+
 export const ensureAlarmTables = (storage: cf.DurableObjectStorage) =>
   Effect.sync(() => {
+    if (ready.has(storage)) return;
     const hasVersion =
       storage.sql
         .exec<{ name: string }>(
@@ -25,7 +54,11 @@ export const ensureAlarmTables = (storage: cf.DurableObjectStorage) =>
           .exec<{ version: number }>("SELECT version FROM alchemy_alarm_schema WHERE id = 1")
           .one().version
       : 0;
-    if (version === SCHEMA_VERSION) return ensureRecurrenceColumn(storage);
+    if (version === SCHEMA_VERSION) {
+      ensureRecurrenceColumn(storage);
+      if (withRecurrence.has(storage)) ready.add(storage);
+      return;
+    }
     if (version !== 0 && version !== 1) {
       throw new UnsupportedAlarmSchemaVersion({
         version,

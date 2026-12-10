@@ -1,9 +1,14 @@
+import type * as cf from "@cloudflare/workers-types";
 import * as Clock from "effect/Clock";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { RuntimeContext } from "../../RuntimeContext.ts";
-import { ensureAlarmTables, reconcileDurableObjectAlarm } from "./DurableObjectAlarmStorage.ts";
+import {
+  ensureAlarmTables,
+  mayHaveLegacyEvents,
+  reconcileDurableObjectAlarm,
+} from "./DurableObjectAlarmStorage.ts";
 import type { WorkerdDurableObjectState } from "./DurableObjectState.ts";
 import type { SqlStorageValue } from "./DurableObjectStorage.ts";
 import { inStorageTransaction } from "./internal/StorageTransaction.ts";
@@ -72,6 +77,8 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
   ) {
     yield* ensureTable;
     const ctx = yield* State;
+    // An alarm that saw no events looks again.
+    mayHaveLegacyEvents(ctx.raw.storage as unknown as cf.DurableObjectStorage);
 
     yield* ctx.storage.sql
       .exec(

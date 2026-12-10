@@ -8,6 +8,7 @@ import * as Pipeable from "effect/Pipeable";
 import * as Scheduler from "effect/Scheduler";
 import * as Stream from "effect/Stream";
 import type { RuntimeContext } from "../../RuntimeContext.ts";
+import { forgetAlarmTables } from "./DurableObjectAlarmStorage.ts";
 import { liveStorage } from "./DurableObjectMove.ts";
 import {
   ActiveStorageTransactions,
@@ -542,7 +543,13 @@ export const fromDurableObjectStorage = (
     delete: ((keyOrKeys: string | string[], options?: cf.DurableObjectPutOptions) =>
       use(Effect.promise(() => live().delete(keyOrKeys as any, options)))) as any,
     deleteAll: (options?: cf.DurableObjectPutOptions) =>
-      use(Effect.promise(() => live().deleteAll(options))),
+      use(
+        Effect.promise(async () => {
+          await live().deleteAll(options);
+          // The alarm tables went with everything else.
+          forgetAlarmTables(storage);
+        }),
+      ),
     transaction: <A, E, R>(
       body: Effect.Effect<A, E, R> | ((txn: DurableObjectTransaction) => Effect.Effect<A, E, R>),
     ) => withStorageTransaction(storage, (txn) => (typeof body === "function" ? body(txn) : body)),

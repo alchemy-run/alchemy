@@ -384,6 +384,26 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           const result: BatchResult = { snapshot: yield* snapshot() };
           return result;
         }),
+        /**
+         * Schedule jobs, empty the object's storage (its alarm tables go with
+         * it), then schedule another: it must be stored and delivered. Two
+         * before the reset: the first creates the tables, the second finds them.
+         */
+        scheduleAfterDeleteAll: Effect.fn(function* () {
+          for (const id of ["before-reset-1", "before-reset-2"]) {
+            yield* onArchive.schedule(id, { after: "1 minute", payload: { value: id } });
+          }
+          yield* storage.deleteAll();
+          yield* storage.sql.exec(
+            "CREATE TABLE IF NOT EXISTS application_values (value TEXT NOT NULL)",
+          );
+          yield* onArchive.schedule("after-reset", {
+            after: 0,
+            payload: { value: "after-reset" },
+          });
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
         cancelBookkeeping: Effect.fn(function* () {
           yield* onArchive.schedule("cancelled", {
             after: "1 minute",

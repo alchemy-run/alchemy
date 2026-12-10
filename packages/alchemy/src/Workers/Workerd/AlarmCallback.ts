@@ -20,7 +20,11 @@ import {
   type CallbackStatus,
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
-import { ensureAlarmTables, reconcileDurableObjectAlarm } from "./DurableObjectAlarmStorage.ts";
+import {
+  ensureAlarmTables,
+  reconcileDurableObjectAlarm,
+  withoutLegacyEvents,
+} from "./DurableObjectAlarmStorage.ts";
 import {
   fromDurableObjectState,
   type NativeDurableObjectState,
@@ -447,10 +451,11 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     }
     const storage = fromDurableObjectStorage(raw);
     yield* ensureAlarmTables(raw);
-    if (!hasLegacyHandler) {
+    if (!hasLegacyHandler && !withoutLegacyEvents.has(raw)) {
       const legacy = yield* Effect.sync(() =>
         raw.sql.exec("SELECT id FROM alchemy_scheduled_events LIMIT 1").toArray(),
       );
+      if (legacy.length === 0) withoutLegacyEvents.add(raw);
       if (legacy.length > 0) {
         return yield* new CallbackError({
           callback: "scheduleEvent",
@@ -562,7 +567,8 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                 job.version,
               ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // The alarm is re-armed once, after the pass (below). Until then it
+            // is no later than this job's new `run_at`: the claim armed it.
           }),
         );
         yield* Effect.logError("Durable Object alarm callback failed", result.cause);
@@ -619,7 +625,9 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
                     job.version,
                   ),
             );
-            yield* reconcileDurableObjectAlarm(raw);
+            // Re-armed once, after the pass (below). Removing or postponing a
+            // job only moves the earliest wake later, so an instance that dies
+            // first wakes early, finds nothing due, and re-arms then.
           }),
         );
       }
