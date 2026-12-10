@@ -45,17 +45,16 @@ export interface SandboxEgress {
 }
 
 /**
- * How a mount shares the disk with other clients.
+ * How a mount shares the disk with other clients. Leave it unset and Archil
+ * hands out write delegations by itself: a mount that writes alone runs at
+ * local-disk speed, and other clients can still mount and write the same
+ * disk.
  *
- * - `exclusive` — this client owns writes to the whole disk (local-disk
- *   speed); other clients can still mount `read-only`.
- * - `shared` — many clients; the disk is read-only until a path is checked
- *   out with `archil checkout <path>`. FUSE client only.
- * - `conditional` — many writers; writes go to the server unless a path is
- *   checked out (remote-filesystem speed).
+ * - `exclusive` — this client holds the whole disk; any other client's
+ *   mount fails until it unmounts.
  * - `read-only` — no writes.
  */
-export type MountMode = "exclusive" | "shared" | "conditional" | "read-only";
+export type MountMode = "exclusive" | "read-only";
 
 /** A disk known at run time, e.g. a `DiskHandle` from `CreateDisk`. */
 export interface DiskRef {
@@ -72,13 +71,13 @@ export type MountableDisk = Disk | Effect.Effect<Disk, never, Providers> | DiskR
 export interface DiskMountOptions {
   /** Absolute directory to mount at. */
   readonly path: string;
-  /** @default "exclusive" */
+  /** @default Archil manages delegations */
   readonly mode?: MountMode;
   /** Mount only this subdirectory of the disk. */
   readonly subdirectory?: string;
   /**
-   * Milliseconds to wait for the disk's exclusive root delegation before
-   * the mount fails. Only for `exclusive` mounts in an `Archil.Sandbox`.
+   * Milliseconds an `exclusive` mount waits for another client to release
+   * the disk before it fails.
    */
   readonly queueMs?: number;
   /** Mount a branch of the disk instead of its root. FUSE client only. */
@@ -114,28 +113,28 @@ export const mountDiskId = (disk: unknown): string | undefined =>
     : undefined;
 
 /**
+ * How long an `exclusive` sandbox mount waits for the disk when `queueMs`
+ * isn't set. Archil only makes a sandbox mount exclusive when it queues.
+ */
+const EXCLUSIVE_QUEUE_MS = 1;
+
+/**
  * The wire shape of a sandbox mount. Archil sandboxes mount natively: no
- * `shared` mode, branches, or `force`.
+ * branches or `force`. A plain mount shares the disk; `queue_ms` makes it
+ * exclusive.
  */
 export const toSandboxMount = Effect.fn(function* (diskId: string, mount: DiskMountOptions) {
-  const unsupported =
-    mount.mode === "shared"
-      ? 'mode: "shared"'
-      : mount.branch !== undefined
-        ? "branch"
-        : mount.force
-          ? "force"
-          : undefined;
+  const unsupported = mount.branch !== undefined ? "branch" : mount.force ? "force" : undefined;
   if (unsupported !== undefined) {
     return yield* new MountOptionUnsupported({
       option: unsupported,
       message: `An Archil sandbox can't mount a disk with ${unsupported} (only the FUSE client can); mount it at ${mount.path} without it.`,
     });
   }
-  if (mount.queueMs !== undefined && (mount.mode ?? "exclusive") !== "exclusive") {
+  if (mount.queueMs !== undefined && mount.mode !== "exclusive") {
     return yield* new MountOptionUnsupported({
       option: "queueMs",
-      message: `queueMs only applies to exclusive mounts (${mount.path} is ${mount.mode}).`,
+      message: `queueMs only applies to exclusive mounts; set mode: "exclusive" on ${mount.path}.`,
     });
   }
   return {
@@ -143,8 +142,7 @@ export const toSandboxMount = Effect.fn(function* (diskId: string, mount: DiskMo
     path: mount.path,
     subdirectory: mount.subdirectory,
     read_only: mount.mode === "read-only",
-    conditional: mount.mode === "conditional",
-    queue_ms: mount.queueMs,
+    queue_ms: mount.mode === "exclusive" ? (mount.queueMs ?? EXCLUSIVE_QUEUE_MS) : undefined,
   } satisfies archil.SandboxMount;
 });
 

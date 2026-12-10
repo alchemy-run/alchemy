@@ -181,9 +181,14 @@ const encodeNodeValue = (value: unknown): EncodedValue | undefined => {
   return undefined;
 };
 
-const encodeArg = (binding: string, value: unknown): EncodedValue => {
-  const ref = getChainRef(value);
-  if (ref !== undefined) {
+/**
+ * Encode a call argument. Stubs may sit anywhere inside it, not just at the
+ * top: `db.batch([db.prepare(…)])` passes an array of them.
+ */
+const encodeArg = (binding: string, value: unknown): EncodedValue =>
+  encodeValue(value, (entry) => {
+    const ref = getChainRef(entry);
+    if (ref === undefined) return encodeNodeValue(entry);
     if (ref.binding !== binding) {
       throw new Error(
         `platform-proxy: cannot pass a stub of binding "${ref.binding}" to a call on binding "${binding}". ` +
@@ -191,9 +196,7 @@ const encodeArg = (binding: string, value: unknown): EncodedValue => {
       );
     }
     return { $: "chain", chain: encodeChain(binding, ref.chain) };
-  }
-  return encodeValue(value, encodeNodeValue);
-};
+  });
 
 const encodeChain = (
   binding: string,

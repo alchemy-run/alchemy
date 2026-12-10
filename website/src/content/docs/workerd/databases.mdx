@@ -1,0 +1,64 @@
+---
+title: Databases and analytics
+description: Reach a database outside the pool through a Hyperdrive binding, and forward Analytics Engine data points to a Worker.
+---
+
+Two bindings carry data out of a pool: Hyperdrive to a database, and Analytics Engine to a Worker that stores what it is sent.
+
+## Reach a database outside the pool
+
+`Workerd.Hyperdrive` gives a Worker a connection string for a database. The instance opens the connection on the Worker's behalf:
+
+```typescript title="src/api.ts"
+const database = yield* Workerd.Hyperdrive("DATABASE", {
+  origin: {
+    host: "db.internal",
+    database: "app",
+    user: "app",
+    password: Config.Redacted("DATABASE_PASSWORD"),
+  },
+});
+
+return {
+  fetch: Effect.gen(function* () {
+    const url = yield* database.connectionString;
+    // new Client({ connectionString: url })
+    return HttpServerResponse.text("connected");
+  }),
+};
+```
+
+The password is a secret of the pool: its instances read it from their environment as they start, and it is never written to the node image. See [Secrets](/workerd/secrets).
+
+`host` is a name the pool's instances resolve, so the database has to be on a network they reach.
+
+On workerd, Hyperdrive is a passthrough. It pools and caches nothing: each connection the Worker opens is one to the database.
+
+## Forward analytics to a Worker
+
+`Workerd.AnalyticsEngine` gives a Worker a dataset to write data points to. workerd keeps none of them: it sends each one to the Worker of the pool you name.
+
+```typescript title="src/api.ts"
+const events = yield* Workerd.AnalyticsEngine("EVENTS", { sink: "event-sink" });
+
+return {
+  fetch: Effect.gen(function* () {
+    yield* events.writeDataPoint({ blobs: ["page_view"], doubles: [1], indexes: ["home"] });
+    return HttpServerResponse.text("ok");
+  }),
+};
+```
+
+The sink is a Worker whose `fetch` receives a `POST` for each data point, with the point in its body:
+
+```typescript title="src/event-sink.ts"
+export default {
+  async fetch(request: Request, env: { LOG: KVNamespace }): Promise<Response> {
+    const body = await request.arrayBuffer();
+    await env.LOG.put(`event:${Date.now()}`, body);
+    return new Response("ok");
+  },
+};
+```
+
+There is nothing to query on workerd, so the sink decides where the data goes.

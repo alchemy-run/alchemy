@@ -1,6 +1,7 @@
 import type * as cf from "@cloudflare/workers-types";
 import { makeFetchRpcStub } from "alchemy/Rpc";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { type FetcherSource, nativeFetcherOf } from "alchemy/Workers/Workerd/Fetcher";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClientError } from "effect/http/HttpClientError";
@@ -178,14 +179,16 @@ export interface ContainerClient {
   /** Intercept matching outbound HTTP requests. Re-register after each start. */
   interceptOutboundHttp(
     addr: string,
-    binding: Fetcher,
+    binding: Fetcher | FetcherSource,
   ): Effect.Effect<void, ContainerError, RuntimeContext>;
   /** Intercept all outbound HTTP requests. Re-register after each start. */
-  interceptAllOutboundHttp(binding: Fetcher): Effect.Effect<void, ContainerError, RuntimeContext>;
+  interceptAllOutboundHttp(
+    binding: Fetcher | FetcherSource,
+  ): Effect.Effect<void, ContainerError, RuntimeContext>;
   /** Intercept matching outbound HTTPS requests. Re-register after each start. */
   interceptOutboundHttps(
     addr: string,
-    binding: Fetcher,
+    binding: Fetcher | FetcherSource,
   ): Effect.Effect<void, ContainerError, RuntimeContext>;
 }
 
@@ -562,13 +565,20 @@ export const fromContainer = (
     setInactivityTimeout: (durationMs) =>
       callAsync((container) => container.setInactivityTimeout(durationMs)),
     // workerd forwards intercepted requests over RPC and accepts only a
-    // native Fetcher, which every Alchemy Fetcher carries as `raw`.
+    // native Fetcher, which an Alchemy Fetcher carries as `raw` and a typed
+    // entrypoint client under `FetcherSource`.
     interceptOutboundHttp: (addr, binding) =>
-      callAsync((container) => container.interceptOutboundHttp(addr, binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptOutboundHttp(addr, raw)),
+      ),
     interceptAllOutboundHttp: (binding) =>
-      callAsync((container) => container.interceptAllOutboundHttp(binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptAllOutboundHttp(raw)),
+      ),
     interceptOutboundHttps: (addr, binding) =>
-      callAsync((container) => container.interceptOutboundHttps(addr, binding.raw)),
+      Effect.flatMap(nativeFetcherOf(binding), (raw) =>
+        callAsync((container) => container.interceptOutboundHttps(addr, raw)),
+      ),
   };
 };
 

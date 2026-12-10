@@ -134,6 +134,14 @@ const hashMigrationsDir = (dir: string) =>
     ),
   );
 
+/**
+ * Read the records {@link runMigrations} would read, given the directory's
+ * hashes (none when there is no `.sql` file to apply), so a plan refuses a
+ * directory the deploy couldn't read: its layout, its records.
+ */
+const checkRecords = (dir: string, hashes: Record<string, string>) =>
+  Object.keys(hashes).length === 0 ? Effect.void : Effect.asVoid(readMigrationRecords(dir));
+
 /** The result of one migration sync, ready to stamp into attributes. */
 export interface MigrationRun {
   resolved: ResolvedMigrations;
@@ -213,6 +221,10 @@ export type MigrationHistoryChange =
  * - `pending` — new files and/or a table rename; apply in place
  * - `rewritten` — an already-applied file was edited or removed (a rename
  *   with unchanged contents is neither)
+ *
+ * A directory the deploy couldn't read (an unsupported layout, unreadable
+ * records) fails here, at plan. A create never reaches `diff`: its
+ * directory is read when the deploy applies it, before any migration runs.
  */
 export const classifyMigrationHistory = (options: {
   news: { migrations?: MigrationsInput };
@@ -222,11 +234,16 @@ export const classifyMigrationHistory = (options: {
         migrationsHashes: Record<string, string>;
       }
     | undefined;
-}): Effect.Effect<MigrationHistoryChange, MigrationError, FileSystem.FileSystem | Path.Path> =>
+}): Effect.Effect<
+  MigrationHistoryChange,
+  MigrationError | DrizzleV0LayoutError,
+  FileSystem.FileSystem | Path.Path
+> =>
   Effect.gen(function* () {
     const input = migrationsInputOf(options.news);
     if (!input) return { kind: "none" } as const;
     const newHashes = yield* hashMigrationsDir(input.dir);
+    yield* checkRecords(input.dir, newHashes);
     const rewritten = rewrittenMigrationHistory(options.output?.migrationsHashes, newHashes);
     if (rewritten) {
       return { kind: "rewritten", ...rewritten } as const;
@@ -257,8 +274,11 @@ export const diffMigrations = (options: {
         migrationsHashes: Record<string, string>;
       }
     | undefined;
-}): Effect.Effect<boolean, MigrationError, FileSystem.FileSystem | Path.Path> =>
-  classifyMigrationHistory(options).pipe(Effect.map((change) => change.kind !== "none"));
+}): Effect.Effect<
+  boolean,
+  MigrationError | DrizzleV0LayoutError,
+  FileSystem.FileSystem | Path.Path
+> => classifyMigrationHistory(options).pipe(Effect.map((change) => change.kind !== "none"));
 
 /** The attributes every SQL database resource with `migrations` exposes. */
 export interface MigrationAttributes {
