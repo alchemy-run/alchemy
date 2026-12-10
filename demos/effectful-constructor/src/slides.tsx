@@ -1569,10 +1569,6 @@ export const slides: Slide[] = [
           { lines: [5, 15], t: "domain" },
           { lines: [16, 21], t: "runtime" },
         ]}
-        marks={[
-          { find: "decide", t: "domain" },
-          { find: "evolve", t: "runtime" },
-        ]}
         pins={[
           {
             find: "Domain.Aggregate(",
