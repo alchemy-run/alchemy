@@ -1586,13 +1586,13 @@ export const slides: Slide[] = [
     heading: "It works because people already talk this way: given, when, then",
     notes:
       "And the reason it works is that it's how people already describe a system. Nobody says: update the balance column. They say: given an account with 50 in it, when the customer withdraws 80, then it's refused, because they only have 50. Given, when, then. The given is the state things are in: the account, with 50 in it. The when is what someone asks for: a command. The then is what comes of it: an event, or a refusal. Everything the business knows about how it works can be said in sentences of that shape.",
-    build: "One line at a time: the words, then the note it becomes.",
+    build: "One line at a time, with the note it becomes.",
     body: () => (
       <Col gap={34}>
         {SENTENCE.map((s, i) => (
           <div key={s.word} style={{ display: "flex", alignItems: "center", width: 1640 }}>
             <Reveal
-              at={2 * i}
+              at={i}
               style={{
                 flex: 1,
                 fontFamily: serif,
@@ -1603,12 +1603,12 @@ export const slides: Slide[] = [
             >
               <span style={{ color: NOTE[s.kind] }}>{s.word}</span> {s.rest}
             </Reveal>
-            <Reveal at={2 * i + 1} how="fade">
+            <Reveal at={i} how="fade">
               <svg width={110} height={20}>
                 <line x1={0} y1={10} x2={110} y2={10} stroke={NOTE[s.kind]} strokeWidth={3} />
               </svg>
             </Reveal>
-            <Reveal at={2 * i + 1} how="slap">
+            <Reveal at={i} how="slap">
               <Sticky
                 kind={s.kind}
                 w={230}
@@ -1620,7 +1620,7 @@ export const slides: Slide[] = [
               </Sticky>
             </Reveal>
             <Reveal
-              at={2 * i + 1}
+              at={i}
               how="left"
               style={{ width: 250, marginLeft: 28, fontSize: 28, color: brand.fgMuted }}
             >
