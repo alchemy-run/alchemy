@@ -1,0 +1,83 @@
+---
+title: License keys
+description: Issue license keys with a Polar benefit, then activate, validate and deactivate them from your app or server — expiry, activation limits, usage limits and rotation.
+---
+
+import Sequence from "../../../../components/diagrams/Sequence.astro";
+
+A **license key** benefit issues each buyer a key, like `ACME-1C285B2D-6CE6-4BC7-B8BE-ADB6A7E304DA`: one key per customer per benefit. Your software asks Polar whether a key is good before it unlocks. Polar tracks the key's status (`granted`, `disabled` or `revoked`), how many machines it's **activated** on, and how many times it's been **used**.
+
+A key bought as a subscription is valid while the subscription is active, and revoked when it ends. A key bought once can expire after a set time.
+
+<Sequence
+  actors={[
+    { id: "app", label: "Desktop app", type: "on the user's machine" },
+    { id: "polar", label: "Polar", type: "license keys", tone: "accent" },
+  ]}
+  steps={[
+    { from: "app", to: "polar", label: "activate(key, label)" },
+    { from: "polar", to: "app", label: "activation id", dashed: true },
+    { note: "the app stores the activation id", over: "app" },
+    { divider: "every launch" },
+    { from: "app", to: "polar", label: "validate(key, activation_id)" },
+    { from: "polar", to: "app", label: "200: granted", dashed: true },
+  ]}
+  caption="The app activates once, which takes one of the key's activation slots, and keeps the id. Each launch validates the key with that id; a revoked, expired or unknown key comes back 404."
+/>
+
+## Declare the benefit
+
+```typescript
+const licenseKeys = yield* Polar.Benefit("LicenseKeys", {
+  type: "license_keys",
+  description: "Desktop app license",
+  prefix: "ACME",
+  expires: { ttl: 1, timeframe: "year" },
+  activations: { limit: 3, enableCustomerAdmin: true },
+});
+
+const desktop = yield* Polar.Product("Desktop", {
+  prices: [{ amountType: "fixed", priceAmount: 4900 }],
+  benefits: [licenseKeys.id],
+});
+```
+
+`expires` applies only to keys bought once. `activations.limit` caps how many machines a key runs on, and `enableCustomerAdmin` lets customers free a slot from the portal. `limitUsage` caps how many times a key can be used. Changing these options updates keys already issued.
+
+## Validate from your server
+
+`Polar.ValidateLicenseKey` checks a key with the deploy's token. Send the `organization_id` and, when you sell several license benefits, the `benefit_id`:
+
+```typescript
+const validate = yield* Polar.ValidateLicenseKey();
+
+const result = yield* validate({ key, organization_id: organizationId, benefit_id: licenseKeysId });
+// result.customer_id, result.expires_at, result.usage
+```
+
+A key that doesn't exist, is revoked, disabled or expired, or doesn't match the fields you sent fails with `NotFound`. `increment_usage` counts uses against `limitUsage`, and fails once they're used up.
+
+## Activate a machine
+
+`Polar.ActivateLicenseKey` takes one activation slot and returns its `id`. `conditions` must match on every later validation, so they can pin a key to a machine:
+
+```typescript
+const activate = yield* Polar.ActivateLicenseKey();
+
+const activation = yield* activate({
+  key,
+  organization_id: organizationId,
+  label: "Sam's laptop",
+  conditions: { machine_id: machineId },
+});
+```
+
+Activation needs `activations` set on the benefit, and fails once every slot is taken. `Polar.DeactivateLicenseKey` frees a slot.
+
+## From the user's machine
+
+An app on a user's machine should never hold your organization token. Polar serves the same validate, activate and deactivate calls without a token, at `/v1/customer-portal/license-keys/…`, for exactly this. Call those from the app, and use the bindings above from your own server.
+
+## Rotate or revoke a key
+
+`Polar.RotateLicenseKey` issues a new string for the same key; the old one stops working at once. `Polar.UpdateLicenseKey` changes a key's status, usage or expiry, and `Polar.ListLicenseKeys` finds them by customer or benefit.

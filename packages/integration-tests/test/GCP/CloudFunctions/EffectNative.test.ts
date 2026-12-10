@@ -7,9 +7,12 @@ import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { cloneFixture } from "../../Cloudflare/Utils/Fixture.ts";
 import { jsonStrings } from "../../JsonStrings.ts";
 import EffectFunction, { Marker, Pings } from "./fixtures/effect-function.ts";
 
@@ -131,4 +134,58 @@ test.provider.skipIf(!!process.env.FAST)(
     tags: ["provider:gcp", "provider:gcp:cloudfunctions", "live"],
     timeout: 900_000,
   },
+);
+
+// An Effect-native function carries its runtime `exports` as an unevaluated
+// Effect. The diff must still reach the code hash, so an edit to a module
+// the entrypoint imports plans an update even though no prop changed.
+test.provider.skipIf(process.env.ALCHEMY_TEST_DEV === "1")(
+  "Effect-native function updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* stack.destroy();
+
+      // Edit a temp copy under packages/integration-tests/.tmp, never the
+      // checked-in fixture; its imports resolve like the original's.
+      const fixtureDir = yield* cloneFixture(
+        yield* path.fromFileUrl(new URL("./fixtures/source-change", import.meta.url)),
+        {
+          prefix: "alchemy-gcp-fn-source-change-",
+          tempRoot: yield* path.fromFileUrl(new URL("../../../.tmp", import.meta.url)),
+        },
+      );
+      const fixture = yield* Effect.promise(
+        () =>
+          import(path.join(fixtureDir, "function.ts")) as Promise<
+            typeof import("./fixtures/source-change/function.ts")
+          >,
+      );
+      const declaration = Effect.gen(function* () {
+        return yield* fixture.default;
+      });
+
+      yield* Effect.gen(function* () {
+        const created = yield* stack.deploy(declaration);
+        expect((yield* stack.plan(declaration)).resources.SourceChangeFunction?.action).toBe(
+          "noop",
+        );
+
+        yield* fs.writeFileString(
+          path.join(fixtureDir, "marker.ts"),
+          'export const sourceChangeMarker = "source-v2";\n',
+        );
+        expect((yield* stack.plan(declaration)).resources.SourceChangeFunction?.action).toBe(
+          "update",
+        );
+
+        const updated = yield* stack.deploy(declaration);
+        expect(updated.name).toBe(created.name);
+        expect(updated.codeHash).not.toBe(created.codeHash);
+      }).pipe(Effect.ensuring(fs.remove(fixtureDir, { recursive: true }).pipe(Effect.ignore)));
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:cloudfunctions", "live"], timeout: 900_000 },
 );

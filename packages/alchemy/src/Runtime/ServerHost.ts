@@ -1,6 +1,6 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
-import type { BaseRuntimeContext } from "../RuntimeContext.ts";
+import type { BaseRuntimeContext, RuntimeContext } from "../RuntimeContext.ts";
 
 /**
  * A host runtime context that runs a long-lived program: it registers
@@ -8,9 +8,14 @@ import type { BaseRuntimeContext } from "../RuntimeContext.ts";
  * and sandbox agent a Worker bundle must not carry.
  */
 export interface ProcessContext extends BaseRuntimeContext {
+  /**
+   * Register a background loop. The host runs it with its own
+   * {@link RuntimeContext}, so runtime-only binding clients may be called
+   * inside it.
+   */
   run: <Req = never, RunReq = never>(
     effect: Effect.Effect<void, never, RunReq>,
-  ) => Effect.Effect<void, never, Req | RunReq>;
+  ) => Effect.Effect<void, never, Req | Exclude<RunReq, RuntimeContext>>;
 }
 
 /**

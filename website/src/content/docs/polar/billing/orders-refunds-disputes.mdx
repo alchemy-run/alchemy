@@ -1,0 +1,73 @@
+---
+title: Orders, refunds and disputes
+description: Polar orders and why they're created, invoices and receipts, full and partial refunds, disputes and chargebacks, and charging a saved card off-session.
+---
+
+import StateMachine from "../../../../components/diagrams/StateMachine.astro";
+
+An **order** is one charge: a purchase, a subscription's first payment or renewal, a plan change, or a period's metered usage. Its `billing_reason` says which (`purchase`, `subscription_create`, `subscription_cycle`, `subscription_update`, `subscription_meter_cycle`), and its status follows the money: `pending`, `paid`, `refunded`, `partially_refunded`, or `void`.
+
+A **refund** gives some or all of a paid order back. A **dispute** is the buyer's bank taking it back: a chargeback.
+
+<StateMachine
+  states={[
+    { id: "warning", label: "early_warning", col: 0, row: 0, start: true },
+    { id: "prevented", label: "prevented", col: 0, row: 1, end: true },
+    { id: "needs", label: "needs_response", col: 1, row: 0, tone: "warn" },
+    { id: "review", label: "under_review", col: 2, row: 0 },
+    { id: "won", label: "won", col: 2, row: 1, end: true, tone: "accent" },
+    { id: "lost", label: "lost", col: 1, row: 1, end: true, tone: "danger" },
+  ]}
+  transitions={[
+    { from: "warning", to: "prevented", label: "refunded first" },
+    { from: "warning", to: "needs", label: "disputed" },
+    { from: "needs", to: "review", label: "evidence sent" },
+    { from: "needs", to: "lost", label: "accepted" },
+    { from: "review", to: "won" },
+    { from: "review", to: "lost" },
+  ]}
+  caption="A dispute can be prevented by refunding before the bank decides. Prevented and lost disputes end the subscription and revoke benefits at once; a won dispute cancels it at the end of the period."
+/>
+
+## Read orders
+
+```typescript
+const listOrders = yield* Polar.ListOrders();
+const getInvoice = yield* Polar.GetOrderInvoice();
+
+const page = yield* listOrders({ external_customer_id: userId });
+const invoice = yield* getInvoice({ id: page.items[0].id });
+// invoice.url
+```
+
+`Polar.GenerateOrderInvoice` makes the invoice for a paid order, and `Polar.GetOrderReceipt` returns the receipt. Free orders have neither.
+
+## Refund an order
+
+`Polar.CreateRefund` refunds an amount in cents, before tax; Polar refunds the tax on it in proportion. Payment fees aren't returned:
+
+```typescript
+const createRefund = yield* Polar.CreateRefund();
+
+yield* createRefund({ order_id: orderId, amount: 2000, reason: "customer_request" });
+```
+
+`reason` is one of `duplicate`, `fraudulent`, `customer_request`, `service_disruption`, `satisfaction_guarantee` or `other`. For a one-time order, `revoke_benefits: true` takes the benefits back too; for a subscription order, end the subscription instead. A missing order fails with `OrderNotFound`, and a disputed or fully refunded order can't be refunded.
+
+Polar may refund an order itself, within 60 days, to prevent a dispute.
+
+## Disputes
+
+`Polar.ListDisputes` and `Polar.GetDispute` read disputes. `Polar.AcceptDispute` concedes one that `needs_response`, losing it:
+
+```typescript
+const acceptDispute = yield* Polar.AcceptDispute();
+
+yield* acceptDispute({ id: disputeId });
+```
+
+Polar charges a dispute fee whatever the outcome. See [Money flow](/polar/billing/money-flow).
+
+## Charge a saved card off-session
+
+`Polar.CreateOrder` and `Polar.FinalizeOrder` charge a customer's saved card for a one-time product, without a checkout. Off-session charges are a preview feature: without it, `CreateOrder` fails with `OffSessionChargesNotEnabled`. Enable preview access in the organization's billing settings (in the sandbox, **Settings → Billing**), or ask Polar support.

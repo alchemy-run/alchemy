@@ -8,6 +8,7 @@ import * as elbv2 from "@distilled.cloud/aws/elastic-load-balancing-v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import { getDefaultVpc } from "../DefaultVpc.ts";
+import { driftOf } from "../drift.ts";
 import { deleteCertBestEffort, ensureImportedCert } from "./fixtures/acm.ts";
 import { DEFAULT_CERT_PEM, DEFAULT_KEY_PEM, SNI_CERT_PEM, SNI_KEY_PEM } from "./fixtures/certs.ts";
 
@@ -97,6 +98,10 @@ test.provider(
 
         // STAGE 1: SNI certificate attached.
         const s1 = yield* stage(true);
+
+        // #4088: an HTTPS listener reads back AWS's default mutual
+        // authentication ({ Mode: "off" }); a fresh deploy is not drift.
+        expect((yield* driftOf(stack, "LcListener"))?.action).toBe("unchanged");
 
         const describeCerts = elbv2
           .describeListenerCertificates({ ListenerArn: s1.listenerArn })

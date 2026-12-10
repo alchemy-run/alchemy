@@ -341,7 +341,9 @@ export const LiveContainerProvider = () =>
         return {
           server: registryId,
           username,
-          password: credentials.password,
+          password: Redacted.isRedacted(credentials.password)
+            ? credentials.password
+            : Redacted.make(credentials.password),
         };
       });
 
@@ -1979,7 +1981,7 @@ const toAttributes = (
   application: Containers.CreateContainerApplicationResponse,
 ): ContainerApplication["Attributes"] => {
   // Durable Object applications have no scaling, affinities or versions.
-  const scheduled = "version" in application ? application : undefined;
+  const scheduled = "instances" in application ? application : undefined;
   return {
     applicationId: application.id,
     applicationName: application.name,
