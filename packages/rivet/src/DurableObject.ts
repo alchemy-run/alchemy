@@ -281,6 +281,12 @@ export interface ImageDurableObjectProps {
    * reference.
    */
   image: Input<string>;
+  /**
+   * Environment of the nodes that run it, beside the `RIVET_*` its program
+   * reads: each set as it is, a `Redacted` one kept apart where the host
+   * keeps secrets apart (a Kubernetes Secret, Secret Manager).
+   */
+  env?: Record<string, Input<string | Redacted.Redacted<string>>>;
   main?: never;
   crate?: never;
   context?: never;
@@ -311,6 +317,12 @@ export interface DockerfileDurableObjectProps {
    * @default `${context}/Dockerfile`
    */
   dockerfile?: string | { readonly content: Input<string> };
+  /**
+   * Environment of the nodes that run it, beside the `RIVET_*` its program
+   * reads: each set as it is, a `Redacted` one kept apart where the host
+   * keeps secrets apart (a Kubernetes Secret, Secret Manager).
+   */
+  env?: Record<string, Input<string | Redacted.Redacted<string>>>;
   main?: never;
   crate?: never;
   image?: never;
@@ -633,12 +645,16 @@ const createRuntimeContext = (id: string): DurableObjectRuntimeContext => {
  * }).pipe(Effect.provide(Default));
  * ```
  *
- * **Example:** The app's own Dockerfile, built by the pool
+ * **Example:** The app's own Dockerfile, built by the pool, with env
  * ```typescript
- * export const Actors = Rivet.DurableObject("Actors", {
- *   context: "./actors",
- *   dockerfile: "./actors/Dockerfile.prod",
- * }).pipe(Effect.provide(Default));
+ * export const Actors = Effect.gen(function* () {
+ *   const secret = yield* Alchemy.makeRandom("ActorsSecret");
+ *   return yield* Rivet.DurableObject("Actors", {
+ *     context: "./actors",
+ *     dockerfile: "./actors/Dockerfile.prod",
+ *     env: { LOG_LEVEL: "info", SIGNING_SECRET: secret },
+ *   }).pipe(Effect.provide(Default));
+ * });
  * ```
  *
  * **Example:** An image built in the same stack
@@ -715,6 +731,7 @@ const rust = (id: string, props: RustDurableObjectProps) =>
 const image = (id: string, props: ImageDurableObjectProps) =>
   dockerfile(id, {
     dockerfile: { content: Output.interpolate`FROM ${props.image}\n` },
+    env: props.env,
   });
 
 /**
@@ -731,6 +748,7 @@ const dockerfile = (id: string, props: DockerfileDurableObjectProps) =>
       id,
       context: props.context,
       dockerfile: props.dockerfile,
+      env: props.env,
       resource,
     });
     return resource;
