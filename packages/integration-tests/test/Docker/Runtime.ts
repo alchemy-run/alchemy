@@ -293,3 +293,51 @@ export const privateEchoImage = Effect.fn(function* () {
   yield* docker.image.remove(image, true);
   return { image, credentials: registry.credentials };
 });
+
+/**
+ * Run a disposable Docker Engine (`docker:dind`) that accepts only mutual
+ * TLS, on a localhost port Docker picks, for the current scope. It stands in
+ * for a remote engine: no CLI context names it, and `spec` is the value a
+ * user passes to `Docker.Context({ docker })`. The client certificates are
+ * copied out to `certs` on this machine; Swarm tests may init and leave it.
+ */
+export const tlsEngine = Effect.fn(function* () {
+  const docker = yield* Docker;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const certs = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-test-tls-engine-" });
+  const { stdout } = yield* docker.run([
+    "run",
+    "-d",
+    "--privileged",
+    "-e",
+    "DOCKER_TLS_CERTDIR=/certs",
+    "-p",
+    "127.0.0.1::2376",
+    "docker:29-dind",
+  ]);
+  const id = stdout.trim();
+  yield* Effect.addFinalizer(() => docker.run(["rm", "-f", "-v", id]).pipe(Effect.ignore));
+  const published = (yield* docker.run(["port", id, "2376/tcp"])).stdout.trim().split("\n")[0];
+  const host = `tcp://${published}`;
+  const ca = path.join(certs, "ca.pem");
+  const cert = path.join(certs, "cert.pem");
+  const key = path.join(certs, "key.pem");
+  const tls = [
+    "--host",
+    host,
+    "--tlsverify",
+    "--tlscacert",
+    ca,
+    "--tlscert",
+    cert,
+    "--tlskey",
+    key,
+  ];
+  // The engine writes its client certificates before it starts listening.
+  yield* Effect.gen(function* () {
+    yield* docker.run(["cp", `${id}:/certs/client/.`, certs]);
+    yield* docker.run([...tls, "info", "--format", "{{.ID}}"]);
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }));
+  return { host, ca, cert, key, certs, spec: `host=${host},ca=${ca},cert=${cert},key=${key}` };
+});

@@ -11,10 +11,13 @@ import {
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
-import * as Provider from "alchemy/Provider";
-import { inMemoryState } from "alchemy/State";
+import { inMemoryState, State } from "alchemy/State";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { expectFound } from "./lookup.ts";
+import { tlsEngine } from "./Runtime.ts";
 
 const { test } = Test.make({ providers: Docker.providers(), state: inMemoryState() });
 
@@ -52,35 +55,45 @@ test.provider(
 );
 
 test.provider(
-  "retains legacy managed SSH state on a new runner without Docker context entries",
-  () =>
+  "keeps a context deployed before endpoints were persisted on a new runner",
+  (stack) =>
     Effect.gen(function* () {
       const docker = yield* Docker.Docker;
-      const name = "alchemy-3375-legacy-absent-context";
-      const prior = { name, docker: "host=ssh://deploy@example.com" };
-      const previousAttributes = {
-        id: name,
-        name,
-        description: "",
-        docker: { Host: "ssh://deploy@example.com", SkipTLSVerify: false },
-      };
-      // Legacy state lacks dockerSpec. Construct an old state row directly
-      // because a current stack.deploy always persists that new attribute.
-      const provider = yield* Provider.findProvider(Docker.Context);
-      const missing = yield* docker.context.inspect(name).pipe(Effect.flip);
-      expect(missing.reason._tag).toBe("NotFound");
-      const diff = yield* provider.diff!({
-        id: "legacy-context",
-        fqn: "legacy-context",
-        instanceId: "instance",
-        olds: prior,
-        news: prior,
-        oldBindings: [],
-        newBindings: [],
-        output: previousAttributes,
+      const program = Effect.gen(function* () {
+        const context = yield* Docker.Context("legacy-context", {
+          docker: "host=unix:///var/run/docker.sock",
+        });
+        const network = yield* Docker.Network("legacy-network", { context });
+        return { context, network };
       });
-      expect(diff).toEqual({ action: "noop" });
-      expect(dockerContextTarget(previousAttributes)).toEqual({ host: "ssh://deploy@example.com" });
+
+      yield* stack.destroy();
+      const first = yield* stack.deploy(program);
+
+      // Earlier releases persisted only the inspected endpoint, never
+      // `dockerSpec`. Rewrite this stack's state to that shape.
+      const state = yield* yield* State;
+      for (const fqn of yield* state.list({ stack: stack.name, stage: stack.stage })) {
+        const row = yield* state.get({ stack: stack.name, stage: stack.stage, fqn });
+        if (!row) continue;
+        const legacy = yield* Effect.sync(() =>
+          JSON.parse(
+            JSON.stringify(row, (key, value) => (key === "dockerSpec" ? undefined : value)),
+          ),
+        );
+        yield* state.set({ stack: stack.name, stage: stack.stage, fqn, value: legacy });
+      }
+
+      // A fresh runner has no CLI context, but the socket endpoint in the
+      // old state still reaches the engine.
+      yield* docker.context.remove(first.context.name, true);
+      const plan = yield* stack.plan(program);
+      expect(plan.resources["legacy-context"]).toMatchObject({ action: "noop" });
+      expect(plan.resources["legacy-network"]).toMatchObject({ action: "noop" });
+
+      yield* stack.destroy();
+      const gone = yield* docker.network.inspect(first.network.name).pipe(Effect.flip);
+      expect(gone.reason._tag).toBe("NotFound");
     }),
   { tags: ["provider:docker", "provider:docker:context", "local"] },
 );
@@ -472,6 +485,215 @@ describe(
     );
   },
 );
+
+// A real engine reached only over mutual TLS: no CLI context names it, so
+// every operation must use the endpoint Alchemy persisted for the context.
+describe(
+  "Docker.Context on a remote engine",
+  { tags: ["provider:docker", "provider:docker:context", "local"], concurrent: false },
+  () => {
+    test.provider(
+      "plans no changes and repairs drift without a machine-local context",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          const engine = yield* tlsEngine();
+          const program = Effect.gen(function* () {
+            const context = yield* Docker.Context("remote-context", { docker: engine.spec });
+            const network = yield* Docker.Network("remote-network", { context });
+            const volume = yield* Docker.Volume("remote-volume", { context });
+            const container = yield* Docker.Container("remote-container", {
+              context,
+              image: "alpine:3.22",
+              start: false,
+              networks: [{ name: network.name }],
+              volumes: [{ hostPath: volume.name, containerPath: "/data" }],
+            });
+            return { context, network, volume, container };
+          });
+
+          yield* stack.destroy();
+          const first = yield* stack.deploy(program);
+          expect(first.context.dockerSpec).toBe(engine.spec);
+          const target = dockerContextTarget(first.context);
+          expect(target).toEqual({
+            host: engine.host,
+            ca: engine.ca,
+            cert: engine.cert,
+            key: engine.key,
+          });
+          expect((yield* docker.network.inspect(first.network.name, target)).Id).toBe(
+            first.network.id,
+          );
+          expect((yield* docker.container.inspect(first.container.name, target)).Id).toBe(
+            first.container.id,
+          );
+
+          // A fresh runner: the CLI context is gone, the engine is not.
+          yield* docker.context.remove(first.context.name, true);
+          const stable = yield* stack.plan(program);
+          for (const key of [
+            "remote-context",
+            "remote-network",
+            "remote-volume",
+            "remote-container",
+          ]) {
+            expect(stable.resources[key]).toMatchObject({ action: "noop" });
+          }
+
+          // Real drift on the engine is still observed and repaired.
+          yield* docker.container.remove(first.container.name, true, target);
+          const containerDrift = yield* stack.plan(program);
+          expect(containerDrift.resources["remote-container"]).toMatchObject({ action: "update" });
+          expect(containerDrift.resources["remote-volume"]).toMatchObject({ action: "noop" });
+          const repaired = yield* stack.deploy(program);
+          expect(repaired.container.id).not.toBe(first.container.id);
+
+          // This engine reports a missing volume as `get <name>: no such volume`.
+          yield* docker.container.remove(repaired.container.name, true, target);
+          yield* docker.volume.remove(first.volume.name, target);
+          const volumeDrift = yield* stack.plan(program);
+          expect(volumeDrift.resources["remote-volume"]).toMatchObject({ action: "update" });
+          yield* stack.deploy(program);
+          expect((yield* docker.volume.inspect(first.volume.name, target)).Name).toBe(
+            first.volume.name,
+          );
+
+          yield* stack.destroy();
+          const gone = yield* docker.network.inspect(first.network.name, target).pipe(Effect.flip);
+          expect(gone.reason._tag).toBe("NotFound");
+        }),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "builds an image on the remote engine without a machine-local context",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const engine = yield* tlsEngine();
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-test-remote-build-" });
+          yield* fs.writeFileString(
+            path.join(root, "Dockerfile"),
+            "FROM scratch\nLABEL alchemy.test=remote-build\n",
+          );
+          const program = Effect.gen(function* () {
+            const context = yield* Docker.Context("image-context", { docker: engine.spec });
+            const image = yield* Docker.Image("remote-image", {
+              tag: "v1",
+              context,
+              build: { context: root },
+            });
+            return { context, image };
+          });
+
+          yield* stack.destroy();
+          const first = yield* stack.deploy(program);
+          const target = dockerContextTarget(first.context);
+          expect((yield* docker.image.inspect(first.image.imageRef, target)).Id).toBe(
+            first.image.imageId,
+          );
+
+          yield* docker.context.remove(first.context.name, true);
+          const plan = yield* stack.plan(program);
+          expect(plan.resources["image-context"]).toMatchObject({ action: "noop" });
+          expect(plan.resources["remote-image"]).toMatchObject({ action: "noop" });
+
+          yield* stack.destroy();
+          const gone = yield* docker.image.inspect(first.image.imageRef, target).pipe(Effect.flip);
+          expect(gone.reason._tag).toBe("NotFound");
+        }),
+      { timeout: 240_000 },
+    );
+
+    test.provider(
+      "rotates mTLS certificates without replacing a Swarm or rolling out its services",
+      (stack) =>
+        Effect.gen(function* () {
+          const docker = yield* Docker.Docker;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const engine = yield* tlsEngine();
+
+          // Old and new client certificates at different paths, like a
+          // runner whose secrets mount moved.
+          const rotated = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-test-rotated-" });
+          const oldCert = path.join(rotated, "old-cert.pem");
+          const newCert = path.join(rotated, "new-cert.pem");
+          yield* fs.copy(engine.cert, oldCert);
+          yield* fs.copy(engine.cert, newCert);
+          const oldSpec = engine.spec.replace(`cert=${engine.cert}`, `cert=${oldCert}`);
+          const newSpec = engine.spec.replace(`cert=${engine.cert}`, `cert=${newCert}`);
+
+          const program = (spec: string) =>
+            Effect.gen(function* () {
+              const context = yield* Docker.Context("swarm-context", { docker: spec });
+              const swarm = yield* Docker.Swarm("swarm", { context });
+              const volume = yield* Docker.Volume("swarm-volume", { context: swarm });
+              const network = yield* Docker.Network("swarm-network", {
+                driver: "overlay",
+                context: swarm,
+              });
+              // No tasks: the service's identity and version are what matter.
+              const service = yield* Docker.Service("swarm-service", {
+                context: swarm,
+                image: "alpine:3.22",
+                networks: [network.name],
+                replicas: 0,
+              });
+              return { context, swarm, volume, network, service };
+            });
+          const keys = ["swarm-context", "swarm", "swarm-volume", "swarm-network", "swarm-service"];
+
+          yield* stack.destroy();
+          const first = yield* stack.deploy(program(oldSpec));
+          const target = dockerContextTarget(first.context);
+          expect((yield* docker.swarm.info(target)).LocalNodeState).toBe("active");
+          const serviceVersion = (id: string) =>
+            docker.service.inspect(id, target).pipe(
+              Effect.flatMap(({ stdout }) => decodeServiceVersion(stdout)),
+              Effect.map(([service]) => service.Version.Index),
+            );
+          const version = yield* serviceVersion(first.service.id);
+
+          yield* docker.context.remove(first.context.name, true);
+          const unchanged = yield* stack.plan(program(oldSpec));
+          for (const key of keys) {
+            expect(unchanged.resources[key]).toMatchObject({ action: "noop" });
+          }
+
+          const rotation = yield* stack.plan(program(newSpec));
+          for (const key of keys) {
+            expect(rotation.resources[key]).not.toMatchObject({ action: "replace" });
+          }
+          const second = yield* stack.deploy(program(newSpec));
+          expect(second.swarm.id).toBe(first.swarm.id);
+          expect(second.service.id).toBe(first.service.id);
+          expect(yield* serviceVersion(second.service.id)).toBe(version);
+          const newTarget = dockerContextTarget(second.context);
+          expect(second.swarm.context).toEqual(newTarget);
+          expect(second.service.context).toEqual(newTarget);
+
+          // Every resource persisted the new path: the old one can go.
+          yield* fs.remove(oldCert);
+          const stable = yield* stack.plan(program(newSpec));
+          for (const key of keys) {
+            expect(stable.resources[key]).toMatchObject({ action: "noop" });
+          }
+
+          yield* stack.destroy();
+          expect((yield* docker.swarm.info(newTarget)).LocalNodeState).toBe("inactive");
+        }),
+      { timeout: 240_000 },
+    );
+  },
+);
+
+const decodeServiceVersion = Schema.NonEmptyArray(
+  Schema.Struct({ Version: Schema.Struct({ Index: Schema.Number }) }),
+).pipe(Schema.fromJsonString, Schema.decodeEffect);
 
 const extractDockerHost = (docker: unknown): string | undefined => {
   if (typeof docker === "string") {

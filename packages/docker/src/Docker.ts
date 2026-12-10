@@ -1448,21 +1448,17 @@ export const sameDockerEngineConnection = (
 /** Only absent Docker objects, not unreachable daemons, have NotFound semantics. */
 const isMissingDockerResource = (args: string[], stderr: string): boolean => {
   const diagnostic = stderr.replace(/^Error response from daemon:\s*/i, "").trim();
-  // Some remote Engines report volume inspection misses as
-  // `get <name>: no such volume` without the usual daemon error prefix.
-  // Scope that wording to volume inspect, so an SSH/TLS transport failure
-  // cannot be mistaken for an absent resource.
-  if (
-    args.some((arg, index) => arg === "volume" && args[index + 1] === "inspect") &&
-    /^get\s+\S+:\s+no such volume\b/i.test(diagnostic)
-  ) {
-    return true;
-  }
+  // Only the daemon answers with this prefix, so an SSH/TLS transport
+  // failure ("no such host", a missing socket) never reads as a missing
+  // resource. Engines reached over TCP report a missing volume as
+  // `get <name>: no such volume`; Docker Desktop says `volume <name> not found`.
   if (/^Error response from daemon:/i.test(stderr)) {
     return (
       /^no such (?:container|image|network|volume|service|object|secret|config)\b/i.test(
         diagnostic,
-      ) || /^(?:network|volume|service|container|image)\s+\S+\s+not found\b/i.test(diagnostic)
+      ) ||
+      /^(?:network|volume|service|container|image)\s+\S+\s+not found\b/i.test(diagnostic) ||
+      /^get\s+\S+:\s+no such volume\b/i.test(diagnostic)
     );
   }
   if (/^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*:/i.test(diagnostic)) {
