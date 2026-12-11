@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { occupiedReplacement, ProviderConflict, requireResource } from "../internal.ts";
+import { ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface AssignmentScope {
@@ -85,20 +85,16 @@ export const AssignmentProvider = () =>
         list: () => list({}).pipe(Effect.map(({ assignments }) => assignments)),
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (!("product" in news)) return { action: "replace", deleteFirst: true } as const;
+          if (!("product" in news)) return { action: "replace", deleteFirst: false } as const;
           const { profileId: _, ...scope } = news;
-          if (!isResolved<AssignmentScope>(scope))
-            return { action: "replace", deleteFirst: true } as const;
-          if (scopeKey(olds) !== scopeKey(scope))
+          if (!isResolved<AssignmentScope>(scope) || scopeKey(olds) !== scopeKey(scope))
             return { action: "replace", deleteFirst: false } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
+        read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
-          if (current && current.assignmentId !== (output ?? previous)?.assignmentId) {
-            if (deleteFirst) return yield* occupiedReplacement("network assignment");
-            return Unowned(current);
-          }
-          return current;
+          return current && current.assignmentId !== (output ?? previous)?.assignmentId
+            ? Unowned(current)
+            : current;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           if (output && scopeKey(output) !== scopeKey(news))

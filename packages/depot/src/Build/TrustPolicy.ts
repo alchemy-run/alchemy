@@ -7,7 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { occupiedReplacement, ProviderConflict, requireResource } from "../internal.ts";
+import { ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export type TrustSource =
@@ -143,29 +143,26 @@ export const TrustPolicyProvider = () =>
         replacementIdentity: "trustPolicyId",
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (!("projectId" in news) || !isResolved(news.projectId))
-            return { action: "replace", deleteFirst: true } as const;
-          if (news.projectId !== olds.projectId)
+          if (
+            !("projectId" in news) ||
+            !isResolved(news.projectId) ||
+            news.projectId !== olds.projectId ||
+            !("provider" in news.source)
+          )
             return { action: "replace", deleteFirst: false } as const;
-          if (!("provider" in news.source))
-            return { action: "replace", deleteFirst: true } as const;
           const identity = {
             ...news.source,
             allowPublicPullRequests: undefined,
             protectedRefsOnly: undefined,
           };
-          if (!isResolved<TrustSource>(identity))
-            return { action: "replace", deleteFirst: true } as const;
-          if (sourceKey(olds.source) !== sourceKey(identity))
+          if (!isResolved<TrustSource>(identity) || sourceKey(olds.source) !== sourceKey(identity))
             return { action: "replace", deleteFirst: false } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
+        read: Effect.fn(function* ({ olds, output, previous }) {
           const current = yield* find(olds);
-          if (current && current.trustPolicyId !== (output ?? previous)?.trustPolicyId) {
-            if (deleteFirst) return yield* occupiedReplacement("trust policy");
-            return Unowned(current);
-          }
-          return current;
+          return current && current.trustPolicyId !== (output ?? previous)?.trustPolicyId
+            ? Unowned(current)
+            : current;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const { projectId, source } = news;

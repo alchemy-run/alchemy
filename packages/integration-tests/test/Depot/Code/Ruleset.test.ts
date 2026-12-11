@@ -30,14 +30,10 @@ test.provider.skipIf(!enabled)(
       const rulesets = Object.values(plan.resources).filter(
         ({ resource }) => resource.Type === Depot.Code.Ruleset.Type,
       );
-      expect(rulesets.find(({ resource }) => resource.LogicalId === "Generated")).toMatchObject({
-        action: "replace",
-        deleteFirst: false,
-      });
-      expect(rulesets.find(({ resource }) => resource.LogicalId === "Main")).toMatchObject({
-        action: "replace",
-        deleteFirst: true,
-      });
+      expect(rulesets).toMatchObject([
+        { action: "replace", deleteFirst: false },
+        { action: "replace", deleteFirst: false },
+      ]);
       const replaced = yield* stack.deploy(replacement);
       const replacementKey = {
         repositoryId: replaced.repositoryId,

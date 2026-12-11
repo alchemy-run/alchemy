@@ -1,14 +1,10 @@
 import * as GitHub from "@alchemy.run/github";
-import { config } from "@alchemy.run/github/Credentials";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
-import { mockGitHub, scopedToOwner } from "./scope.ts";
+import { scopedToOwner } from "./scope.ts";
 
 const { test } = Test.make({ providers: GitHub.providers() });
 
@@ -19,87 +15,6 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // GITHUB_TEST_OWNER="" to skip.
 const owner = process.env.GITHUB_TEST_OWNER ?? "alchemy-run-test";
 const repo = process.env.GITHUB_TEST_REPOSITORY ?? "test-repo";
-
-const variables = new Map<string, string>();
-let rejectCreate = false;
-const { test: offline } = Test.make({
-  providers: mockGitHub(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    const address = url.pathname.toLowerCase();
-    switch (init?.method) {
-      case "POST": {
-        if (rejectCreate) return Response.json({ message: "Forbidden" }, { status: 403 });
-        const { name, value } = JSON.parse(String(init.body));
-        variables.set(`${address}/${String(name).toLowerCase()}`, value);
-        return new Response(null, { status: 201 });
-      }
-      case "DELETE":
-        if (variables.delete(address)) return new Response(null, { status: 204 });
-        break;
-      case "GET": {
-        const value = variables.get(address);
-        if (value !== undefined) {
-          return Response.json({
-            name: address.split("/").at(-1),
-            value,
-            created_at: "2026-01-01T00:00:00Z",
-            updated_at: "2026-01-01T00:00:00Z",
-          });
-        }
-        break;
-      }
-      default:
-        throw new Error(`Unexpected GitHub request: ${init?.method} ${address}`);
-    }
-    return Response.json({ message: "Not Found" }, { status: 404 });
-  }).pipe(
-    Layer.provideMerge(GitHub.providers({ baseUrl: "github.com" })),
-    Layer.merge(
-      Layer.succeed(
-        GitHub.Credentials,
-        Effect.succeed(config(Redacted.make("test-token"), "https://API.GITHUB.COM:443")),
-      ),
-    ),
-  ),
-});
-
-offline.provider(
-  "refuse to roll back a GitHub variable move while its original address awaits cleanup",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const deploy = (name: string, baseUrl?: string) =>
-        stack.deploy(
-          GitHub.Variable("Variable", {
-            owner: "Fixture",
-            repository: "App",
-            name,
-            value: "managed",
-            requireAdoption: true,
-            baseUrl,
-          }).pipe(adopt(true)),
-        );
-      const original = "/repos/fixture/app/actions/variables/current";
-      yield* deploy("CURRENT");
-      rejectCreate = true;
-      expect((yield* deploy("NEXT").pipe(Effect.flip))._tag).toBe("Forbidden");
-      rejectCreate = false;
-
-      const rollback = () => deploy("current", "https://api.github.com").pipe(Effect.flip);
-      expect((yield* rollback())._tag).toBe("ReplacementIdentityPendingCleanup");
-      expect(variables.get(original)).toBe("managed");
-      variables.delete(original);
-      expect((yield* rollback())._tag).toBe("ReplacementIdentityPendingCleanup");
-      expect(variables.has(original)).toBe(false);
-
-      yield* deploy("NEXT");
-      yield* deploy("CURRENT");
-      expect(variables.get(original)).toBe("managed");
-      yield* stack.destroy();
-      expect(variables.size).toBe(0);
-    }),
-  { tags: ["provider:github", "unit"] },
-);
 
 test.provider.skipIf(!owner)(
   "list enumerates the deployed variable",

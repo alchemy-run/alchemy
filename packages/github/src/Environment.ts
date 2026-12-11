@@ -287,7 +287,7 @@ export const resolveEnvironmentName = (
 
 export const EnvironmentProvider = () =>
   Provider.succeed(Environment, {
-    stables: ["environmentId", "nodeId"],
+    stables: ["environmentId", "nodeId", "name"],
 
     // The environment name is its path identity — GitHub has no rename, so
     // changing owner, repository, name, or the host replaces the resource.
