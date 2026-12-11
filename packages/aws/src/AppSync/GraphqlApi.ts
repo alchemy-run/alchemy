@@ -5,7 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
-import { toWireMillis, toWireSeconds } from "alchemy/Util/Duration";
+import { toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,13 @@ import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import { single } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
-import { retryConcurrentModification, syncAppSyncTags, tagRecord } from "./common.ts";
+import {
+  retryConcurrentModification,
+  syncAppSyncTags,
+  tagRecord,
+  toWireLambdaAuthorizerConfig,
+  toWireOidcConfig,
+} from "./common.ts";
 
 /**
  * The primary authentication mode of a GraphQL API.
@@ -327,31 +333,6 @@ export class SchemaCreationTimedOut extends Data.TaggedError("SchemaCreationTime
   readonly apiId: string;
   readonly status: string | undefined;
 }> {}
-
-const toWireOidcConfig = (
-  config: OpenIDConnectAuthConfig | undefined,
-): appsync.OpenIDConnectConfig | undefined =>
-  config === undefined
-    ? undefined
-    : {
-        issuer: config.issuer,
-        clientId: config.clientId,
-        // The AppSync API expresses both token TTLs in milliseconds.
-        iatTTL: toWireMillis(config.iatTTL),
-        authTTL: toWireMillis(config.authTTL),
-      };
-
-const toWireLambdaAuthorizerConfig = (
-  config: LambdaAuthorizerConfig | undefined,
-): appsync.LambdaAuthorizerConfig | undefined =>
-  config === undefined
-    ? undefined
-    : {
-        authorizerUri: config.authorizerUri,
-        // The wire field carries the unit; the prop is a Duration.Input.
-        authorizerResultTtlInSeconds: toWireSeconds(config.authorizerResultTtl),
-        identityValidationExpression: config.identityValidationExpression,
-      };
 
 const toWireUserPoolConfig = (
   config: UserPoolAuthConfig | undefined,

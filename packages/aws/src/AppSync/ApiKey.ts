@@ -8,11 +8,12 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { retryConcurrentModification } from "./common.ts";
+import type { EventApi } from "./EventApi.ts";
 import type { GraphqlApi } from "./GraphqlApi.ts";
 
 export interface ApiKeyProps {
   /**
-   * ID of the GraphQL API. Usually derived from `api.apiId` by the
+   * ID of the GraphQL or Event API. Usually derived from `api.apiId` by the
    * {@link ApiKey} wrapper.
    */
   apiId: string;
@@ -48,7 +49,7 @@ export interface AppSyncApiKey extends Resource<
 > {}
 
 /**
- * An AppSync API key for `API_KEY`-authenticated GraphQL APIs.
+ * An AppSync API key for `API_KEY`-authenticated GraphQL and Event APIs.
  *
  * The key's `id` attribute is the secret value (`da2-…`) sent in the
  * `x-api-key` request header. It is wrapped in `Redacted`; unwrap with
@@ -80,16 +81,16 @@ export interface ApiKeyInputProps extends Omit<
   "apiId"
 > {
   /**
-   * The `GraphqlApi` this key belongs to (preferred). Alternatively pass a
-   * raw `apiId`.
+   * The `GraphqlApi` or `EventApi` this key belongs to (preferred).
+   * Alternatively pass a raw `apiId`.
    */
-  api?: GraphqlApi;
+  api?: GraphqlApi | EventApi;
   apiId?: Input<string>;
 }
 
 /**
- * User-facing wrapper for the ApiKey resource. Accepts `api: GraphqlApi`
- * as the idiomatic way to mint a key for an API.
+ * User-facing wrapper for the ApiKey resource. Accepts a `GraphqlApi` or
+ * `EventApi` as `api`, the idiomatic way to mint a key for an API.
  */
 export const ApiKey = (id: string, props: ApiKeyInputProps = {}) =>
   Effect.gen(function* () {

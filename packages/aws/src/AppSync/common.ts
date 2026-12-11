@@ -1,9 +1,11 @@
 import * as appsync from "@distilled.cloud/aws/appsync";
 import { diffTags, normalizeTags } from "alchemy/Tags";
+import { toWireMillis, toWireSeconds } from "alchemy/Util/Duration";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { pipe } from "effect/Function";
 import * as Schedule from "effect/Schedule";
+import type { LambdaAuthorizerConfig, OpenIDConnectAuthConfig } from "./GraphqlApi.ts";
 
 /**
  * AppSync serializes control-plane mutations per API; concurrent resolver /
@@ -94,3 +96,30 @@ export const syncAppSyncTags = Effect.fn(function* ({
     });
   }
 });
+
+/** Convert OIDC auth props to the AppSync wire shape. */
+export const toWireOidcConfig = (
+  config: OpenIDConnectAuthConfig | undefined,
+): appsync.OpenIDConnectConfig | undefined =>
+  config === undefined
+    ? undefined
+    : {
+        issuer: config.issuer,
+        clientId: config.clientId,
+        // The AppSync API expresses both token TTLs in milliseconds.
+        iatTTL: toWireMillis(config.iatTTL),
+        authTTL: toWireMillis(config.authTTL),
+      };
+
+/** Convert Lambda authorizer props to the AppSync wire shape. */
+export const toWireLambdaAuthorizerConfig = (
+  config: LambdaAuthorizerConfig | undefined,
+): appsync.LambdaAuthorizerConfig | undefined =>
+  config === undefined
+    ? undefined
+    : {
+        authorizerUri: config.authorizerUri,
+        // The wire field carries the unit; the prop is a Duration.Input.
+        authorizerResultTtlInSeconds: toWireSeconds(config.authorizerResultTtl),
+        identityValidationExpression: config.identityValidationExpression,
+      };
