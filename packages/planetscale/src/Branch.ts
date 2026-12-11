@@ -29,7 +29,12 @@ import {
   toPostgresClusterSku,
   waitForPendingPostgresChanges,
 } from "./Postgres/PostgresClusterSize.ts";
-import { PlanetscaleConflict, isKnownError, waitForBranchReady } from "./Util.ts";
+import {
+  deleteUnprotectedBranch,
+  PlanetscaleConflict,
+  PlanetscaleDeletionProtected,
+  waitForBranchReady,
+} from "./Util.ts";
 
 /**
  * Props shared between {@link MySQLBranch} and {@link PostgresBranch}. The
@@ -57,6 +62,19 @@ export interface BaseBranchProps {
    * Whether safe migrations are enabled on the branch.
    */
   safeMigrations?: boolean;
+
+  /**
+   * Whether PlanetScale refuses to delete the branch. While enabled,
+   * destroying or replacing the branch fails with a
+   * `PlanetscaleDeletionProtected` error; set it to `false` and deploy
+   * before deleting. If omitted, Alchemy leaves the branch's current
+   * setting unchanged.
+   *
+   * A change that replaces the branch (e.g. `parentBranch` or `region`)
+   * deletes the old one, so it fails to plan while the deployed branch is
+   * protected: set this to `false` and deploy first.
+   */
+  deletionProtection?: boolean;
 
   /**
    * Region in which to create the branch. Defaults to the database's
@@ -103,6 +121,8 @@ export interface BaseBranchAttributes {
   parentBranch: string;
   /** Whether this is a production branch. */
   production: boolean;
+  /** Whether deletion protection is enabled for the branch. */
+  deletionProtection: boolean;
   /** Time at which the branch was created (ISO 8601). */
   createdAt: string;
   /**
@@ -155,6 +175,28 @@ const resolveParent = (parent: unknown): string => {
   const ref = parent as BranchRef | undefined;
   return !ref ? "main" : typeof ref === "string" ? ref : ref.name;
 };
+
+/**
+ * Plans a branch replacement. A replacement deletes the old branch after
+ * creating the new one, and PlanetScale refuses to delete a protected
+ * branch, so that plan fails with {@link PlanetscaleDeletionProtected}
+ * before anything is created.
+ */
+const replaceBranch = (output: BaseBranchAttributes | undefined, change: string) =>
+  output?.deletionProtection
+    ? Effect.fail(
+        new PlanetscaleDeletionProtected({
+          message:
+            `Changing the ${change} of Planetscale branch "${output.name}" ` +
+            `(database "${output.database}") replaces it, which deletes the old ` +
+            "branch, but it has deletion protection enabled. Set " +
+            "`deletionProtection: false` and deploy, then make this change.",
+          organization: output.organization,
+          database: output.database,
+          branch: output.name,
+        }),
+      )
+    : Effect.succeed({ action: "replace" } as const);
 
 const createBranchName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -239,6 +281,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
                         database: db.name,
                         parentBranch: branch.parent_branch ?? "main",
                         production: branch.production,
+                        deletionProtection: branch.deletion_protected ?? false,
                         createdAt: branch.created_at,
                         updatedAt: branch.updated_at,
                         htmlUrl: branch.html_url,
@@ -291,18 +334,18 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
       if (oldDbRef) {
         const oldDb = resolveDatabase(oldDbRef).name;
         if (newDb !== oldDb) {
-          return { action: "replace" } as const;
+          return yield* replaceBranch(output, "database");
         }
       }
 
       const newParent = resolveParent(news.parentBranch);
       const oldParent = output?.parentBranch ?? resolveParent(olds.parentBranch);
       if (newParent !== oldParent) {
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "parent branch");
       }
 
       if (news.region?.slug && output?.region?.slug && news.region.slug !== output.region.slug) {
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "region");
       }
 
       if (news.replicas !== undefined) {
@@ -337,7 +380,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
               "Add a new forward migration instead of editing or deleting already-applied files.",
           });
         }
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "applied migration history");
       }
       if (migrationChange.kind === "pending") {
         return { action: "update", stables } as const;
@@ -349,12 +392,20 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         }
       }
 
-      // Remaining prop changes (rename, safeMigrations, clusterSize,
-      // metadata embedded in resource refs) are all in-place updates.
-      // Decide them here instead of falling back to the engine's default
-      // deep-compare so the conditional `name` stable above is attached —
-      // the default path uses the provider-level stables, which strip
-      // `name` from downstream plan resolution.
+      if (
+        news.deletionProtection !== undefined &&
+        output?.deletionProtection !== undefined &&
+        output.deletionProtection !== news.deletionProtection
+      ) {
+        return { action: "update", stables } as const;
+      }
+
+      // Remaining prop changes (rename, safeMigrations, deletionProtection,
+      // clusterSize, metadata embedded in resource refs) are all in-place
+      // updates. Decide them here instead of falling back to the engine's
+      // default deep-compare so the conditional `name` stable above is
+      // attached — the default path uses the provider-level stables, which
+      // strip `name` from downstream plan resolution.
       if (havePropsChanged(olds, news)) {
         return { action: "update", stables } as const;
       }
@@ -377,6 +428,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
               database,
               parentBranch: data.parent_branch ?? "main",
               production: data.production,
+              deletionProtection: data.deletion_protected ?? false,
               createdAt: data.created_at,
               updatedAt: data.updated_at,
               htmlUrl: data.html_url,
@@ -425,6 +477,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
               database: databaseName,
               parentBranch: data.parent_branch ?? "main",
               production: data.production,
+              deletionProtection: data.deletion_protected ?? false,
               createdAt: data.created_at,
               // PlanetScale bumps `updated_at` asynchronously (e.g. seconds
               // after a deploy, on role creation, maintenance) without any
@@ -505,6 +558,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
           seed_data: news.seedData,
           region: news.region?.slug,
           cluster_size: parentClusterSize,
+          deletion_protected: news.deletionProtection,
         });
       }
 
@@ -518,16 +572,22 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         });
       }
 
-      yield* waitForBranchReady(organization, databaseName, current.name, session);
+      current = yield* waitForBranchReady(organization, databaseName, current.name, session);
 
-      // Sync name — branch names are mutable. Continue subsequent syncs
-      // under the name returned by the API.
-      if (current.name !== desiredBranchName) {
+      // Sync name and deletionProtection — both live on `updateBranch`
+      // (`PATCH /branches/{branch}`). Fold them into one request when either
+      // differs from observed state, and skip the API call on no-op.
+      const needsRename = current.name !== desiredBranchName;
+      const needsDeletionProtection =
+        news.deletionProtection !== undefined &&
+        (current.deletion_protected ?? false) !== news.deletionProtection;
+      if (needsRename || needsDeletionProtection) {
         current = yield* planetscale.updateBranch({
           organization,
           database: databaseName,
           branch: current.name,
-          new_name: desiredBranchName,
+          new_name: needsRename ? desiredBranchName : undefined,
+          deletion_protected: needsDeletionProtection ? news.deletionProtection : undefined,
         });
       }
 
@@ -656,6 +716,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         database: databaseName,
         parentBranch: updated.parent_branch ?? parentBranchName,
         production: updated.production,
+        deletionProtection: updated.deletion_protected ?? false,
         createdAt: updated.created_at,
         updatedAt: updated.updated_at,
         htmlUrl: updated.html_url,
@@ -673,18 +734,6 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
       // created branch whose props never finished persisting), there
       // is nothing addressable to delete. Drop the state entry.
       if (!output) return;
-      yield* planetscale
-        .deleteBranch({
-          organization: output.organization,
-          database: output.database,
-          branch: output.name,
-        })
-        .pipe(
-          Effect.catchTag("NotFound", () => Effect.void),
-          Effect.catchIf(
-            isKnownError("UnprocessableEntity", "The default branch cannot be deleted."),
-            () => Effect.void,
-          ),
-        );
+      yield* deleteUnprotectedBranch(output.organization, output.database, output.name);
     }),
   } as any);
