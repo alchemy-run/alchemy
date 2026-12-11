@@ -85,8 +85,8 @@ export interface ImageProps {
   cpuArch?: string;
   /**
    * Region to build the image in. Omit for the project/org default region.
-   * Daytona refuses a group such as `earth` for an image; name a narrower
-   * region, such as `us` or `eu`.
+   * Daytona refuses region groups such as `earth`, `eu`, or `us` for an image;
+   * name a leaf region, such as `eu-central-fra-1` or `us-east-1`.
    */
   regionId?: string;
 }

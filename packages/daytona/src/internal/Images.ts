@@ -107,6 +107,7 @@ const captureImage = Effect.fn(function* (input: {
   readonly from: string;
   readonly run: readonly string[];
   readonly regionId?: string;
+  readonly user?: string;
   readonly note: (message: string) => Effect.Effect<void>;
 }) {
   const created = yield* Effect.acquireRelease(
@@ -114,6 +115,7 @@ const captureImage = Effect.fn(function* (input: {
       name: `${input.name.slice(0, 57)}-build`,
       image: input.from,
       region_id: input.regionId,
+      ...(input.user !== undefined ? { user: input.user } : {}),
       labels: { ...input.labels, "alchemy.role": "image-build" },
       lifecycle_policy: { timeout_seconds: 3600, on_timeout: "delete" },
       wait_seconds: 30,
@@ -165,6 +167,7 @@ export const buildImage = Effect.fn(function* (input: {
   readonly source: ResolvedImageBuildInput;
   readonly labels: Record<string, string>;
   readonly note: (message: string) => Effect.Effect<void>;
+  readonly user?: string;
   /** When false, a 409 Conflict is re-thrown rather than adopting an existing image. */
   readonly adoptOnConflict?: boolean;
 }) {
@@ -176,6 +179,7 @@ export const buildImage = Effect.fn(function* (input: {
       from: source.from,
       run: source.run ?? [],
       regionId: source.regionId,
+      user: input.user,
       note: input.note,
     });
   }

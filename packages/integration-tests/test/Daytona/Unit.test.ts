@@ -5,6 +5,7 @@ import {
   type DaytonaAuthConfig,
   type DaytonaResolvedCredentials,
 } from "@alchemy.run/daytona/AuthProvider";
+import { installCommandsOf, pickImageRegion } from "@alchemy.run/daytona/internal/Derived";
 import { checkRuntimeDockerfile } from "@alchemy.run/daytona/internal/Images";
 import {
   definedLabels,
@@ -392,6 +393,83 @@ describe("Daytona unit", { tags: ["unit", "provider:daytona"] }, () => {
           checkRuntimeDockerfile("FROM node:22-slim\nCOPY package.json /app/\n"),
         );
         expect(Exit.isFailure(exit)).toBe(true);
+      }),
+    );
+  });
+
+  describe("Derived image helpers", () => {
+    it("narrows broad region groups for derived image builds and preserves leaf regions", () => {
+      const regionList = {
+        default_region_id: "eu-central-fra-1",
+        regions: [
+          { id: "earth", name: "Earth", available: true, parent_region_ids: [] },
+          { id: "eu", name: "Europe", available: true, parent_region_ids: ["earth"] },
+          {
+            id: "eu-central-fra-1",
+            name: "Frankfurt",
+            available: true,
+            parent_region_ids: ["earth", "eu"],
+          },
+          {
+            id: "eu-west-lon-1",
+            name: "London",
+            available: true,
+            parent_region_ids: ["earth", "eu"],
+          },
+          { id: "us", name: "United States", available: true, parent_region_ids: ["earth"] },
+          {
+            id: "us-east-1",
+            name: "US East",
+            available: true,
+            parent_region_ids: ["earth", "us"],
+          },
+        ],
+      };
+
+      expect(pickImageRegion("eu-west-lon-1", regionList)).toBe("eu-west-lon-1");
+      expect(
+        pickImageRegion("eu", regionList, {
+          region_id: "eu-west-lon-1",
+          region_ids: ["eu-west-lon-1"],
+        }),
+      ).toBe("eu-west-lon-1");
+      expect(pickImageRegion("eu", regionList)).toBe("eu-central-fra-1");
+      expect(pickImageRegion("us", regionList)).toBe("us-east-1");
+      expect(pickImageRegion("earth", regionList)).toBe("eu-central-fra-1");
+      expect(pickImageRegion(undefined, regionList, { region_id: "us-east-1" })).toBe("us-east-1");
+      expect(pickImageRegion(undefined, { ...regionList, default_region_id: "eu" })).toBe(
+        "eu-central-fra-1",
+      );
+    });
+
+    it.effect("lowers MountCapability install instructions into root capture commands", () =>
+      Effect.gen(function* () {
+        const commands = yield* installCommandsOf([
+          {
+            id: "cloudflare-r2",
+            install: [
+              "ENV RCLONE_CACHE=/tmp/rclone",
+              "USER appuser",
+              'RUN ["sh", "-c", "apt-get update && apt-get install -y rclone fuse3"]',
+              "RUN rclone version",
+            ],
+            requires: { fuse: true },
+          },
+        ]);
+        expect(commands).toEqual([
+          "export RCLONE_CACHE='/tmp/rclone'; 'sh' '-c' 'apt-get update && apt-get install -y rclone fuse3'",
+          "export RCLONE_CACHE='/tmp/rclone'; rclone version",
+        ]);
+
+        const unsupported = yield* Effect.exit(
+          installCommandsOf([
+            {
+              id: "bad-cap",
+              install: ["COPY ./local.bin /usr/local/bin/local.bin"],
+            },
+          ]),
+        );
+        expect(Exit.isFailure(unsupported)).toBe(true);
       }),
     );
   });
