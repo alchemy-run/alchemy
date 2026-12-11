@@ -15,6 +15,15 @@ export type ServiceAccountKeyProps = {
    * the key.
    */
   serviceAccount: string;
+  /**
+   * User-managed X.509 v3 RSA public key certificate to upload
+   * (`-----BEGIN CERTIFICATE-----...-----END CERTIFICATE-----` PEM or
+   * base64-encoded PEM). When set, Alchemy uploads the certificate via
+   * `iam.uploadProjectsServiceAccountsKeys` instead of generating a
+   * Google-managed private key, so no private key is generated or stored in
+   * state (`privateKey` is `undefined`). Changing it replaces the key.
+   */
+  publicKeyData?: string;
 };
 
 export type ServiceAccountKey = Resource<
@@ -25,13 +34,14 @@ export type ServiceAccountKey = Resource<
     name: string;
     /** Email of the service account the key belongs to. */
     serviceAccount: string;
-    /** The key's `private_key_id`. */
+    /** The key's `private_key_id` (the trailing key ID segment of `name`). */
     privateKeyId: string;
     /**
      * The key's PKCS #8 PEM private key. Google returns it only when the key
-     * is created, so it lives in Alchemy's state.
+     * is created, so it lives in Alchemy's state. `undefined` when
+     * `publicKeyData` is set.
      */
-    privateKey: Redacted.Redacted<string>;
+    privateKey: Redacted.Redacted<string> | undefined;
   },
   never,
   Providers
@@ -55,6 +65,16 @@ export type ServiceAccountKey = Resource<
  * });
  * ```
  *
+ * ### Uploading a Public Key
+ * **Example:** Upload a user-managed X.509 certificate
+ * ```typescript
+ * const account = yield* GCP.IAM.ServiceAccount("Ci", {});
+ * const key = yield* GCP.IAM.ServiceAccountKey("CiUploadedKey", {
+ *   serviceAccount: account.email,
+ *   publicKeyData: "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+ * });
+ * ```
+ *
  * @resource
  * @category IAM
  */
@@ -63,6 +83,32 @@ export const ServiceAccountKey = Resource<ServiceAccountKey>("GCP.IAM.ServiceAcc
 export class ServiceAccountKeyInvalid extends Data.TaggedError("GCP.IAM.ServiceAccountKeyInvalid")<{
   resourceName: string;
 }> {}
+
+/**
+ * Normalize a PEM or base64-encoded PEM X.509 certificate to the base64 wire
+ * format expected by `iam.uploadProjectsServiceAccountsKeys`.
+ *
+ * @internal
+ */
+export const encodePublicKeyData = (publicKeyData: string): Effect.Effect<string> => {
+  const trimmed = publicKeyData.trim();
+  return trimmed.startsWith("-----BEGIN ")
+    ? Effect.sync(() => Buffer.from(trimmed, "utf8").toString("base64"))
+    : Effect.succeed(trimmed.replace(/\s+/g, ""));
+};
+
+/**
+ * Extract the trailing key ID segment from a service account key resource name
+ * (`projects/{project}/serviceAccounts/{email}/keys/{keyId}`).
+ *
+ * @internal
+ */
+export const extractKeyId = (name: string): Effect.Effect<string, ServiceAccountKeyInvalid> => {
+  const match = /\/keys\/([^/\s]+)$/.exec(name);
+  return match?.[1]
+    ? Effect.succeed(match[1])
+    : Effect.fail(new ServiceAccountKeyInvalid({ resourceName: name }));
+};
 
 /** The fields of a `TYPE_GOOGLE_CREDENTIALS_FILE` key that callers need. */
 const decodeKeyFile = (name: string, privateKeyData: string) =>
@@ -88,9 +134,24 @@ export const ServiceAccountKeyProvider = () =>
     stables: ["name", "serviceAccount", "privateKeyId", "privateKey"],
 
     diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news)) return undefined;
-      if (olds !== undefined && news.serviceAccount !== olds.serviceAccount) {
+      if (olds === undefined) return undefined;
+      if (!("serviceAccount" in news)) return undefined;
+      if (isResolved(news.serviceAccount) && news.serviceAccount !== olds.serviceAccount) {
         return { action: "replace" as const };
+      }
+      const nextPublicKeyData = "publicKeyData" in news ? news.publicKeyData : undefined;
+      if (isResolved(nextPublicKeyData)) {
+        const oldPublicKeyData =
+          olds.publicKeyData !== undefined
+            ? yield* encodePublicKeyData(olds.publicKeyData)
+            : undefined;
+        const newPublicKeyData =
+          nextPublicKeyData !== undefined
+            ? yield* encodePublicKeyData(nextPublicKeyData)
+            : undefined;
+        if (oldPublicKeyData !== newPublicKeyData) {
+          return { action: "replace" as const };
+        }
       }
       return undefined;
     }),
@@ -106,12 +167,37 @@ export const ServiceAccountKeyProvider = () =>
       // Observe: keep the key we made while it still exists.
       if (output !== undefined && (yield* getKey(output.name)) !== undefined) return output;
 
-      // Ensure. A new account is eventually consistent: key creation can 404
-      // for a few seconds after the account is created.
+      const parent = `projects/-/serviceAccounts/${news.serviceAccount}`;
+
+      // Ensure. A new account is eventually consistent: key creation and upload
+      // can 404 for a few seconds after the account is created.
+      if (news.publicKeyData !== undefined) {
+        const publicKeyData = yield* encodePublicKeyData(news.publicKeyData);
+        const key = yield* iam
+          .uploadProjectsServiceAccountsKeys({
+            name: parent,
+            publicKeyData,
+          })
+          .pipe(
+            Effect.retry({
+              while: (error) => error._tag === "NotFound",
+              schedule: Schedule.exponential("500 millis"),
+              times: 8,
+            }),
+          );
+        const name = key.name ?? "";
+        return {
+          name,
+          serviceAccount: news.serviceAccount,
+          privateKeyId: yield* extractKeyId(name),
+          privateKey: undefined,
+        };
+      }
+
       const key = yield* iam
         .createProjectsServiceAccountsKeys({
           privateKeyType: "TYPE_GOOGLE_CREDENTIALS_FILE",
-          name: `projects/-/serviceAccounts/${news.serviceAccount}`,
+          name: parent,
         })
         .pipe(
           Effect.retry({
