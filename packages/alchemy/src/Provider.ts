@@ -294,6 +294,8 @@ export interface ProviderService<
      * this previous generation as owned, not `Unowned`.
      */
     previous?: Res["Attributes"];
+    /** Whether this replacement deletes previous generations before reconcile. */
+    deleteFirst?: boolean;
   }): Effect.Effect<Res["Attributes"] | undefined, ProviderError, ReadReq>;
   /**
    * Find a resource this stack does not manage by the key the resource
@@ -312,6 +314,30 @@ export interface ProviderService<
    * Properties that are always stable across any update.
    */
   stables?: Extract<keyof Res["Attributes"], string>[];
+  /**
+   * A singleton target that only one declaration of this resource type may
+   * manage per apply. Return undefined until the key's inputs resolve.
+   */
+  uniqueKey?(props: Input<Props<Res>>): string | undefined;
+  /**
+   * An attribute containing the immutable cloud ID or key (string or number), unique within this
+   * provider's scope. Create-first admission refuses a read or observation
+   * with an ID already queued for cleanup under the same logical resource.
+   * If deletion uses a reusable key, also declare the prop containing that key
+   * so admission can refuse it even when the previous generation is absent.
+   * When deletion is addressed entirely by props, a function can derive the
+   * key from both incoming and saved props. Return undefined until the
+   * identity inputs resolve.
+   */
+  replacementIdentity?:
+    | Extract<keyof Res["Attributes"], string>
+    | {
+        attribute: Extract<keyof Res["Attributes"], string>;
+        prop: Extract<keyof Props<Res>, string>;
+      }
+    | ((
+        props: Input<Props<Res>>,
+      ) => Effect.Effect<string | number | undefined, ProviderError, DiffReq>);
   diff?(input: {
     id: string;
     /**
@@ -345,7 +371,8 @@ export interface ProviderService<
    *
    * The attributes may be partial. During a replacement, `previous` holds
    * the attributes of the generation being replaced: report a resource that
-   * is that generation as owned. The engine compares no attributes itself.
+   * is that generation as owned. Include the cloud identity when declaring a
+   * {@link replacementIdentity}.
    *
    * Without {@link read}, the engine also calls `observe` with resolved props
    * to check an identity before `reconcile` claims it.
@@ -414,6 +441,11 @@ export interface ProviderService<
     news: Props<Res>;
     olds: Props<Res> | undefined;
     output: Res["Attributes"] | undefined;
+    /**
+     * Persist an acquired resource before subsequent writes make it harder to
+     * recover. The lifecycle stays in progress and retries receive this output.
+     */
+    checkpointOutput?: (output: Res["Attributes"]) => Effect.Effect<void, ProviderError>;
     session: ScopedPlanStatusSession;
     bindings: BindingData<Res>;
     /**

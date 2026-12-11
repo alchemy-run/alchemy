@@ -129,6 +129,8 @@ const examples = [
   "./examples/azure-website-vocs",
   "./examples/azure-website-waku",
   "./examples/daytona-sandboxes",
+  // Requires a dedicated Depot organization and GitHub repository.
+  // "./examples/depot-github-actions",
   "./examples/fly-app",
   "./examples/fly-service",
   "./examples/fly-website-vite",
@@ -196,10 +198,14 @@ const examples = [
  */
 const testCommands: Readonly<Record<string, ReadonlyArray<string>>> = {
   "./examples/cloudflare-ai-issues": ["pnpm", "test"],
+  "./examples/depot-github-actions": ["pnpm", "test"],
 };
 
-/** Examples the CLI lifecycle leaves out: see {@link testCommands}. */
-const withoutCliLifecycle: ReadonlySet<string> = new Set(["./examples/cloudflare-ai-issues"]);
+/** Examples excluded from the HTTP CLI lifecycle harness. */
+const withoutCliLifecycle: ReadonlySet<string> = new Set([
+  "./examples/cloudflare-ai-issues",
+  "./examples/depot-github-actions",
+]);
 
 const serialGroup = (example: string): string | undefined =>
   example.startsWith("./examples/aws-") ? "floci" : undefined;

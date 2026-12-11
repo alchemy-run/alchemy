@@ -84,6 +84,9 @@
       "path": "./submodules/distilled/packages/github/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/depot/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/acme/tsconfig.json"
     },
     {
@@ -206,6 +209,9 @@
     },
     {
       "path": "./packages/github/tsconfig.json"
+    },
+    {
+      "path": "./packages/depot/tsconfig.json"
     },
     {
       "path": "./packages/stripe/tsconfig.json"
@@ -481,6 +487,7 @@
     {
       "path": "./examples/daytona-sandboxes/tsconfig.json"
     },
+    { "path": "./examples/depot-github-actions/tsconfig.json" },
     {
       "path": "./examples/cloudflare-modal-sandbox/tsconfig.json"
     },

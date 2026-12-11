@@ -107,7 +107,14 @@ export const effectiveGitHubBaseUrl = (
   baseUrl !== undefined
     ? Effect.map(normalizeGitHubBaseUrl(baseUrl), (url) => url ?? DEFAULT_API_BASE_URL)
     : Effect.gen(function* () {
-        return (yield* yield* Credentials).apiBaseUrl;
+        const { apiBaseUrl } = yield* yield* Credentials;
+        return yield* Effect.try({
+          // Distilled appends a slash-prefixed route to this base. Preserve
+          // its configured path while canonicalizing host casing and ports.
+          try: () => new URL(`${apiBaseUrl}/`).href.slice(0, -1),
+          catch: () =>
+            AuthError.make({ message: "Invalid REST API base URL in GitHub credentials." }),
+        });
       });
 
 /**

@@ -74,6 +74,7 @@ import {
   type ActionState,
   type CreatedResourceState,
   type CreatingResourceState,
+  type DeletingResourceState,
   type RanActionState,
   type ReplacedResourceState,
   type ReplacingResourceState,
@@ -207,6 +208,7 @@ export interface Replace<R extends ResourceLike = ResourceLike> extends ApplyNod
   state:
     | CreatingResourceState
     | CreatedResourceState
+    | DeletingResourceState
     | UpdatingReourceState
     | UpdatedResourceState
     | ReplacingResourceState
@@ -998,6 +1000,9 @@ const makePlan = <A>(
           return surviving;
         } else if (diff.action === "replace") {
           return { ...nothing, replace: diff };
+        }
+        if (oldState.status === "replaced" && oldState.pendingUpdate) {
+          return surviving;
         }
         // `--force` upgrades this resource's noop to an update (see the
         // diff mapping in the resource-graph pass below), so its
@@ -2181,9 +2186,10 @@ const makePlan = <A>(
         }
       } else if (oldState.status === "replaced") {
         // The new resource already exists. Noop means "just let GC finish",
-        // update means "mutate the current replacement before GC finishes",
-        // and replace means "the current replacement also became obsolete".
-        if (diff.action === "noop") {
+        // unless an update was interrupted. In either update case, reconcile
+        // the current replacement before GC finishes.
+        // A replacement diff means the current replacement became obsolete.
+        if (diff.action === "noop" && !oldState.pendingUpdate) {
           // this is the stable case - noop means just continue cleaning up the replacement
           return Node<Replace>({
             action: "replace",
@@ -2191,7 +2197,7 @@ const makePlan = <A>(
             props: applyProps,
             state: oldState,
           });
-        } else if (diff.action === "update") {
+        } else if (diff.action !== "replace") {
           // the replacement has been created but now also needs to be updated
           // the resource provider should:
           // 1. Update the newly created replacement resource
@@ -2200,7 +2206,7 @@ const makePlan = <A>(
             action: "update",
             props: applyProps,
             state: oldState,
-            deletes: diff.deletes,
+            deletes: diff.action === "update" ? diff.deletes : undefined,
           });
         } else {
           // Cleanup is still pending, but the current "new" resource has already
@@ -2214,9 +2220,17 @@ const makePlan = <A>(
             state: oldState,
           });
         }
+      } else if (diff.action === "replace") {
+        // A replacement after an interrupted delete still needs admission
+        // at the new identity and cleanup at the previous one.
+        return Node<Replace>({
+          action: "replace",
+          props: applyProps,
+          state: oldState,
+          deleteFirst: diff.deleteFirst ?? false,
+        });
       } else if (oldState.status === "deleting") {
-        // we're in a partially deleted state, it is unclear whether it was or was not deleted
-        // so continue by re-creating it with the same instanceId and desired props
+        // Resume the same identity when its deletion may have only partly completed.
         return Node<Create>({
           action: "create",
           props: applyProps,
@@ -2234,13 +2248,6 @@ const makePlan = <A>(
           props: applyProps,
           state: oldState,
           deletes: diff.deletes,
-        });
-      } else if (diff.action === "replace") {
-        return Node<Replace>({
-          action: "replace",
-          props: applyProps,
-          state: oldState,
-          deleteFirst: diff?.deleteFirst ?? false,
         });
       } else {
         return Node<NoopUpdate>({

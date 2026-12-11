@@ -1,0 +1,146 @@
+{
+  "name": "@alchemy.run/depot",
+  "version": "2.0.0-beta.88",
+  "description": "Provision Depot build, CI, repository, registry, networking, and sandbox resources with Alchemy.",
+  "keywords": [
+    "alchemy",
+    "depot",
+    "effect",
+    "infrastructure-as-code"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/depot"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Build": "./src/Build/index.ts",
+    "./Cache": "./src/Cache/index.ts",
+    "./CI": "./src/CI/index.ts",
+    "./Code": "./src/Code/index.ts",
+    "./GitHubActions": "./src/GitHubActions/index.ts",
+    "./ManagedAgents": "./src/ManagedAgents/index.ts",
+    "./Network": "./src/Network/index.ts",
+    "./Registry": "./src/Registry/index.ts",
+    "./ReviewAgents": "./src/ReviewAgents/index.ts",
+    "./Sandboxes": "./src/Sandboxes/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./Build": {
+        "types": "./lib/Build/index.d.ts",
+        "bun": "./src/Build/index.ts",
+        "worker": "./src/Build/index.ts",
+        "default": "./lib/Build/index.js"
+      },
+      "./Cache": {
+        "types": "./lib/Cache/index.d.ts",
+        "bun": "./src/Cache/index.ts",
+        "worker": "./src/Cache/index.ts",
+        "default": "./lib/Cache/index.js"
+      },
+      "./CI": {
+        "types": "./lib/CI/index.d.ts",
+        "bun": "./src/CI/index.ts",
+        "worker": "./src/CI/index.ts",
+        "default": "./lib/CI/index.js"
+      },
+      "./Code": {
+        "types": "./lib/Code/index.d.ts",
+        "bun": "./src/Code/index.ts",
+        "worker": "./src/Code/index.ts",
+        "default": "./lib/Code/index.js"
+      },
+      "./GitHubActions": {
+        "types": "./lib/GitHubActions/index.d.ts",
+        "bun": "./src/GitHubActions/index.ts",
+        "worker": "./src/GitHubActions/index.ts",
+        "default": "./lib/GitHubActions/index.js"
+      },
+      "./ManagedAgents": {
+        "types": "./lib/ManagedAgents/index.d.ts",
+        "bun": "./src/ManagedAgents/index.ts",
+        "worker": "./src/ManagedAgents/index.ts",
+        "default": "./lib/ManagedAgents/index.js"
+      },
+      "./Network": {
+        "types": "./lib/Network/index.d.ts",
+        "bun": "./src/Network/index.ts",
+        "worker": "./src/Network/index.ts",
+        "default": "./lib/Network/index.js"
+      },
+      "./Registry": {
+        "types": "./lib/Registry/index.d.ts",
+        "bun": "./src/Registry/index.ts",
+        "worker": "./src/Registry/index.ts",
+        "default": "./lib/Registry/index.js"
+      },
+      "./ReviewAgents": {
+        "types": "./lib/ReviewAgents/index.d.ts",
+        "bun": "./src/ReviewAgents/index.ts",
+        "worker": "./src/ReviewAgents/index.ts",
+        "default": "./lib/ReviewAgents/index.js"
+      },
+      "./Sandboxes": {
+        "types": "./lib/Sandboxes/index.d.ts",
+        "bun": "./src/Sandboxes/index.ts",
+        "worker": "./src/Sandboxes/index.ts",
+        "default": "./lib/Sandboxes/index.js"
+      },
+      "./internal/*": null,
+      "./internal": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "worker": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@distilled.cloud/core": "workspace:*",
+    "@distilled.cloud/depot": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "alchemy": {
+    "contributes": [
+      "@alchemy.run/depot/Contributions"
+    ]
+  }
+}

@@ -1,7 +1,7 @@
 import * as Repos from "@distilled.cloud/github/repos";
 import * as Teams from "@distilled.cloud/github/teams";
 import * as Users from "@distilled.cloud/github/users";
-import { isResolved } from "alchemy/Diff";
+import { havePropsChanged, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -292,16 +292,25 @@ export const EnvironmentProvider = () =>
     // The environment name is its path identity — GitHub has no rename, so
     // changing owner, repository, name, or the host replaces the resource.
     diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news)) return;
-      if (olds === undefined) return;
+      if (olds === undefined || !("owner" in news)) return;
+      const { owner, repository, name, baseUrl } = news;
+      const identity = { owner, repository, name, baseUrl };
       if (
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
-        news.name !== olds.name ||
-        (yield* gitHubBaseUrlChanged(olds, news))
+        !isResolved<Pick<EnvironmentProps, "owner" | "repository" | "name" | "baseUrl">>(identity)
+      )
+        return;
+      if (
+        identity.owner.toLowerCase() !== olds.owner?.toLowerCase() ||
+        identity.repository.toLowerCase() !== olds.repository?.toLowerCase() ||
+        identity.name.toLowerCase() !== olds.name?.toLowerCase() ||
+        (yield* gitHubBaseUrlChanged(olds, identity))
       ) {
         return { action: "replace" };
       }
+      return {
+        action: havePropsChanged<object>(olds, news) ? "update" : "noop",
+        stables: ["environmentId", "nodeId", "name"],
+      };
     }),
 
     lookup: Effect.fn(

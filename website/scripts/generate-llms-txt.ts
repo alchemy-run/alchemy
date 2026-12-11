@@ -941,6 +941,12 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Depot",
+    description:
+      "Container build projects, GitHub OIDC, CI, Code, Registry, network policies, and sandboxes.",
+    pages: { slugs: ["depot/index", "depot/setup"] },
+  },
+  {
     heading: "Daytona",
     intro:
       "Daytona sandboxes from Workers and Lambda: what Daytona is, organizations and scoped API keys, snapshots (images, Dockerfile builds, warm bases), sandboxes and their lifecycle, programs in a sandbox, volumes, the toolbox, network limits and previews, secrets the sandbox can't read, regions and runners, and telemetry.",

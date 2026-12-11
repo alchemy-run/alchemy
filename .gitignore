@@ -98,6 +98,7 @@ build:*
 !packages/e2b/src/globals.d.ts
 !packages/modal/src/globals.d.ts
 !packages/github/src/globals.d.ts
+!packages/depot/src/globals.d.ts
 !packages/stripe/src/globals.d.ts
 !packages/polar/src/globals.d.ts
 !packages/hetzner/src/globals.d.ts
