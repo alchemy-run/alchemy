@@ -1,10 +1,88 @@
 import * as Depot from "@alchemy.run/depot";
 import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
 import * as Api from "@distilled.cloud/depot/registry";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as Provider from "alchemy/Provider";
+import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { enabled, test } from "../setup.ts";
+
+const Destination =
+  Resource<Resource<"Test.DepotDestination", {}, { repository: string }>>("Test.DepotDestination");
+const policies = new Map<string, Api.RetentionPolicy>();
+const { test: offline } = Test.make({
+  providers: Layer.mergeAll(
+    Depot.providers().pipe(Layer.provide(Depot.fromToken(Redacted.make("test-token"), "test-org"))),
+    Provider.succeed(Destination, {
+      reconcile: () => Effect.succeed({ repository: "team/next" }),
+      delete: () => Effect.void,
+    }),
+    Layer.succeed(
+      FetchHttpClient.Fetch,
+      Object.assign(
+        async (input: string | URL | Request, init?: RequestInit) => {
+          const { pathname } = new URL(input instanceof Request ? input.url : input);
+          const { repository, keepCount } = JSON.parse(String(init?.body));
+          switch (pathname.split("/").at(-1)) {
+            case "GetRetentionPolicy":
+              return Response.json({ policy: policies.get(repository) });
+            case "UpsertRetentionPolicy": {
+              const policy = { repository, keepCount, enabled: true };
+              policies.set(repository, policy);
+              return Response.json({ policy });
+            }
+            case "DeleteRetentionPolicy":
+              policies.delete(repository);
+              return Response.json({});
+            default:
+              throw new Error(`Unexpected Depot request: ${pathname}`);
+          }
+        },
+        { preconnect: () => {} },
+      ),
+    ),
+  ),
+});
+
+offline.provider(
+  "preserve a retention policy when its late-bound replacement already exists",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const previous = "team/current";
+      const next = "team/next";
+      const policy = (repository: string | Output.Output<string>) =>
+        Depot.Registry.RetentionPolicy("Retention", { repository, keepCount: 20 }).pipe(
+          adopt(true),
+        );
+      yield* stack.deploy(policy(previous));
+      policies.set(next, { repository: next, keepCount: 100, enabled: true });
+
+      const refused = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const target = yield* Destination("Destination", {});
+            return yield* policy(target.repository);
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(refused._tag).toBe("DepotProviderConflict");
+      expect(policies.get(previous)?.keepCount).toBe(20);
+      expect(policies.get(next)?.keepCount).toBe(100);
+
+      yield* stack.deploy(policy(next));
+      expect(policies.has(previous)).toBe(false);
+      expect(policies.get(next)?.keepCount).toBe(20);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:depot", "unit"] },
+);
 
 test.provider.skipIf(!enabled)(
   "move a retention policy without overwriting a foreign destination policy",

@@ -117,7 +117,8 @@
         "default": "./lib/*.js"
       },
       "./package.json": "./package.json"
-    }
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",

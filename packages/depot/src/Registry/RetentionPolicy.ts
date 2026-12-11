@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { ProviderConflict, requireResource } from "../internal.ts";
+import { occupiedReplacement, ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export type RetentionPolicyProps = {
@@ -68,11 +68,13 @@ export const RetentionPolicyProvider = () =>
             return { action: "replace", deleteFirst: true } as const;
           if (olds.repository !== news.repository) return { action: "replace" } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous }) {
+        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           const policy = yield* find(olds);
-          return policy && policy.repository !== (output ?? previous)?.repository
-            ? Unowned(policy)
-            : policy;
+          if (policy && policy.repository !== (output ?? previous)?.repository) {
+            if (deleteFirst) return yield* occupiedReplacement("retention policy");
+            return Unowned(policy);
+          }
+          return policy;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           if (output && output.repository !== news.repository)

@@ -39,6 +39,12 @@ export class ProviderConflict extends Data.TaggedError("DepotProviderConflict")<
   }
 }
 
+export const occupiedReplacement = (resource: string) =>
+  new ProviderConflict({
+    resource,
+    reason: `A Depot ${resource} already exists at the replacement destination. Deploy with a resolved destination to adopt it without deleting the current resource first.`,
+  });
+
 export class DepotResourceNotReady extends Data.TaggedError("DepotResourceNotReady")<{
   readonly id: string;
   readonly status?: string;

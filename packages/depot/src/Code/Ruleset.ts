@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { physicalName, requireResource } from "../internal.ts";
+import { occupiedReplacement, physicalName, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface RulesetProps {
@@ -92,13 +92,15 @@ export const RulesetProvider = () =>
           }
           if (news.repositoryId !== olds.repositoryId) return { action: "replace" } as const;
         }),
-        read: Effect.fn(function* ({ id, olds, output, previous }) {
+        read: Effect.fn(function* ({ id, olds, output, previous, deleteFirst }) {
           if (output) return yield* find(output);
           const name = olds.name ?? (yield* physicalName(id));
           const ruleset = yield* find({ repositoryId: olds.repositoryId, name });
-          return ruleset && olds.name !== undefined && ruleset.rulesetId !== previous?.rulesetId
-            ? Unowned(ruleset)
-            : ruleset;
+          if (ruleset && olds.name !== undefined && ruleset.rulesetId !== previous?.rulesetId) {
+            if (deleteFirst) return yield* occupiedReplacement("ruleset");
+            return Unowned(ruleset);
+          }
+          return ruleset;
         }),
         reconcile: Effect.fn(function* ({ id, news, output }) {
           const { repositoryId, ...settings } = news;

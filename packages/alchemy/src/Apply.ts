@@ -40,6 +40,7 @@ import * as Output from "./Output.ts";
 import { type ActionApply, type Apply, type Delete, type Plan } from "./Plan.ts";
 import {
   type DeleteInProgress,
+  type ProviderError,
   type ProviderService,
   findProviderByType,
   missingProviderError,
@@ -200,7 +201,7 @@ const observeBeforePrecreate = Effect.fn(function* (
   logicalId: string,
   instanceId: string,
   previous?: any,
-  validateIdentity?: (observed: any) => Effect.Effect<void, ReplacementIdentityPendingCleanup>,
+  validateIdentity?: (observed: any) => Effect.Effect<void, ProviderError>,
 ) {
   if (node.provider.observe === undefined || node.deferredAdoption === undefined) {
     return "unchecked" as const;
@@ -1312,10 +1313,20 @@ const executeNode = (
       let attr: any = replacement.attr;
 
       const identityConfig = node.provider.replacementIdentity;
-      const key = typeof identityConfig === "string" ? identityConfig : identityConfig?.attribute;
-      const prop = typeof identityConfig === "object" ? identityConfig.prop : undefined;
+      const key =
+        typeof identityConfig === "object"
+          ? identityConfig.attribute
+          : typeof identityConfig === "string"
+            ? identityConfig
+            : undefined;
+      const identityFromProps =
+        typeof identityConfig === "function"
+          ? identityConfig
+          : typeof identityConfig === "object"
+            ? (props: Record<string, unknown>) => Effect.succeed(props[identityConfig.prop])
+            : undefined;
       const validateIdentity = Effect.fn(function* (identity: unknown) {
-        if (node.deleteFirst || key === undefined) return;
+        if (node.deleteFirst) return;
         if ((typeof identity !== "string" && typeof identity !== "number") || identity === "") {
           return;
         }
@@ -1323,26 +1334,29 @@ const executeNode = (
         for (;;) {
           // Cleanup can recover an interrupted generation by its saved props.
           // Reserve its key even under retain because a retry can change the policy.
-          const oldIdentity =
-            old.attr === undefined &&
-            prop !== undefined &&
-            node.provider.read !== undefined &&
-            old.adoptionBlocked !== "migrated-fqn" &&
-            !old.propsIncomplete
-              ? old.props?.[prop]
-              : old.attr?.[key];
-          if (
-            oldIdentity === identity &&
-            (node.mode === undefined || stampedMode(old) === node.mode)
-          ) {
-            return yield* new ReplacementIdentityPendingCleanup({
-              message:
-                `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +
-                "the destination's identity is queued for cleanup from an older generation. " +
-                "Use a different destination or finish cleanup before reusing it.",
-              resourceType: node.resource.Type,
-              logicalId,
-            });
+          if (node.mode === undefined || stampedMode(old) === node.mode) {
+            const recoverable =
+              node.provider.read !== undefined &&
+              old.adoptionBlocked !== "migrated-fqn" &&
+              !old.propsIncomplete;
+            const oldIdentity =
+              key !== undefined && old.attr !== undefined
+                ? old.attr[key]
+                : identityFromProps &&
+                    old.props !== undefined &&
+                    (old.attr !== undefined || recoverable)
+                  ? yield* identityFromProps(old.props)
+                  : undefined;
+            if (oldIdentity === identity) {
+              return yield* new ReplacementIdentityPendingCleanup({
+                message:
+                  `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +
+                  "the destination's identity is queued for cleanup from an older generation. " +
+                  "Use a different destination or finish cleanup before reusing it.",
+                resourceType: node.resource.Type,
+                logicalId,
+              });
+            }
           }
           if (old.status !== "replacing" && old.status !== "replaced") return;
           old = old.old;
@@ -1350,8 +1364,10 @@ const executeNode = (
       });
       const validateObservedIdentity = (observed: Record<string, unknown>) =>
         key === undefined ? Effect.void : validateIdentity(observed[key]);
-      const validateRequestedIdentity = (props: Record<string, unknown>) =>
-        prop === undefined ? Effect.void : validateIdentity(props?.[prop]);
+      const validateRequestedIdentity = Effect.fn(function* (props: Record<string, unknown>) {
+        if (node.deleteFirst || identityFromProps === undefined) return;
+        yield* validateIdentity(yield* identityFromProps(props));
+      });
 
       // ── replacement admission ──
       //

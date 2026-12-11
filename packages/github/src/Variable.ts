@@ -8,7 +8,7 @@ import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { withBaseUrl, gitHubBaseUrlChanged } from "./BaseUrl.ts";
+import { effectiveGitHubBaseUrl, gitHubBaseUrlChanged, withBaseUrl } from "./BaseUrl.ts";
 import { type Environment, resolveEnvironmentName } from "./Environment.ts";
 import type * as GitHub from "./Providers.ts";
 
@@ -158,6 +158,19 @@ const variableEnvironmentKey = (environment: VariableProps["environment"]) =>
 
 export const VariableProvider = () =>
   Provider.succeed(Variable, {
+    replacementIdentity: Effect.fn(function* (props) {
+      if (!("owner" in props)) return;
+      const { owner, repository, name, environment, baseUrl } = props;
+      const location = { owner, repository, name, environment, baseUrl };
+      if (!isResolved<VariableLocation>(location)) return;
+      return JSON.stringify([
+        yield* effectiveGitHubBaseUrl(location.baseUrl),
+        location.owner.toLowerCase(),
+        location.repository.toLowerCase(),
+        variableEnvironmentKey(location.environment),
+        location.name.toLowerCase(),
+      ]);
+    }),
     // A variable's entire identity is (host, owner, repository, environment,
     // name) — GitHub has no rename/move API for variables, so changing any
     // of them replaces the resource: the engine creates the new variable

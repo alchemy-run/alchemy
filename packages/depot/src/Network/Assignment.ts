@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import { ProviderConflict, requireResource } from "../internal.ts";
+import { occupiedReplacement, ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface AssignmentScope {
@@ -91,11 +91,13 @@ export const AssignmentProvider = () =>
             return { action: "replace", deleteFirst: true } as const;
           if (scopeKey(olds) !== scopeKey(scope)) return { action: "replace" } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous }) {
+        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           const current = yield* find(olds);
-          return current && current.assignmentId !== (output ?? previous)?.assignmentId
-            ? Unowned(current)
-            : current;
+          if (current && current.assignmentId !== (output ?? previous)?.assignmentId) {
+            if (deleteFirst) return yield* occupiedReplacement("network assignment");
+            return Unowned(current);
+          }
+          return current;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           if (output && scopeKey(output) !== scopeKey(news))

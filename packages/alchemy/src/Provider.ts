@@ -320,13 +320,19 @@ export interface ProviderService<
    * with an ID already queued for cleanup under the same logical resource.
    * If deletion uses a reusable key, also declare the prop containing that key
    * so admission can refuse it even when the previous generation is absent.
+   * When deletion is addressed entirely by props, a function can derive the
+   * key from both incoming and saved props. Return undefined until the
+   * identity inputs resolve.
    */
   replacementIdentity?:
     | Extract<keyof Res["Attributes"], string>
     | {
         attribute: Extract<keyof Res["Attributes"], string>;
         prop: Extract<keyof Props<Res>, string>;
-      };
+      }
+    | ((
+        props: Input<Props<Res>>,
+      ) => Effect.Effect<string | number | undefined, ProviderError, DiffReq>);
   diff?(input: {
     id: string;
     /**

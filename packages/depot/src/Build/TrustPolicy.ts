@@ -7,7 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { ProviderConflict, requireResource } from "../internal.ts";
+import { occupiedReplacement, ProviderConflict, requireResource } from "../internal.ts";
 import type { Providers } from "../Providers.ts";
 
 export type TrustSource =
@@ -157,11 +157,13 @@ export const TrustPolicyProvider = () =>
             return { action: "replace", deleteFirst: true } as const;
           if (sourceKey(olds.source) !== sourceKey(identity)) return { action: "replace" } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous }) {
+        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           const current = yield* find(olds);
-          return current && current.trustPolicyId !== (output ?? previous)?.trustPolicyId
-            ? Unowned(current)
-            : current;
+          if (current && current.trustPolicyId !== (output ?? previous)?.trustPolicyId) {
+            if (deleteFirst) return yield* occupiedReplacement("trust policy");
+            return Unowned(current);
+          }
+          return current;
         }),
         reconcile: Effect.fn(function* ({ news, output }) {
           const { projectId, source } = news;
