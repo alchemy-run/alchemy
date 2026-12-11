@@ -26,9 +26,9 @@ const get = (url: string) =>
     Effect.map((served) => served as unknown as Served),
   );
 
-// Below Tier 3 a Daytona sandbox's egress is an allowlist that holds no
-// gateway's URL (`*.on.aws` answers ECONNRESET). Run with
-// DAYTONA_TEST_NETWORK=1 on an account that can reach it.
+// The sandbox must reach the gateway's URL (`*.on.aws`), which some Daytona
+// accounts' egress doesn't allow. Run with DAYTONA_TEST_NETWORK=1 on an
+// account whose sandboxes can reach it.
 test.provider.skipIf(!process.env.DAYTONA_TEST_NETWORK)(
   "a Daytona sandbox's bindings run in a Lambda Web Function gateway",
   (stack) =>

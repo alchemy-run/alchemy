@@ -482,6 +482,9 @@
       "path": "./examples/daytona-sandboxes/tsconfig.json"
     },
     {
+      "path": "./examples/daytona-program/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-modal-sandbox/tsconfig.json"
     },
     {

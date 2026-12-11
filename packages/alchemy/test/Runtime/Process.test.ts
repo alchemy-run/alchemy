@@ -1,16 +1,21 @@
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import { isResolved } from "@/Diff.ts";
+import { HttpServer } from "@/Http.ts";
 import * as Plan from "@/Plan";
 import { Platform, type Main, type PlatformProps } from "@/Platform.ts";
 import * as Provider from "@/Provider.ts";
 import { Resource } from "@/Resource";
+import { entrypointTag, resolveProgram } from "@/Runtime/Bootstrap.ts";
 import { createHostRuntimeContext, type HostRuntimeContext } from "@/Runtime/Process.ts";
 import { ServerHost } from "@/Runtime/ServerHost.ts";
+import { RuntimeContext } from "@/RuntimeContext.ts";
 import * as Stack from "@/Stack";
 import { Stage } from "@/Stage";
 import { inMemoryState, State } from "@/State";
@@ -136,6 +141,47 @@ test(
     ).pipe(makePlan);
 
     expect(plan.resources["MyHost"]?.action).toBe("create");
+  }),
+  { tags: ["unit", "local"] },
+);
+
+// A `serve` handler runs in the server's context, not the host's `run` loop,
+// so it reads `RuntimeContext` from the program the bootstrap resolves. Before
+// the fix a handler that yielded it died with "Service not found".
+test(
+  "a serve handler reads the platform's RuntimeContext through resolveProgram",
+  Effect.gen(function* () {
+    const ctx = createHostRuntimeContext("Test.Host")("served");
+    // The platform's own context object, as `createRuntimeContext` returns it.
+    const platformContext = { ...ctx, marker: "platform" };
+    const seen = yield* Deferred.make<string | undefined, unknown>();
+    const handler = Effect.gen(function* () {
+      const runtime = yield* RuntimeContext;
+      yield* Deferred.succeed(seen, (runtime as { marker?: string }).marker);
+      return HttpServerResponse.text("ok");
+    });
+    // `resolveProgram` is what provides the handler's `RuntimeContext`; hide
+    // the requirement from this test's own context so that is what's tested.
+    yield* ctx.serve(handler as Effect.Effect<HttpServerResponse.HttpServerResponse>);
+
+    // A server that handles one request as soon as it is registered and
+    // reports the handler's failure, if any.
+    const server = HttpServer.of({
+      serve: (handler) =>
+        Effect.forkScoped(
+          (handler as Effect.Effect<unknown, unknown>).pipe(
+            Effect.catchCause((cause) => Deferred.failCause(seen, cause)),
+          ),
+        ).pipe(Effect.asVoid),
+    });
+    const fiber = yield* resolveProgram("program").pipe(
+      Effect.provideService(entrypointTag, { RuntimeContext: platformContext }),
+      Effect.provideService(HttpServer, server),
+      Effect.scoped,
+      Effect.forkChild,
+    );
+    expect(yield* Deferred.await(seen)).toBe("platform");
+    yield* Fiber.interrupt(fiber);
   }),
   { tags: ["unit", "local"] },
 );

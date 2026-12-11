@@ -1,4 +1,5 @@
 export * from "./Bucket.ts";
+export * from "./MountBucket.ts";
 export * from "./BucketEventNotification.ts";
 export * from "./BucketTypes.ts";
 export * from "./BucketSippy.ts";
@@ -10,6 +11,8 @@ export * from "./PresignPutObject.ts";
 export * from "./PresignPutObjectToken.ts";
 export * from "./ReadBucket.ts";
 export * from "./S3Credentials.ts";
+export * from "./TempCredentials.ts";
+export * from "./TempCredentialsHttp.ts";
 export * from "./ReadBucketBinding.ts";
 export * from "./ReadBucketHttp.ts";
 export * from "./ReadBucketLocal.ts";

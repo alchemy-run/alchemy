@@ -120,7 +120,9 @@ export const DOCS_TABS: DocsTab[] = [
   ]),
 
   hub("E2B", "e2b", "Sandboxes", "sandboxes · templates · volumes", ["/providers/e2b"]),
-  hub("Daytona", "daytona", "Sandboxes", "sandboxes · snapshots · volumes", ["/providers/daytona"]),
+  hub("Daytona", "daytona", "Sandboxes", "sandboxes · images · snapshots · volumes", [
+    "/providers/daytona",
+  ]),
   hub("Modal", "modal", "Sandboxes", "sandboxes · functions · images · volumes", [
     "/providers/modal",
   ]),

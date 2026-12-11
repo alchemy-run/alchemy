@@ -943,36 +943,18 @@ const SECTIONS: Section[] = [
   {
     heading: "Daytona",
     intro:
-      "Daytona sandboxes from Workers and Lambda: what Daytona is, organizations and scoped API keys, snapshots (images, Dockerfile builds, warm bases), sandboxes and their lifecycle, programs in a sandbox, volumes, the toolbox, network limits and previews, secrets the sandbox can't read, regions and runners, and telemetry.",
-    pages: {
-      slugs: ["daytona/index", "daytona/what-is-daytona", "daytona/setup"],
-    },
-  },
-  {
-    heading: "Daytona — Tutorial",
-    pages: { directory: "daytona/tutorial" },
-  },
-  {
-    heading: "Daytona — Accounts & access",
+      "Daytona sandboxes from Workers and Lambda: Daytona's project API (organizations, projects and project API keys), images (registry, Dockerfile, warm), sandboxes and their lifecycle, programs in a sandbox, the toolbox, memory snapshots, volumes, secrets the sandbox can't read, private registries, previews, network policy, regions, webhooks and telemetry.",
     pages: {
       slugs: [
-        "daytona/organizations-and-keys",
-        "daytona/organization/organization",
-        "daytona/security/secrets",
+        "daytona/index",
+        "daytona/projects-and-keys",
+        "daytona/sandboxes",
+        "daytona/programs",
+        "daytona/toolbox",
+        "daytona/storage",
+        "daytona/networking",
       ],
     },
-  },
-  {
-    heading: "Daytona — Sandboxes",
-    pages: { directory: "daytona/sandboxes" },
-  },
-  {
-    heading: "Daytona — Networking",
-    pages: { directory: "daytona/networking" },
-  },
-  {
-    heading: "Daytona — Observability",
-    pages: { directory: "daytona/observability" },
   },
   {
     heading: "Modal",

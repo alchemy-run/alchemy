@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { makeEntrypointLayer } from "../Runtime.ts";
+import { RuntimeContext } from "../RuntimeContext.ts";
 import { Self } from "../Self.ts";
 import { Stack } from "../Stack.ts";
 import { Stage } from "../Stage.ts";
@@ -74,9 +75,9 @@ export const stackConstant = (name: string, stage: string): Layer.Layer<Stack | 
 /**
  * Resolve the program the bundled platform registered under `exportKey`
  * (`program` for the server/one-shot hosts, `default` for containers) and
- * run it under process-lifetime telemetry: built once into the root scope;
- * exporters batch on their intervals and flush when the scope closes on
- * graceful shutdown. With no destination bound (no `Telemetry.layerOtlp`, no
+ * run it with the platform's `RuntimeContext` under process-lifetime
+ * telemetry: built once into the root scope; exporters batch on their
+ * intervals and flush when the scope closes on graceful shutdown. With no destination bound (no `Telemetry.layerOtlp`, no
  * `OTEL_EXPORTER_OTLP_*` env), telemetry builds to an empty Layer.
  */
 export const resolveProgram = (exportKey: string): Effect.Effect<any, any, any> =>
@@ -84,6 +85,9 @@ export const resolveProgram = (exportKey: string): Effect.Effect<any, any, any> 
     Effect.flatMap((self) =>
       self.RuntimeContext.exports.pipe(
         Effect.flatMap((exports: any) => exports[exportKey]),
+        // HTTP handlers registered with `serve` run in the server's context,
+        // so they read the platform's `RuntimeContext` from here.
+        Effect.provideService(RuntimeContext, self.RuntimeContext),
         provideProcessTelemetry(self.RuntimeContext),
       ),
     ),
