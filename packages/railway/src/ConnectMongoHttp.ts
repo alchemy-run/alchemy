@@ -27,15 +27,16 @@ const asRedactedUrl = (
     ? Effect.succeed(Redacted.make(value))
     : Effect.fail(new MongoUrlMissing({ resourceName: name }));
 
-const fromProcessEnv = (key: string): string => {
-  const unpacked = unpackEnvValue<unknown>(process.env[key]);
-  if (typeof unpacked === "string") return unpacked;
-  if (Redacted.isRedacted(unpacked)) {
-    const inner = Redacted.value(unpacked);
+const uriText = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (Redacted.isRedacted(value)) {
+    const inner = Redacted.value(value);
     return typeof inner === "string" ? inner : "";
   }
   return "";
 };
+
+const fromProcessEnv = (key: string): string => uriText(unpackEnvValue<unknown>(process.env[key]));
 
 const firstUrl = (
   values: ReadonlyArray<string>,
@@ -122,10 +123,10 @@ export const ConnectMongoHttp = Layer.effect(
           const unpacked = yield* direct;
           return yield* firstUrl(
             [
-              typeof packed === "string" ? packed : "",
+              uriText(packed),
               fromProcessEnv(keys.pooled),
               fromProcessEnv(MONGO_URL_SECRET),
-              typeof unpacked === "string" ? unpacked : "",
+              uriText(unpacked),
               fromProcessEnv(keys.direct),
               fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
             ],
@@ -137,10 +138,10 @@ export const ConnectMongoHttp = Layer.effect(
           const packed = yield* pooled;
           return yield* firstUrl(
             [
-              typeof unpacked === "string" ? unpacked : "",
+              uriText(unpacked),
               fromProcessEnv(keys.direct),
               fromProcessEnv(MONGO_URL_SECRET),
-              typeof packed === "string" ? packed : "",
+              uriText(packed),
               fromProcessEnv(keys.pooled),
               fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
             ],

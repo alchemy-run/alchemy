@@ -194,12 +194,12 @@ export type Postgres = Resource<
      * Private Postgres URI (`{name}.railway.internal:5432`). Prefer
      * {@link ConnectPostgres} from a {@link Service}.
      */
-    connectionUri: string;
+    connectionUri: Redacted.Redacted<string>;
     /**
      * Public TCP-proxy URI. Empty when `public` is false. Use this from
      * the laptop / deploy-time migrations.
      */
-    publicConnectionUri: string;
+    publicConnectionUri: Redacted.Redacted<string>;
     /** Latest deployment id, if one exists. */
     deploymentId: string | undefined;
   },
@@ -533,7 +533,7 @@ const toAttrs = (input: {
     tcpProxyPort: proxyPort,
     user: input.user,
     database: input.database,
-    connectionUri:
+    connectionUri: Redacted.make(
       input.password.length > 0
         ? privateConnectionUri({
             user: input.user,
@@ -542,11 +542,12 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
-    publicConnectionUri:
+    ),
+    publicConnectionUri: Redacted.make(
       input.password.length > 0 &&
-      domain !== undefined &&
-      domain.length > 0 &&
-      proxyPort !== undefined
+        domain !== undefined &&
+        domain.length > 0 &&
+        proxyPort !== undefined
         ? publicConnectionUri({
             user: input.user,
             password: input.password,
@@ -555,6 +556,7 @@ const toAttrs = (input: {
             database: input.database,
           })
         : "",
+    ),
     deploymentId: input.instance?.latestDeployment?.id,
   };
 };
@@ -928,6 +930,11 @@ export const PostgresProvider = () =>
       const regionChanged = news.region !== undefined && news.region !== output.region;
       if (projectChanged || environmentChanged || regionChanged) {
         return { action: "replace" as const };
+      }
+      // State written before the URIs were Redacted holds them as plain
+      // strings, password included. Re-observe so they are stored Redacted.
+      if (!Redacted.isRedacted(output.connectionUri)) {
+        return { action: "update" as const };
       }
       return undefined;
     }),
