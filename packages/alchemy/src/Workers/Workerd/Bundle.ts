@@ -16,6 +16,63 @@ import { findCwdForBundle, resolveMainPath } from "../../Bundle/TempRoot.ts";
 import { workerModulePlugin } from "./WorkerModulePlugin.ts";
 
 /**
+ * Controls which built-in runtime services the workerd bridge bundles into an
+ * Effect-native Worker.
+ *
+ * Every option defaults to `true` so `PlatformServices`, bound OTLP telemetry,
+ * `HttpServer` handling, `ctx.exports` loopback fetchers and RPC streaming work
+ * out of the box. Set individual flags to `false` — or pass `false` for the
+ * whole option — so rolldown dead-code eliminates the unused bridge imports
+ * from the uploaded Worker bundle.
+ */
+export interface WorkerRuntimeServicesOptions {
+  /**
+   * Bundle `@effect/platform-node` (`FileSystem`, `Path`, `ChildProcessSpawner`,
+   * `Stdio`, `Terminal`, `NodeCrypto`) in the Worker's platform layer.
+   * @default true
+   */
+  readonly node?: boolean;
+  /**
+   * Bundle Alchemy's built-in bound OTLP event telemetry (`TelemetryRuntime`:
+   * `OTEL_EXPORTER_OTLP_*`, `Telemetry.layerOtlp`, `OtlpTracer`, `OtlpLogger`,
+   * `OtlpMetrics`). Custom per-event layers registered via `Telemetry.layer(...)`
+   * (such as `Cloudflare.Telemetry()`) still run when this is `false`.
+   * @default true
+   */
+  readonly telemetry?: boolean;
+  /**
+   * Install Alchemy's default console logger (`Logger.consolePretty()`) in the
+   * Worker's platform layer. Disable to strip `consolePretty` and fall back to
+   * Effect's default logger; to install a custom logger that reaches event
+   * handlers, provide it via `Telemetry.layer(Logger.layer(...))` (still active
+   * when `telemetry: false`) or inside handlers, since init-level
+   * `Logger.CurrentLoggers` is omitted from listener capture.
+   * @default true
+   */
+  readonly logger?: boolean;
+  /**
+   * Provide `FetchHttpClient.layer` as the default `HttpClient` in the Worker's
+   * platform layer.
+   * @default true
+   */
+  readonly httpClient?: boolean;
+  /**
+   * Bundle the Effect `HttpServer` request/response adapter, inbound `connect`
+   * TCP socket wrapper, and `ctx.exports` loopback `Fetcher` wrapper. Disable
+   * for Workers without HTTP `fetch` or TCP `connect` handlers (e.g. pure
+   * queue, cron, email, or tail consumers, or RPC-only Durable Object hosts).
+   * @default true
+   */
+  readonly httpServer?: boolean;
+  /**
+   * Bundle RPC `Stream` encoding (`effect/Stream`, `Channel`, `toRpcStream`) in
+   * the bridge. Non-streaming RPC methods still work when this is `false`.
+   * @default true
+   */
+  readonly rpcStream?: boolean;
+}
+
+/**
  * Bundler options for a Worker: Rolldown input/output overrides and
  * {@link Bundle.BundleExtraOptions}, merged over Alchemy's defaults.
  */
@@ -32,7 +89,30 @@ export interface WorkerBuildOptions extends Bundle.BundleConfig {
    * Workers must keep their entry exports, so never pass `false`.
    */
   preserveEntrySignatures?: rolldown.InputOptions["preserveEntrySignatures"];
+  /**
+   * Control which built-in runtime services the Effect Worker bridge bundles.
+   * Pass `false` to disable all optional bridge services at once, or an object
+   * to disable individual services (see {@link WorkerRuntimeServicesOptions}).
+   * @default true
+   */
+  runtimeServices?: WorkerRuntimeServicesOptions | boolean;
 }
+
+const runtimeServiceDefines = (
+  options: WorkerRuntimeServicesOptions | boolean | undefined,
+): Record<string, string> => {
+  const all = typeof options === "boolean" ? options : undefined;
+  const resolved = typeof options === "object" ? options : undefined;
+  const flag = (value: boolean | undefined) => ((value ?? all ?? true) ? "true" : "false");
+  return {
+    "globalThis.__ALCHEMY_WORKER_NODE_SERVICES__": flag(resolved?.node),
+    "globalThis.__ALCHEMY_WORKER_TELEMETRY__": flag(resolved?.telemetry),
+    "globalThis.__ALCHEMY_WORKER_LOGGER__": flag(resolved?.logger),
+    "globalThis.__ALCHEMY_WORKER_HTTP_CLIENT__": flag(resolved?.httpClient),
+    "globalThis.__ALCHEMY_WORKER_HTTP_SERVER__": flag(resolved?.httpServer),
+    "globalThis.__ALCHEMY_WORKER_RPC_STREAM__": flag(resolved?.rpcStream),
+  };
+};
 
 export interface WorkerBundleOptions {
   id: string;
@@ -180,6 +260,14 @@ export const makeWorkerBundle = <Options extends WorkerBundleOptions, ModuleRule
       // The workerd compatibility plugin set, shared by the parent build and
       // by every nested `?worker` module build (see WorkerModulePlugin.ts).
       const overrides = options.extraOptions?.input;
+      const defines = runtimeServiceDefines(options.extraOptions?.runtimeServices);
+      const transform: rolldown.InputOptions["transform"] = {
+        ...overrides?.transform,
+        define: {
+          ...defines,
+          ...overrides?.transform?.define,
+        },
+      };
       const compatPlugins = (moduleRules?: ModuleRule[]) =>
         configureCompatPlugins(
           compatRolldown({
@@ -214,6 +302,7 @@ export const makeWorkerBundle = <Options extends WorkerBundleOptions, ModuleRule
         external: ["lightningcss", "fsevents"],
         cwd,
         ...overrides,
+        transform,
         input: realMain,
         plugins: [
           overrides?.plugins,

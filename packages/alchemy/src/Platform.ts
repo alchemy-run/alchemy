@@ -635,8 +635,11 @@ export const Platform = <
               // handlers, where the bridge provides a per-event scope.
               const buildScope = yield* Effect.scope;
               // Only a plan records: at runtime the same build runs unobserved.
-              const recording =
-                recorder !== undefined && (yield* ALCHEMY_PHASE) === "plan" ? recorder : undefined;
+              const recording = globalThis.__ALCHEMY_RUNTIME__
+                ? undefined
+                : recorder !== undefined && (yield* ALCHEMY_PHASE) === "plan"
+                  ? recorder
+                  : undefined;
               const recorded = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
                 recording === undefined ? effect : recording.observe(effect);
               const instance = Object.assign(
@@ -683,44 +686,53 @@ export const Platform = <
                   return (
                     runtimeContext.serve?.(
                       fetch ??
-                        Effect.succeed(HttpServerResponse.text("Not Found", { status: 404 })),
+                        (globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false
+                          ? Effect.die(
+                              new Error(
+                                "HTTP fetch handling is disabled by `build.runtimeServices.httpServer: false`.",
+                              ),
+                            )
+                          : Effect.succeed(HttpServerResponse.text("Not Found", { status: 404 }))),
                       { shape },
                     ) ?? Effect.die("No serve handler")
                   );
                 }),
                 Effect.provide(
-                  Layer.effect(
-                    ConfigProvider.ConfigProvider,
-                    Effect.gen(function* () {
-                      // a Config Provider that we use to intercept config lookups and bind them to the RuntimeContext
-                      const configProvider = yield* ConfigProvider.ConfigProvider;
-                      const phase = yield* ALCHEMY_PHASE;
+                  (globalThis.__ALCHEMY_RUNTIME__
+                    ? Layer.empty
+                    : Layer.effect(
+                        ConfigProvider.ConfigProvider,
+                        Effect.gen(function* () {
+                          // a Config Provider that we use to intercept config lookups and bind them to the RuntimeContext
+                          const configProvider = yield* ConfigProvider.ConfigProvider;
+                          const phase = yield* ALCHEMY_PHASE;
 
-                      // At runtime the ambient provider is `runtimeConfigProvider`;
-                      // reads pass straight through.
-                      if (phase !== "plan") {
-                        return configProvider;
-                      }
-                      return ConfigProvider.make(
-                        Effect.fnUntraced(function* (path) {
-                          const ctx = yield* CurrentRuntimeContext;
-                          // `set`/`get` store keys verbatim, so canonicalize the
-                          // logical config path here (the caller's job) before
-                          // handing it to the RuntimeContext.
-                          const key = sanitizeKey(path.join("_"));
-                          const node = yield* configProvider.load(path);
-                          if (node) {
-                            const output = Output.literal(Redacted.make(node.value));
-                            // The program's own Config: its host keeps the value,
-                            // whatever a sandbox gateway does with what bindings bind.
-                            yield* (ctx?.set(key, output) ?? Effect.void).pipe(
-                              Effect.provideService(Gateway.ProgramConfig, true),
-                            );
+                          // At runtime the ambient provider is `runtimeConfigProvider`;
+                          // reads pass straight through.
+                          if (phase !== "plan") {
+                            return configProvider;
                           }
-                          return node;
+                          return ConfigProvider.make(
+                            Effect.fnUntraced(function* (path) {
+                              const ctx = yield* CurrentRuntimeContext;
+                              // `set`/`get` store keys verbatim, so canonicalize the
+                              // logical config path here (the caller's job) before
+                              // handing it to the RuntimeContext.
+                              const key = sanitizeKey(path.join("_"));
+                              const node = yield* configProvider.load(path);
+                              if (node) {
+                                const output = Output.literal(Redacted.make(node.value));
+                                // The program's own Config: its host keeps the value,
+                                // whatever a sandbox gateway does with what bindings bind.
+                                yield* (ctx?.set(key, output) ?? Effect.void).pipe(
+                                  Effect.provideService(Gateway.ProgramConfig, true),
+                                );
+                              }
+                              return node;
+                            }),
+                          );
                         }),
-                      );
-                    }),
+                      )
                   ).pipe(
                     Layer.provideMerge(
                       // Services the host provides its init (e.g. a Worker's `WebhookHost`),
@@ -758,7 +770,7 @@ export const Platform = <
                             Layer.succeed(resource.Self, instance),
                             Layer.succeed(Platform.Self, instance),
                             Layer.succeed(Self, instance),
-                            runtimeContext.planServices
+                            !globalThis.__ALCHEMY_RUNTIME__ && runtimeContext.planServices
                               ? Layer.unwrap(
                                   ALCHEMY_PHASE.pipe(
                                     Effect.map((phase) =>

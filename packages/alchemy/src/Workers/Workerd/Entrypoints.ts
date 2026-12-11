@@ -58,6 +58,16 @@ export const getLoopbackEntrypoint = (
         }),
       );
     }
+    if (globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false) {
+      return Effect.fail(
+        new EntrypointUnavailableError({
+          entrypoint: name,
+          message:
+            `ctx.exports loopback Fetcher for "${name}" is disabled by ` +
+            "`build.runtimeServices.httpServer: false`.",
+        }),
+      );
+    }
     return Effect.succeed(
       fromCloudflareFetcher(
         (loopback as (opts: { props?: Record<string, unknown> }) => cf.Fetcher)({

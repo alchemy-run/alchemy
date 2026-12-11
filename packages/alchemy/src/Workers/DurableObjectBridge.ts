@@ -18,10 +18,10 @@ import * as Exit from "effect/Exit";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 import type * as Tracer from "effect/Tracer";
 import type { HttpEffect } from "../Http.ts";
 import { rpcMethodOf, serveRpc } from "../Rpc.ts";
+import { isEffectStream } from "../RpcEnvelope.ts";
 import { RuntimeContext } from "../RuntimeContext.ts";
 import {
   buildEventTelemetry,
@@ -319,7 +319,7 @@ export const makeDurableObjectInstance = ({
             // constraint rejects any other member at declaration, so
             // anything else got past it with a cast.
             if (Effect.isEffect(result)) return result;
-            if (Stream.isStream(result)) return Effect.succeed(result);
+            if (isEffectStream(result)) return Effect.succeed(result);
             return Effect.die(
               new Error(`Durable Object RPC member "${method}" must return an Effect or a Stream`),
             );
@@ -346,15 +346,17 @@ export const makeDurableObjectInstance = ({
     );
   }
 
-  const notImplemented = Effect.succeed(
-    HttpServerResponse.text("Not implemented", { status: 404 }),
-  );
-
   const fetch = (
     shape: DurableObjectInstanceShape,
     request: { readonly url: string },
   ): HttpEffect<any> => {
-    const own = shape.fetch ?? notImplemented;
+    if (globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false) {
+      return Effect.die(
+        new Error("HTTP fetch handling is disabled by `build.runtimeServices.httpServer: false`."),
+      ) as HttpEffect<any>;
+    }
+    const own =
+      shape.fetch ?? Effect.succeed(HttpServerResponse.text("Not implemented", { status: 404 }));
     if (mode === "static" && rpcMethodOf(request) !== undefined) {
       const rpcShape: Record<string, unknown> = {};
       for (const name of Object.keys(shape)) {

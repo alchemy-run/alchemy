@@ -13,9 +13,33 @@ import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import type { HttpEffect } from "./Http.ts";
 import { decodeRpcArgs, encodeRpcArgs, RpcDecodeError } from "./RpcArgs.ts";
+import {
+  encodeRpcError,
+  ErrorTag,
+  StreamErrorTag,
+  StreamTag,
+  type RpcErrorEnvelope,
+  type RpcStreamEnvelope,
+  type RpcStreamErrorMarker,
+  type StreamEncoding,
+} from "./RpcEnvelope.ts";
+import { appendStreamErrors, encodeStreamErrorMarker, toRpcStream } from "./RpcStream.ts";
 import { bytesToBase64 } from "./Util/base64.ts";
 
-export { decodeRpcArgs, encodeRpcArgs, RpcDecodeError };
+export {
+  decodeRpcArgs,
+  encodeRpcArgs,
+  encodeRpcError,
+  ErrorTag,
+  RpcDecodeError,
+  StreamErrorTag,
+  StreamTag,
+  toRpcStream,
+  type RpcErrorEnvelope,
+  type RpcStreamEnvelope,
+  type RpcStreamErrorMarker,
+  type StreamEncoding,
+};
 
 export type Rpc<Shape> = {
   "~alchemy/rpc": Shape;
@@ -40,34 +64,6 @@ export declare namespace Rpc {
         ? Shape
         : W;
 }
-
-// ---------------------------------------------------------------------------
-// Wire protocol shared by every transport (native Cloudflare JSRPC and the
-// plain-`fetch` transport below). The marker tags travel as structured-clone
-// objects over JSRPC, or as NDJSON / response headers over `fetch`.
-// ---------------------------------------------------------------------------
-
-export const StreamTag = "~alchemy/rpc/stream";
-export const ErrorTag = "~alchemy/rpc/error";
-export const StreamErrorTag = "~alchemy/rpc/stream-error";
-
-export type StreamEncoding = "bytes" | "jsonl";
-
-export type RpcStreamEnvelope = {
-  _tag: typeof StreamTag;
-  encoding: StreamEncoding;
-  body: ReadableStream<Uint8Array>;
-};
-
-export type RpcErrorEnvelope = {
-  _tag: typeof ErrorTag;
-  error: unknown;
-};
-
-export type RpcStreamErrorMarker = {
-  _tag: typeof StreamErrorTag;
-  error: unknown;
-};
 
 export class RpcCallError extends Data.TaggedError("RpcCallError")<{
   readonly method: string;
@@ -109,34 +105,6 @@ export const isRpcStreamEnvelope = (value: unknown): value is RpcStreamEnvelope 
   (value.encoding === "bytes" || value.encoding === "jsonl") &&
   "body" in value &&
   value.body instanceof ReadableStream;
-
-/**
- * Normalize an error value into a plain, structured-clone-safe object.
- * Tagged errors keep `_tag` and all own enumerable fields.
- * Plain `Error` instances keep `name`, `message`, and `stack`.
- */
-export const encodeRpcError = (error: unknown): unknown => {
-  if (error === null || error === undefined) return error;
-  if (typeof error !== "object") return error;
-
-  const obj = error as Record<string, unknown>;
-  if ("_tag" in obj && typeof obj._tag === "string") {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(obj)) {
-      out[key] = obj[key];
-    }
-    if (error instanceof Error && !("message" in out)) {
-      out.message = (error as Error).message;
-    }
-    return out;
-  }
-
-  if (error instanceof Error) {
-    return { name: error.name, message: error.message, stack: error.stack };
-  }
-
-  return error;
-};
 
 // ---------------------------------------------------------------------------
 // Stream decoding (client side): turn a wire byte-stream into a typed Effect
@@ -303,83 +271,6 @@ export const decodeRpcResult = (
   }
   return Effect.succeed(decodeRpcValue(value));
 };
-
-// ---------------------------------------------------------------------------
-// Stream encoding (server side): turn a typed Effect `Stream` into a wire
-// byte stream, embedding any failure as a trailing error marker.
-// ---------------------------------------------------------------------------
-
-const encodeStreamErrorMarker = (cause: Cause.Cause<unknown>): string => {
-  const failReason = cause.reasons.find(Cause.isFailReason);
-  const error = failReason ? encodeRpcError(failReason.error) : undefined;
-  return (
-    JSON.stringify({
-      _tag: StreamErrorTag,
-      error,
-    } satisfies RpcStreamErrorMarker) + "\n"
-  );
-};
-
-const appendStreamErrors = <R>(s: Stream.Stream<string, unknown, R>) =>
-  s.pipe(Stream.catchCause((cause) => cause.pipe(encodeStreamErrorMarker, Stream.succeed)));
-
-export const toRpcStream = (stream: Stream.Stream<any, any, any>) =>
-  Effect.suspend(() => {
-    // A peeled remainder is only valid while its scope is open. Transfer
-    // that scope to the response body instead of closing it on return.
-    const scope = Scope.makeUnsafe();
-    const toBody = (body: Stream.Stream<Uint8Array, any>) =>
-      body.pipe(
-        Stream.onExit((exit) => Scope.close(scope, exit)),
-        Stream.toReadableStream(),
-      );
-    return Effect.gen(function* () {
-      const [head, rest] = yield* Stream.peel(stream, Sink.head()).pipe(
-        Effect.provideService(Scope.Scope, scope),
-      );
-
-      if (Option.isSome(head) && head.value instanceof Uint8Array) {
-        return {
-          _tag: StreamTag,
-          encoding: "bytes",
-          body: toBody(rest.pipe(Stream.prepend([head.value]))),
-        } satisfies RpcStreamEnvelope;
-      }
-
-      const body = Option.isSome(head) ? rest.pipe(Stream.prepend([head.value])) : rest;
-
-      return {
-        _tag: StreamTag,
-        encoding: "jsonl",
-        body: toBody(
-          body.pipe(
-            Stream.map((value) => JSON.stringify(value) + "\n"),
-            appendStreamErrors,
-            Stream.encodeText,
-          ),
-        ),
-      } satisfies RpcStreamEnvelope;
-    }).pipe(
-      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(scope, exit) : Effect.void)),
-    );
-  }).pipe(
-    Effect.catchCause((cause) => {
-      const failReason = cause.reasons.find(Cause.isFailReason);
-      if (failReason) {
-        return Effect.succeed({
-          _tag: StreamTag,
-          encoding: "jsonl",
-          body: cause.pipe(
-            encodeStreamErrorMarker,
-            Stream.succeed,
-            Stream.encodeText,
-            Stream.toReadableStream(),
-          ),
-        } satisfies RpcStreamEnvelope);
-      }
-      return cause.pipe(Cause.squash, Effect.die);
-    }),
-  );
 
 // ---------------------------------------------------------------------------
 // `fetch`-transport stream codec. Unlike the JSRPC path above (which can peel

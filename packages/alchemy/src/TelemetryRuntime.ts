@@ -431,17 +431,21 @@ const makeExporterLayer = (options?: {
  * A malformed configuration degrades to `Layer.empty` with a warning
  * instead of failing the event.
  */
-export const fromBoundConfig: TelemetryLayer = makeExporterLayer({
-  exportInterval: "1 hour",
-  shutdownTimeout: "10 seconds",
-});
+export const fromBoundConfig: TelemetryLayer =
+  globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false
+    ? Layer.empty
+    : makeExporterLayer({
+        exportInterval: "1 hour",
+        shutdownTimeout: "10 seconds",
+      });
 
 /**
  * The process-runtime half of the binding: same bound-value resolution with
  * the standard periodic export intervals, since a server's root scope only
  * flushes at shutdown.
  */
-const fromBoundConfigProcess: TelemetryLayer = makeExporterLayer();
+const fromBoundConfigProcess: TelemetryLayer =
+  globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false ? Layer.empty : makeExporterLayer();
 
 /**
  * The Durable Object instance half: the bound trace and log exporters with
@@ -450,14 +454,17 @@ const fromBoundConfigProcess: TelemetryLayer = makeExporterLayer();
  * at the end of the next event. Metrics are left out: their exporter
  * reports cumulative values on every interval.
  */
-const fromBoundConfigInstance: TelemetryLayer = makeExporterLayer({
-  exportInterval: Duration.infinity,
-  // Never export on a full buffer either: a record pushed between events
-  // would start an export outside any event's I/O context.
-  maxBatchSize: Number.POSITIVE_INFINITY,
-  shutdownTimeout: "10 seconds",
-  withoutMetrics: true,
-});
+const fromBoundConfigInstance: TelemetryLayer =
+  globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false
+    ? Layer.empty
+    : makeExporterLayer({
+        exportInterval: Duration.infinity,
+        // Never export on a full buffer either: a record pushed between events
+        // would start an export outside any event's I/O context.
+        maxBatchSize: Number.POSITIVE_INFINITY,
+        shutdownTimeout: "10 seconds",
+        withoutMetrics: true,
+      });
 
 /**
  * The per-event telemetry exporters, as a `Context.Reference` holding the
@@ -501,8 +508,21 @@ export const buildEventTelemetry = (
   scope: Scope.Scope,
   override?: TelemetryLayer,
   base?: TelemetryLayer,
-): Effect.Effect<Context.Context<never>> =>
-  Effect.suspend(() => {
+): Effect.Effect<Context.Context<never>> => {
+  if (globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false) {
+    return (
+      override === undefined
+        ? Effect.succeed(Context.empty())
+        : Layer.buildWithScope(override, scope).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to build telemetry layer", cause).pipe(
+                Effect.as(Context.empty()),
+              ),
+            ),
+          )
+    ) as Effect.Effect<Context.Context<never>>;
+  }
+  return Effect.suspend(() => {
     const bound = base ?? Context.get(context, reference);
     return Layer.buildWithScope(
       override === undefined ? bound : Layer.mergeAll(bound, override),
@@ -513,6 +533,7 @@ export const buildEventTelemetry = (
       Effect.logWarning("Failed to build telemetry layer", cause).pipe(Effect.as(Context.empty())),
     ),
   ) as Effect.Effect<Context.Context<never>>;
+};
 
 /**
  * Provide telemetry to a long-running server process (Cloudflare Container,
@@ -578,18 +599,20 @@ export const buildInstanceTelemetry = (
   context: Context.Context<never>,
   scope: Scope.Scope,
 ): Effect.Effect<InstanceTelemetry> =>
-  buildEventTelemetry(context, scope, undefined, fromBoundConfigInstance).pipe(
-    Effect.map((built) => {
-      const flusher = Context.getOption(built, OtlpExporter.Flusher);
-      return {
-        context: built,
-        flush:
-          flusher._tag === "Some"
-            ? flusher.value.flush.pipe(Effect.timeoutOption("10 seconds"), Effect.asVoid)
-            : Effect.void,
-      };
-    }),
-  );
+  globalThis.__ALCHEMY_WORKER_TELEMETRY__ === false
+    ? Effect.succeed({ context: Context.empty(), flush: Effect.void })
+    : buildEventTelemetry(context, scope, undefined, fromBoundConfigInstance).pipe(
+        Effect.map((built) => {
+          const flusher = Context.getOption(built, OtlpExporter.Flusher);
+          return {
+            context: built,
+            flush:
+              flusher._tag === "Some"
+                ? flusher.value.flush.pipe(Effect.timeoutOption("10 seconds"), Effect.asVoid)
+                : Effect.void,
+          };
+        }),
+      );
 
 /**
  * An event's telemetry, handing off to the instance's once the event has

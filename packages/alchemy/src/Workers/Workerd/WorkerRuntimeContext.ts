@@ -39,7 +39,13 @@ const makeRequestHandler =
   <Req = never>(handler: HttpEffect<Req> | Effect.Effect<HttpEffect<Req>>) =>
   (event: any) =>
     isWorkerEvent(event) && event.type === "fetch"
-      ? makeRequestEffect(event.input, handler, event.context)
+      ? globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false
+        ? Effect.die(
+            new Error(
+              "HTTP fetch handling is disabled by `build.runtimeServices.httpServer: false`.",
+            ),
+          )
+        : makeRequestEffect(event.input, handler, event.context)
       : undefined;
 
 /**
@@ -52,7 +58,13 @@ const makeConnectHandler =
   (handler: (socket: TcpSocket) => Effect.Effect<void>): FunctionListener<void> =>
   (event) =>
     isWorkerEvent(event) && event.type === "connect"
-      ? handler(fromWorkerdSocket(event.input as cf.Socket))
+      ? globalThis.__ALCHEMY_WORKER_HTTP_SERVER__ === false
+        ? Effect.die(
+            new Error(
+              "Inbound TCP connect handling is disabled by `build.runtimeServices.httpServer: false`.",
+            ),
+          )
+        : handler(fromWorkerdSocket(event.input as cf.Socket))
       : undefined;
 
 export interface WorkerRuntimeContext extends FunctionContext {

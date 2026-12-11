@@ -459,9 +459,11 @@ const virtualEntry =
               ),
             ),
           ];
+    const hasDoClasses = classes.length > 0;
+    const hasWorkflows = workflows.length > 0;
     return [
-      `import { DurableObject, WorkerEntrypoint${workflows.length > 0 ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";`,
-      `import { makeDurableObjectBridge, makeWorkerBridge${workflows.length > 0 ? ", makeWorkflowBridge" : ""}${migrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/workerd/Bridge";`,
+      `import { WorkerEntrypoint${hasDoClasses ? ", DurableObject" : ""}${hasWorkflows ? ", WorkflowEntrypoint" : ""} } from "cloudflare:workers";`,
+      `import { makeWorkerBridge${hasDoClasses ? ", makeDurableObjectBridge" : ""}${hasWorkflows ? ", makeWorkflowBridge" : ""}${migrations ? ", withSqlMigrations" : ""} } from "@alchemy.run/workerd/Bridge";`,
       `import entrypoint from ${JSON.stringify(importPath)};`,
       "",
       "const meta = {",

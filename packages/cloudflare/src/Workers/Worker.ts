@@ -48,7 +48,7 @@ import { type Assets, type AssetsConfig, type AssetsProps } from "./Assets.ts";
 import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { Request } from "./Request.ts";
 import type { ModuleRule } from "./Sources/Prebuilt.ts";
-import type { WorkerBuildOptions } from "./Sources/Rolldown.ts";
+import type { WorkerBuildOptions, WorkerRuntimeServicesOptions } from "./Sources/Rolldown.ts";
 import type { WorkerAccessConfig, WorkerAccessIdentity } from "./WorkerAccess.ts";
 import type { WorkerBinding, WorkerBindingResource } from "./WorkerBinding.ts";
 import { transformWorkerDomainProps } from "./WorkerDomainDns.ts";
@@ -61,6 +61,7 @@ import {
 
 export * from "./WorkerRuntime.ts";
 export { WorkerDomainDnsError } from "./WorkerDomainDns.ts";
+export type { WorkerBuildOptions, WorkerRuntimeServicesOptions };
 
 export const isWorker = <T>(value: T): value is T & Worker => isResourceOfType(value, WorkerTypeId);
 
