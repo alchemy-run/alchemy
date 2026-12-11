@@ -746,6 +746,7 @@
         "worker": "./src/Zone/index.ts",
         "default": "./lib/Zone/index.js"
       },
+      "./Artifacts/internal/*": null,
       "./Basin/internal/*": null,
       "./KV/internal/*": null,
       "./R2/internal/*": null,
