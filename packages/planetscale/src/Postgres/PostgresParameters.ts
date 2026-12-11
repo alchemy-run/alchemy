@@ -35,43 +35,29 @@ export interface ObservedPostgresParameter {
   readonly name: string;
   readonly value: string | null;
   readonly default_value: string | null;
-  readonly internal?: boolean;
   readonly restart?: boolean;
 }
 
 /**
- * Normalizes PlanetScale's `listParameters` response into a deterministic
- * `{ [namespace]: { [name]: effectiveValue } }` map.
+ * Picks the parameters named in `declared` out of PlanetScale's
+ * `listParameters` response as `{ [namespace]: { [name]: effectiveValue } }`.
+ * Parameters that are not declared are left out, so state holds only what
+ * the resource manages.
  *
- * Internal (non-configurable) parameters are excluded. Unset parameters
- * (`value: null`) fall back to `default_value ?? ""` so declaring a parameter
- * equal to its default matches the live branch and avoids spurious change
- * requests.
+ * Unset parameters (`value: null`) fall back to `default_value ?? ""` so
+ * declaring a parameter equal to its default matches the live branch and
+ * avoids spurious change requests.
  */
 export function observedParameters(
   list: ReadonlyArray<ObservedPostgresParameter>,
+  declared: PostgresParameters,
 ): Record<string, Record<string, string>> {
-  const byNamespace = new Map<string, Map<string, string>>();
+  const observed: Record<string, Record<string, string>> = {};
   for (const param of list) {
-    if (param.internal) continue;
-    let nsMap = byNamespace.get(param.namespace);
-    if (!nsMap) {
-      nsMap = new Map<string, string>();
-      byNamespace.set(param.namespace, nsMap);
-    }
-    nsMap.set(param.name, param.value ?? param.default_value ?? "");
+    if (!Object.hasOwn(declared[param.namespace] ?? {}, param.name)) continue;
+    (observed[param.namespace] ??= {})[param.name] = param.value ?? param.default_value ?? "";
   }
-
-  const result: Record<string, Record<string, string>> = {};
-  for (const namespace of Array.from(byNamespace.keys()).sort((a, b) => a.localeCompare(b))) {
-    const nsMap = byNamespace.get(namespace)!;
-    const entries: Record<string, string> = {};
-    for (const name of Array.from(nsMap.keys()).sort((a, b) => a.localeCompare(b))) {
-      entries[name] = nsMap.get(name)!;
-    }
-    result[namespace] = entries;
-  }
-  return result;
+  return observed;
 }
 
 /**
@@ -125,10 +111,15 @@ export function parametersRequireRestart(
 }
 
 /**
- * Reads live configurable parameters for a PostgreSQL branch and normalizes
- * them into a deterministic `{ [namespace]: { [name]: value } }` map.
+ * Reads the live values of the parameters named in `declared` on a
+ * PostgreSQL branch.
  */
-export const fetchPostgresParameters = (organization: string, database: string, branch: string) =>
+export const fetchPostgresParameters = (
+  organization: string,
+  database: string,
+  branch: string,
+  declared: PostgresParameters,
+) =>
   planetscale
     .listParameters({
       organization,
@@ -136,16 +127,15 @@ export const fetchPostgresParameters = (organization: string, database: string, 
       branch,
       internal: false,
     })
-    .pipe(Effect.map(observedParameters));
+    .pipe(Effect.map((list) => observedParameters(list, declared)));
 
 /**
  * Reconciles desired cluster parameters on a PostgreSQL branch via
- * `updateBranchChangeRequest` and returns the branch's current observed
+ * `updateBranchChangeRequest` and returns the live values of the desired
  * parameters.
  *
- * When `desired` is omitted or every declared parameter already matches its
- * effective live value (`value ?? default_value ?? ""`), no change request is
- * submitted.
+ * When every declared parameter already matches its effective live value
+ * (`value ?? default_value ?? ""`), no change request is submitted.
  */
 export const syncPostgresParameters = Effect.fn(function* ({
   organization,
@@ -157,8 +147,8 @@ export const syncPostgresParameters = Effect.fn(function* ({
   organization: string;
   database: string;
   branch: string;
-  desired: PostgresParameters | undefined;
-  session?: ScopedPlanStatusSession;
+  desired: PostgresParameters;
+  session: ScopedPlanStatusSession;
 }) {
   const currentList = yield* planetscale.listParameters({
     organization,
@@ -166,7 +156,7 @@ export const syncPostgresParameters = Effect.fn(function* ({
     branch,
     internal: false,
   });
-  const current = observedParameters(currentList);
+  const current = observedParameters(currentList, desired);
   const delta = diffParameters(current, desired);
 
   if (!delta) {
@@ -174,14 +164,11 @@ export const syncPostgresParameters = Effect.fn(function* ({
   }
 
   yield* waitForPendingPostgresChanges(organization, database, branch, undefined, session);
-  if (session) {
-    const needsRestart = parametersRequireRestart(currentList, delta);
-    yield* session.note(
-      needsRestart
-        ? `Updating Postgres parameters on branch "${branch}" (requires server restart)...`
-        : `Updating Postgres parameters on branch "${branch}"...`,
-    );
-  }
+  yield* session.note(
+    parametersRequireRestart(currentList, delta)
+      ? `Updating Postgres parameters on branch "${branch}" (requires server restart)...`
+      : `Updating Postgres parameters on branch "${branch}"...`,
+  );
   const change = yield* planetscale.updateBranchChangeRequest({
     organization,
     database,
@@ -191,5 +178,5 @@ export const syncPostgresParameters = Effect.fn(function* ({
   yield* waitForPendingPostgresChanges(organization, database, branch, change.id, session);
   yield* waitForBranchReady(organization, database, branch, session);
 
-  return yield* fetchPostgresParameters(organization, database, branch);
+  return yield* fetchPostgresParameters(organization, database, branch, desired);
 });

@@ -17,24 +17,19 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { havePropsChanged, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
+import type { ScopedPlanStatusSession } from "alchemy/Report";
 import type { ResourceClass, ResourceLike } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { ensureMySQLProductionBranchClusterSize } from "./MySQL/MySQLClusterSize.ts";
-import type { PostgresBranchAttributes } from "./Postgres/PostgresBranch.ts";
 import {
   ensurePostgresProductionBranchClusterSize,
   toPostgresClusterArch,
   toPostgresClusterSku,
   waitForPendingPostgresChanges,
 } from "./Postgres/PostgresClusterSize.ts";
-import {
-  diffParameters,
-  fetchPostgresParameters,
-  syncPostgresParameters,
-} from "./Postgres/PostgresParameters.ts";
 import { PlanetscaleConflict, isKnownError, waitForBranchReady } from "./Util.ts";
 
 /**
@@ -186,6 +181,32 @@ export interface BranchMigrationRunners {
   ) => Effect.Effect<Record<string, string>, any, any>;
 }
 
+/**
+ * Engine-specific branch settings that {@link makeBranchProvider} syncs
+ * alongside the shared ones (Postgres cluster parameters). `read` and
+ * `sync` return attributes merged into the branch's attributes.
+ */
+export interface BranchSettingsHooks {
+  /** Whether the settings recorded in `output` differ from those declared in `news`. */
+  drifted: (news: any, output: any) => boolean;
+  /** Observe the settings declared in `olds` on `live`, the branch `read` fetched. */
+  read: (ctx: {
+    organization: string;
+    database: string;
+    live: planetscale.DatabaseBranch;
+    olds: any;
+    output: any;
+  }) => Effect.Effect<object, any, any>;
+  /** Converge the settings declared in `news`, after the cluster resize and before migrations. */
+  sync: (ctx: {
+    organization: string;
+    database: string;
+    branch: string;
+    news: any;
+    session: ScopedPlanStatusSession;
+  }) => Effect.Effect<object, any, any>;
+}
+
 const rootDir = Effect.sync(() => process.cwd());
 
 /**
@@ -202,14 +223,16 @@ const isResizeInProgress = (error: unknown): boolean =>
 
 /**
  * Build a branch provider for a specific PlanetScale engine. The
- * caller supplies the typed `Resource` token and the engine's migration
- * runners; everything else (observe / ensure / sync / delete) is shared.
+ * caller supplies the typed `Resource` token, the engine's migration
+ * runners and any engine settings hooks; everything else (observe /
+ * ensure / sync / delete) is shared.
  */
 export const makeBranchProvider = <R extends ResourceLike>(opts: {
   resource: ResourceClass<R>;
   expectedKind: "mysql" | "postgresql";
   engineLabel: string;
   runners: BranchMigrationRunners;
+  settings?: BranchSettingsHooks;
 }) =>
   Provider.succeed(opts.resource, {
     stables: ["organization", "database"],
@@ -231,68 +254,39 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
       const rows = yield* Effect.forEach(
         databases,
         (db) =>
-          Effect.gen(function* () {
-            const branches = yield* planetscale.listBranches
-              .pages({ organization, database: db.name })
-              .pipe(
-                Stream.runCollect,
-                Effect.map((chunk) =>
-                  Array.from(chunk).flatMap((page) =>
-                    page.data.filter((branch) => branch.kind === opts.expectedKind),
+          planetscale.listBranches.pages({ organization, database: db.name }).pipe(
+            Stream.runCollect,
+            Effect.map((chunk) =>
+              Array.from(chunk).flatMap((page) =>
+                page.data
+                  .filter((branch) => branch.kind === opts.expectedKind)
+                  .map(
+                    (branch) =>
+                      ({
+                        name: branch.name,
+                        organization,
+                        database: db.name,
+                        parentBranch: branch.parent_branch ?? "main",
+                        production: branch.production,
+                        createdAt: branch.created_at,
+                        updatedAt: branch.updated_at,
+                        htmlUrl: branch.html_url,
+                        region: { slug: branch.region.slug },
+                        migrationsDir: undefined,
+                        migrationsTable: undefined,
+                        migrationsHashes: {},
+                        importHashes: {},
+                        desiredReplicas: undefined,
+                        hasReplicas: branch.has_replicas,
+                        hasReadOnlyReplicas: branch.has_read_only_replicas,
+                      }) satisfies BaseBranchAttributes,
                   ),
-                ),
-                // A database can be deleted between enumeration and the
-                // per-database branch list — skip it rather than fail.
-                Effect.catchTag("NotFound", () => Effect.succeed<planetscale.DatabaseBranch[]>([])),
-              );
-
-            return yield* Effect.forEach(
-              branches,
-              (branch) =>
-                Effect.gen(function* () {
-                  const base = {
-                    name: branch.name,
-                    organization,
-                    database: db.name,
-                    parentBranch: branch.parent_branch ?? "main",
-                    production: branch.production,
-                    createdAt: branch.created_at,
-                    updatedAt: branch.updated_at,
-                    htmlUrl: branch.html_url,
-                    region: { slug: branch.region.slug },
-                    migrationsDir: undefined,
-                    migrationsTable: undefined,
-                    migrationsHashes: {},
-                    importHashes: {},
-                    desiredReplicas: undefined,
-                    hasReplicas: branch.has_replicas,
-                    hasReadOnlyReplicas: branch.has_read_only_replicas,
-                  } satisfies BaseBranchAttributes;
-
-                  if (opts.expectedKind !== "postgresql") {
-                    return base;
-                  }
-
-                  const parameters: Record<string, Record<string, string>> = branch.ready
-                    ? yield* fetchPostgresParameters(organization, db.name, branch.name).pipe(
-                        // Skip restricted or still-transitioning branches so one
-                        // branch does not hide the rest of the org.
-                        Effect.catchTags({
-                          NotFound: () =>
-                            Effect.succeed<Record<string, Record<string, string>>>({}),
-                          Forbidden: () =>
-                            Effect.succeed<Record<string, Record<string, string>>>({}),
-                          UnprocessableEntity: () =>
-                            Effect.succeed<Record<string, Record<string, string>>>({}),
-                        }),
-                      )
-                    : {};
-
-                  return { ...base, parameters } satisfies PostgresBranchAttributes;
-                }),
-              { concurrency: 10 },
-            );
-          }),
+              ),
+            ),
+            // A database can be deleted between enumeration and the
+            // per-database branch list — skip it rather than fail.
+            Effect.catchTag("NotFound", () => Effect.succeed([] as BaseBranchAttributes[])),
+          ),
         { concurrency: 10 },
       );
 
@@ -384,21 +378,18 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         }
       }
 
-      if (
-        opts.expectedKind === "postgresql" &&
-        output?.parameters !== undefined &&
-        diffParameters(output.parameters, news.parameters) !== undefined
-      ) {
-        return { action: "update", stables } as const;
-      }
-
       // Remaining prop changes (rename, safeMigrations, clusterSize,
-      // parameters, metadata embedded in resource refs) are all in-place updates.
+      // metadata embedded in resource refs) are all in-place updates.
       // Decide them here instead of falling back to the engine's default
       // deep-compare so the conditional `name` stable above is attached —
       // the default path uses the provider-level stables, which strip
       // `name` from downstream plan resolution.
       if (havePropsChanged(olds, news)) {
+        return { action: "update", stables } as const;
+      }
+
+      // Engine settings that drifted while their props stayed the same.
+      if (opts.settings?.drifted(news, output)) {
         return { action: "update", stables } as const;
       }
 
@@ -411,42 +402,30 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
 
     lookup: Effect.fn(function* ({ database, name }: any) {
       const { organization } = yield* yield* Credentials;
-      const data = yield* planetscale
-        .getBranch({ organization, database, branch: name })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-      if (!data) return undefined;
-
-      const base = {
-        name: data.name,
-        organization,
-        database,
-        parentBranch: data.parent_branch ?? "main",
-        production: data.production,
-        createdAt: data.created_at,
-        updatedAt: data.updated_at,
-        htmlUrl: data.html_url,
-        region: { slug: data.region.slug },
-        migrationsDir: undefined,
-        migrationsTable: undefined,
-        migrationsHashes: {},
-        importHashes: {},
-        desiredReplicas: undefined,
-        hasReplicas: data.has_replicas,
-        hasReadOnlyReplicas: data.has_read_only_replicas,
-      } satisfies BaseBranchAttributes;
-
-      if (opts.expectedKind === "postgresql") {
-        const parameters: Record<string, Record<string, string>> | undefined =
-          data.kind === "postgresql" && data.ready
-            ? yield* fetchPostgresParameters(organization, database, data.name).pipe(
-                Effect.catchTag("NotFound", () => Effect.undefined),
-              )
-            : {};
-        if (parameters === undefined) return undefined;
-        return { ...base, parameters } satisfies PostgresBranchAttributes;
-      }
-
-      return base;
+      return yield* planetscale.getBranch({ organization, database, branch: name }).pipe(
+        Effect.map(
+          (data) =>
+            ({
+              name: data.name,
+              organization,
+              database,
+              parentBranch: data.parent_branch ?? "main",
+              production: data.production,
+              createdAt: data.created_at,
+              updatedAt: data.updated_at,
+              htmlUrl: data.html_url,
+              region: { slug: data.region.slug },
+              migrationsDir: undefined,
+              migrationsTable: undefined,
+              migrationsHashes: {},
+              importHashes: {},
+              desiredReplicas: undefined,
+              hasReplicas: data.has_replicas,
+              hasReadOnlyReplicas: data.has_read_only_replicas,
+            }) satisfies BaseBranchAttributes,
+        ),
+        Effect.catchTag("NotFound", () => Effect.undefined),
+      );
     }),
 
     read: Effect.fn(function* ({ id, olds, output }: any) {
@@ -466,52 +445,53 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
       const databaseName = output?.database ?? dbInfo.name;
       const branchName = output?.name ?? (yield* createBranchName(id, olds.name));
 
-      const data = yield* planetscale
+      return yield* planetscale
         .getBranch({
           organization,
           database: databaseName,
           branch: branchName,
         })
-        .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
-      if (!data) return undefined;
+        .pipe(
+          Effect.flatMap((data) => {
+            const attrs = {
+              name: data.name,
+              organization,
+              database: databaseName,
+              parentBranch: data.parent_branch ?? "main",
+              production: data.production,
+              createdAt: data.created_at,
+              // PlanetScale bumps `updated_at` asynchronously (e.g. seconds
+              // after a deploy, on role creation, maintenance) without any
+              // config change, so the observed value is volatile. Keep the
+              // value recorded by the last reconcile so drift detection only
+              // flags real configuration changes (#1955).
+              updatedAt: output?.updatedAt ?? data.updated_at,
+              htmlUrl: data.html_url,
+              region: { slug: data.region.slug },
+              migrationsDir: output?.migrationsDir ?? olds?.migrationsDir,
+              migrationsTable: output?.migrationsTable ?? olds?.migrationsTable,
+              migrationsHashes: output?.migrationsHashes ?? {},
+              importHashes: output?.importHashes ?? {},
+              desiredReplicas: output?.desiredReplicas ?? olds?.desiredReplicas ?? olds?.replicas,
+              hasReplicas: data.has_replicas,
+              hasReadOnlyReplicas: data.has_read_only_replicas,
+            } satisfies BaseBranchAttributes;
 
-      const base = {
-        name: data.name,
-        organization,
-        database: databaseName,
-        parentBranch: data.parent_branch ?? "main",
-        production: data.production,
-        createdAt: data.created_at,
-        // PlanetScale bumps `updated_at` asynchronously (e.g. seconds
-        // after a deploy, on role creation, maintenance) without any
-        // config change, so the observed value is volatile. Keep the
-        // value recorded by the last reconcile so drift detection only
-        // flags real configuration changes (#1955).
-        updatedAt: output?.updatedAt ?? data.updated_at,
-        htmlUrl: data.html_url,
-        region: { slug: data.region.slug },
-        migrationsDir: output?.migrationsDir ?? olds?.migrationsDir,
-        migrationsTable: output?.migrationsTable ?? olds?.migrationsTable,
-        migrationsHashes: output?.migrationsHashes ?? {},
-        importHashes: output?.importHashes ?? {},
-        desiredReplicas: output?.desiredReplicas ?? olds?.desiredReplicas ?? olds?.replicas,
-        hasReplicas: data.has_replicas,
-        hasReadOnlyReplicas: data.has_read_only_replicas,
-      } satisfies BaseBranchAttributes;
-
-      let attrs: BaseBranchAttributes | PostgresBranchAttributes = base;
-      if (opts.expectedKind === "postgresql") {
-        const parameters: Record<string, Record<string, string>> | undefined =
-          data.kind === "postgresql" && data.ready
-            ? yield* fetchPostgresParameters(organization, databaseName, data.name).pipe(
-                Effect.catchTag("NotFound", () => Effect.undefined),
-              )
-            : {};
-        if (parameters === undefined) return undefined;
-        attrs = { ...base, parameters } satisfies PostgresBranchAttributes;
-      }
-
-      return output ? attrs : Unowned(attrs);
+            const settings =
+              opts.settings?.read({
+                organization,
+                database: databaseName,
+                live: data,
+                olds,
+                output,
+              }) ?? Effect.succeed({});
+            return Effect.map(settings, (extra) => {
+              const all = { ...attrs, ...extra };
+              return output ? all : Unowned(all);
+            });
+          }),
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
     }),
 
     reconcile: Effect.fn(function* ({ id, news, output, session }: any) {
@@ -654,26 +634,14 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
           (desiredHasReplicas && output?.desiredReplicas !== desiredReplicas);
 
         if (shouldApplyReplicaChange) {
-          yield* waitForPendingPostgresChanges(
-            organization,
-            databaseName,
-            branchName,
-            undefined,
-            session,
-          );
+          yield* waitForPendingPostgresChanges(organization, databaseName, branchName);
           const change = yield* planetscale.updateBranchChangeRequest({
             organization,
             database: databaseName,
             branch: branchName,
             replicas: desiredReplicas,
           });
-          yield* waitForPendingPostgresChanges(
-            organization,
-            databaseName,
-            branchName,
-            change.id,
-            session,
-          );
+          yield* waitForPendingPostgresChanges(organization, databaseName, branchName, change.id);
           current = yield* planetscale.getBranch({
             organization,
             database: databaseName,
@@ -701,17 +669,17 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         }
       }
 
-      // Sync cluster parameters on Postgres branches before running migrations.
-      const parameters =
-        opts.expectedKind === "postgresql"
-          ? yield* syncPostgresParameters({
-              organization,
-              database: databaseName,
-              branch: branchName,
-              desired: news.parameters,
-              session,
-            })
-          : undefined;
+      // Sync engine settings after the resize, which can replace the
+      // cluster they live on, and before migrations, which may need them.
+      const settings = opts.settings
+        ? yield* opts.settings.sync({
+            organization,
+            database: databaseName,
+            branch: branchName,
+            news,
+            session,
+          })
+        : {};
 
       // Re-read so the returned attributes reflect any mutation.
       const updated = yield* planetscale.getBranch({
@@ -739,7 +707,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
           )
         : {};
 
-      const base = {
+      return {
         name: updated.name,
         organization,
         database: databaseName,
@@ -754,11 +722,8 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         desiredReplicas: news.replicas ?? output?.desiredReplicas,
         hasReplicas: updated.has_replicas,
         hasReadOnlyReplicas: updated.has_read_only_replicas,
+        ...settings,
       } satisfies BaseBranchAttributes;
-
-      return opts.expectedKind === "postgresql"
-        ? ({ ...base, parameters: parameters ?? {} } satisfies PostgresBranchAttributes)
-        : base;
     }),
 
     delete: Effect.fn(function* ({ output }: any) {

@@ -87,11 +87,10 @@ export interface PostgresDatabaseAttributes extends BaseDatabaseAttributes {
   /** PostgreSQL CPU architecture. */
   arch: "x86" | "arm";
   /**
-   * Current effective value of every configurable cluster parameter on the
-   * default branch reported by PlanetScale, grouped by namespace
-   * (`pgconf`, `pgbouncer`, `patroni`).
+   * Live value of each cluster parameter declared in `parameters` on the
+   * default branch, grouped by namespace. Absent when `parameters` is not set.
    */
-  parameters: Record<string, Record<string, string>>;
+  parameters?: Record<string, Record<string, string>>;
 }
 
 /**
@@ -248,15 +247,14 @@ const readPostgresDatabase = Effect.fn(function* ({
     })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
-  const arch = toPostgresClusterArch(branch?.cluster_architecture);
-  const clusterSize = branch?.cluster_name ?? "";
-  const parameters: Record<string, Record<string, string>> = branch?.ready
-    ? yield* fetchPostgresParameters(organization, data.name, defaultBranch).pipe(
-        Effect.catchTag("NotFound", () =>
-          Effect.succeed<Record<string, Record<string, string>>>({}),
-        ),
-      )
-    : {};
+  const arch = toPostgresClusterArch(branch!.cluster_architecture);
+  const clusterSize = branch!.cluster_name;
+  // Observe only the parameters the last deploy declared.
+  const parameters = !olds?.parameters
+    ? undefined
+    : !branch!.ready
+      ? output?.parameters
+      : yield* fetchPostgresParameters(organization, data.name, defaultBranch, olds.parameters);
 
   return {
     id: data.id,
@@ -280,7 +278,7 @@ const readPostgresDatabase = Effect.fn(function* ({
     restrictBranchRegion: data.restrict_branch_region ?? false,
     productionBranchWebConsole: data.production_branch_web_console ?? false,
     deletionProtection: data.deletion_protected ?? false,
-  } satisfies PostgresDatabaseAttributes;
+  };
 });
 
 export const PostgresDatabaseProvider = () =>
@@ -327,6 +325,7 @@ export const PostgresDatabaseProvider = () =>
         }
       }
 
+      // Declared parameters that drifted while their props stayed the same.
       if (
         output?.parameters !== undefined &&
         diffParameters(output.parameters, news.parameters) !== undefined
@@ -334,8 +333,8 @@ export const PostgresDatabaseProvider = () =>
         return { action: "update", stables } as const;
       }
 
-      // Remaining prop changes (rename, settings, clusterSize, parameters, …)
-      // are in-place updates. Decide them here instead of falling back to
+      // Remaining prop changes (rename, settings, clusterSize, …) are
+      // in-place updates. Decide them here instead of falling back to
       // the engine's default deep-compare so the conditional `name`
       // stable above is attached — the default path uses the
       // provider-level stables, which strip `name` from downstream plan
@@ -460,14 +459,17 @@ export const PostgresDatabaseProvider = () =>
         news.clusterSize,
       );
 
-      // Sync cluster parameters on the active default branch before migrations.
-      const parameters = yield* syncPostgresParameters({
-        organization,
-        database: updated.name,
-        branch,
-        desired: news.parameters,
-        session,
-      });
+      // Sync declared cluster parameters on the active default branch
+      // before migrations, which may need them.
+      const parameters = news.parameters
+        ? yield* syncPostgresParameters({
+            organization,
+            database: updated.name,
+            branch,
+            desired: news.parameters,
+            session,
+          })
+        : undefined;
 
       const migrationTarget = {
         organization,
@@ -542,16 +544,6 @@ export const PostgresDatabaseProvider = () =>
 
             const arch = toPostgresClusterArch(branch?.cluster_architecture);
             const clusterSize = branch?.cluster_name ?? "";
-            const parameters: Record<string, Record<string, string>> = branch?.ready
-              ? yield* fetchPostgresParameters(organization, data.name, defaultBranch).pipe(
-                  Effect.catchTags({
-                    NotFound: () => Effect.succeed<Record<string, Record<string, string>>>({}),
-                    Forbidden: () => Effect.succeed<Record<string, Record<string, string>>>({}),
-                    UnprocessableEntity: () =>
-                      Effect.succeed<Record<string, Record<string, string>>>({}),
-                  }),
-                )
-              : {};
 
             const attrs: PostgresDatabase["Attributes"] = {
               id: data.id,
@@ -570,7 +562,6 @@ export const PostgresDatabaseProvider = () =>
               migrationsHashes: {},
               importHashes: {},
               arch,
-              parameters,
               requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
               restrictBranchRegion: data.restrict_branch_region ?? false,
               productionBranchWebConsole: data.production_branch_web_console ?? false,

@@ -162,36 +162,22 @@ const roleAttrs = () => ({
 
 describe("PostgresParameters helpers", { tags: ["unit", "provider:planetscale", "local"] }, () => {
   it("observedParameters falls back to default_value when value is null", () => {
-    const observed = Planetscale.observedParameters([
+    const observed = Planetscale.observedParameters(
+      [
+        { namespace: "pgconf", name: "max_connections", value: null, default_value: "100" },
+        { namespace: "pgconf", name: "work_mem", value: "16MB", default_value: "4MB" },
+        { namespace: "pgconf", name: "shared_preload_libraries", value: null, default_value: null },
+        { namespace: "pgconf", name: "search_path", value: "", default_value: '"$user", public' },
+      ],
       {
-        namespace: "pgconf",
-        name: "max_connections",
-        value: null,
-        default_value: "100",
-        internal: false,
+        pgconf: {
+          max_connections: "100",
+          work_mem: "16MB",
+          shared_preload_libraries: "",
+          search_path: "",
+        },
       },
-      {
-        namespace: "pgconf",
-        name: "work_mem",
-        value: "16MB",
-        default_value: "4MB",
-        internal: false,
-      },
-      {
-        namespace: "pgconf",
-        name: "shared_preload_libraries",
-        value: null,
-        default_value: null,
-        internal: false,
-      },
-      {
-        namespace: "pgconf",
-        name: "search_path",
-        value: "",
-        default_value: '"$user", public',
-        internal: false,
-      },
-    ]);
+    );
 
     expect(observed).toEqual({
       pgconf: {
@@ -203,80 +189,56 @@ describe("PostgresParameters helpers", { tags: ["unit", "provider:planetscale", 
     });
   });
 
-  it("observedParameters excludes internal parameters and sorts namespaces and keys deterministically", () => {
-    const observed = Planetscale.observedParameters([
-      {
-        namespace: "pgconf",
-        name: "work_mem",
-        value: "8MB",
-        default_value: "4MB",
-        internal: false,
-      },
-      {
-        namespace: "pgconf",
-        name: "port",
-        value: "5432",
-        default_value: "5432",
-        internal: true,
-      },
-      {
-        namespace: "patroni",
-        name: "loop_wait",
-        value: null,
-        default_value: "10",
-        internal: false,
-      },
-      {
-        namespace: "pgbouncer",
-        name: "default_pool_size",
-        value: "50",
-        default_value: "20",
-        internal: false,
-      },
-      {
-        namespace: "pgconf",
-        name: "max_connections",
-        value: "200",
-        default_value: "100",
-        internal: false,
-      },
-    ]);
+  it("observedParameters keeps only declared parameters", () => {
+    const list: ReadonlyArray<Planetscale.ObservedPostgresParameter> = [
+      { namespace: "pgconf", name: "work_mem", value: "8MB", default_value: "4MB" },
+      { namespace: "pgconf", name: "max_connections", value: "200", default_value: "100" },
+      { namespace: "patroni", name: "loop_wait", value: null, default_value: "10" },
+      { namespace: "pgbouncer", name: "default_pool_size", value: "50", default_value: "20" },
+      // Same name as a declared pgconf parameter, but another namespace.
+      { namespace: "pgbouncer", name: "work_mem", value: "1", default_value: "1" },
+    ];
 
-    expect(Object.keys(observed)).toEqual(["patroni", "pgbouncer", "pgconf"]);
-    expect(Object.keys(observed.pgconf!)).toEqual(["max_connections", "work_mem"]);
-    expect(observed).toEqual({
-      patroni: { loop_wait: "10" },
+    expect(
+      Planetscale.observedParameters(list, {
+        pgconf: { work_mem: "16MB" },
+        pgbouncer: { default_pool_size: "50" },
+      }),
+    ).toEqual({
       pgbouncer: { default_pool_size: "50" },
-      pgconf: { max_connections: "200", work_mem: "8MB" },
+      pgconf: { work_mem: "8MB" },
     });
+    expect(Planetscale.observedParameters(list, {})).toEqual({});
   });
 
   it("diffParameters returns undefined when declared values match defaults with value: null", () => {
-    const observed = Planetscale.observedParameters([
-      {
-        namespace: "pgconf",
-        name: "max_connections",
-        value: null,
-        default_value: "100",
-        restart: true,
+    const desired = {
+      pgconf: {
+        max_connections: "100",
+        shared_preload_libraries: "",
       },
-      {
-        namespace: "pgconf",
-        name: "shared_preload_libraries",
-        value: null,
-        default_value: null,
-        restart: true,
-      },
-    ]);
-
-    expect(
-      Planetscale.diffParameters(observed, {
-        pgconf: {
-          max_connections: "100",
-          shared_preload_libraries: "",
+    };
+    const observed = Planetscale.observedParameters(
+      [
+        {
+          namespace: "pgconf",
+          name: "max_connections",
+          value: null,
+          default_value: "100",
+          restart: true,
         },
-      }),
-    ).toBeUndefined();
+        {
+          namespace: "pgconf",
+          name: "shared_preload_libraries",
+          value: null,
+          default_value: null,
+          restart: true,
+        },
+      ],
+      desired,
+    );
+
+    expect(Planetscale.diffParameters(observed, desired)).toBeUndefined();
   });
 
   it("diffParameters returns undefined for undefined or empty desired parameters", () => {
@@ -288,15 +250,7 @@ describe("PostgresParameters helpers", { tags: ["unit", "provider:planetscale", 
   });
 
   it("diffParameters sends only changed entries within a namespace and across namespaces", () => {
-    const observed = Planetscale.observedParameters([
-      { namespace: "pgconf", name: "max_connections", value: null, default_value: "100" },
-      { namespace: "pgconf", name: "work_mem", value: "4MB", default_value: "4MB" },
-      { namespace: "pgconf", name: "statement_timeout", value: "30s", default_value: "0" },
-      { namespace: "pgbouncer", name: "default_pool_size", value: "20", default_value: "20" },
-      { namespace: "patroni", name: "loop_wait", value: null, default_value: "10" },
-    ]);
-
-    const delta = Planetscale.diffParameters(observed, {
+    const desired = {
       pgconf: {
         max_connections: "100", // matches default_value -> omitted
         work_mem: "16MB", // changed -> included
@@ -308,7 +262,19 @@ describe("PostgresParameters helpers", { tags: ["unit", "provider:planetscale", 
       patroni: {
         loop_wait: "10", // unchanged -> entire namespace omitted
       },
-    });
+    };
+    const observed = Planetscale.observedParameters(
+      [
+        { namespace: "pgconf", name: "max_connections", value: null, default_value: "100" },
+        { namespace: "pgconf", name: "work_mem", value: "4MB", default_value: "4MB" },
+        { namespace: "pgconf", name: "statement_timeout", value: "30s", default_value: "0" },
+        { namespace: "pgbouncer", name: "default_pool_size", value: "20", default_value: "20" },
+        { namespace: "patroni", name: "loop_wait", value: null, default_value: "10" },
+      ],
+      desired,
+    );
+
+    const delta = Planetscale.diffParameters(observed, desired);
 
     expect(delta).toEqual({
       pgbouncer: {
@@ -504,12 +470,13 @@ describe(
             },
             dbAttrs,
           ),
+          // Names its database directly, so only its own drift can update it.
           Branch: stateRow(
             "Branch",
             "Planetscale.PostgresBranch",
             {
               name: "staging",
-              database: dbAttrs,
+              database: "app-db",
               parameters: { pgconf: { work_mem: "16MB" } },
             },
             bAttrs,
@@ -517,14 +484,14 @@ describe(
         });
 
         const plan = yield* Effect.gen(function* () {
-          const db = yield* Planetscale.PostgresDatabase("Db", {
+          yield* Planetscale.PostgresDatabase("Db", {
             name: "app-db",
             clusterSize: "PS_10",
             parameters: { pgconf: { work_mem: "16MB" } },
           });
           yield* Planetscale.PostgresBranch("Branch", {
             name: "staging",
-            database: db,
+            database: "app-db",
             parameters: { pgconf: { work_mem: "16MB" } },
           });
         }).pipe(makePlan);
@@ -609,8 +576,8 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
 
           const first = yield* stack.deploy(program("8MB", "8MB"));
 
-          expect(first.database.parameters.pgconf?.work_mem).toEqual("8MB");
-          expect(first.branch.parameters.pgconf?.work_mem).toEqual("8MB");
+          expect(first.database.parameters).toEqual({ pgconf: { work_mem: "8MB" } });
+          expect(first.branch.parameters).toEqual({ pgconf: { work_mem: "8MB" } });
 
           const liveDbParams = yield* ps.listParameters({
             organization: first.database.organization,
@@ -636,7 +603,13 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
             Planetscale.PostgresDatabase.lookup({ name: first.database.name }),
             first.database,
             {
-              ignore: ["migrationsDir", "migrationsTable", "migrationsHashes", "importHashes"],
+              ignore: [
+                "migrationsDir",
+                "migrationsTable",
+                "migrationsHashes",
+                "importHashes",
+                "parameters",
+              ],
             },
           );
           yield* expectFound(
@@ -652,6 +625,7 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
                 "migrationsHashes",
                 "importHashes",
                 "desiredReplicas",
+                "parameters",
               ],
             },
           );
@@ -662,9 +636,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
 
           const second = yield* stack.deploy(program("16MB", "12MB"));
           expect(second.database.id).toEqual(first.database.id);
-          expect(second.database.parameters.pgconf?.work_mem).toEqual("16MB");
+          expect(second.database.parameters).toEqual({ pgconf: { work_mem: "16MB" } });
           expect(second.branch.name).toEqual(first.branch.name);
-          expect(second.branch.parameters.pgconf?.work_mem).toEqual("12MB");
+          expect(second.branch.parameters).toEqual({ pgconf: { work_mem: "12MB" } });
 
           const updatedDbParams = yield* ps.listParameters({
             organization: second.database.organization,
