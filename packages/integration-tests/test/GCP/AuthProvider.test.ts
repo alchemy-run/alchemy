@@ -1,6 +1,7 @@
 import {
   GCP_AUTH_PROVIDER_NAME,
   GcpAuth,
+  gcloudCommand,
   parseGcloudLoginOutput,
   type GcpAuthConfig,
   type GcpResolvedCredentials,
@@ -73,6 +74,23 @@ const withGcloudConfig = <A, E, R>(
     Effect.provide(NodeServices.layer),
     Effect.provide(SecureRandom.layerWebCrypto),
   );
+
+describe("gcloudCommand", { tags: ["unit", "provider:gcp", "local"] }, () => {
+  it("invokes gcloud directly on POSIX platforms", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "linux")).toEqual([
+      "gcloud",
+      ["config", "config-helper", "--format=json"],
+    ]);
+    expect(gcloudCommand(["auth", "login"], "darwin")).toEqual(["gcloud", ["auth", "login"]]);
+  });
+
+  it("wraps gcloud with cmd.exe on Windows", () => {
+    expect(gcloudCommand(["config", "config-helper", "--format=json"], "win32")).toEqual([
+      "cmd.exe",
+      ["/d", "/s", "/c", "gcloud", "config", "config-helper", "--format=json"],
+    ]);
+  });
+});
 
 describe("parseGcloudLoginOutput", { tags: ["unit", "provider:gcp", "local"] }, () => {
   it("reads the authorization URL from gcloud's prompt", () => {
