@@ -180,3 +180,14 @@ export const waitForDeleteOperation = (operation: LongRunningOperation) =>
       () => Effect.succeed(operation),
     ),
   );
+
+/**
+ * Normalize a PEM or base64-encoded PEM X.509 certificate to the base64 wire
+ * format expected by `iam.uploadProjectsServiceAccountsKeys`.
+ */
+export const encodePublicKeyData = (publicKeyData: string): Effect.Effect<string> => {
+  const trimmed = publicKeyData.trim();
+  return trimmed.startsWith("-----BEGIN ")
+    ? Effect.sync(() => Buffer.from(trimmed, "utf8").toString("base64"))
+    : Effect.succeed(trimmed.replace(/\s+/g, ""));
+};

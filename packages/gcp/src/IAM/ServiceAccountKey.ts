@@ -8,6 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
+import { encodePublicKeyData } from "./internal.ts";
 
 export type ServiceAccountKeyProps = {
   /**
@@ -84,32 +85,6 @@ export class ServiceAccountKeyInvalid extends Data.TaggedError("GCP.IAM.ServiceA
   resourceName: string;
 }> {}
 
-/**
- * Normalize a PEM or base64-encoded PEM X.509 certificate to the base64 wire
- * format expected by `iam.uploadProjectsServiceAccountsKeys`.
- *
- * @internal
- */
-export const encodePublicKeyData = (publicKeyData: string): Effect.Effect<string> => {
-  const trimmed = publicKeyData.trim();
-  return trimmed.startsWith("-----BEGIN ")
-    ? Effect.sync(() => Buffer.from(trimmed, "utf8").toString("base64"))
-    : Effect.succeed(trimmed.replace(/\s+/g, ""));
-};
-
-/**
- * Extract the trailing key ID segment from a service account key resource name
- * (`projects/{project}/serviceAccounts/{email}/keys/{keyId}`).
- *
- * @internal
- */
-export const extractKeyId = (name: string): Effect.Effect<string, ServiceAccountKeyInvalid> => {
-  const match = /\/keys\/([^/\s]+)$/.exec(name);
-  return match?.[1]
-    ? Effect.succeed(match[1])
-    : Effect.fail(new ServiceAccountKeyInvalid({ resourceName: name }));
-};
-
 /** The fields of a `TYPE_GOOGLE_CREDENTIALS_FILE` key that callers need. */
 const decodeKeyFile = (name: string, privateKeyData: string) =>
   Effect.try({
@@ -135,23 +110,27 @@ export const ServiceAccountKeyProvider = () =>
 
     diff: Effect.fn(function* ({ news, olds }) {
       if (olds === undefined) return undefined;
-      if (!("serviceAccount" in news)) return undefined;
-      if (isResolved(news.serviceAccount) && news.serviceAccount !== olds.serviceAccount) {
+      // A key is never updated in place (reconcile keeps the existing key),
+      // so an account or certificate that is still unresolved, and may
+      // differ once it resolves, replaces the key.
+      if (
+        !("serviceAccount" in news) ||
+        !isResolved(news.serviceAccount) ||
+        !isResolved(news.publicKeyData) ||
+        news.serviceAccount !== olds.serviceAccount
+      ) {
         return { action: "replace" as const };
       }
-      const nextPublicKeyData = "publicKeyData" in news ? news.publicKeyData : undefined;
-      if (isResolved(nextPublicKeyData)) {
-        const oldPublicKeyData =
-          olds.publicKeyData !== undefined
-            ? yield* encodePublicKeyData(olds.publicKeyData)
-            : undefined;
-        const newPublicKeyData =
-          nextPublicKeyData !== undefined
-            ? yield* encodePublicKeyData(nextPublicKeyData)
-            : undefined;
-        if (oldPublicKeyData !== newPublicKeyData) {
-          return { action: "replace" as const };
-        }
+      const oldPublicKeyData =
+        olds.publicKeyData !== undefined
+          ? yield* encodePublicKeyData(olds.publicKeyData)
+          : undefined;
+      const newPublicKeyData =
+        news.publicKeyData !== undefined
+          ? yield* encodePublicKeyData(news.publicKeyData)
+          : undefined;
+      if (oldPublicKeyData !== newPublicKeyData) {
+        return { action: "replace" as const };
       }
       return undefined;
     }),
@@ -186,12 +165,12 @@ export const ServiceAccountKeyProvider = () =>
             }),
           );
         const name = key.name ?? "";
-        return {
-          name,
-          serviceAccount: news.serviceAccount,
-          privateKeyId: yield* extractKeyId(name),
-          privateKey: undefined,
-        };
+        // `name` is `projects/{project}/serviceAccounts/{email}/keys/{keyId}`.
+        const privateKeyId = /\/keys\/([^/\s]+)$/.exec(name)?.[1];
+        if (privateKeyId === undefined) {
+          return yield* new ServiceAccountKeyInvalid({ resourceName: name });
+        }
+        return { name, serviceAccount: news.serviceAccount, privateKeyId, privateKey: undefined };
       }
 
       const key = yield* iam

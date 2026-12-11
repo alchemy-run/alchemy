@@ -1,16 +1,11 @@
 import * as GCP from "@alchemy.run/gcp";
-import {
-  encodePublicKeyData,
-  extractKeyId,
-  ServiceAccountKeyInvalid,
-} from "@alchemy.run/gcp/IAM/ServiceAccountKey";
+import { encodePublicKeyData } from "@alchemy.run/gcp/IAM/internal";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
-import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -86,37 +81,6 @@ describe(
     );
   },
 );
-
-describe("extractKeyId", { tags: ["unit", "provider:gcp", "provider:gcp:iam", "local"] }, () => {
-  it.effect("extracts the trailing key ID from a valid key resource name", () =>
-    Effect.gen(function* () {
-      const keyId = yield* extractKeyId(
-        "projects/my-project/serviceAccounts/ci@my-project.iam.gserviceaccount.com/keys/abc123def456",
-      );
-      expect(keyId).toEqual("abc123def456");
-    }),
-  );
-
-  it.effect("fails with ServiceAccountKeyInvalid when name does not end with /keys/<id>", () =>
-    Effect.gen(function* () {
-      for (const bad of [
-        "",
-        "projects/my-project/serviceAccounts/ci@my-project.iam.gserviceaccount.com",
-        "projects/my-project/serviceAccounts/ci@my-project.iam.gserviceaccount.com/keys/",
-        "projects/my-project/serviceAccounts/ci@my-project.iam.gserviceaccount.com/keys/a/b",
-        "projects/my-project/serviceAccounts/ci@my-project.iam.gserviceaccount.com/keys/   ",
-        "keys/abc123",
-      ]) {
-        const result = yield* Effect.result(extractKeyId(bad));
-        expect(Result.isFailure(result)).toBe(true);
-        if (Result.isFailure(result)) {
-          expect(result.failure).toBeInstanceOf(ServiceAccountKeyInvalid);
-          expect(result.failure.resourceName).toEqual(bad);
-        }
-      }
-    }),
-  );
-});
 
 // New keys read inconsistently for a few seconds after create — as 404, or
 // as a 403 "Permission iam.serviceAccountKeys.get is required".

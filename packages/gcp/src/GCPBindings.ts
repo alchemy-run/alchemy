@@ -386,7 +386,7 @@ export const Bind: Effect.Effect<BindHost> = Effect.gen(function* () {
       yield* runtime.set(KEY_ENV.email, account.email);
       yield* runtime.set(KEY_ENV.project, account.project);
       yield* runtime.set(KEY_ENV.privateKeyId, key.privateKeyId);
-      yield* runtime.set(KEY_ENV.privateKey, key.privateKey.as<Redacted.Redacted<string>>());
+      yield* runtime.set(KEY_ENV.privateKey, key.privateKey);
       for (const [name, value] of Object.entries(data.env ?? {})) {
         yield* runtime.set(name, Output.isOutput(value) ? value : Output.literal(value));
       }
