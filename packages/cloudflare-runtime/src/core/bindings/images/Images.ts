@@ -1,9 +1,10 @@
 import type * as NodeHttp from "node:http";
+import type { RequestInitCfPropertiesImage } from "@cloudflare/workers-types/experimental";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import type { Sharp } from "sharp";
+import type { FitEnum, Sharp } from "sharp";
 // Alchemy modifications are licensed under Apache-2.0.
 // This file includes third-party code; see /THIRD_PARTY_LICENSES.md.
 import { loadInternalWorker } from "../../internal/internal-worker.ts";
@@ -346,11 +347,24 @@ export async function readNodeRequest(req: NodeHttp.IncomingMessage, url: URL): 
   return new Request(url.toString(), { method, headers, body });
 }
 
+interface TrimRect {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+  width?: number;
+  height?: number;
+}
+
 interface Transform {
   imageIndex?: number;
   rotate?: number;
   width?: number;
   height?: number;
+  fit?: RequestInitCfPropertiesImage["fit"];
+  gravity?: RequestInitCfPropertiesImage["gravity"];
+  background?: string;
+  trim?: RequestInitCfPropertiesImage["trim"];
 }
 
 function validateTransforms(inputTransforms: unknown): Array<Transform> | null {
@@ -359,9 +373,23 @@ function validateTransforms(inputTransforms: unknown): Array<Transform> | null {
   }
 
   for (const transform of inputTransforms) {
+    if (typeof transform !== "object" || transform === null) {
+      return null;
+    }
     for (const key of ["imageIndex", "rotate", "width", "height"]) {
       if (transform[key] !== undefined && typeof transform[key] !== "number") {
         return null;
+      }
+    }
+    if (
+      transform.trim !== undefined &&
+      typeof transform.trim === "object" &&
+      transform.trim !== null
+    ) {
+      for (const key of ["top", "bottom", "left", "right", "width", "height"]) {
+        if (transform.trim[key] !== undefined && typeof transform.trim[key] !== "number") {
+          return null;
+        }
       }
     }
   }
@@ -433,7 +461,7 @@ export async function imagesLocalFetcher(request: Request): Promise<Response> {
       // Production applies EXIF orientation before any transforms.
       // autoOrient bakes the rotation into the pixels at decode so
       // EXIF-rotated photos (e.g. phone portraits) come out upright.
-      return await runTransform(sharp(source, { autoOrient: true }), transforms, outputFormat);
+      return await runTransform(sharp, source, transforms, outputFormat);
     } catch {
       return badTransformsResponse;
     }
@@ -501,11 +529,120 @@ async function runInfo(transformer: Sharp): Promise<Response> {
   });
 }
 
+// Mirrors Miniflare's `resolveFit` (`workers-sdk` #14810): Cloudflare's
+// `contain` scales inside the box preserving aspect ratio without padding,
+// matching `scale-down` except enlargement is allowed.
+function resolveFit(fit: RequestInitCfPropertiesImage["fit"]): {
+  fit: keyof FitEnum;
+  withoutEnlargement?: boolean;
+  withoutReduction?: boolean;
+} {
+  switch (fit) {
+    case "contain":
+      return { fit: "inside" };
+    case "cover":
+      return { fit: "cover" };
+    case "crop":
+      return { fit: "cover", withoutEnlargement: true };
+    case "pad":
+      return { fit: "contain" };
+    case "squeeze":
+      return { fit: "fill" };
+    case "scale-up":
+      return { fit: "inside", withoutReduction: true };
+    case "scale-down":
+    default:
+      return { fit: "inside", withoutEnlargement: true };
+  }
+}
+
+function resolveGravity(gravity: RequestInitCfPropertiesImage["gravity"]): string | undefined {
+  switch (gravity) {
+    case "left":
+    case "right":
+    case "top":
+    case "bottom":
+      return gravity;
+    case "center":
+      return "centre";
+    default:
+      return undefined;
+  }
+}
+
+function resolveTrimRegion(
+  trim: TrimRect,
+  imageWidth: number,
+  imageHeight: number,
+): { left: number; top: number; width: number; height: number } | null {
+  if (
+    trim.left === undefined &&
+    trim.top === undefined &&
+    trim.right === undefined &&
+    trim.bottom === undefined &&
+    trim.width === undefined &&
+    trim.height === undefined
+  ) {
+    return null;
+  }
+
+  const rawLeft =
+    trim.left !== undefined
+      ? Math.round(trim.left)
+      : trim.right !== undefined && trim.width !== undefined
+        ? imageWidth - Math.round(trim.right) - Math.round(trim.width)
+        : 0;
+  const rawTop =
+    trim.top !== undefined
+      ? Math.round(trim.top)
+      : trim.bottom !== undefined && trim.height !== undefined
+        ? imageHeight - Math.round(trim.bottom) - Math.round(trim.height)
+        : 0;
+
+  const left = Math.max(0, Math.min(imageWidth - 1, rawLeft));
+  const top = Math.max(0, Math.min(imageHeight - 1, rawTop));
+
+  const rawWidth =
+    trim.width !== undefined
+      ? Math.round(trim.width)
+      : imageWidth - left - Math.round(trim.right ?? 0);
+  const rawHeight =
+    trim.height !== undefined
+      ? Math.round(trim.height)
+      : imageHeight - top - Math.round(trim.bottom ?? 0);
+
+  const width = Math.max(1, Math.min(imageWidth - left, rawWidth));
+  const height = Math.max(1, Math.min(imageHeight - top, rawHeight));
+
+  return { left, top, width, height };
+}
+
 async function runTransform(
-  transformer: Sharp,
+  sharp: typeof import("sharp").default,
+  source: ArrayBuffer,
   transforms: Array<Transform>,
   outputFormat: string | null,
 ): Promise<Response> {
+  let transformer = sharp(source, { autoOrient: true });
+  let dirty = false;
+
+  // Sharp collapses multiple resize/extract/rotate calls queued on a single
+  // instance rather than executing them in pipeline order. Flushing to a
+  // lossless raw buffer between stages preserves exact Cloudflare transform
+  // ordering (e.g. `resize -> trim -> resize`) and gives `trim` post-EXIF
+  // upright dimensions.
+  const flush = async () => {
+    const { data: raw, info } = await transformer
+      .toColorspace("srgb")
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    transformer = sharp(raw, {
+      raw: { width: info.width, height: info.height, channels: info.channels },
+    });
+    dirty = false;
+    return info;
+  };
+
   for (const transform of transforms) {
     if (transform.imageIndex !== undefined && transform.imageIndex !== 0) {
       // We don't support draws, and this transform doesn't apply to the root
@@ -513,14 +650,44 @@ async function runTransform(
       continue;
     }
 
+    // Within a single transform, Cloudflare applies trim before rotation, and
+    // rotation before resize.
+    if (transform.trim && typeof transform.trim === "object") {
+      const trim = transform.trim;
+      if (
+        trim.left !== undefined ||
+        trim.top !== undefined ||
+        trim.right !== undefined ||
+        trim.bottom !== undefined ||
+        trim.width !== undefined ||
+        trim.height !== undefined
+      ) {
+        const info = await flush();
+        const region = resolveTrimRegion(trim, info.width, info.height);
+        if (region) {
+          transformer.extract(region);
+          dirty = true;
+        }
+      }
+    }
+
     if (transform.rotate !== undefined) {
+      if (dirty) await flush();
       transformer.rotate(transform.rotate);
+      dirty = true;
     }
 
     if (transform.width !== undefined || transform.height !== undefined) {
+      if (dirty) await flush();
+      const { fit, withoutEnlargement, withoutReduction } = resolveFit(transform.fit);
       transformer.resize(transform.width || null, transform.height || null, {
-        fit: "contain",
+        fit,
+        withoutEnlargement,
+        withoutReduction,
+        position: resolveGravity(transform.gravity),
+        background: transform.background ?? (transform.fit === "pad" ? "#ffffff" : undefined),
       });
+      dirty = true;
     }
   }
 

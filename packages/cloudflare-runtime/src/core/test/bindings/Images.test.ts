@@ -133,11 +133,35 @@ export default {
           const value = url.searchParams.get(key);
           if (value !== null) transform[key] = Number(value);
         }
+        for (const key of ["fit", "gravity", "background"]) {
+          const value = url.searchParams.get(key);
+          if (value !== null) transform[key] = value;
+        }
+        const trim = url.searchParams.get("trim");
+        if (trim !== null) transform.trim = JSON.parse(trim);
         const format = url.searchParams.get("format");
         try {
           const result = await env.IMAGES.input(request.body)
             .transform(transform)
             .output({ format });
+          return result.response();
+        } catch (err) {
+          return Response.json(
+            { error: true, code: err.code, message: err.message },
+            { status: 200 },
+          );
+        }
+      }
+
+      if (url.pathname === "/transforms") {
+        const steps = JSON.parse(url.searchParams.get("steps") ?? "[]");
+        const format = url.searchParams.get("format") ?? "image/png";
+        try {
+          let chain = env.IMAGES.input(request.body);
+          for (const step of steps) {
+            chain = chain.transform(step);
+          }
+          const result = await chain.output({ format });
           return result.response();
         } catch (err) {
           return Response.json(
@@ -228,6 +252,35 @@ const exifRotatedJpeg = Effect.promise(async () => {
     .toBuffer();
   expect((await sharp(source).metadata()).orientation).toBe(6);
   return new Uint8Array(source);
+});
+
+/**
+ * A 100x50 PNG split into four 50x25 colored quadrants:
+ * top-left red, top-right green, bottom-left blue, bottom-right yellow.
+ */
+const quadrantPng = Effect.promise(async () => {
+  const mk = (r: number, g: number, b: number) =>
+    sharp({ create: { width: 50, height: 25, channels: 3, background: { r, g, b } } })
+      .png()
+      .toBuffer();
+  const [red, green, blue, yellow] = await Promise.all([
+    mk(255, 0, 0),
+    mk(0, 255, 0),
+    mk(0, 0, 255),
+    mk(255, 255, 0),
+  ]);
+  const buf = await sharp({
+    create: { width: 100, height: 50, channels: 3, background: { r: 0, g: 0, b: 0 } },
+  })
+    .composite([
+      { input: red, left: 0, top: 0 },
+      { input: green, left: 50, top: 0 },
+      { input: blue, left: 0, top: 25 },
+      { input: yellow, left: 50, top: 25 },
+    ])
+    .png()
+    .toBuffer();
+  return new Uint8Array(buf);
 });
 
 const pixelAt = (body: Buffer, x: number, y: number) =>
@@ -333,6 +386,201 @@ layer(localRuntimeLayer, { excludeTestServices: true })("Images binding", (it) =
       const metadata = yield* metadataOf(yield* Effect.promise(() => res.arrayBuffer()));
       expect(metadata.width).toBe(50);
       expect(metadata.height).toBe(100);
+    }),
+  );
+
+  it.effect("respects fit, gravity, and background options", () =>
+    Effect.gen(function* () {
+      const worker = yield* startImagesTestWorker("images-fit-modes");
+      const src = yield* quadrantPng; // 100x50 (2:1)
+
+      // Default (scale-down): fits inside 50x50 preserving aspect ratio (50x25), no padding.
+      const defaultRes = yield* postBytes(
+        worker,
+        "/transform?width=50&height=50&format=image/png",
+        src,
+      );
+      expect(defaultRes.status).toBe(200);
+      const defaultMeta = yield* metadataOf(yield* Effect.promise(() => defaultRes.arrayBuffer()));
+      expect(defaultMeta.width).toBe(50);
+      expect(defaultMeta.height).toBe(25);
+
+      // scale-down does not enlarge a smaller source (100x50 -> stays 100x50).
+      const scaleDownRes = yield* postBytes(
+        worker,
+        "/transform?width=200&height=200&fit=scale-down&format=image/png",
+        src,
+      );
+      expect(scaleDownRes.status).toBe(200);
+      const scaleDownMeta = yield* metadataOf(
+        yield* Effect.promise(() => scaleDownRes.arrayBuffer()),
+      );
+      expect(scaleDownMeta.width).toBe(100);
+      expect(scaleDownMeta.height).toBe(50);
+
+      // contain preserves aspect ratio and allows enlargement (100x50 -> 200x100).
+      const containRes = yield* postBytes(
+        worker,
+        "/transform?width=200&height=200&fit=contain&format=image/png",
+        src,
+      );
+      expect(containRes.status).toBe(200);
+      const containMeta = yield* metadataOf(yield* Effect.promise(() => containRes.arrayBuffer()));
+      expect(containMeta.width).toBe(200);
+      expect(containMeta.height).toBe(100);
+
+      // cover crops to exact dimensions and respects gravity.
+      const coverLeftRes = yield* postBytes(
+        worker,
+        "/transform?width=50&height=50&fit=cover&gravity=left&format=image/png",
+        src,
+      );
+      expect(coverLeftRes.status).toBe(200);
+      const coverLeftBuf = Buffer.from(yield* Effect.promise(() => coverLeftRes.arrayBuffer()));
+      const coverLeftMeta = yield* metadataOf(coverLeftBuf.buffer);
+      expect(coverLeftMeta.width).toBe(50);
+      expect(coverLeftMeta.height).toBe(50);
+      // Left half of quadrantPng is red (top) / blue (bottom).
+      expect(yield* pixelAt(coverLeftBuf, 25, 10)).toEqual({ r: 255, g: 0, b: 0 });
+      expect(yield* pixelAt(coverLeftBuf, 25, 40)).toEqual({ r: 0, g: 0, b: 255 });
+
+      const coverRightRes = yield* postBytes(
+        worker,
+        "/transform?width=50&height=50&fit=cover&gravity=right&format=image/png",
+        src,
+      );
+      expect(coverRightRes.status).toBe(200);
+      const coverRightBuf = Buffer.from(yield* Effect.promise(() => coverRightRes.arrayBuffer()));
+      // Right half of quadrantPng is green (top) / yellow (bottom).
+      expect(yield* pixelAt(coverRightBuf, 25, 10)).toEqual({ r: 0, g: 255, b: 0 });
+      expect(yield* pixelAt(coverRightBuf, 25, 40)).toEqual({ r: 255, g: 255, b: 0 });
+
+      // pad fills remaining area with white by default, or custom background.
+      const padRes = yield* postBytes(
+        worker,
+        "/transform?width=50&height=50&fit=pad&format=image/png",
+        src,
+      );
+      expect(padRes.status).toBe(200);
+      const padBuf = Buffer.from(yield* Effect.promise(() => padRes.arrayBuffer()));
+      const padMeta = yield* metadataOf(padBuf.buffer);
+      expect(padMeta.width).toBe(50);
+      expect(padMeta.height).toBe(50);
+      expect(yield* pixelAt(padBuf, 25, 2)).toEqual({ r: 255, g: 255, b: 255 });
+
+      const padCustomBgRes = yield* postBytes(
+        worker,
+        `/transform?width=50&height=50&fit=pad&background=${encodeURIComponent("#00ff00")}&format=image/png`,
+        src,
+      );
+      expect(padCustomBgRes.status).toBe(200);
+      const padCustomBgBuf = Buffer.from(yield* Effect.promise(() => padCustomBgRes.arrayBuffer()));
+      expect(yield* pixelAt(padCustomBgBuf, 25, 2)).toEqual({ r: 0, g: 255, b: 0 });
+
+      // squeeze stretches to exact dimensions ignoring aspect ratio.
+      const squeezeRes = yield* postBytes(
+        worker,
+        "/transform?width=50&height=50&fit=squeeze&format=image/png",
+        src,
+      );
+      expect(squeezeRes.status).toBe(200);
+      const squeezeMeta = yield* metadataOf(yield* Effect.promise(() => squeezeRes.arrayBuffer()));
+      expect(squeezeMeta.width).toBe(50);
+      expect(squeezeMeta.height).toBe(50);
+    }),
+  );
+
+  it.effect("trims an image by coordinates or edge insets", () =>
+    Effect.gen(function* () {
+      const worker = yield* startImagesTestWorker("images-trim");
+      const src = yield* quadrantPng; // 100x50
+
+      // Extract bottom-right yellow quadrant via left/top/width/height.
+      const rectRes = yield* postBytes(
+        worker,
+        `/transform?trim=${encodeURIComponent(JSON.stringify({ left: 50, top: 25, width: 50, height: 25 }))}&format=image/png`,
+        src,
+      );
+      expect(rectRes.status).toBe(200);
+      const rectBuf = Buffer.from(yield* Effect.promise(() => rectRes.arrayBuffer()));
+      const rectMeta = yield* metadataOf(rectBuf.buffer);
+      expect(rectMeta.width).toBe(50);
+      expect(rectMeta.height).toBe(25);
+      expect(yield* pixelAt(rectBuf, 25, 12)).toEqual({ r: 255, g: 255, b: 0 });
+
+      // Extract top-right green quadrant via edge insets (left + bottom).
+      const insetRes = yield* postBytes(
+        worker,
+        `/transform?trim=${encodeURIComponent(JSON.stringify({ left: 50, bottom: 25 }))}&format=image/png`,
+        src,
+      );
+      expect(insetRes.status).toBe(200);
+      const insetBuf = Buffer.from(yield* Effect.promise(() => insetRes.arrayBuffer()));
+      const insetMeta = yield* metadataOf(insetBuf.buffer);
+      expect(insetMeta.width).toBe(50);
+      expect(insetMeta.height).toBe(25);
+      expect(yield* pixelAt(insetBuf, 25, 12)).toEqual({ r: 0, g: 255, b: 0 });
+
+      // Extract bottom-left blue quadrant via right + width and bottom + height.
+      const rightBottomRes = yield* postBytes(
+        worker,
+        `/transform?trim=${encodeURIComponent(JSON.stringify({ right: 50, width: 50, bottom: 0, height: 25 }))}&format=image/png`,
+        src,
+      );
+      expect(rightBottomRes.status).toBe(200);
+      const rightBottomBuf = Buffer.from(yield* Effect.promise(() => rightBottomRes.arrayBuffer()));
+      const rightBottomMeta = yield* metadataOf(rightBottomBuf.buffer);
+      expect(rightBottomMeta.width).toBe(50);
+      expect(rightBottomMeta.height).toBe(25);
+      expect(yield* pixelAt(rightBottomBuf, 25, 12)).toEqual({ r: 0, g: 0, b: 255 });
+    }),
+  );
+
+  it.effect("applies chained transforms in order (resize -> trim -> resize)", () =>
+    Effect.gen(function* () {
+      const worker = yield* startImagesTestWorker("images-chained-transforms");
+      const src = yield* quadrantPng; // 100x50
+
+      // 1) resize to 200x100 (contain)
+      // 2) trim top-right green quadrant in the resized 200x100 coordinate space
+      // 3) resize to 40x40 (cover)
+      const steps = [
+        { width: 200, height: 100, fit: "contain" },
+        { trim: { left: 100, top: 0, width: 100, height: 50 } },
+        { width: 40, height: 40, fit: "cover" },
+      ];
+      const res = yield* postBytes(
+        worker,
+        `/transforms?steps=${encodeURIComponent(JSON.stringify(steps))}&format=image/png`,
+        src,
+      );
+      expect(res.status).toBe(200);
+      const buf = Buffer.from(yield* Effect.promise(() => res.arrayBuffer()));
+      const meta = yield* metadataOf(buf.buffer);
+      expect(meta.width).toBe(40);
+      expect(meta.height).toBe(40);
+      expect(yield* pixelAt(buf, 20, 20)).toEqual({ r: 0, g: 255, b: 0 });
+    }),
+  );
+
+  it.effect("EXIF orientation composes with trim", () =>
+    Effect.gen(function* () {
+      const worker = yield* startImagesTestWorker("images-exif-trim");
+      // Upright image is 100x200 with red left half (0..50) and white right half (50..100).
+      const res = yield* postBytes(
+        worker,
+        `/transform?trim=${encodeURIComponent(JSON.stringify({ left: 0, top: 0, width: 50, height: 100 }))}&format=image/png`,
+        yield* exifRotatedJpeg,
+      );
+      expect(res.status).toBe(200);
+      const buf = Buffer.from(yield* Effect.promise(() => res.arrayBuffer()));
+      const meta = yield* metadataOf(buf.buffer);
+      expect(meta.width).toBe(50);
+      expect(meta.height).toBe(100);
+      const center = yield* pixelAt(buf, 25, 50);
+      expect(center.r).toBeGreaterThan(240);
+      expect(center.g).toBeLessThan(15);
+      expect(center.b).toBeLessThan(15);
     }),
   );
 
