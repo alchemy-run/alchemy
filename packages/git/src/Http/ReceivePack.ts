@@ -10,7 +10,7 @@ import { StoreError } from "../Protocol/Store.ts";
 import { incomingStates, type PushInput } from "../Push.ts";
 import { parseReceivePackRequest, type CommitPushResult } from "../RepoObject.ts";
 import { feedBody, HEAD_BYTES } from "../Store/IncomingBody.ts";
-import { makeStreamingSource } from "../Store/StreamingSource.ts";
+import { makeStreamingSource, SLAB_BYTES } from "../Store/StreamingSource.ts";
 
 export { ReceivePack as endpoint } from "../Api/Protocol.ts";
 
@@ -25,6 +25,9 @@ const headers = {
   "cache-control": "no-cache",
   "content-type": "application/x-git-receive-pack-result",
 };
+/** Body bytes buffered ahead of the push pump before the upload is throttled. */
+export const PUSH_BACKPRESSURE_BYTES = 2 * 1024 * 1024;
+
 const reply = (bytes: Uint8Array) => HttpServerResponse.uint8Array(bytes, { headers });
 export const probeResponse = () => HttpServerResponse.empty({ status: 200, headers });
 
@@ -34,8 +37,21 @@ export const decode = (request: HttpServerRequest.HttpServerRequest) =>
     const web = yield* HttpServerRequest.toWeb(request).pipe(
       Effect.mapError((error) => StoreError.make({ reason: `incoming body: ${error.message}` })),
     );
-    const feeder = makeStreamingSource();
     const gzip = /\bgzip\b/i.test(request.headers["content-encoding"] ?? "");
+    // Size the first slab to a small declared body instead of always
+    // allocating SLAB_BYTES (8 MiB): a kilobyte push used to commit 8 MiB of
+    // isolate memory, so ~14 concurrent small pushes in one isolate OOM it.
+    // The push pump keeps its own window of the body (DESIGN §22.16), so
+    // the source retains one slab behind it and buffers at most
+    // PUSH_BACKPRESSURE_BYTES ahead of it.
+    const declared = Number(request.headers["content-length"]);
+    const feeder = makeStreamingSource({
+      retainBytes: SLAB_BYTES,
+      backpressureBytes: PUSH_BACKPRESSURE_BYTES,
+      ...(!gzip && Number.isFinite(declared) && declared > 0 && declared < SLAB_BYTES
+        ? { slabBytes: Math.max(4096, declared) }
+        : {}),
+    });
     const body =
       gzip && web.body !== null ? web.body.pipeThrough(new DecompressionStream("gzip")) : web.body;
     const receiving = yield* feedBody(body, feeder).pipe(Effect.result, Effect.forkScoped);

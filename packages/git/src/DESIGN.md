@@ -2096,3 +2096,64 @@ The next lever for it is more than four hashers per push: a loaded
 hasher can hold a loader binding of its own and fan a chunk out a
 second time, or a push can split its chunks across the loader and a
 Lambda. Neither is built here.
+
+### §22.16 Bounded push memory
+
+The pump above held the whole body in memory until the delta rounds
+ended (every span read went to the retained parts), one JS object per
+entry with every tree's and commit's content and every resolved delta's
+fresh zlib, and each chunk's scan result for as long as `chunks` lived.
+In a 128 MB Worker that capped a push at about 10–16 MiB of a typical
+history (vite's 74 MiB, 115k-object history and GitApprove's 42 MiB one
+died with `exceededMemory`), and a single blob at about 30–40 MiB.
+
+What a spilled push now holds, and the bound:
+
+| | bound |
+| --- | --- |
+| body read ahead of what the consumer still needs | `PUMP_AHEAD_BYTES` (2 MiB) + a straddler being stitched |
+| body buffered ahead of the pump | `PUSH_BACKPRESSURE_BYTES` (2 MiB) |
+| chunk payloads | dropped once settled and handed to their part's upload; one part upload in flight |
+| per-entry facts | `EntryIndex` / `OidMap` typed arrays (~70 B an entry); no content |
+| one scan call | 1 MiB chunks (`HasherInline`), `RESOLVE_BUDGET_BYTES` of in-chunk resolutions, `SCAN_CACHE_BYTES` of bases |
+| resolved blobs and delta-resolved trees/commits | written every `RESOLVED_FLUSH_BYTES` (4 MiB): blobs to resolved packs (rows point in), the rest to scratch objects deleted when ingest ends |
+| delta rounds | after the spill completes: deltas and bases by coalesced ranged reads (`RANGE_READ_BYTES` 1 MiB), `DELTA_SEGMENT_BYTES` per segment, `BASE_CACHE_BYTES` (4 MiB) of bases |
+| a non-delta blob over `STREAM_ENTRY_BYTES` | inflated and hashed as it streams (`makeStreamInflater`), never whole |
+| staging | `STAGE_BATCH_BYTES` (4 MiB) batches, one RPC in flight per push |
+
+Two workerd specifics mattered as much as the pipeline. Inflate output
+there can be a view into a larger chunk, so every small tree a scan
+inflated pinned the whole chunk (`exactBytes` copies it out); and an
+entry inflate is offered a window bounded by zlib's worst case for the
+declared size instead of the rest of the chunk.
+
+The copy has to be `Uint8Array.prototype.slice`: workerd's engine
+returns a Node `Buffer`, whose own `slice` is a view. With
+`output.slice()` every tree kept its own 16 KiB, and a pack laid out as
+GitHub serves it (13,500 undeltified trees in 4 MiB; vite `main` pushed
+from a fresh `git clone --mirror`) ran out of memory on every attempt,
+while the same commits from a locally repacked clone passed. With the
+real copy that push passes with 72 MiB of ballast held for its whole
+duration. Bun's zlib returns exact buffers, so local profiles under Bun
+do not show the difference.
+
+Measured on a throwaway Cloudflare deployment (Workers Paid, plain
+`git push` from a laptop, `HasherInline`, with the iterative commit
+generations of the companion fix, which vite's push needs), each in one
+push, `git fsck --strict` clean on a clone and refs identical. On
+`2.0.0-beta.88` every one of them failed with `exceededMemory`:
+
+| push | body | objects | wall | CPU |
+| --- | --- | --- | --- | --- |
+| GitApprove history, 11 refs | 42 MiB | 26k | 41 s | 14 s |
+| vite `main` | 71 MiB | 115k | 101 s | 36 s |
+| vitest, 550 refs | 76 MiB | 105k | 80 s | 34 s |
+| tailwindcss `main` | 90 MiB | 55k | 125 s | 46 s |
+| one 60 MiB random file | 60 MiB | 3 | 7 s | 5 s |
+| one 63 MiB random file | 63 MiB | 3 | 7 s | 6 s |
+
+Most of the wall time of a history push is the delta rounds: every
+cross-chunk delta's base comes back by ranged read, and every resolved
+blob is re-deflated into the resolved pack (vite: 52k rounds deltas,
+304 MB of resolved packs). A blob over `MAX_OBJECT_SIZE` is refused at
+its header.
