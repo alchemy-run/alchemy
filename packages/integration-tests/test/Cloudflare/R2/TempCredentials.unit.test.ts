@@ -1,6 +1,7 @@
 import type { Bucket } from "@alchemy.run/cloudflare/R2/Bucket";
 import { makeTempCredentialsClient } from "@alchemy.run/cloudflare/R2/internal/TempCredentials";
 import { s3CredentialsPolicy } from "@alchemy.run/cloudflare/R2/S3CredentialsBinding";
+import { tempCredentialsPolicy } from "@alchemy.run/cloudflare/R2/TempCredentialsHttp";
 import { expect, it } from "@alchemy.run/test";
 import { fromApiToken } from "@distilled.cloud/cloudflare/Credentials";
 import * as Retry from "@distilled.cloud/cloudflare/Retry";
@@ -229,6 +230,19 @@ it.effect(
           "Workers R2 Storage Bucket Item Write",
         ],
         resources: { "com.cloudflare.edge.r2.bucket.acct123_default_my-bucket": "*" },
+      });
+    }),
+  { tags: unitTags },
+);
+
+it.effect(
+  "tempCredentialsPolicy grants account-level Workers R2 Storage Write required by /r2/temp-access-credentials",
+  () =>
+    Effect.sync(() => {
+      expect(tempCredentialsPolicy("acct123")).toEqual({
+        effect: "allow",
+        permissionGroups: ["Workers R2 Storage Write"],
+        resources: { "com.cloudflare.api.account.acct123": "*" },
       });
     }),
   { tags: unitTags },
