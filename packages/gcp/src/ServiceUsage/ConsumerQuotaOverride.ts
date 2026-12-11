@@ -212,19 +212,16 @@ interface OverrideScope {
 
 const CONSUMER_OVERRIDE_SEGMENT = /(?:^|\/)consumerOverrides\/([^/]+)$/;
 
-/** @internal */
-export const normalizeService = (service: string): string =>
+const normalizeService = (service: string): string =>
   service.replace(/^services\//, "").replace(/^\/+|\/+$/g, "");
 
-/** @internal */
-export const extractOverrideId = (name: string): string | undefined => {
+const extractOverrideId = (name: string): string | undefined => {
   const trimmed = name.replace(/\/+$/, "");
   const match = CONSUMER_OVERRIDE_SEGMENT.exec(trimmed);
   return match?.[1];
 };
 
-/** @internal */
-export const normalizeDimensions = (
+const normalizeDimensions = (
   dimensions: Readonly<Record<string, string | undefined>> | undefined,
 ): Record<string, string> => {
   if (dimensions === undefined) return {};
@@ -234,8 +231,7 @@ export const normalizeDimensions = (
   return Object.fromEntries(entries);
 };
 
-/** @internal */
-export const dimensionsEqual = (
+const dimensionsEqual = (
   left: Readonly<Record<string, string | undefined>> | undefined,
   right: Readonly<Record<string, string | undefined>> | undefined,
 ): boolean => {
@@ -249,13 +245,11 @@ export const dimensionsEqual = (
 
 // Protobuf3 JSON omits default int64 values (0), so an absent overrideValue on
 // a returned QuotaOverride represents "0".
-/** @internal */
-export const observedOverrideValue = (
+const observedOverrideValue = (
   override: Pick<serviceusage.QuotaOverride, "overrideValue">,
 ): string => override.overrideValue ?? "0";
 
-/** @internal */
-export const matchOverride = (
+const matchOverride = (
   overrides: readonly serviceusage.QuotaOverride[],
   criteria: {
     readonly overrideId?: string;
