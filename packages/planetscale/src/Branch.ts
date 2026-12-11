@@ -17,6 +17,7 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { havePropsChanged, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
+import type { ScopedPlanStatusSession } from "alchemy/Report";
 import type { ResourceClass, ResourceLike } from "alchemy/Resource";
 import { recordsEqual } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
@@ -180,6 +181,32 @@ export interface BranchMigrationRunners {
   ) => Effect.Effect<Record<string, string>, any, any>;
 }
 
+/**
+ * Engine-specific branch settings that {@link makeBranchProvider} syncs
+ * alongside the shared ones (Postgres cluster parameters). `read` and
+ * `sync` return attributes merged into the branch's attributes.
+ */
+export interface BranchSettingsHooks {
+  /** Whether the settings recorded in `output` differ from those declared in `news`. */
+  drifted: (news: any, output: any) => boolean;
+  /** Observe the settings declared in `olds` on `live`, the branch `read` fetched. */
+  read: (ctx: {
+    organization: string;
+    database: string;
+    live: planetscale.DatabaseBranch;
+    olds: any;
+    output: any;
+  }) => Effect.Effect<object, any, any>;
+  /** Converge the settings declared in `news`, after the cluster resize and before migrations. */
+  sync: (ctx: {
+    organization: string;
+    database: string;
+    branch: string;
+    news: any;
+    session: ScopedPlanStatusSession;
+  }) => Effect.Effect<object, any, any>;
+}
+
 const rootDir = Effect.sync(() => process.cwd());
 
 /**
@@ -196,14 +223,16 @@ const isResizeInProgress = (error: unknown): boolean =>
 
 /**
  * Build a branch provider for a specific PlanetScale engine. The
- * caller supplies the typed `Resource` token and the engine's migration
- * runners; everything else (observe / ensure / sync / delete) is shared.
+ * caller supplies the typed `Resource` token, the engine's migration
+ * runners and any engine settings hooks; everything else (observe /
+ * ensure / sync / delete) is shared.
  */
 export const makeBranchProvider = <R extends ResourceLike>(opts: {
   resource: ResourceClass<R>;
   expectedKind: "mysql" | "postgresql";
   engineLabel: string;
   runners: BranchMigrationRunners;
+  settings?: BranchSettingsHooks;
 }) =>
   Provider.succeed(opts.resource, {
     stables: ["organization", "database"],
@@ -359,6 +388,11 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         return { action: "update", stables } as const;
       }
 
+      // Engine settings that drifted while their props stayed the same.
+      if (opts.settings?.drifted(news, output)) {
+        return { action: "update", stables } as const;
+      }
+
       // Nothing changed. Still advertise the conditional `name` stable so
       // a `--force` deploy (which upgrades this noop to an update) keeps
       // `name` resolvable downstream instead of falsely replacing
@@ -418,7 +452,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
           branch: branchName,
         })
         .pipe(
-          Effect.map((data) => {
+          Effect.flatMap((data) => {
             const attrs = {
               name: data.name,
               organization,
@@ -443,7 +477,18 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
               hasReadOnlyReplicas: data.has_read_only_replicas,
             } satisfies BaseBranchAttributes;
 
-            return output ? attrs : Unowned(attrs);
+            const settings =
+              opts.settings?.read({
+                organization,
+                database: databaseName,
+                live: data,
+                olds,
+                output,
+              }) ?? Effect.succeed({});
+            return Effect.map(settings, (extra) => {
+              const all = { ...attrs, ...extra };
+              return output ? all : Unowned(all);
+            });
           }),
           Effect.catchTag("NotFound", () => Effect.undefined),
         );
@@ -624,6 +669,18 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         }
       }
 
+      // Sync engine settings after the resize, which can replace the
+      // cluster they live on, and before migrations, which may need them.
+      const settings = opts.settings
+        ? yield* opts.settings.sync({
+            organization,
+            database: databaseName,
+            branch: branchName,
+            news,
+            session,
+          })
+        : {};
+
       // Re-read so the returned attributes reflect any mutation.
       const updated = yield* planetscale.getBranch({
         organization,
@@ -665,6 +722,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
         desiredReplicas: news.replicas ?? output?.desiredReplicas,
         hasReplicas: updated.has_replicas,
         hasReadOnlyReplicas: updated.has_read_only_replicas,
+        ...settings,
       } satisfies BaseBranchAttributes;
     }),
 

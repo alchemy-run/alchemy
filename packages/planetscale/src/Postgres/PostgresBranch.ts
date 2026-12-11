@@ -1,9 +1,21 @@
 import { Resource } from "alchemy/Resource";
-import { type BaseBranchAttributes, type BaseBranchProps, makeBranchProvider } from "../Branch.ts";
+import * as Effect from "effect/Effect";
+import {
+  type BaseBranchAttributes,
+  type BaseBranchProps,
+  type BranchSettingsHooks,
+  makeBranchProvider,
+} from "../Branch.ts";
 import type { Providers } from "../Providers.ts";
 import type { PostgresClusterSize } from "./PostgresClusterSize.ts";
 import type { PostgresDatabase } from "./PostgresDatabase.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import {
+  diffParameters,
+  fetchPostgresParameters,
+  syncPostgresParameters,
+  type PostgresParameters,
+} from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a {@link PostgresBranch}.
@@ -34,12 +46,31 @@ export interface PostgresBranchProps extends BaseBranchProps {
    * @default "main"
    */
   parentBranch?: string | PostgresBranch;
+
+  /**
+   * Cluster configuration parameters for the branch, grouped by namespace
+   * (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * Updates are upsert-only: only parameters listed here are modified, and
+   * removing a key leaves it at its current value in PlanetScale until
+   * explicitly set to a new value. Parameters whose effective value already
+   * matches (including defaults when unset) are skipped.
+   *
+   * @see {@link PostgresParameters}
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
  * Output attributes of a deployed {@link PostgresBranch}.
  */
-export interface PostgresBranchAttributes extends BaseBranchAttributes {}
+export interface PostgresBranchAttributes extends BaseBranchAttributes {
+  /**
+   * Live value of each cluster parameter declared in `parameters`, grouped by
+   * namespace. Absent when `parameters` is not set.
+   */
+  parameters?: Record<string, Record<string, string>>;
+}
 
 /**
  * A PlanetScale branch of a {@link PostgresDatabase}. For MySQL branches
@@ -107,9 +138,56 @@ export interface PostgresBranchLookup {
  * const main = Planetscale.PostgresBranch.lookup({ database: "app", name: "main" });
  * ```
  *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the branch. Updates are
+ * upsert-only: removing a key from `parameters` leaves it at its current value
+ * in PlanetScale until explicitly set to a new value.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters on a branch
+ * ```typescript
+ * const branch = yield* Planetscale.PostgresBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: "200",
+ *       work_mem: "16MB",
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: "50",
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * @resource
  */
 export const PostgresBranch = Resource<PostgresBranch>("Planetscale.PostgresBranch");
+
+/**
+ * Cluster parameters: only those declared in `parameters` are read, synced
+ * and kept in state. Without `parameters` no parameter API is called.
+ */
+const parameterSettings: BranchSettingsHooks = {
+  drifted: (news: PostgresBranchProps, output: PostgresBranchAttributes | undefined) =>
+    output?.parameters !== undefined &&
+    diffParameters(output.parameters, news.parameters) !== undefined,
+  read: ({ organization, database, live, olds, output }) =>
+    !olds?.parameters
+      ? Effect.succeed({})
+      : !live.ready
+        ? Effect.succeed({ parameters: output?.parameters })
+        : fetchPostgresParameters(organization, database, live.name, olds.parameters).pipe(
+            Effect.map((parameters) => ({ parameters })),
+          ),
+  sync: ({ news, ...target }) =>
+    news.parameters
+      ? syncPostgresParameters({ ...target, desired: news.parameters }).pipe(
+          Effect.map((parameters) => ({ parameters })),
+        )
+      : Effect.succeed({}),
+};
 
 export const PostgresBranchProvider = () =>
   makeBranchProvider({
@@ -120,4 +198,5 @@ export const PostgresBranchProvider = () =>
       runMigrations: runPostgresMigrations,
       runImports: runPostgresImports,
     },
+    settings: parameterSettings,
   });
