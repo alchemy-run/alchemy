@@ -4,6 +4,7 @@ import * as Verify from "@alchemy.run/domain/Verify";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { RewritingCard, WritingCard, WritingSecondCard } from "./fixtures/Card.decision.ts";
 import { Charge, Move, Overdraw, Payout, Purse, Skim } from "./fixtures/Purse.decision.ts";
 import { Capped, Tipping } from "./fixtures/Slip.decision.ts";
 import { Leaky, LeakyApi, Tills, TillsApi, TitheLive } from "./fixtures/Till.model.ts";
@@ -269,4 +270,78 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
+);
+
+// An id `keyOf` builds from two fields of the command is a term the solver
+// works out. The real code is run on the stream that id names, `Card/a/b`,
+// not on the empty id `Card/`.
+
+const cards = new URL("./fixtures/Card.decision.ts", import.meta.url);
+
+it.effect(
+  "a rule a decision breaks is violated when keyOf builds the id from two fields",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Prove.decision(WritingCard, { source: cards }).pipe(Effect.flip);
+      expect(failed._tag).toBe("DecisionNotProved");
+      if (failed._tag !== "DecisionNotProved") return;
+      const rule = failed.report.rules.find((rule) => rule.name === "Card.ACardKeepsItsAuthor");
+      expect(rule?.verdict._tag).toBe("Violated");
+      if (rule?.verdict._tag !== "Violated") return;
+      // The real decide and evolve, run on the card the solver wrote, change its author.
+      const { state, after } = rule.verdict.counterexample as {
+        state: { card: { by: string } };
+        after: { card: { by: string } };
+      };
+      expect(state.card.by).not.toBe("");
+      expect(after.card.by).not.toBe(state.card.by);
+      expect(failed.report.agreement.differs).toEqual([]);
+      expect(failed.message).toContain("✗ Card.ACardKeepsItsAuthor: violated");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "a decision that keeps a rule agrees with the real code when keyOf builds the id from two fields",
+  () =>
+    Effect.gen(function* () {
+      // Read on the empty id, the real code finds a card nobody wrote and records nothing,
+      // where the prover read a written card: "read wrongly", on a decision that is right.
+      const report = yield* Prove.decision(RewritingCard, { source: cards });
+      expect(report.rules).toMatchObject([
+        { name: "Card.ACardKeepsItsAuthor", verdict: { _tag: "Proved" } },
+      ]);
+      expect(report.accepted).toBe(true);
+      expect(report.agreement).toMatchObject({ uncompared: 0, differs: [] });
+      expect(report.agreement.compared).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
+);
+
+it.effect(
+  "each instance a decision reads is replayed on the id keyOf builds for it",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Prove.decision(WritingSecondCard, { source: cards }).pipe(Effect.flip);
+      expect(failed._tag).toBe("DecisionNotProved");
+      if (failed._tag !== "DecisionNotProved") return;
+      expect(failed.report.reads).toEqual([
+        { name: "spare", aggregate: "Card" },
+        { name: "card", aggregate: "Card" },
+      ]);
+      const rule = failed.report.rules.find((rule) => rule.name === "Card.ACardKeepsItsAuthor");
+      expect(rule?.verdict._tag).toBe("Violated");
+      if (rule?.verdict._tag !== "Violated") return;
+      const { state, after } = rule.verdict.counterexample as {
+        state: { spare: { by: string }; card: { by: string } };
+        after: { spare: { by: string }; card: { by: string } };
+      };
+      expect(state.card.by).not.toBe("");
+      expect(after.card.by).not.toBe(state.card.by);
+      expect(after.spare).toEqual(state.spare);
+      // The path is run on the real code too, each card on its own id.
+      expect(failed.report.agreement).toMatchObject({ uncompared: 0, differs: [] });
+      expect(failed.report.agreement.compared).toBeGreaterThan(0);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  120_000,
 );
