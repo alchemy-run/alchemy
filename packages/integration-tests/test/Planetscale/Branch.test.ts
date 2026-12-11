@@ -40,6 +40,7 @@ const branchOutput = (
   desiredReplicas: undefined,
   hasReplicas: undefined,
   hasReadOnlyReplicas: undefined,
+  parameters: {},
   ...overrides,
 });
 

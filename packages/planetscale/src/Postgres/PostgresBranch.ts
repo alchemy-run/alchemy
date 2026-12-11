@@ -4,6 +4,7 @@ import type { Providers } from "../Providers.ts";
 import type { PostgresClusterSize } from "./PostgresClusterSize.ts";
 import type { PostgresDatabase } from "./PostgresDatabase.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import type { PostgresParameters } from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a {@link PostgresBranch}.
@@ -34,12 +35,31 @@ export interface PostgresBranchProps extends BaseBranchProps {
    * @default "main"
    */
   parentBranch?: string | PostgresBranch;
+
+  /**
+   * Cluster configuration parameters for the branch, grouped by namespace
+   * (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * Updates are upsert-only: only parameters listed here are modified, and
+   * removing a key leaves it at its current value in PlanetScale until
+   * explicitly set to a new value. Parameters whose effective value already
+   * matches (including defaults when unset) are skipped.
+   *
+   * @see {@link PostgresParameters}
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
  * Output attributes of a deployed {@link PostgresBranch}.
  */
-export interface PostgresBranchAttributes extends BaseBranchAttributes {}
+export interface PostgresBranchAttributes extends BaseBranchAttributes {
+  /**
+   * Current effective value of every configurable cluster parameter reported
+   * by PlanetScale, grouped by namespace (`pgconf`, `pgbouncer`, `patroni`).
+   */
+  parameters: Record<string, Record<string, string>>;
+}
 
 /**
  * A PlanetScale branch of a {@link PostgresDatabase}. For MySQL branches
@@ -96,6 +116,29 @@ export interface PostgresBranchLookup {
 
 /**
  * A branch of a PlanetScale Postgres database.
+ *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the branch. Updates are
+ * upsert-only: removing a key from `parameters` leaves it at its current value
+ * in PlanetScale until explicitly set to a new value.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters on a branch
+ * ```typescript
+ * const branch = yield* Planetscale.PostgresBranch("Staging", {
+ *   database: db,
+ *   parentBranch: "main",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: "200",
+ *       work_mem: "16MB",
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: "50",
+ *     },
+ *   },
+ * });
+ * ```
  *
  * ### Looking up an existing Postgres branch
  * `PostgresBranch.lookup` references a Postgres branch Alchemy doesn't manage (created in

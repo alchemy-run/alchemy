@@ -30,6 +30,12 @@ import {
   type PostgresClusterSize,
 } from "./PostgresClusterSize.ts";
 import { runPostgresImports, runPostgresMigrations } from "./PostgresMigrations.ts";
+import {
+  diffParameters,
+  fetchPostgresParameters,
+  syncPostgresParameters,
+  type PostgresParameters,
+} from "./PostgresParameters.ts";
 
 /**
  * Properties for creating or updating a PostgreSQL PlanetScale database.
@@ -59,6 +65,19 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
    * @default "x86"
    */
   arch?: "x86" | "arm";
+
+  /**
+   * Cluster configuration parameters for the database's default branch,
+   * grouped by namespace (`pgconf`, `pgbouncer`, `patroni`).
+   *
+   * Updates are upsert-only: only parameters listed here are modified, and
+   * removing a key leaves it at its current value in PlanetScale until
+   * explicitly set to a new value. Parameters whose effective value already
+   * matches (including defaults when unset) are skipped.
+   *
+   * @see {@link PostgresParameters}
+   */
+  parameters?: PostgresParameters;
 }
 
 /**
@@ -67,6 +86,12 @@ export interface PostgresDatabaseProps extends BaseDatabaseProps {
 export interface PostgresDatabaseAttributes extends BaseDatabaseAttributes {
   /** PostgreSQL CPU architecture. */
   arch: "x86" | "arm";
+  /**
+   * Current effective value of every configurable cluster parameter on the
+   * default branch reported by PlanetScale, grouped by namespace
+   * (`pgconf`, `pgbouncer`, `patroni`).
+   */
+  parameters: Record<string, Record<string, string>>;
 }
 
 /**
@@ -140,6 +165,28 @@ export interface PostgresDatabaseLookup {
 /**
  * A PlanetScale Postgres database.
  *
+ * ### Cluster parameters
+ * Pass `parameters` to configure PostgreSQL (`pgconf`), local PgBouncer
+ * (`pgbouncer`), or Patroni (`patroni`) settings on the default branch.
+ * Updates are upsert-only: removing a key from `parameters` leaves it at its
+ * current value in PlanetScale until explicitly set to a new value.
+ *
+ * **Example:** Tune PostgreSQL and PgBouncer parameters
+ * ```typescript
+ * const db = yield* Planetscale.PostgresDatabase("MyDb", {
+ *   clusterSize: "PS_10",
+ *   parameters: {
+ *     pgconf: {
+ *       max_connections: "200",
+ *       work_mem: "16MB",
+ *     },
+ *     pgbouncer: {
+ *       default_pool_size: "50",
+ *     },
+ *   },
+ * });
+ * ```
+ *
  * ### Looking up an existing Postgres database
  * `PostgresDatabase.lookup` references a Postgres database Alchemy doesn't manage (created in
  * the PlanetScale dashboard or by another stack). It is read during
@@ -201,8 +248,15 @@ const readPostgresDatabase = Effect.fn(function* ({
     })
     .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
 
-  const arch = toPostgresClusterArch(branch!.cluster_architecture);
-  const clusterSize = branch!.cluster_name;
+  const arch = toPostgresClusterArch(branch?.cluster_architecture);
+  const clusterSize = branch?.cluster_name ?? "";
+  const parameters: Record<string, Record<string, string>> = branch?.ready
+    ? yield* fetchPostgresParameters(organization, data.name, defaultBranch).pipe(
+        Effect.catchTag("NotFound", () =>
+          Effect.succeed<Record<string, Record<string, string>>>({}),
+        ),
+      )
+    : {};
 
   return {
     id: data.id,
@@ -221,11 +275,12 @@ const readPostgresDatabase = Effect.fn(function* ({
     importHashes: output?.importHashes ?? {},
     clusterSize,
     arch,
+    parameters,
     requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
     restrictBranchRegion: data.restrict_branch_region ?? false,
     productionBranchWebConsole: data.production_branch_web_console ?? false,
     deletionProtection: data.deletion_protected ?? false,
-  };
+  } satisfies PostgresDatabaseAttributes;
 });
 
 export const PostgresDatabaseProvider = () =>
@@ -272,8 +327,15 @@ export const PostgresDatabaseProvider = () =>
         }
       }
 
-      // Remaining prop changes (rename, settings, clusterSize, …) are
-      // in-place updates. Decide them here instead of falling back to
+      if (
+        output?.parameters !== undefined &&
+        diffParameters(output.parameters, news.parameters) !== undefined
+      ) {
+        return { action: "update", stables } as const;
+      }
+
+      // Remaining prop changes (rename, settings, clusterSize, parameters, …)
+      // are in-place updates. Decide them here instead of falling back to
       // the engine's default deep-compare so the conditional `name`
       // stable above is attached — the default path uses the
       // provider-level stables, which strip `name` from downstream plan
@@ -398,6 +460,15 @@ export const PostgresDatabaseProvider = () =>
         news.clusterSize,
       );
 
+      // Sync cluster parameters on the active default branch before migrations.
+      const parameters = yield* syncPostgresParameters({
+        organization,
+        database: updated.name,
+        branch,
+        desired: news.parameters,
+        session,
+      });
+
       const migrationTarget = {
         organization,
         database: updated.name,
@@ -434,6 +505,7 @@ export const PostgresDatabaseProvider = () =>
         ...migrationsAttrs({ input: migrationsInput, run: migrations, output }),
         importHashes,
         arch: news.arch ?? output?.arch ?? "x86",
+        parameters,
         requireApprovalForDeploy: updated.require_approval_for_deploy ?? false,
         restrictBranchRegion: updated.restrict_branch_region ?? false,
         productionBranchWebConsole: updated.production_branch_web_console ?? false,
@@ -470,6 +542,16 @@ export const PostgresDatabaseProvider = () =>
 
             const arch = toPostgresClusterArch(branch?.cluster_architecture);
             const clusterSize = branch?.cluster_name ?? "";
+            const parameters: Record<string, Record<string, string>> = branch?.ready
+              ? yield* fetchPostgresParameters(organization, data.name, defaultBranch).pipe(
+                  Effect.catchTags({
+                    NotFound: () => Effect.succeed<Record<string, Record<string, string>>>({}),
+                    Forbidden: () => Effect.succeed<Record<string, Record<string, string>>>({}),
+                    UnprocessableEntity: () =>
+                      Effect.succeed<Record<string, Record<string, string>>>({}),
+                  }),
+                )
+              : {};
 
             const attrs: PostgresDatabase["Attributes"] = {
               id: data.id,
@@ -488,6 +570,7 @@ export const PostgresDatabaseProvider = () =>
               migrationsHashes: {},
               importHashes: {},
               arch,
+              parameters,
               requireApprovalForDeploy: data.require_approval_for_deploy ?? false,
               restrictBranchRegion: data.restrict_branch_region ?? false,
               productionBranchWebConsole: data.production_branch_web_console ?? false,
