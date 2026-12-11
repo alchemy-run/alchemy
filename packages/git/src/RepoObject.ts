@@ -29,9 +29,11 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as cf from "@cloudflare/workers-types";
 import type { HttpEffect } from "alchemy/Http";
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -63,7 +65,13 @@ import {
 import type { BlobMultipart, UploadedPart } from "./BlobStore.ts";
 import { BlobStore, type BlobStoreShape } from "./BlobStore.ts";
 import { type HasherShape, type HashPartResult } from "./Hasher/Hasher.ts";
-import { bundleCovers, runBundleJob, type BundleInfo } from "./Jobs/Bundle.ts";
+import {
+  bundleCovers,
+  bundleUncovered,
+  hasBundleMember,
+  runBundleJob,
+  type BundleInfo,
+} from "./Jobs/Bundle.ts";
 import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compact.ts";
 import { runForkJob, snapshotStream, type SnapshotChunk } from "./Jobs/Fork.ts";
 import { runImport, type ImportSource } from "./Jobs/Import.ts";
@@ -116,7 +124,7 @@ import {
 import * as Zlib from "./Protocol/Zlib.ts";
 import { decodeStagedBatch } from "./PushWire.ts";
 import { RegistryStore, ulid } from "./RegistryObject.ts";
-import { computeClosure } from "./Store/Closure.ts";
+import { computeClosure, yieldToEventLoop } from "./Store/Closure.ts";
 import { encodeHeadSnapshot, type HeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { SPILL_PART_BYTES } from "./Store/IncomingBody.ts";
 import { headKey, packKeyOf } from "./Store/Keys.ts";
@@ -279,8 +287,59 @@ export const pushPermitsFor = (contentLength: number | undefined): number => {
   return Math.max(1, Math.min(PUSH_MEMORY_BUDGET_MB, permits));
 };
 
+/**
+ * A failure's own words for a log line: the tagged errors carry a `reason`
+ * that `String(error)` drops (logs read "BlobStoreError" and nothing else).
+ */
+const describeError = (error: unknown): string => {
+  if (typeof error === "object" && error !== null) {
+    const tagged = error as { readonly _tag?: unknown; readonly reason?: unknown; readonly message?: unknown };
+    const tag = typeof tagged._tag === "string" ? tagged._tag : "Error";
+    if (typeof tagged.reason === "string" && tagged.reason !== "") return `${tag}: ${tagged.reason}`;
+    if (typeof tagged.message === "string" && tagged.message !== "") return `${tag}: ${tagged.message}`;
+  }
+  return String(error);
+};
+const describeCause = (cause: Cause.Cause<unknown>): string => describeError(Cause.squash(cause));
+
 /** How long crashed push staging survives before the GC alarm reaps it. */
+/** The config keys {@link RepoMetaData} is built from. */
+const META_CONFIG_KEYS = [
+  "repo_id",
+  "owner",
+  "name",
+  "default_branch",
+  "description",
+  "read_only",
+  "public",
+  "fork_of",
+  "status",
+  "created_at",
+  "last_push",
+];
 export const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Minimum gap between head-snapshot writes: R2 allows ~1 write/s per key (DESIGN §22.17). */
+export const HEAD_SNAPSHOT_SPACING_MS = 1_050;
+
+/**
+ * Clone-bundle re-cut policy (DESIGN §22.17). A cut walks the whole
+ * repository and streams every object to the blob store, so it is not run
+ * per push: clones are served from the last bundle plus an increment
+ * (DESIGN §22.18) and the bundle is re-cut only once enough has arrived
+ * since — at least {@link BUNDLE_MIN_NEW_OBJECTS} objects or
+ * {@link BUNDLE_MIN_NEW_FRACTION} of the bundle — no sooner than
+ * {@link BUNDLE_MIN_INTERVAL_MS} after the previous cut, and
+ * {@link BUNDLE_SETTLE_MS} after the push that triggered it.
+ */
+export const BUNDLE_MIN_NEW_OBJECTS = 2_000;
+export const BUNDLE_MIN_NEW_FRACTION = 0.1;
+export const BUNDLE_MIN_INTERVAL_MS = 10 * 60 * 1000;
+export const BUNDLE_SETTLE_MS = 30 * 1000;
+/** The first bundle of a repository is cut sooner: nothing serves clones from R2 until it exists. */
+export const BUNDLE_FIRST_SETTLE_MS = 5 * 1000;
+/** A superseded bundle is deleted this long after the cut that replaced it (in-flight clones finish). */
+export const BUNDLE_GRACE_MS = 60 * 60 * 1000;
 
 /** The realm sent on wire 401s. */
 export const WWW_AUTHENTICATE = 'Basic realm="git-service"' as const;
@@ -296,6 +355,15 @@ export const BUNDLE_KEY_HEADER = "x-git-bundle-key" as const;
 export const BUNDLE_HASH_HEADER = "x-git-bundle" as const;
 export const BUNDLE_COUNT_HEADER = "x-git-bundle-count" as const;
 export const BUNDLE_SIDEBAND_HEADER = "x-git-bundle-sideband" as const;
+/**
+ * Bundle + increment (DESIGN §22.18): set when the DO's answer is the
+ * bundle named by {@link BUNDLE_KEY_HEADER} PLUS this many non-delta
+ * entries in the response body (entries only: no pack header, no trailer).
+ * The Worker streams one pack from both under a rewritten header and a
+ * fresh trailer; {@link BUNDLE_SIZE_HEADER} is the bundle's byte length.
+ */
+export const BUNDLE_SPLICE_HEADER = "x-git-bundle-splice" as const;
+export const BUNDLE_SIZE_HEADER = "x-git-bundle-size" as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Errors
@@ -683,7 +751,15 @@ export interface GitRepoShape {
   readonly startCompact: () => Effect.Effect<void, RepoAuthError, RuntimeContext>;
   readonly startPurge: () => Effect.Effect<void, RepoAuthError, RuntimeContext>;
   readonly getRepoMeta: () => Effect.Effect<RepoMetaData, RepoAuthError, RuntimeContext>;
-  /** Repo metadata for the Worker's own bookkeeping. */
+  /**
+   * Repo metadata for the Worker's own bookkeeping and the wire path: the
+   * config row only, `objects` reads as zeros. `getRepoMeta` adds the
+   * objects aggregate, a scan of the whole objects table — a REST detail
+   * cost that must never sit on the push path (on a 26k-object repository
+   * it was 31 ms of the DO's CPU per push, a quarter of its thread at 8
+   * pushes/s, before any other work; DESIGN §22 measured ~1.5 s on a
+   * larger one).
+   */
   readonly readMeta: () => Effect.Effect<RepoMetaData, RepoNotFound | StoreError, RuntimeContext>;
   readonly updateRepoMeta: (
     patch: RepoMetaPatch,
@@ -2917,8 +2993,11 @@ export const GitRepoLive = GitRepo.make(
         withStats: boolean,
       ): Effect.Effect<RepoMetaData | undefined, StoreError> =>
         Effect.gen(function* () {
+          // Only the keys read below: every RPC pays for this, and config
+          // also holds large values (the bundle's ref list) nobody here reads.
           const rows = yield* sql.all<{ key: string; value: string }>(
-            `SELECT key, value FROM config`,
+            `SELECT key, value FROM config WHERE key IN (${META_CONFIG_KEYS.map(() => "?").join(", ")})`,
+            ...META_CONFIG_KEYS,
           );
           const map = new Map(rows.map((row) => [row.key, row.value]));
           const repoId = map.get("repo_id");
@@ -3266,7 +3345,7 @@ export const GitRepoLive = GitRepo.make(
             // Any committed ref movement changes what an anonymous reader
             // can see — republish the head snapshot (DESIGN.md §21).
             Effect.tap((results) =>
-              results.some((result) => result.ok) ? writeHeadSnapshot : Effect.void,
+              results.some((result) => result.ok) ? requestHeadSnapshot : Effect.void,
             ),
           );
 
@@ -3673,6 +3752,68 @@ export const GitRepoLive = GitRepo.make(
           const shallowRoots = JSON.parse(
             (yield* getConfig("shallow_roots")) ?? "[]",
           ) as ReadonlyArray<string>;
+
+          // Bundle + increment (DESIGN §22.18): a full clone whose wants the
+          // bundle does not all name is the bundle's bytes plus the objects
+          // the bundle lacks. The increment is the closure of the uncovered
+          // wants against the bundle's refs (pruned at the boundary), less
+          // anything the bundle already holds — a pack must not carry an
+          // object twice (`index-pack --strict` refuses it). The Worker
+          // streams the bundle from R2; only the increment leaves this DO.
+          const uncovered =
+            req.done && bundle !== undefined && shallowRoots.length === 0
+              ? bundleUncovered(bundle, {
+                  wants: req.wants,
+                  haves: req.haves,
+                  depth: req.depth,
+                  clientShallow: req.clientShallow,
+                })
+              : undefined;
+          if (bundle !== undefined && uncovered !== undefined && uncovered.length > 0) {
+            const members = yield* readBundleMembers(bundle);
+            const found =
+              members === undefined
+                ? null
+                : yield* blobs
+                    .head(bundle.key)
+                    .pipe(
+                      Effect.mapError((error) =>
+                        StoreError.make({ reason: `bundle: ${error.reason}` }),
+                      ),
+                    );
+            if (members !== undefined && found !== null) {
+              const increment = yield* Effect.result(
+                computeClosure({ sql, objects })({
+                  wants: uncovered,
+                  haves: bundle.refs.map((ref) => ref.oid),
+                  clientShallow: [],
+                  repoShallow: [],
+                }),
+              );
+              if (Result.isSuccess(increment)) {
+                const extra = increment.success.entries.filter(
+                  (entry) => !hasBundleMember(members, entry.oid),
+                );
+                const source =
+                  extra.length === 0
+                    ? undefined
+                    : yield* packEntryStream(extra, objects).pipe(Stream.toReadableStreamEffect());
+                return HttpServerResponse.raw(source ?? new Uint8Array(0), {
+                  status: 200,
+                  contentType: resultType,
+                  headers: {
+                    ...noCache,
+                    [BUNDLE_KEY_HEADER]: bundle.key,
+                    [BUNDLE_HASH_HEADER]: bundle.refsHash,
+                    [BUNDLE_COUNT_HEADER]: String(bundle.objectCount),
+                    [BUNDLE_SIDEBAND_HEADER]: sideband ? "1" : "0",
+                    [BUNDLE_SIZE_HEADER]: String(bundle.size),
+                    [BUNDLE_SPLICE_HEADER]: String(extra.length),
+                  },
+                });
+              }
+            }
+          }
           const closureResult = yield* Effect.result(
             computeClosure({ sql, objects })({
               wants: req.wants,
@@ -3835,7 +3976,11 @@ export const GitRepoLive = GitRepo.make(
           );
         }
         if (outcome.more || merge.more) {
-          yield* armAlarmAt((yield* Clock.currentTimeMillis) + 1_000);
+          // Loose rows still waiting: soon. Only merges left (the first
+          // compaction after a large push consolidates its many resolved
+          // packs, 32 MiB a run): spaced, so the repository's pushes and
+          // fetches keep most of the DO's thread meanwhile (DESIGN §22.17).
+          yield* armAlarmAt((yield* Clock.currentTimeMillis) + (outcome.more ? 1_000 : 10_000));
           return;
         }
         yield* sql.run(`DELETE FROM jobs WHERE kind = 'compact'`);
@@ -3865,6 +4010,22 @@ export const GitRepoLive = GitRepo.make(
         Effect.ignore,
       );
 
+      /** The current bundle's sorted member oids (DESIGN §22.18), cached per bundle. */
+      let bundleMembers: { readonly key: string; readonly oids: Uint8Array } | undefined;
+      const readBundleMembers = (bundle: BundleInfo) =>
+        Effect.gen(function* () {
+          if (bundleMembers?.key === bundle.key) return bundleMembers.oids;
+          const object = yield* blobs
+            .get(bundle.key.replace(/\.pack$/, ".oids"))
+            .pipe(Effect.mapError((error) => StoreError.make({ reason: `bundle members: ${error.reason}` })));
+          if (object === null) return undefined;
+          const oids = yield* object.bytes.pipe(
+            Effect.mapError((error) => StoreError.make({ reason: `bundle members: ${error.reason}` })),
+          );
+          bundleMembers = { key: bundle.key, oids };
+          return oids;
+        });
+
       const readBundle: Effect.Effect<BundleInfo | undefined, StoreError> = getConfig(
         "bundle",
       ).pipe(
@@ -3885,9 +4046,11 @@ export const GitRepoLive = GitRepo.make(
        * snapshot that the next mutation — or the post-push bundle
        * alarm, seconds later — repairs.
        */
-      const writeHeadSnapshot: Effect.Effect<void, never, RuntimeContext> = Effect.gen(
+      const writeHeadSnapshotOnce: Effect.Effect<void, never, RuntimeContext> = Effect.gen(
         function* () {
           const meta = yield* requireMeta;
+          // A purge deletes the snapshot first; never write it back.
+          if (meta.status === "deleting") return;
           const refs = yield* listAllRefs(meta.repoId);
           const bundle = yield* readBundle;
           const snapshot: HeadSnapshot = {
@@ -3901,12 +4064,136 @@ export const GitRepoLive = GitRepo.make(
             refs,
             bundle,
           };
-          yield* blobs.put(headKey(meta.repoId), utf8Encode(encodeHeadSnapshot(snapshot)));
+          const body = utf8Encode(encodeHeadSnapshot(snapshot));
+          // One retry: a same-key write can be throttled by the store.
+          yield* blobs
+            .put(headKey(meta.repoId), body)
+            .pipe(
+              Effect.catch(() =>
+                Effect.sleep("250 millis").pipe(
+                  Effect.andThen(blobs.put(headKey(meta.repoId), body)),
+                ),
+              ),
+            );
         },
       ).pipe(
-        Effect.catch((error) => Effect.logWarning(`head snapshot write failed: ${String(error)}`)),
+        Effect.catch((error) =>
+          Effect.logWarning(`head snapshot write failed: ${describeError(error)}`),
+        ),
         Effect.asVoid,
       );
+
+      /**
+       * Head-snapshot writes are single-flight and spaced (DESIGN §22.17).
+       * R2 accepts about one write per second to one key and answers 429
+       * above that; with every push writing the snapshot, ~10% of writes
+       * failed under 8 pushes/s, and concurrent writes could land out of
+       * order, leaving an older ref list in place until the next push. Now
+       * only one write runs at a time, at most one per
+       * {@link HEAD_SNAPSHOT_SPACING_MS}, and the requests that arrive
+       * meanwhile share one follow-up write that reads the refs after all
+       * of their commits.
+       *
+       * {@link requestHeadSnapshot} does not wait: a push answers as soon as
+       * its refs are committed, and the DO-less advertisement can trail the
+       * DO by up to about one spacing interval. {@link writeHeadSnapshot}
+       * waits for a write that started after the call (create, metadata
+       * changes, bundle cuts).
+       */
+      let snapshotQueued: Deferred.Deferred<void> | undefined;
+      let snapshotRunning = false;
+      let snapshotLastStart = 0;
+      const drainSnapshots: Effect.Effect<void, never, RuntimeContext> = Effect.gen(function* () {
+        while (snapshotQueued !== undefined) {
+          const wait = snapshotLastStart + HEAD_SNAPSHOT_SPACING_MS - Date.now();
+          if (wait > 0) yield* Effect.sleep(wait);
+          const batch = snapshotQueued;
+          snapshotQueued = undefined;
+          snapshotLastStart = Date.now();
+          yield* writeHeadSnapshotOnce;
+          yield* Deferred.succeed(batch, undefined);
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            snapshotRunning = false;
+          }),
+        ),
+      );
+      const enqueueHeadSnapshot: Effect.Effect<Deferred.Deferred<void>, never, RuntimeContext> =
+        Effect.gen(function* () {
+          if (snapshotQueued === undefined) snapshotQueued = yield* Deferred.make<void>();
+          const mine = snapshotQueued;
+          if (!snapshotRunning) {
+            snapshotRunning = true;
+            yield* Effect.forkDetach(drainSnapshots);
+          }
+          return mine;
+        });
+      const requestHeadSnapshot: Effect.Effect<void, never, RuntimeContext> = Effect.asVoid(
+        enqueueHeadSnapshot,
+      );
+      const writeHeadSnapshot: Effect.Effect<void, never, RuntimeContext> = enqueueHeadSnapshot.pipe(
+        Effect.flatMap(Deferred.await),
+      );
+
+      /** Superseded bundles awaiting deletion (DESIGN §22.17). */
+      const readPendingBundleDeletes = getConfig("bundles_pending_delete").pipe(
+        Effect.map(
+          (raw) =>
+            (raw === undefined || raw === ""
+              ? []
+              : JSON.parse(raw)) as Array<{ keys: Array<string>; at: number }>,
+        ),
+      );
+      /** Deletes superseded bundles once their grace period has passed. */
+      const deleteSupersededBundles = Effect.gen(function* () {
+        const pending = yield* readPendingBundleDeletes;
+        if (pending.length === 0) return;
+        const now = yield* Clock.currentTimeMillis;
+        const due = pending.filter((entry) => now - entry.at > BUNDLE_GRACE_MS);
+        if (due.length === 0) return;
+        yield* blobs.delete(due.flatMap((entry) => entry.keys)).pipe(Effect.ignore);
+        yield* setConfig(
+          "bundles_pending_delete",
+          JSON.stringify(pending.filter((entry) => now - entry.at <= BUNDLE_GRACE_MS)),
+        );
+      });
+
+      /**
+       * Counts what arrived since the last bundle cut and schedules a re-cut
+       * when the policy above says it is due (DESIGN §22.17). Runs off the
+       * response path; costs two config reads and one write per push.
+       */
+      const scheduleBundle = (newObjects: number) =>
+        Effect.gen(function* () {
+          const lag = Number((yield* getConfig("bundle_lag")) ?? "0") + newObjects;
+          yield* setConfig("bundle_lag", String(lag));
+          const scheduled = yield* sql.first<{ kind: string }>(
+            `SELECT kind FROM jobs WHERE kind = 'bundle'`,
+          );
+          if (scheduled !== undefined) return;
+          let cutAt = Number((yield* getConfig("bundle_cut_at")) ?? "0");
+          let count = Number((yield* getConfig("bundle_count")) ?? "0");
+          if (cutAt === 0) {
+            // A bundle cut before this policy existed records only its info.
+            const bundle = yield* readBundle;
+            if (bundle !== undefined) {
+              cutAt = bundle.createdAt;
+              count = bundle.objectCount;
+            }
+          }
+          const now = Date.now();
+          if (cutAt > 0 && lag < Math.max(BUNDLE_MIN_NEW_OBJECTS, count * BUNDLE_MIN_NEW_FRACTION)) {
+            return;
+          }
+          const due =
+            cutAt > 0
+              ? Math.max(now + BUNDLE_SETTLE_MS, cutAt + BUNDLE_MIN_INTERVAL_MS)
+              : now + BUNDLE_FIRST_SETTLE_MS;
+          yield* upsertJob("bundle", String(due));
+          yield* armAlarmAt(due);
+        });
 
       /**
        * Cuts a clone bundle for the current refs (DESIGN.md §12.2) so future
@@ -3915,6 +4202,9 @@ export const GitRepoLive = GitRepo.make(
       const runBundleAlarm = Effect.gen(function* () {
         const meta = yield* requireMeta;
         const objects = storeFor(meta.repoId);
+        yield* deleteSupersededBundles;
+        // What arrives from here on is not in this cut.
+        yield* setConfig("bundle_lag", "0");
         const refRows = yield* sql.all<RefRow>(`SELECT name, oid FROM refs ORDER BY name`);
         const shallowRoots = JSON.parse(
           (yield* getConfig("shallow_roots")) ?? "[]",
@@ -3929,14 +4219,30 @@ export const GitRepoLive = GitRepo.make(
             Effect.fail(StoreError.make({ reason: `bundle: ${error._tag}` })),
           ),
         );
+        const refs = refRows.map((ref) => ({ name: ref.name, oid: ref.oid }));
         const info = yield* runBundleJob({
           repoId: meta.repoId,
-          refs: refRows.map((ref) => ({ name: ref.name, oid: ref.oid })),
+          refs,
           entries: closure.entries,
           packStream: (entries) => packStream(entries, objects),
           blobs,
         });
         if (info !== undefined) {
+          const previous = yield* readBundle;
+          if (previous !== undefined && previous.key !== info.key) {
+            const pending = yield* readPendingBundleDeletes;
+            pending.push({
+              keys: [
+                previous.key,
+                previous.key.replace(/\.pack$/, ".sideband"),
+                previous.key.replace(/\.pack$/, ".oids"),
+              ],
+              at: yield* Clock.currentTimeMillis,
+            });
+            yield* setConfig("bundles_pending_delete", JSON.stringify(pending));
+          }
+          yield* setConfig("bundle_cut_at", String(info.createdAt));
+          yield* setConfig("bundle_count", String(info.objectCount));
           yield* setConfig("bundle", JSON.stringify(info));
           // The snapshot now names a bundle covering the current refs —
           // full anonymous clones go DO-less from here (DESIGN.md §21).
@@ -4176,7 +4482,7 @@ export const GitRepoLive = GitRepo.make(
         }),
 
         readMeta: Effect.fn(function* () {
-          return yield* requireMetaStats;
+          return yield* requireMeta;
         }),
 
         updateRepoMeta: Effect.fn(function* (patch: RepoMetaPatch) {
@@ -4455,11 +4761,10 @@ export const GitRepoLive = GitRepo.make(
                     )
                   : Effect.void,
               ),
-              // Re-cut the clone bundle for the new ref snapshot. Debounced
-              // by the alarm itself: rapid-fire pushes coalesce into one
-              // run because the job row is upserted, not queued.
-              Effect.flatMap(() => upsertJob("bundle", null)),
-              Effect.flatMap(() => armAlarmAt(Date.now() + 2_000)),
+              // Re-cut the clone bundle only when enough has arrived since the
+              // last cut (DESIGN §22.17); clones in between are served as the
+              // bundle plus an increment.
+              Effect.flatMap(() => scheduleBundle(input.stats.objects)),
               Effect.ignore,
             ),
           );
@@ -5364,16 +5669,27 @@ export const GitRepoLive = GitRepo.make(
                   case "compact":
                     yield* runCompactAlarm;
                     return false;
-                  case "bundle":
+                  case "bundle": {
+                    // Scheduled for later (DESIGN §22.17): another job's alarm
+                    // must not run it early.
+                    const due = job.detail === null ? 0 : Number(job.detail);
+                    if (due > Date.now()) {
+                      yield* armAlarmAt(due);
+                      return false;
+                    }
                     yield* runBundleAlarm;
                     return false;
+                  }
                   default:
                     yield* sql.run(`DELETE FROM jobs WHERE kind = ?`, job.kind);
                     return false;
                 }
               }).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.as(Effect.logError(`repo alarm job '${job.kind}' failed`, cause), false),
+                  Effect.as(
+                    Effect.logError(`repo alarm job '${job.kind}' failed: ${describeCause(cause)}`),
+                    false,
+                  ),
                 ),
               );
               if (yield* isolated) return;
@@ -5381,7 +5697,7 @@ export const GitRepoLive = GitRepo.make(
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.gen(function* () {
-                yield* Effect.logError("repo alarm failed", cause);
+                yield* Effect.logError(`repo alarm failed: ${describeCause(cause)}`);
                 // Best-effort retry — never let the alarm defect.
                 yield* armAlarmAt((yield* Clock.currentTimeMillis) + 30_000).pipe(Effect.ignore);
               }),

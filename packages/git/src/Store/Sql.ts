@@ -66,6 +66,10 @@ export const REPO_DDL: ReadonlyArray<string> = [
   staged_push TEXT
 ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS idx_objects_staged ON objects(staged_push) WHERE staged_push IS NOT NULL`,
+  // Loose blobs only (the compaction trigger, checked after every push):
+  // without it that check scanned the whole objects table, inline zdata
+  // pages included, once per push (DESIGN §22.17).
+  `CREATE INDEX IF NOT EXISTS idx_objects_loose_blobs ON objects(staged_push, zsize) WHERE location = 'row' AND type = 3`,
   // commit graph for closure/negotiation walks (populated at ingest)
   `CREATE TABLE IF NOT EXISTS commits (
   oid         TEXT PRIMARY KEY,
