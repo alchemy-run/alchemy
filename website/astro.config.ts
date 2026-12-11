@@ -1582,40 +1582,22 @@ export default defineConfig({
           label: "Daytona",
           items: [
             { label: "Overview", link: "/daytona" },
-            { label: "What is Daytona?", link: "/daytona/what-is-daytona" },
-            { label: "Setup", link: "/daytona/setup" },
-            {
-              label: "Tutorial",
-              items: [{ autogenerate: { directory: "daytona/tutorial" } }],
-            },
             {
               label: "Accounts & access",
-              items: [
-                { label: "Organizations & API keys", link: "/daytona/organizations-and-keys" },
-                { label: "Members & roles", link: "/daytona/organization/organization" },
-                { label: "Secrets", link: "/daytona/security/secrets" },
-              ],
+              items: [{ label: "Projects & API keys", link: "/daytona/projects-and-keys" }],
             },
             {
               label: "Sandboxes",
               items: [
-                { label: "Sandboxes", link: "/daytona/sandboxes/sandboxes" },
-                { label: "Programs in a sandbox", link: "/daytona/sandboxes/programs" },
-                { label: "Snapshots", link: "/daytona/sandboxes/snapshots" },
-                { label: "Volumes", link: "/daytona/sandboxes/volumes" },
-                { label: "Toolbox", link: "/daytona/sandboxes/toolbox" },
-                { label: "Regions & runners", link: "/daytona/sandboxes/runners" },
+                { label: "Images & sandboxes", link: "/daytona/sandboxes" },
+                { label: "Programs in a sandbox", link: "/daytona/programs" },
+                { label: "Toolbox", link: "/daytona/toolbox" },
+                { label: "Snapshots, volumes & secrets", link: "/daytona/storage" },
               ],
             },
             {
               label: "Networking",
-              items: [{ label: "Network & previews", link: "/daytona/networking/network" }],
-            },
-            {
-              label: "Observability",
-              items: [
-                { label: "Telemetry, webhooks & audit", link: "/daytona/observability/telemetry" },
-              ],
+              items: [{ label: "Previews, network & regions", link: "/daytona/networking" }],
             },
             providerResourcesEntry("Daytona"),
           ],

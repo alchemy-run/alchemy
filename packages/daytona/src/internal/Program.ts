@@ -1,8 +1,9 @@
-import * as fileSystem from "@distilled.cloud/daytona/file_system";
-import * as port from "@distilled.cloud/daytona/port";
-import * as process from "@distilled.cloud/daytona/process";
-import * as sandboxes from "@distilled.cloud/daytona/sandbox";
-import * as Toolbox from "@distilled.cloud/daytona/Toolbox";
+import * as files from "@distilled.cloud/daytona/v2/files";
+import * as info from "@distilled.cloud/daytona/v2/info";
+import * as ports from "@distilled.cloud/daytona/v2/ports";
+import * as previews from "@distilled.cloud/daytona/v2/previews";
+import * as processes from "@distilled.cloud/daytona/v2/processes";
+import * as Toolbox from "@distilled.cloud/daytona/v2/Toolbox";
 import * as Bundle from "alchemy/Bundle/Bundle";
 import { findCwdForBundle, resolveMainPath } from "alchemy/Bundle/TempRoot";
 import { envString } from "alchemy/RuntimeContext";
@@ -11,11 +12,13 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type * as rolldown from "rolldown";
+import { collectProcessLogs, runCommand } from "./Process.ts";
 import { inSandbox } from "./Toolbox.ts";
 
 /**
  * INTERNAL — the program a `Daytona.Sandbox` with `main` runs: bundled with
- * rolldown, uploaded into the sandbox, and run with Node in a session.
+ * rolldown, uploaded into the sandbox, and run with Node as a tagged
+ * Daytona process.
  */
 
 /** The program didn't come up: it exited, or never listened on its port. */
@@ -37,10 +40,8 @@ export interface ProgramSource {
 export interface ProgramState {
   /** Port the program listens on. */
   readonly port: number;
-  /** Session the process runs in. */
-  readonly sessionId: string;
-  /** The session command running the process. */
-  readonly commandId: string;
+  /** Daytona process ID running the program. */
+  readonly processId: string;
   /** Content hash of the bundled program. */
   readonly codeHash: string;
   /** Hash of the process environment. */
@@ -48,8 +49,8 @@ export interface ProgramState {
 }
 
 export const DEFAULT_PORT = 3000;
-const DIR = "/home/daytona/.alchemy/program";
-const SESSION = "alchemy-program";
+const FALLBACK_HOME = "/home/daytona";
+const PROCESS_TAG = "alchemy-program";
 
 /** The generated entry: a shim importing only the bootstrap and `main`. */
 const makeBootstrap =
@@ -60,6 +61,55 @@ import { bootstrap } from "@alchemy.run/daytona/Bootstrap";
 import { ${handler} as entrypoint } from ${JSON.stringify(importPath)};
 
 await bootstrap(entrypoint);
+`;
+
+/**
+ * Entry for the async form: serve the module's `fetch(request, env)` over
+ * `node:http` on `PORT`, with `process.env` as `env`. Nothing from alchemy or
+ * Effect is bundled.
+ */
+const makeAsyncEntry = (handler: string) => (importPath: string) =>
+  `
+import * as mod from ${JSON.stringify(importPath)};
+import http from "node:http";
+import { Readable } from "node:stream";
+
+const app = mod[${JSON.stringify(handler)}] ?? mod.default;
+const port = Number(process.env.PORT ?? 3000);
+
+http
+  .createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", \`http://\${req.headers.host ?? "localhost"}\`);
+      const headers = new Headers();
+      for (const [key, value] of Object.entries(req.headers)) {
+        for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+          headers.append(key, v);
+        }
+      }
+      const hasBody = req.method !== "GET" && req.method !== "HEAD";
+      const request = new Request(url, {
+        method: req.method,
+        headers,
+        body: hasBody ? Readable.toWeb(req) : undefined,
+        duplex: hasBody ? "half" : undefined,
+      });
+      const response = await app.fetch(request, process.env);
+      const out = Object.fromEntries(response.headers);
+      // Joined into one value, several cookies would read as one. Node < 19.7
+      // has no getSetCookie; the joined header above is all it can send.
+      const cookies = response.headers.getSetCookie?.() ?? [];
+      if (cookies.length > 0) out["set-cookie"] = cookies;
+      res.writeHead(response.status, out);
+      if (response.body) Readable.fromWeb(response.body).pipe(res);
+      else res.end();
+    } catch (error) {
+      console.error(error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end("Internal Server Error");
+    }
+  })
+  .listen(port, "0.0.0.0");
 `;
 
 const shellQuote = (value: unknown) => `'${(envString(value) ?? "").replaceAll("'", `'\\''`)}'`;
@@ -77,9 +127,13 @@ export const bundleProgram = Effect.fn(function* (source: ProgramSource) {
   const virtualEntryPlugin = yield* Bundle.virtualEntryPlugin;
   const realMain = yield* resolveMainPath(source.main);
   const cwd = yield* findCwdForBundle(realMain);
-  const plugins: rolldown.RolldownPluginOption = source.isExternal
-    ? undefined
-    : virtualEntryPlugin(makeBootstrap(source.handler ?? "default"));
+  // An Effect program runs under the Daytona bootstrap; a plain `{ fetch }`
+  // module (the async form) is served over `node:http`, as Archil does.
+  const plugins: rolldown.RolldownPluginOption = virtualEntryPlugin(
+    source.isExternal
+      ? makeAsyncEntry(source.handler ?? "default")
+      : makeBootstrap(source.handler ?? "default"),
+  );
   const output = yield* Bundle.build(
     {
       ...source.build?.input,
@@ -101,12 +155,12 @@ export const bundleProgram = Effect.fn(function* (source: ProgramSource) {
     },
     source.build,
   );
-  const files = output.files.map((file) => ({
+  const bundled = output.files.map((file) => ({
     path: file.path,
     content:
       typeof file.content === "string" ? new TextEncoder().encode(file.content) : file.content,
   }));
-  return { files, hash: (yield* sha256Object({ bundle: output.hash })).slice(0, 16) };
+  return { files: bundled, hash: (yield* sha256Object({ bundle: output.hash })).slice(0, 16) };
 });
 
 /** The hash of a process environment. */
@@ -115,34 +169,41 @@ export const envHashOf = (env: Record<string, unknown>) =>
 
 /**
  * Whether the program's process still runs. A stopped or deleted sandbox,
- * or a gone session, is not running.
+ * or a gone process, is not running.
  */
-export const isProgramRunning = (sandboxId: string, state: ProgramState) =>
-  process.getSessionCommand({ sessionId: state.sessionId, commandId: state.commandId }).pipe(
-    inSandbox(sandboxId),
-    Effect.map((command) => command.exitCode === undefined),
-    Effect.orElseSucceed(() => false),
+export const isProgramRunning = (
+  sandboxId: string,
+  toolboxProxyUrl: string | null | undefined,
+  state: ProgramState,
+) =>
+  processes.getProcess({ id: state.processId }).pipe(
+    inSandbox(sandboxId, toolboxProxyUrl),
+    Effect.map((proc) => proc.state === "running" || proc.state === "starting"),
+    Effect.catchTag(["ProcessNotFound", "NotFound", "SandboxNotRunning"], () =>
+      Effect.succeed(false),
+    ),
   );
 
 /**
  * Upload the bundle and (re)start the process, unless the same bundle and
- * environment already run. Returns the program's state and its URL.
+ * environment already run. Exposes the program port and returns its URL.
  */
 export const deployProgram = Effect.fn(function* (input: {
   readonly id: string;
   readonly sandboxId: string;
-  readonly toolboxProxyUrl: string;
+  readonly toolboxProxyUrl: string | null | undefined;
   readonly source: ProgramSource;
   readonly port: number;
+  readonly public: boolean;
   readonly env: Record<string, unknown>;
   readonly previous: ProgramState | undefined;
   readonly note: (message: string) => Effect.Effect<void>;
 }) {
-  const { id, sandboxId, port: programPort } = input;
-  const inBox = inSandbox(sandboxId, input.toolboxProxyUrl);
+  const { id, sandboxId, toolboxProxyUrl, port: programPort } = input;
+  const inBox = inSandbox(sandboxId, toolboxProxyUrl);
   const envFile = renderEnv(input.env);
   const envHash = yield* envHashOf(input.env);
-  const { files, hash } = yield* bundleProgram(input.source);
+  const { files: bundledFiles, hash } = yield* bundleProgram(input.source);
 
   const previous = input.previous;
   const running =
@@ -150,48 +211,59 @@ export const deployProgram = Effect.fn(function* (input: {
     previous.codeHash === hash &&
     previous.envHash === envHash &&
     previous.port === programPort &&
-    (yield* isProgramRunning(sandboxId, previous));
+    (yield* isProgramRunning(sandboxId, toolboxProxyUrl, previous));
 
-  let commandId = previous?.commandId ?? "";
+  let processId = previous?.processId ?? "";
   if (!running) {
-    const dir = `${DIR}/${hash}`;
+    const sandboxInfo = yield* info.getInfo({}).pipe(
+      inBox,
+      // Older toolboxes lack the handshake; any other failure is real.
+      Effect.catchTag(["NotFound", "NotImplemented"], () => Effect.undefined),
+    );
+    const home = (sandboxInfo?.userHomeDir || sandboxInfo?.workDir || FALLBACK_HOME).replace(
+      /\/$/,
+      "",
+    );
+    const baseDir = `${home}/.alchemy/program`;
+    const dir = `${baseDir}/${hash}`;
     yield* input.note(`Uploading ${id}'s program...`);
-    yield* Toolbox.uploadFiles({
+    const uploaded = yield* Toolbox.uploadFiles({
       files: [
-        // Rolldown's entry chunk is `index.mjs`; other chunks keep their names.
-        ...files.map((file, i) => ({
-          path: `${dir}/${i === 0 ? "index.mjs" : file.path}`,
+        ...bundledFiles.map((file) => ({
+          path: `${dir}/${file.path.replace(/^\.?\//, "")}`,
           content: file.content,
         })),
         { path: `${dir}/.env`, content: envFile },
       ],
     }).pipe(inBox);
-    yield* fileSystem.setFilePermissions({ path: `${dir}/.env`, mode: "600" }).pipe(inBox);
+    if (uploaded.errors.length > 0) {
+      return yield* new ProgramStartFailed({
+        message: `Failed to upload ${id}'s program files: ${uploaded.errors.join("; ")}`,
+        stdout: "",
+        stderr: "",
+      });
+    }
+    yield* files.setPermissions({ path: `${dir}/.env`, mode: "600" }).pipe(inBox);
 
-    // Replace the running process: deleting its session ends it.
-    yield* process.deleteSession({ sessionId: SESSION }).pipe(
-      inBox,
-      Effect.catchTag("SessionNotFound", () => Effect.void),
-    );
-    yield* process.createSession({ sessionId: SESSION }).pipe(inBox);
-    const started = yield* process
-      .sessionExecuteCommand({
-        sessionId: SESSION,
-        command: `cd ${dir} && set -a && . ./.env && set +a && exec node index.mjs`,
-        runAsync: true,
+    // Replace any running alchemy-program process cleanly via tag.
+    yield* processes.killProcesses({ tag: PROCESS_TAG, timeoutMs: 10_000 }).pipe(inBox);
+    const started = yield* processes
+      .createProcess({
+        kind: "exec",
+        shellCommand: `cd ${shellQuote(dir)} && set -a && . ./.env && set +a && exec node index.mjs`,
+        tag: PROCESS_TAG,
+        keepLogs: "until_cleanup",
       })
       .pipe(inBox);
-    commandId = started.cmdId;
+    processId = started.id;
 
     // Ready once the port listens; fail with the logs if the process exits.
     yield* input.note(`Starting ${id}'s program on port ${programPort}...`);
     const ready = yield* Effect.gen(function* () {
-      const command = yield* process
-        .getSessionCommand({ sessionId: SESSION, commandId })
-        .pipe(inBox);
-      if (command.exitCode !== undefined) return "exited" as const;
-      const { ports } = yield* port.getPorts({}).pipe(inBox);
-      return (ports ?? []).includes(programPort) ? ("listening" as const) : ("starting" as const);
+      const proc = yield* processes.getProcess({ id: processId }).pipe(inBox);
+      if (proc.state === "terminal") return "exited" as const;
+      const { ports: openPorts } = yield* ports.listPorts({}).pipe(inBox);
+      return openPorts.includes(programPort) ? ("listening" as const) : ("starting" as const);
     }).pipe(
       Effect.repeat({
         schedule: Schedule.spaced("1 second"),
@@ -200,36 +272,36 @@ export const deployProgram = Effect.fn(function* (input: {
       }),
     );
     if (ready !== "listening") {
-      const logs = yield* process
-        .getSessionCommandLogs({ sessionId: SESSION, commandId })
-        .pipe(inBox);
+      const logs = yield* collectProcessLogs(processId).pipe(inBox);
+      // Show the end of stderr: it usually says why the program died.
+      const tail = logs.stderr.trim().split("\n").slice(-20).join("\n");
       return yield* new ProgramStartFailed({
         message:
-          ready === "exited"
+          (ready === "exited"
             ? `${id}'s program exited before listening on port ${programPort}`
-            : `${id}'s program did not listen on port ${programPort} within 60 seconds`,
+            : `${id}'s program did not listen on port ${programPort} within 60 seconds`) +
+          (tail === "" ? "" : `\n--- stderr ---\n${tail}`),
         stdout: logs.stdout,
         stderr: logs.stderr,
       });
     }
-    // Keep only the running bundle.
-    yield* process
-      .executeCommand({
-        command: `find ${DIR} -mindepth 1 -maxdepth 1 ! -name ${hash} -exec rm -rf {} +`,
-      })
-      .pipe(inBox);
+    // Keep only the running bundle directory.
+    yield* runCommand(sandboxId, toolboxProxyUrl, {
+      command: `find ${shellQuote(baseDir)} -mindepth 1 -maxdepth 1 ! -name ${shellQuote(hash)} -exec rm -rf {} +`,
+      timeoutMs: 30_000,
+    });
   }
 
-  const preview = yield* sandboxes.getPortPreviewUrl({
-    sandboxIdOrName: sandboxId,
+  const exposed = yield* previews.setSandboxPort({
+    sandbox_id: sandboxId,
     port: programPort,
+    public: input.public,
   });
   return {
-    url: preview.url,
+    url: exposed.url,
     state: {
       port: programPort,
-      sessionId: SESSION,
-      commandId,
+      processId,
       codeHash: hash,
       envHash,
     } satisfies ProgramState,

@@ -19,7 +19,7 @@ import type {
   ResourceLike,
 } from "./Resource.ts";
 import type { ResourceContext } from "./ResourceContext.ts";
-import type { State } from "./State/State.ts";
+import { isActionState, type PersistedState, type State } from "./State/State.ts";
 
 export interface Provider<R extends ResourceLike = ResourceLike> extends Effect.Effect<
   ProviderService<R>,
@@ -133,6 +133,13 @@ export interface ProviderService<
    * provider via {@link tryFindProviderByType}.
    */
   aliases?: readonly string[];
+  /**
+   * This provider only guards state rows of a type no resource uses any more
+   * (one its package replaced). Planning and drift checks fail with
+   * `RetiredStateFound` while the state holds any such row, before any
+   * provider runs.
+   */
+  retired?: boolean;
   /**
    * The {@link ProviderMode} this service operates in.
    *
@@ -847,6 +854,45 @@ export const tryFindProviderByType = <R extends ResourceLike>(
   });
 
 /** Inspect registration metadata without constructing either provider variant. */
+/**
+ * The state holds rows of resource types whose provider is `retired`: a type
+ * its package replaced, which no resource may read, take over or delete.
+ * Planning (deploy and destroy) and drift checks stop before anything touches
+ * them: destroy them with the version that deployed them, or remove their
+ * rows, first.
+ */
+export class RetiredStateFound extends Data.TaggedError("RetiredStateFound")<{
+  rows: ReadonlyArray<{ readonly fqn: string; readonly resourceType: string }>;
+}> {
+  override get message(): string {
+    const rows = this.rows.map((r) => `${r.resourceType} '${r.fqn}'`).join(", ");
+    return (
+      `The state holds resources of retired types, which this version doesn't manage: ${rows}. ` +
+      `Destroy them with the version that deployed them, or remove their rows from the state, before planning this stack.`
+    );
+  }
+}
+
+/**
+ * Fails with {@link RetiredStateFound} when any of a stage's resource rows, by
+ * FQN, belongs to a `retired` provider. Run it on every row before any
+ * provider runs, so a retired row stops the whole operation.
+ */
+export const refuseRetiredState = Effect.fn(function* (
+  rows: Iterable<readonly [fqn: string, row: PersistedState | undefined]>,
+) {
+  const retired: { fqn: string; resourceType: string }[] = [];
+  for (const [fqn, row] of rows) {
+    if (row === undefined || isActionState(row)) continue;
+    const { resourceType } = row;
+    const owner = Option.getOrUndefined(yield* tryFindProviderRegistrationByType(resourceType));
+    if (owner?.retired === true) retired.push({ fqn, resourceType });
+  }
+  if (retired.length > 0) {
+    return yield* new RetiredStateFound({ rows: retired });
+  }
+});
+
 export const tryFindProviderRegistrationByType: {
   <R extends ResourceLike>(
     resourceType: R["Type"],
