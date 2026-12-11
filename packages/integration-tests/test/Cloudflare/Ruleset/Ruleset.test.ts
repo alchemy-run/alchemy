@@ -5,6 +5,7 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
 import * as AdoptPolicy from "alchemy/AdoptPolicy";
+import { havePropsChanged } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { isResourceState, State, type ResourceState } from "alchemy/State";
@@ -411,6 +412,52 @@ describe.sequential(
       }).pipe(logLevel),
     );
   },
+);
+
+// `Zone.lookup` re-reads the zone on every plan, so fields like `modifiedOn`
+// and `developmentMode` differ from the persisted props while the zone id
+// stays the same. The engine's fallback compares whole props, so a diff that
+// falls through would update the ruleset on every deploy.
+test.provider(
+  "volatile zone fields alone don't update a ruleset",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.findProvider(Cloudflare.Ruleset.Ruleset);
+      const rules = [
+        {
+          description: "Block probes",
+          expression: 'http.request.uri.path eq "/.env"',
+          action: "block",
+        },
+      ];
+      const zone = { zoneId: "zone", name: "example.com" };
+      const olds = {
+        zone: { ...zone, modifiedOn: "2026-01-01T00:00:00Z", developmentMode: -60 },
+        phase,
+        rules,
+      };
+      const news = {
+        zone: { ...zone, modifiedOn: "2026-02-01T00:00:00Z", developmentMode: -120 },
+        phase,
+        rules,
+      };
+      const diff = (next: object) =>
+        provider.diff!({
+          id: "Waf",
+          olds,
+          news: next,
+          output: { zoneId: "zone", name: "waf", phase },
+        } as never);
+
+      // The engine's own comparison sees a change.
+      expect(havePropsChanged(olds, news)).toBe(true);
+      expect(yield* diff(news)).toEqual({ action: "noop" });
+      // A rule change still updates.
+      expect(
+        yield* diff({ ...news, rules: [{ ...rules[0], action: "managed_challenge" }] }),
+      ).toEqual({ action: "update" });
+    }),
+  { tags: ["provider:cloudflare", "provider:cloudflare:ruleset", "unit"] },
 );
 
 const getPhaseRules = Effect.fn(function* (zoneId: string, phase: TestRulesetPhase) {

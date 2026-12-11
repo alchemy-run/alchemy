@@ -146,6 +146,11 @@ export const RulesetProvider = () =>
       ) {
         return { action: "update" } as const;
       }
+      // Every prop the ruleset uses matched. Don't fall through to the
+      // engine's whole-props comparison: `zone` carries the zone's volatile
+      // fields (`modifiedOn`, `developmentMode`, ...), which change between
+      // plans while the zone id stays the same.
+      return { action: "noop" } as const;
     }),
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const zoneId = output?.zoneId ?? zoneIdOf(news.zone);
