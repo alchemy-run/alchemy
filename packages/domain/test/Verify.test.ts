@@ -8,6 +8,7 @@ import { Book } from "./fixtures/Book.aggregate.ts";
 import { Chores, ChoresApi, GiveUpLive, ReminderLive } from "./fixtures/Chore.model.ts";
 import { Counter } from "./fixtures/Counter.aggregate.ts";
 import { Covered, Escrow } from "./fixtures/Escrow.aggregate.ts";
+import { Visits, VisitsApi } from "./fixtures/Guestbook.model.ts";
 import {
   Order,
   Review,
@@ -39,6 +40,21 @@ it.effect(
       expect(report.runs.length).toBeGreaterThan(0);
       expect(report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
       expect(Verify.render(report)).toContain("✓ the model does what the explorer read in each");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "an event that keeps the time decide was given runs the same on the real model",
+  () =>
+    Effect.gen(function* () {
+      const report = yield* Verify.model(Visits, {
+        apis: [VisitsApi],
+        depth: 1,
+        story: Story.make(Visits),
+      });
+      expect(report.runs.length).toBeGreaterThan(0);
+      expect(report.runs.filter((run) => run.failure !== undefined)).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );
