@@ -41,6 +41,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { GitApi, InternalApi, RepoCreated } from "./Api.ts";
 import { BlobStore, type BlobStoreError } from "./BlobStore.ts";
+import { StoreError } from "./Protocol/Store.ts";
 import { Engine, EngineLive } from "./Engine.ts";
 import { gitHubCompatRoutes } from "./GitHubCompat.ts";
 import {
@@ -53,8 +54,10 @@ import {
 import { decodeDeltaBatch, encodeDeltaResults } from "./Hasher/Protocol.ts";
 import * as ReceivePackHttp from "./Http/ReceivePack.ts";
 import { bundleCovers, type BundleInfo } from "./Jobs/Bundle.ts";
+import { buildDeltaBundle, type BundlePlan } from "./Jobs/DeltaBundle.ts";
 import { Operations } from "./Operations.ts";
-import { concatBytes, utf8Decode } from "./Protocol/ObjectCodec.ts";
+import { concatBytes, makeSha1, utf8Decode } from "./Protocol/ObjectCodec.ts";
+import { packHeader } from "./Protocol/PackWriter.ts";
 import { hashBounds, resolveDeltas, scanPart } from "./Protocol/PartialScan.ts";
 import { decodePktLines, flushPkt, pktText } from "./Protocol/Pkt.ts";
 import { progressMessage, pumpPackBody, wrapSideband } from "./Protocol/Sideband.ts";
@@ -64,6 +67,8 @@ import {
   BUNDLE_HASH_HEADER,
   BUNDLE_KEY_HEADER,
   BUNDLE_SIDEBAND_HEADER,
+  BUNDLE_SIZE_HEADER,
+  BUNDLE_SPLICE_HEADER,
   GitRepo,
   GitRepoLive,
   parseUploadPackRequest,
@@ -72,6 +77,68 @@ import {
 } from "./RepoObject.ts";
 import { decodeHeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { headKey } from "./Store/Keys.ts";
+
+/** A response body as a web stream, whatever shape the DO stub handed back. */
+const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): ReadableStream<Uint8Array> => {
+  const body = response.body as
+    | { readonly _tag: "Raw"; readonly body: unknown }
+    | { readonly _tag: "Uint8Array"; readonly body: Uint8Array }
+    | { readonly _tag: "Stream"; readonly stream: Stream.Stream<Uint8Array, unknown> }
+    | { readonly _tag: string };
+  switch (body._tag) {
+    case "Raw": {
+      const raw = (body as { readonly body: unknown }).body;
+      if (raw instanceof ReadableStream) return raw as ReadableStream<Uint8Array>;
+      if (raw instanceof Uint8Array) return new Response(raw as unknown as BodyInit).body!;
+      break;
+    }
+    case "Uint8Array":
+      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit).body!;
+    case "Stream":
+      return Stream.toReadableStream(
+        (body as { readonly stream: Stream.Stream<Uint8Array, unknown> }).stream,
+      );
+  }
+  return new Response(new Uint8Array(0)).body!;
+};
+
+/**
+ * One pack from several entry streams (DESIGN §22.18): a header naming
+ * `count` objects, each part's entries in order, and a trailer hashed over
+ * all of it. Valid because every stored entry is self-contained
+ * (`varint(type,size) + zdata`, or a ref-delta naming its base by oid).
+ */
+const splicePack = (
+  count: number,
+  parts: ReadonlyArray<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> => {
+  const { readable, writable } = new IdentityTransformStream();
+  void (async () => {
+    const writer = writable.getWriter();
+    const sha = makeSha1();
+    try {
+      const header = packHeader(count);
+      sha.update(header);
+      await writer.write(header);
+      for (const part of parts) {
+        const reader = part.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value.byteLength === 0) continue;
+          sha.update(value);
+          await writer.write(value);
+        }
+      }
+      await writer.write(sha.digest());
+      await writer.close();
+    } catch (error) {
+      await writer.abort(error).catch(() => {});
+      for (const part of parts) await part.cancel(error).catch(() => {});
+    }
+  })();
+  return readable as ReadableStream<Uint8Array>;
+};
 
 /** A `Bearer` credential from the `Authorization` header (the hash route's internal secret). */
 const parseBearer = (headers: Readonly<Record<string, string | undefined>>): string | undefined => {
@@ -120,7 +187,9 @@ export const GIT_WORKER_OPTIONS = {
     flags: ["nodejs_compat"] as Array<"nodejs_compat">,
     date: "2026-03-17",
   },
-  limits: { cpuMs: 300_000 },
+  // Subrequests: the delta bundle builder (DESIGN §22.19) reads packed
+  // objects by coalesced ranges, about one read per object in the worst case.
+  limits: { cpuMs: 300_000, subrequests: 1_000_000 },
   // The push pipeline hashes each spilled part in a fresh isolate of this
   // same script through a self service binding (DESIGN §22.7, Hasher.ts).
   env: { [HASHER_BINDING]: Cloudflare.Workers.Self },
@@ -287,6 +356,46 @@ const makeCore = Effect.gen(function* () {
   });
 
   /**
+   * Bundle + increment (DESIGN §22.18): the bundle's entries straight from
+   * R2 (header and trailer skipped by a ranged read), then the increment
+   * the DO computed, under one header and a fresh trailer. The bundle's
+   * bytes never pass through the Durable Object.
+   */
+  const serveSplice = Effect.fn(function* (options: {
+    readonly key: string;
+    readonly refsHash: string;
+    readonly objectCount: number;
+    readonly size: number;
+    readonly extra: number;
+    readonly increment: ReadableStream<Uint8Array>;
+    readonly sideband: boolean;
+  }) {
+    const object = yield* Effect.result(
+      workerBlobs.get(options.key, { offset: 12, length: options.size - 32 }),
+    );
+    if (Result.isFailure(object) || object.success === null) {
+      yield* Effect.promise(() => options.increment.cancel().catch(() => {}));
+      return undefined;
+    }
+    const entries =
+      object.success.readable ?? Stream.toReadableStream(object.success.stream);
+    const total = options.objectCount + options.extra;
+    const pack = splicePack(total, [entries, options.increment]);
+    const nak = pktText("NAK");
+    const prefix = options.sideband
+      ? concatBytes([nak, progressMessage(`Enumerating objects: ${total}, done.`)])
+      : nak;
+    return HttpServerResponse.raw(pumpPackBody({ prefix, source: pack, sideband: options.sideband }), {
+      contentType: "application/x-git-upload-pack-result",
+      headers: {
+        "cache-control": "no-cache",
+        "x-git-served-by": "do-bundle:splice",
+        [BUNDLE_HASH_HEADER]: options.refsHash,
+      },
+    });
+  });
+
+  /**
    * The DO-less read path (DESIGN.md §21): the upload-pack
    * advertisement and bundle-covered full clones served straight from
    * the repo's head snapshot in the BlobStore — the Repo DO never
@@ -355,6 +464,8 @@ const makeCore = Effect.gen(function* () {
     if (req === undefined) return undefined;
     if (
       !req.done ||
+      // The bundle may hold OFS_DELTA entries (DESIGN §22.19).
+      !req.capabilities.has("ofs-delta") ||
       !bundleCovers(bundle, {
         wants: req.wants,
         haves: req.haves,
@@ -382,6 +493,7 @@ const makeCore = Effect.gen(function* () {
 
     const resolved = yield* Effect.result(resolveCached(owner, repo));
     if (Result.isFailure(resolved)) {
+      yield* Effect.logWarning(`git wire: resolve failed: ${resolved.failure.reason}`);
       return internalError;
     }
     const entry = resolved.success;
@@ -404,6 +516,20 @@ const makeCore = Effect.gen(function* () {
     const bundleKeyHeader = response.headers[BUNDLE_KEY_HEADER];
     if (bundleKeyHeader === undefined) {
       return response;
+    }
+    const spliceHeader = response.headers[BUNDLE_SPLICE_HEADER];
+    if (spliceHeader !== undefined) {
+      const served = yield* serveSplice({
+        key: bundleKeyHeader,
+        refsHash: response.headers[BUNDLE_HASH_HEADER] ?? "",
+        objectCount: Number(response.headers[BUNDLE_COUNT_HEADER] ?? "0"),
+        size: Number(response.headers[BUNDLE_SIZE_HEADER] ?? "0"),
+        extra: Number(spliceHeader),
+        increment: bodyStreamOf(response),
+        sideband: response.headers[BUNDLE_SIDEBAND_HEADER] === "1",
+      });
+      if (served === undefined) yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
+      return served ?? internalError;
     }
     const served = yield* serveBundle({
       key: bundleKeyHeader,
@@ -449,7 +575,11 @@ const makeCore = Effect.gen(function* () {
   ).pipe(
     Effect.catchTags({
       RepoNotFound: () => Effect.succeed(notFound),
-      StoreError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
+      StoreError: (error) =>
+        Effect.as(
+          Effect.logWarning(`push failed: ${error.reason}`),
+          ReceivePackHttp.failure(error.reason),
+        ),
       WireProtocolError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
       PackIngestError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
     }),
@@ -546,6 +676,56 @@ const makeCore = Effect.gen(function* () {
    * binary form `Hasher.ts` decodes. Internal: admin-authenticated, reached
    * through the self service binding.
    */
+  /**
+   * The delta bundle builder (DESIGN §22.19), reached only by the Repo DO
+   * through the self binding with the internal secret. The body is the
+   * DO's plan; the answer is the BundleInfo to record.
+   */
+  const buildBundleRoute = Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const presented = parseBearer(request.headers);
+    const expected = Redacted.value(yield* internalSecret);
+    if (presented === undefined || !(yield* timingSafeEqual(presented, expected))) {
+      return HttpServerResponse.text("forbidden", { status: 403 });
+    }
+    const plan = (yield* request.json) as unknown as BundlePlan;
+    const stub = repos.getByName(plan.repoId);
+    const started = Date.now();
+    const built = yield* Effect.result(
+      buildDeltaBundle(plan, {
+        blobs: workerBlobs,
+        readRows: (oids) =>
+          stub.readRowZData(oids).pipe(
+            Effect.map((framed) => {
+              const out = new Map<string, Uint8Array>();
+              const view = new DataView(framed.buffer, framed.byteOffset, framed.byteLength);
+              let at = 0;
+              for (const oid of oids) {
+                const length = view.getUint32(at);
+                at += 4;
+                if (length !== 0xffffffff) {
+                  out.set(oid, framed.subarray(at, at + length));
+                  at += length;
+                }
+              }
+              return out;
+            }),
+            Effect.mapError((error) =>
+              StoreError.make({ reason: `rows: ${"reason" in error ? String(error.reason) : String(error)}` }),
+            ),
+          ),
+      }),
+    );
+    if (Result.isFailure(built)) {
+      yield* Effect.logError(`delta bundle failed: ${built.failure.reason}`);
+      return HttpServerResponse.text(built.failure.reason, { status: 500 });
+    }
+    yield* Effect.logInfo(
+      `delta bundle ${plan.key}: ${built.success.stats.objects} objects, ${built.success.stats.deltas} deltas, ${built.success.stats.bytes} bytes in ${Date.now() - started} ms`,
+    );
+    return HttpServerResponse.jsonUnsafe(built.success.info);
+  });
+
   const hashPartRoute = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const presented = parseBearer(request.headers);
@@ -674,6 +854,7 @@ const makeCore = Effect.gen(function* () {
     github: githubRoutes,
     internal: {
       hashPart: () => hashPartRoute.pipe(Effect.orDie),
+      buildBundle: () => buildBundleRoute.pipe(Effect.orDie),
     },
   };
 });

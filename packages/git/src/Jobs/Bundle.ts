@@ -164,6 +164,17 @@ export const runBundleJob = (
         Effect.provide(RuntimeContext.phantom),
       );
 
+    // Its member oids, sorted, 20 bytes each (DESIGN §22.18): what a
+    // bundle + increment answer subtracts so no object is sent twice.
+    yield* options.blobs
+      .put(key.replace(/\.pack$/, ".oids"), encodeBundleMembers(options.entries))
+      .pipe(
+        Effect.mapError((error: BlobStoreError) =>
+          StoreError.make({ reason: `blob put members: ${error.reason}` }),
+        ),
+        Effect.provide(RuntimeContext.phantom),
+      );
+
     return {
       refsHash,
       key,
@@ -173,6 +184,34 @@ export const runBundleJob = (
       createdAt: yield* Clock.currentTimeMillis,
     } satisfies BundleInfo;
   });
+
+/** The sorted 20-byte oids of a bundle's entries (its `.oids` object). */
+export const encodeBundleMembers = (entries: ReadonlyArray<{ readonly oid: string }>): Uint8Array => {
+  const hex = entries.map((entry) => entry.oid).sort();
+  const out = new Uint8Array(hex.length * 20);
+  for (let i = 0; i < hex.length; i++) {
+    const oid = hex[i]!;
+    for (let j = 0; j < 20; j++) out[i * 20 + j] = parseInt(oid.slice(j * 2, j * 2 + 2), 16);
+  }
+  return out;
+};
+
+/** Binary search of a bundle's sorted member oids (see {@link encodeBundleMembers}). */
+export const hasBundleMember = (members: Uint8Array, oid: string): boolean => {
+  const target = new Uint8Array(20);
+  for (let j = 0; j < 20; j++) target[j] = parseInt(oid.slice(j * 2, j * 2 + 2), 16);
+  let lo = 0;
+  let hi = members.length / 20 - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    let cmp = 0;
+    for (let j = 0; j < 20 && cmp === 0; j++) cmp = members[mid * 20 + j]! - target[j]!;
+    if (cmp === 0) return true;
+    if (cmp < 0) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return false;
+};
 
 /**
  * Decides whether a recorded bundle can serve this fetch (DESIGN.md §12.2,

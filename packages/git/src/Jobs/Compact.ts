@@ -1,5 +1,6 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 /**
  * The compaction alarm job (DESIGN.md §12.1) — the v2 storage plane.
  *
@@ -46,10 +47,12 @@ import type { SqlClient } from "../Store/Sql.ts";
 export const MAX_OBJECTS_PER_RUN = 2_000;
 
 /**
- * Byte budget per alarm run (assembled in memory before the R2 put). Well
- * under the 128 MB isolate limit; the streaming-multipart upgrade lifts it.
+ * Byte budget per alarm run. The run holds its rows' bytes in memory, in
+ * the Durable Object's isolate, which also serves every push and fetch of
+ * the repository (and shares 128 MB with them): 32 MiB here, plus the
+ * merge below, reset the isolate under load (DESIGN §22.17).
  */
-export const MAX_BYTES_PER_RUN = 32 * 1024 * 1024;
+export const MAX_BYTES_PER_RUN = 8 * 1024 * 1024;
 
 /**
  * Loose-bytes threshold that arms compaction (DESIGN.md §12.1).
@@ -196,22 +199,15 @@ export const runCompactJob = (
     const trailerHex = yield* Effect.sync(() => bytesToHex(trailer));
 
     const total = body.reduce((sum, chunk) => sum + chunk.length, 0) + trailer.length;
-    const pack = yield* Effect.sync(() => {
-      const out = new Uint8Array(total);
-      let at = 0;
-      for (const chunk of body) {
-        out.set(chunk, at);
-        at += chunk.length;
-      }
-      out.set(trailer, at);
-      return out;
-    });
 
     // Offsets recorded above are relative to the start of the entry stream;
     // shift them past the 12-byte header to get absolute file offsets.
     const packId = trailerHex;
     const key = packKey(options.repoId, packId);
-    yield* runR2(`blob put ${key}`)(options.blobs.put(key, pack, { contentLength: pack.length }));
+    // Streamed from the chunks: no second, assembled copy in memory.
+    yield* runR2(`blob put ${key}`)(
+      options.blobs.put(key, Stream.fromIterable([...body, trailer]), { contentLength: total }),
+    );
 
     yield* options.sql
       .transactionSync((raw) => {
@@ -271,8 +267,14 @@ export const shouldCompact = (
  */
 export const GEOMETRIC_FACTOR = 2;
 
-/** Per-run ceiling on merged input, keeping a run inside the alarm budget. */
-export const MAX_MERGE_INPUT_BYTES = 96 * 1024 * 1024;
+/**
+ * Per-run ceiling on merged input. The sources are held in the DO's memory
+ * while the merged pack streams out (no second copy); 96 MiB of sources plus
+ * a 96 MiB merged copy exceeded the isolate's 128 MB and reset it, failing
+ * every request in flight (DESIGN §22.17). Packs larger than this are not
+ * merged with each other.
+ */
+export const MAX_MERGE_INPUT_BYTES = 32 * 1024 * 1024;
 
 export interface MergeOutcome {
   /** Source packs merged this run (0 = the invariant already holds). */
@@ -414,10 +416,9 @@ export const runGeometricMergeJob = (options: {
           rewrites.push({ oid: row.oid, offset: 12 + at + head.length });
           at += head.length + row.zsize;
         }
-        const body = concatBytes(pieces);
         totalCount += rows.length;
-        bodies.push(body);
-        bodyOffset += body.length;
+        bodies.push(...pieces);
+        bodyOffset = at;
         continue;
       }
       if (
@@ -446,21 +447,14 @@ export const runGeometricMergeJob = (options: {
       return hash.digest();
     });
     const packId = yield* Effect.sync(() => bytesToHex(trailer));
-    const merged = yield* Effect.sync(() => {
-      const out = new Uint8Array(12 + bodyOffset + 20);
-      out.set(header, 0);
-      let at = 12;
-      for (const body of bodies) {
-        out.set(body, at);
-        at += body.length;
-      }
-      out.set(trailer, at);
-      return out;
-    });
+    const mergedLength = 12 + bodyOffset + 20;
 
     const key = packKey(options.repoId, packId);
+    // Streamed from the source buffers: no second, assembled copy in memory.
     yield* runR2(`merge put ${key}`)(
-      options.blobs.put(key, merged, { contentLength: merged.length }),
+      options.blobs.put(key, Stream.fromIterable([header, ...bodies, trailer]), {
+        contentLength: mergedLength,
+      }),
     );
 
     // One additive UPDATE per source: new_offset = old_offset + delta
@@ -493,7 +487,7 @@ export const runGeometricMergeJob = (options: {
     return {
       packs: sources.length,
       moved,
-      bytes: merged.length,
+      bytes: mergedLength,
       packId,
       pendingDelete: sources.map((source) => packKeyOf(options.repoId, source.id)),
       more,

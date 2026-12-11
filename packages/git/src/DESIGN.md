@@ -2096,3 +2096,101 @@ The next lever for it is more than four hashers per push: a loaded
 hasher can hold a loader binding of its own and fan a chunk out a
 second time, or a push can split its chunks across the loader and a
 Lambda. Neither is built here.
+
+
+### §22.17 One repository under agent load
+
+The A1 load (500 agents pushing one-commit branches to ONE repository,
+~8.3 pushes/s, 50 fetchers doing incremental fetches, a merge queue
+landing a batch every 30 s, on GitApprove's own 26k-object history) ran
+for 30 minutes with p95 2.8 s, 1.7% of pushes failing and 1,845 fetches
+answered HTTP 500. Workers Logs attributed every failure to the Repo DO:
+
+| failure, as logged | cause |
+| --- | --- |
+| `Durable Object's isolate exceeded its memory limit and was reset` (RPC to `stagePush`/`validatePush`/`commitPush`) | compaction and geometric merges held a pack twice in memory (`MAX_MERGE_INPUT_BYTES` 96 MiB of sources plus a 96 MiB assembled copy; compaction 32 MiB plus a copy) in the isolate that also serves every request |
+| `Durable Object is overloaded. Requests queued for too long.` (`getRepoMeta`, upload-pack) | the DO's one thread: `getRepoMeta` on the push path ran the objects aggregate (31 ms of CPU per push on this repository, a quarter of the thread at 8 pushes/s), the compaction trigger scanned the whole objects table after every push, and a bundle re-cut (closure of every ref + two passes over every object, 15–120 s) ran back to back because every push re-armed it |
+| `head snapshot write failed: BlobStoreError` (~10% of writes) | R2 accepts about one write per second to one key; every push wrote `{repoId}/head`, concurrently, so writes were throttled and could land out of order (an older ref list left in place) |
+| `ng … fetch first` on later pushes | a push whose RPC failed after it committed: the client kept its old tip |
+
+Fixes: the wire path reads repository metadata from the config row only
+(`readMeta`; `getRepoMeta` keeps the aggregate for the REST detail) and
+only the keys it uses; the compaction trigger has a partial index
+(`idx_objects_loose_blobs`); head-snapshot writes are single-flight and
+at most one per `HEAD_SNAPSHOT_SPACING_MS` (a push does not wait for
+one, so the DO-less advertisement can trail the DO by about a second);
+the bundle is re-cut by policy (`BUNDLE_MIN_NEW_OBJECTS` /
+`BUNDLE_MIN_NEW_FRACTION` new objects, no sooner than
+`BUNDLE_MIN_INTERVAL_MS` after the last cut, `BUNDLE_SETTLE_MS` after the
+push; the due time lives on the job row so another job's alarm does not
+run it early) and superseded bundles are deleted `BUNDLE_GRACE_MS` later
+(they were never deleted: the baseline run wrote ~300 MiB to R2 per cut);
+compaction and merges stream the pack they write (no assembled copy),
+with 8 MiB / 32 MiB per run; merge-only follow-up runs are spaced 10 s;
+long walks return to the event loop; failure reasons are logged
+(`describeError`: a tagged error's `reason` was dropped by `String()`).
+
+Same load, same repository shape, 30 minutes:
+
+| | `2.0.0-beta.88` + push-memory patch | this |
+| --- | --- | --- |
+| pushes | 14,766 (252 failed) | 15,030 (0 failed) |
+| push p50 / p95 / p99 | 1.05 / 2.76 / 4.06 s | 0.17 / 0.50 / 0.80 s |
+| fetches | 247,242 (1,845 HTTP 500) | 463,890 (0 failed) |
+| fetch p50 / p95 | 0.31 / 0.68 s | 0.18 / 0.33 s |
+| independent serial probe p50 / p95 | 0.88 / 1.91 s, 4/600 failed | 0.17 / 0.50 s, 0/600 failed |
+| lost or reordered | 10 (ambiguous failures) | 0 |
+
+
+### §22.18 Pruned fetch closures, and clones as bundle + increment
+
+The fetch closure walked the full tree of every new commit (the v1
+"accepted fat"): a one-line commit fetched into a clone of this
+repository sent 26 MiB, a whole snapshot. The walk now pairs each new
+commit's tree with the trees of its boundary parents (commits the client
+has): an entry equal to the boundary's entry at the same path is neither
+sent nor descended. The same fetch is 9 KiB. Shallow exchanges keep the
+plain walk.
+
+With that, a full clone whose wants the bundle does not all name is the
+bundle plus an increment (the §21.2 splice, now viable): the DO computes
+the closure of the uncovered wants against the bundle's refs, drops what
+the bundle holds (its sorted member list, `{bundle}.oids`, written at the
+cut — a pack must not carry an object twice: `index-pack --strict`, which
+`transfer.fsckObjects` turns on, refuses it), and answers with the bundle
+key and the increment's entries; the Worker streams one pack from the
+bundle's R2 bytes and the increment under a new header and trailer
+(`x-git-served-by: do-bundle:splice`). The bundle bytes never pass
+through the DO, and a stale bundle no longer sends clones to the dynamic
+path. Under the A1 load (500 branches newer than the bundle) a mirror
+clone took 1.9–3.0 s.
+
+
+### §22.19 Delta-compressed bundles, built off the Durable Object
+
+Stored objects are undeltified, so a bundle cut from them was 147.5 MiB
+for history git packs into 38 MiB. The cut now writes git's pack: the DO
+plans it (closure, where each object's bytes are, the tree-entry name it
+was reached under) and posts the plan to the Worker's internal bundle
+route through the self binding; the Worker sorts by type, name and size
+(git's order), tries each tree and blob as a delta against the 10 before
+it (`DeltaEncode.ts`, git's delta format, depth ≤ 50), keeps an
+`OFS_DELTA` entry when it is smaller than the stored form and copies the
+stored bytes otherwise, and streams the pack to a multipart upload. Rows
+come over a batched RPC (`readRowZData`); packed bytes by coalesced
+ranged reads (hence `limits.subrequests`). A client must ask for
+`ofs-delta` to be served a bundle (every git client does).
+
+The self binding runs the route on the same isolate and thread as the
+DO that called it: an early version stalled the DO for 1–2 s per chunk
+and failed requests with "overloaded" while a cut ran. The builder
+yields every ~2 MiB of content and bounds its memory (8 MiB of stored
+bytes per step, a 16 MiB window, 5 MiB upload parts).
+
+| GitApprove's history (26k objects) | before | now |
+| --- | --- | --- |
+| bundle | 147.5 MiB | 35.5 MiB (18,355 deltas), built in 43–56 s |
+| mirror clone, idle (laptop, Boston) | 10.2 s | 1.7 s (GitHub: 4.3–5.8 s, 42 MiB) |
+| mirror clone right after a push | dynamic or stale | 1.8 s (splice) |
+| mirror clone under the A1 load | — | 1.9–3.0 s (splice) |
+| incremental fetch of one commit | 26 MiB | 9 KiB |
