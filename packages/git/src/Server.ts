@@ -382,6 +382,7 @@ const makeCore = Effect.gen(function* () {
 
     const resolved = yield* Effect.result(resolveCached(owner, repo));
     if (Result.isFailure(resolved)) {
+      yield* Effect.logWarning(`git wire: resolve failed: ${resolved.failure.reason}`);
       return internalError;
     }
     const entry = resolved.success;
@@ -449,7 +450,11 @@ const makeCore = Effect.gen(function* () {
   ).pipe(
     Effect.catchTags({
       RepoNotFound: () => Effect.succeed(notFound),
-      StoreError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
+      StoreError: (error) =>
+        Effect.as(
+          Effect.logWarning(`push failed: ${error.reason}`),
+          ReceivePackHttp.failure(error.reason),
+        ),
       WireProtocolError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
       PackIngestError: (error) => Effect.succeed(ReceivePackHttp.failure(error.reason)),
     }),
