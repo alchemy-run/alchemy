@@ -135,6 +135,27 @@ const roleAttrs = () => ({
   ttl: null,
 });
 
+const backupPolicyAttrs = () => ({
+  id: "bpol_123",
+  organization: ORG,
+  database: DB_NAME,
+  name: "daily-prod",
+  displayName: "daily-prod",
+  target: "production" as const,
+  retentionValue: 7,
+  retentionUnit: "day",
+  frequencyValue: 1,
+  frequencyUnit: "day",
+  scheduleTime: "02:00",
+  scheduleDay: undefined,
+  scheduleWeek: undefined,
+  required: false,
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  lastRanAt: undefined,
+  nextRunAt: "2026-01-02T02:00:00Z",
+});
+
 const stateRow = (
   fqn: string,
   resourceType: string,
@@ -379,6 +400,89 @@ describe(
 
         expect(plan.resources.Branch!.action).toBe("update");
         expect(plan.resources.Role!.action).toBe("replace");
+      }),
+    );
+
+    test(
+      "backup policy updates in place on schedule/database settings changes and replaces on database or organization change",
+      Effect.gen(function* () {
+        const dbAttrs = databaseAttrs({});
+        const dbProps = { name: DB_NAME, clusterSize: "PS_10" as const };
+        const basePolicyProps = {
+          name: "daily-prod",
+          target: "production" as const,
+          retentionValue: 7,
+          retentionUnit: "day" as const,
+          frequencyValue: 1,
+          frequencyUnit: "day" as const,
+          scheduleTime: "02:00",
+        };
+
+        yield* seed({
+          Db: stateRow("Db", "Planetscale.PostgresDatabase", dbProps, dbAttrs),
+          Policy: stateRow(
+            "Policy",
+            "Planetscale.BackupPolicy",
+            { ...basePolicyProps, database: dbAttrs },
+            backupPolicyAttrs(),
+          ),
+        });
+
+        // Unchanged stack is a noop; forced deploy updates in place.
+        const unchangedProgram = Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", { ...basePolicyProps, database: db });
+        });
+        const steady = yield* makePlan(unchangedProgram);
+        expect(steady.resources.Db!.action).toBe("noop");
+        expect(steady.resources.Policy!.action).toBe("noop");
+
+        const forced = yield* makePlan(unchangedProgram, { force: true });
+        expect(forced.resources.Db!.action).toBe("update");
+        expect(forced.resources.Policy!.action).toBe("update");
+
+        // In-place database update + in-place policy schedule/target/retention update.
+        const inPlace = yield* Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", {
+            ...dbProps,
+            requireApprovalForDeploy: true,
+          });
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            database: db,
+            name: "weekly-dev",
+            target: "development",
+            retentionValue: 4,
+            retentionUnit: "week",
+            frequencyUnit: "week",
+            scheduleDay: 1,
+            scheduleTime: "04:00",
+          });
+        }).pipe(makePlan);
+        expect(inPlace.resources.Db!.action).toBe("update");
+        expect(inPlace.resources.Policy!.action).toBe("update");
+
+        // Changing organization replaces the policy.
+        const orgChanged = yield* Effect.gen(function* () {
+          const db = yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            database: db,
+            organization: "other-org",
+          });
+        }).pipe(makePlan);
+        expect(orgChanged.resources.Policy!.action).toBe("replace");
+
+        // Changing database replaces the policy.
+        const dbChanged = yield* Effect.gen(function* () {
+          yield* Planetscale.PostgresDatabase("Db", dbProps);
+          yield* Planetscale.BackupPolicy("Policy", {
+            ...basePolicyProps,
+            organization: ORG,
+            database: "other-db",
+          });
+        }).pipe(makePlan);
+        expect(dbChanged.resources.Policy!.action).toBe("replace");
       }),
     );
   },
