@@ -65,7 +65,13 @@ import {
 import type { BlobMultipart, UploadedPart } from "./BlobStore.ts";
 import { BlobStore, type BlobStoreShape } from "./BlobStore.ts";
 import { type HasherShape, type HashPartResult } from "./Hasher/Hasher.ts";
-import { bundleCovers, runBundleJob, type BundleInfo } from "./Jobs/Bundle.ts";
+import {
+  bundleCovers,
+  bundleUncovered,
+  hasBundleMember,
+  runBundleJob,
+  type BundleInfo,
+} from "./Jobs/Bundle.ts";
 import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compact.ts";
 import { runForkJob, snapshotStream, type SnapshotChunk } from "./Jobs/Fork.ts";
 import { runImport, type ImportSource } from "./Jobs/Import.ts";
@@ -118,7 +124,7 @@ import {
 import * as Zlib from "./Protocol/Zlib.ts";
 import { decodeStagedBatch } from "./PushWire.ts";
 import { RegistryStore, ulid } from "./RegistryObject.ts";
-import { computeClosure } from "./Store/Closure.ts";
+import { computeClosure, yieldToEventLoop } from "./Store/Closure.ts";
 import { encodeHeadSnapshot, type HeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { SPILL_PART_BYTES } from "./Store/IncomingBody.ts";
 import { headKey, packKeyOf } from "./Store/Keys.ts";
@@ -349,6 +355,15 @@ export const BUNDLE_KEY_HEADER = "x-git-bundle-key" as const;
 export const BUNDLE_HASH_HEADER = "x-git-bundle" as const;
 export const BUNDLE_COUNT_HEADER = "x-git-bundle-count" as const;
 export const BUNDLE_SIDEBAND_HEADER = "x-git-bundle-sideband" as const;
+/**
+ * Bundle + increment (DESIGN §22.18): set when the DO's answer is the
+ * bundle named by {@link BUNDLE_KEY_HEADER} PLUS this many non-delta
+ * entries in the response body (entries only: no pack header, no trailer).
+ * The Worker streams one pack from both under a rewritten header and a
+ * fresh trailer; {@link BUNDLE_SIZE_HEADER} is the bundle's byte length.
+ */
+export const BUNDLE_SPLICE_HEADER = "x-git-bundle-splice" as const;
+export const BUNDLE_SIZE_HEADER = "x-git-bundle-size" as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Errors
@@ -3738,7 +3753,67 @@ export const GitRepoLive = GitRepo.make(
             (yield* getConfig("shallow_roots")) ?? "[]",
           ) as ReadonlyArray<string>;
 
-
+          // Bundle + increment (DESIGN §22.18): a full clone whose wants the
+          // bundle does not all name is the bundle's bytes plus the objects
+          // the bundle lacks. The increment is the closure of the uncovered
+          // wants against the bundle's refs (pruned at the boundary), less
+          // anything the bundle already holds — a pack must not carry an
+          // object twice (`index-pack --strict` refuses it). The Worker
+          // streams the bundle from R2; only the increment leaves this DO.
+          const uncovered =
+            req.done && bundle !== undefined && shallowRoots.length === 0
+              ? bundleUncovered(bundle, {
+                  wants: req.wants,
+                  haves: req.haves,
+                  depth: req.depth,
+                  clientShallow: req.clientShallow,
+                })
+              : undefined;
+          if (bundle !== undefined && uncovered !== undefined && uncovered.length > 0) {
+            const members = yield* readBundleMembers(bundle);
+            const found =
+              members === undefined
+                ? null
+                : yield* blobs
+                    .head(bundle.key)
+                    .pipe(
+                      Effect.mapError((error) =>
+                        StoreError.make({ reason: `bundle: ${error.reason}` }),
+                      ),
+                    );
+            if (members !== undefined && found !== null) {
+              const increment = yield* Effect.result(
+                computeClosure({ sql, objects })({
+                  wants: uncovered,
+                  haves: bundle.refs.map((ref) => ref.oid),
+                  clientShallow: [],
+                  repoShallow: [],
+                }),
+              );
+              if (Result.isSuccess(increment)) {
+                const extra = increment.success.entries.filter(
+                  (entry) => !hasBundleMember(members, entry.oid),
+                );
+                const source =
+                  extra.length === 0
+                    ? undefined
+                    : yield* packEntryStream(extra, objects).pipe(Stream.toReadableStreamEffect());
+                return HttpServerResponse.raw(source ?? new Uint8Array(0), {
+                  status: 200,
+                  contentType: resultType,
+                  headers: {
+                    ...noCache,
+                    [BUNDLE_KEY_HEADER]: bundle.key,
+                    [BUNDLE_HASH_HEADER]: bundle.refsHash,
+                    [BUNDLE_COUNT_HEADER]: String(bundle.objectCount),
+                    [BUNDLE_SIDEBAND_HEADER]: sideband ? "1" : "0",
+                    [BUNDLE_SIZE_HEADER]: String(bundle.size),
+                    [BUNDLE_SPLICE_HEADER]: String(extra.length),
+                  },
+                });
+              }
+            }
+          }
           const closureResult = yield* Effect.result(
             computeClosure({ sql, objects })({
               wants: req.wants,
@@ -3934,6 +4009,22 @@ export const GitRepoLive = GitRepo.make(
         Effect.flatMap((meta) => (meta === undefined ? Effect.void : syncSummary(meta))),
         Effect.ignore,
       );
+
+      /** The current bundle's sorted member oids (DESIGN §22.18), cached per bundle. */
+      let bundleMembers: { readonly key: string; readonly oids: Uint8Array } | undefined;
+      const readBundleMembers = (bundle: BundleInfo) =>
+        Effect.gen(function* () {
+          if (bundleMembers?.key === bundle.key) return bundleMembers.oids;
+          const object = yield* blobs
+            .get(bundle.key.replace(/\.pack$/, ".oids"))
+            .pipe(Effect.mapError((error) => StoreError.make({ reason: `bundle members: ${error.reason}` })));
+          if (object === null) return undefined;
+          const oids = yield* object.bytes.pipe(
+            Effect.mapError((error) => StoreError.make({ reason: `bundle members: ${error.reason}` })),
+          );
+          bundleMembers = { key: bundle.key, oids };
+          return oids;
+        });
 
       const readBundle: Effect.Effect<BundleInfo | undefined, StoreError> = getConfig(
         "bundle",

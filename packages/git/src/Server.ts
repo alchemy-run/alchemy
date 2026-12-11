@@ -54,7 +54,8 @@ import { decodeDeltaBatch, encodeDeltaResults } from "./Hasher/Protocol.ts";
 import * as ReceivePackHttp from "./Http/ReceivePack.ts";
 import { bundleCovers, type BundleInfo } from "./Jobs/Bundle.ts";
 import { Operations } from "./Operations.ts";
-import { concatBytes, utf8Decode } from "./Protocol/ObjectCodec.ts";
+import { concatBytes, makeSha1, utf8Decode } from "./Protocol/ObjectCodec.ts";
+import { packHeader } from "./Protocol/PackWriter.ts";
 import { hashBounds, resolveDeltas, scanPart } from "./Protocol/PartialScan.ts";
 import { decodePktLines, flushPkt, pktText } from "./Protocol/Pkt.ts";
 import { progressMessage, pumpPackBody, wrapSideband } from "./Protocol/Sideband.ts";
@@ -64,6 +65,8 @@ import {
   BUNDLE_HASH_HEADER,
   BUNDLE_KEY_HEADER,
   BUNDLE_SIDEBAND_HEADER,
+  BUNDLE_SIZE_HEADER,
+  BUNDLE_SPLICE_HEADER,
   GitRepo,
   GitRepoLive,
   parseUploadPackRequest,
@@ -72,6 +75,68 @@ import {
 } from "./RepoObject.ts";
 import { decodeHeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { headKey } from "./Store/Keys.ts";
+
+/** A response body as a web stream, whatever shape the DO stub handed back. */
+const bodyStreamOf = (response: HttpServerResponse.HttpServerResponse): ReadableStream<Uint8Array> => {
+  const body = response.body as
+    | { readonly _tag: "Raw"; readonly body: unknown }
+    | { readonly _tag: "Uint8Array"; readonly body: Uint8Array }
+    | { readonly _tag: "Stream"; readonly stream: Stream.Stream<Uint8Array, unknown> }
+    | { readonly _tag: string };
+  switch (body._tag) {
+    case "Raw": {
+      const raw = (body as { readonly body: unknown }).body;
+      if (raw instanceof ReadableStream) return raw as ReadableStream<Uint8Array>;
+      if (raw instanceof Uint8Array) return new Response(raw as unknown as BodyInit).body!;
+      break;
+    }
+    case "Uint8Array":
+      return new Response((body as { readonly body: Uint8Array }).body as unknown as BodyInit).body!;
+    case "Stream":
+      return Stream.toReadableStream(
+        (body as { readonly stream: Stream.Stream<Uint8Array, unknown> }).stream,
+      );
+  }
+  return new Response(new Uint8Array(0)).body!;
+};
+
+/**
+ * One pack from several entry streams (DESIGN §22.18): a header naming
+ * `count` objects, each part's entries in order, and a trailer hashed over
+ * all of it. Valid because every stored entry is self-contained
+ * (`varint(type,size) + zdata`, or a ref-delta naming its base by oid).
+ */
+const splicePack = (
+  count: number,
+  parts: ReadonlyArray<ReadableStream<Uint8Array>>,
+): ReadableStream<Uint8Array> => {
+  const { readable, writable } = new IdentityTransformStream();
+  void (async () => {
+    const writer = writable.getWriter();
+    const sha = makeSha1();
+    try {
+      const header = packHeader(count);
+      sha.update(header);
+      await writer.write(header);
+      for (const part of parts) {
+        const reader = part.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value.byteLength === 0) continue;
+          sha.update(value);
+          await writer.write(value);
+        }
+      }
+      await writer.write(sha.digest());
+      await writer.close();
+    } catch (error) {
+      await writer.abort(error).catch(() => {});
+      for (const part of parts) await part.cancel(error).catch(() => {});
+    }
+  })();
+  return readable as ReadableStream<Uint8Array>;
+};
 
 /** A `Bearer` credential from the `Authorization` header (the hash route's internal secret). */
 const parseBearer = (headers: Readonly<Record<string, string | undefined>>): string | undefined => {
@@ -287,6 +352,46 @@ const makeCore = Effect.gen(function* () {
   });
 
   /**
+   * Bundle + increment (DESIGN §22.18): the bundle's entries straight from
+   * R2 (header and trailer skipped by a ranged read), then the increment
+   * the DO computed, under one header and a fresh trailer. The bundle's
+   * bytes never pass through the Durable Object.
+   */
+  const serveSplice = Effect.fn(function* (options: {
+    readonly key: string;
+    readonly refsHash: string;
+    readonly objectCount: number;
+    readonly size: number;
+    readonly extra: number;
+    readonly increment: ReadableStream<Uint8Array>;
+    readonly sideband: boolean;
+  }) {
+    const object = yield* Effect.result(
+      workerBlobs.get(options.key, { offset: 12, length: options.size - 32 }),
+    );
+    if (Result.isFailure(object) || object.success === null) {
+      yield* Effect.promise(() => options.increment.cancel().catch(() => {}));
+      return undefined;
+    }
+    const entries =
+      object.success.readable ?? Stream.toReadableStream(object.success.stream);
+    const total = options.objectCount + options.extra;
+    const pack = splicePack(total, [entries, options.increment]);
+    const nak = pktText("NAK");
+    const prefix = options.sideband
+      ? concatBytes([nak, progressMessage(`Enumerating objects: ${total}, done.`)])
+      : nak;
+    return HttpServerResponse.raw(pumpPackBody({ prefix, source: pack, sideband: options.sideband }), {
+      contentType: "application/x-git-upload-pack-result",
+      headers: {
+        "cache-control": "no-cache",
+        "x-git-served-by": "do-bundle:splice",
+        [BUNDLE_HASH_HEADER]: options.refsHash,
+      },
+    });
+  });
+
+  /**
    * The DO-less read path (DESIGN.md §21): the upload-pack
    * advertisement and bundle-covered full clones served straight from
    * the repo's head snapshot in the BlobStore — the Repo DO never
@@ -405,6 +510,20 @@ const makeCore = Effect.gen(function* () {
     const bundleKeyHeader = response.headers[BUNDLE_KEY_HEADER];
     if (bundleKeyHeader === undefined) {
       return response;
+    }
+    const spliceHeader = response.headers[BUNDLE_SPLICE_HEADER];
+    if (spliceHeader !== undefined) {
+      const served = yield* serveSplice({
+        key: bundleKeyHeader,
+        refsHash: response.headers[BUNDLE_HASH_HEADER] ?? "",
+        objectCount: Number(response.headers[BUNDLE_COUNT_HEADER] ?? "0"),
+        size: Number(response.headers[BUNDLE_SIZE_HEADER] ?? "0"),
+        extra: Number(spliceHeader),
+        increment: bodyStreamOf(response),
+        sideband: response.headers[BUNDLE_SIDEBAND_HEADER] === "1",
+      });
+      if (served === undefined) yield* Effect.logWarning(`bundle ${bundleKeyHeader} missing for a splice`);
+      return served ?? internalError;
     }
     const served = yield* serveBundle({
       key: bundleKeyHeader,

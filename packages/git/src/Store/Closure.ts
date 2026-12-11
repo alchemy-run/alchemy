@@ -27,6 +27,7 @@ import {
   type ObjectType,
   type Oid,
   type ParsedTag,
+  type TreeEntry,
 } from "../Protocol/ObjectCodec.ts";
 import {
   StoreError,
@@ -178,6 +179,19 @@ const loadParents = (
 
 const dedup = (oids: ReadonlyArray<Oid>): Array<Oid> => Array.from(new Set(oids));
 
+/** Trees read and parsed together in one step of the closure walk. */
+const TREE_SLICE = 512;
+
+/**
+ * Returns to the event loop (a macrotask, not a fiber hop) so a Durable
+ * Object can serve the requests queued behind a long walk. Its SQLite
+ * reads are synchronous; without this a whole-repository walk ran as one
+ * uninterrupted turn of the DO's single thread.
+ */
+export const yieldToEventLoop: Effect.Effect<void> = Effect.promise(
+  () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+);
+
 /** Maximum tag→target indirections tolerated before declaring corruption. */
 const MAX_TAG_CHAIN = 16;
 
@@ -281,6 +295,7 @@ export const computeClosure = (options: ClosureOptions) =>
     // the common set.
     const walkThroughHave = (oid: Oid): boolean => depth !== undefined && clientShallowSet.has(oid);
     let frontier = dedup(commitSeeds).filter((oid) => !haveSet.has(oid) || walkThroughHave(oid));
+    let lastYield = 0;
     const visited = new Set<Oid>(frontier);
     for (const oid of frontier) {
       depthOf.set(oid, 1);
@@ -325,6 +340,10 @@ export const computeClosure = (options: ClosureOptions) =>
         return yield* ManifestTooLarge.make({ count: candidateOrder.length, cap });
       }
       frontier = next;
+      if (candidateOrder.length - lastYield >= 2_000) {
+        lastYield = candidateOrder.length;
+        yield* yieldToEventLoop;
+      }
     }
 
     // ── 4. Common marking (have ancestry, generation-bounded) ───────────────
@@ -401,66 +420,129 @@ export const computeClosure = (options: ClosureOptions) =>
     }
     yield* failIfOverCap(total);
 
-    const treeQueue: Array<Oid> = [];
-    for (const commit of newCommits) {
-      treeQueue.push(commit.tree);
+    // Tree walk. Each new commit's tree is walked PAIRED with the trees of
+    // its boundary parents (parents the client already has): an entry whose
+    // oid equals the boundary parent's entry at the same path is something
+    // the client holds, so it is neither sent nor descended (DESIGN §22.18).
+    // Without this, an incremental fetch resent ~one whole snapshot of
+    // trees and blobs per fetch (the v1 "accepted fat"), and a clone could
+    // not be served as a bundle plus a small increment. Parents that are
+    // themselves new are covered by the shared visited set as before.
+    // Shallow exchanges keep the plain walk: a shallow client may lack the
+    // boundary's trees.
+    const pruneAgainstBoundary =
+      depth === undefined && clientShallowSet.size === 0 && repoShallowSet.size === 0;
+    interface TreeItem {
+      readonly tree: Oid;
+      /** Trees the client holds at the same path (boundary parents). */
+      readonly bases: ReadonlyArray<Oid>;
     }
-    for (const root of treeRoots) {
-      treeQueue.push(root);
+    let level: Array<TreeItem> = [];
+    if (pruneAgainstBoundary && common.size > 0) {
+      const boundaryParents = dedup(
+        newCommits.flatMap((c) => (parentsOf.get(c.oid) ?? []).filter((p) => common.has(p))),
+      );
+      const boundaryNodes = yield* loadCommitNodes(sql, boundaryParents);
+      for (const commit of newCommits) {
+        const bases: Array<Oid> = [];
+        for (const parent of parentsOf.get(commit.oid) ?? []) {
+          if (!common.has(parent)) continue;
+          const node = boundaryNodes.get(parent) ?? haveNodes.get(parent);
+          if (node !== undefined) bases.push(node.tree);
+        }
+        // Same tree as a boundary parent: nothing new below this commit.
+        if (bases.includes(commit.tree)) continue;
+        level.push({ tree: commit.tree, bases });
+      }
+    } else {
+      for (const commit of newCommits) level.push({ tree: commit.tree, bases: [] });
     }
-    // Level-order BFS (DESIGN §22): each level's trees are read with ONE
-    // batched statement and inflated together, instead of one SQL round
-    // trip per tree. Visitation order — and therefore the manifest — is the
-    // same breadth-first order the queue produced.
-    let level: Array<Oid> = treeQueue;
+    for (const root of treeRoots) level.push({ tree: root, bases: [] });
+    let treeWork = 0;
     while (level.length > 0) {
-      const batch: Array<Oid> = [];
-      for (const tree of level) {
-        if (visitedObjects.has(tree)) continue;
-        visitedObjects.add(tree);
-        treeOrder.push(tree);
+      const batch: Array<TreeItem> = [];
+      for (const item of level) {
+        if (visitedObjects.has(item.tree)) continue;
+        visitedObjects.add(item.tree);
+        treeOrder.push(item.tree);
         total += 1;
-        batch.push(tree);
+        batch.push(item);
       }
       yield* failIfOverCap(total);
       if (batch.length === 0) break;
-      const contents = yield* objects.readContentBatch(batch);
-      const next: Array<Oid> = [];
-      for (const tree of batch) {
-        const content = contents.get(tree);
-        if (content === undefined) {
-          return yield* StoreError.make({ reason: `tree ${tree} vanished during closure` });
+      const next: Array<TreeItem> = [];
+      // A level of a whole-history walk holds thousands of trees: read and
+      // parse it in slices so its parsed entries never sit in memory at
+      // once (a Durable Object shares one 128 MB isolate).
+      for (let at = 0; at < batch.length; at += TREE_SLICE) {
+        const slice = batch.slice(at, at + TREE_SLICE);
+        const reads = new Set<Oid>();
+        for (const item of slice) {
+          reads.add(item.tree);
+          for (const base of item.bases) reads.add(base);
         }
-        const entries = yield* parseTree(content).pipe(
-          Effect.mapError((error) =>
-            StoreError.make({ reason: `bad tree ${tree}: ${error.reason}` }),
-          ),
-        );
-        for (const entry of entries) {
-          switch (treeEntryKind(entry.mode)) {
-            case "tree":
-              if (!visitedObjects.has(entry.oid)) {
-                next.push(entry.oid);
+        const contents = yield* objects.readContentBatch(Array.from(reads));
+        const parsedOf = new Map<Oid, ReadonlyArray<TreeEntry>>();
+        const parsed = (tree: Oid) =>
+          Effect.gen(function* () {
+            const cached = parsedOf.get(tree);
+            if (cached !== undefined) return cached;
+            const content = contents.get(tree);
+            if (content === undefined) {
+              return yield* StoreError.make({ reason: `tree ${tree} vanished during closure` });
+            }
+            const entries = yield* parseTree(content).pipe(
+              Effect.mapError((error) =>
+                StoreError.make({ reason: `bad tree ${tree}: ${error.reason}` }),
+              ),
+            );
+            parsedOf.set(tree, entries);
+            return entries;
+          });
+        for (const item of slice) {
+          const entries = yield* parsed(item.tree);
+          // name → entry at this path in each boundary tree.
+          const baseEntries: Array<Map<string, TreeEntry>> = [];
+          for (const base of item.bases) {
+            const list = yield* parsed(base);
+            baseEntries.push(new Map(list.map((entry) => [entry.name, entry])));
+          }
+          for (const entry of entries) {
+            const kind = treeEntryKind(entry.mode);
+            if (kind === "commit") continue;
+            let held = false;
+            const subBases: Array<Oid> = [];
+            for (const map of baseEntries) {
+              const other = map.get(entry.name);
+              if (other === undefined) continue;
+              if (other.oid === entry.oid) {
+                held = true;
+                break;
               }
-              break;
-            case "blob":
-              if (!visitedObjects.has(entry.oid)) {
-                visitedObjects.add(entry.oid);
-                blobOrder.push(entry.oid);
-                total += 1;
-              }
-              break;
-            case "commit":
-              // gitlink (submodule) — the target commit lives in another repo
-              break;
+              if (kind === "tree" && treeEntryKind(other.mode) === "tree") subBases.push(other.oid);
+            }
+            if (held || visitedObjects.has(entry.oid)) continue;
+            if (kind === "tree") {
+              next.push({ tree: entry.oid, bases: subBases });
+            } else {
+              visitedObjects.add(entry.oid);
+              blobOrder.push(entry.oid);
+              total += 1;
+            }
           }
         }
+        yield* failIfOverCap(total);
+        // Long walks (a bundle cut, a clone) must not hold the Durable
+        // Object's only thread: let queued requests run between slices.
+        treeWork += reads.size;
+        if (treeWork >= 1_000) {
+          treeWork = 0;
+          yield* yieldToEventLoop;
+        }
       }
-      yield* failIfOverCap(total);
       level = next;
     }
 
-    // ── 7. Materialize the manifest (commits → tags → trees → blobs) ────────
     const orderedOids: Array<Oid> = [
       ...newCommits.map((c) => c.oid),
       ...tagOrder,

@@ -2140,3 +2140,27 @@ Same load, same repository shape, 30 minutes:
 | fetch p50 / p95 | 0.31 / 0.68 s | 0.18 / 0.33 s |
 | independent serial probe p50 / p95 | 0.88 / 1.91 s, 4/600 failed | 0.17 / 0.50 s, 0/600 failed |
 | lost or reordered | 10 (ambiguous failures) | 0 |
+
+
+### §22.18 Pruned fetch closures, and clones as bundle + increment
+
+The fetch closure walked the full tree of every new commit (the v1
+"accepted fat"): a one-line commit fetched into a clone of this
+repository sent 26 MiB, a whole snapshot. The walk now pairs each new
+commit's tree with the trees of its boundary parents (commits the client
+has): an entry equal to the boundary's entry at the same path is neither
+sent nor descended. The same fetch is 9 KiB. Shallow exchanges keep the
+plain walk.
+
+With that, a full clone whose wants the bundle does not all name is the
+bundle plus an increment (the §21.2 splice, now viable): the DO computes
+the closure of the uncovered wants against the bundle's refs, drops what
+the bundle holds (its sorted member list, `{bundle}.oids`, written at the
+cut — a pack must not carry an object twice: `index-pack --strict`, which
+`transfer.fsckObjects` turns on, refuses it), and answers with the bundle
+key and the increment's entries; the Worker streams one pack from the
+bundle's R2 bytes and the increment under a new header and trailer
+(`x-git-served-by: do-bundle:splice`). The bundle bytes never pass
+through the DO, and a stale bundle no longer sends clones to the dynamic
+path. Under the A1 load (500 branches newer than the bundle) a mirror
+clone took 1.9–3.0 s.
