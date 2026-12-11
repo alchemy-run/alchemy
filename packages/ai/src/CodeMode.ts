@@ -712,14 +712,29 @@ export const CodeModeEffect: Layer.Layer<CodeModeConvention, never, Eval> = Laye
  * @provides AI.Eval
  */
 export const EvalQuickJS = (
-  options: { readonly timeoutMs?: number; readonly memoryLimitBytes?: number } = {},
+  options: {
+    readonly timeoutMs?: number;
+    readonly memoryLimitBytes?: number;
+    /**
+     * Pass when bundled: the default `@earendil-works/pi-codemode/worker` is
+     * resolved next to the module that creates the sandbox.
+     */
+    readonly workerUrl?: string | URL;
+  } = {},
 ): Layer.Layer<Eval> =>
   Layer.succeed(
     Eval,
     quickJSEvaluator(
       load(async () => {
         const { CodemodeSandbox } = await import("@earendil-works/pi-codemode");
-        return new CodemodeSandbox(options);
+        const cap = options.timeoutMs ?? Number.POSITIVE_INFINITY;
+        // Pi runs programs with `start`, which takes no timeout from the
+        // sandbox, only the one it is passed: cap that at ours.
+        return new (class extends CodemodeSandbox {
+          override start(code: string, run: Parameters<CodemodeSandboxBase["start"]>[1]) {
+            return super.start(code, { ...run, timeoutMs: Math.min(run.timeoutMs ?? cap, cap) });
+          }
+        })(options);
       }),
     ),
   );

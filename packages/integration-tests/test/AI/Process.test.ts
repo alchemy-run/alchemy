@@ -1048,3 +1048,77 @@ describe("AI.Process on Pi: deleting a session", { tags: ["unit", "provider:pi"]
     { timeout: 120_000 },
   );
 });
+
+const usage = {
+  inputTokens: { total: 1, uncached: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+};
+
+const Looping = Layer.effect(
+  LanguageModel.LanguageModel,
+  LanguageModel.make({
+    generateText: () => Effect.die(new Error("Pi streams")),
+    streamText: (options) => {
+      const last = options.prompt.content.at(-1);
+      return (
+        last?.role === "tool"
+          ? Stream.make(
+              { type: "text-start", id: "t" },
+              {
+                type: "text-delta",
+                id: "t",
+                delta: last.content
+                  .flatMap((part) => (part.type === "tool-result" ? [String(part.result)] : []))
+                  .join("\n"),
+              },
+              { type: "text-end", id: "t" },
+              { type: "finish", reason: "stop", usage },
+            )
+          : Stream.make(
+              {
+                type: "tool-call",
+                id: "call-1",
+                name: "codemode",
+                params: { code: "while (true) {}" },
+                providerExecuted: false,
+              },
+              { type: "finish", reason: "tool-calls", usage },
+            )
+      ) as never;
+    },
+  }),
+);
+
+class Looper extends AI.Model<Looper>()("looper") {}
+
+describe("AI.Process on Pi: code mode", { tags: ["unit", "provider:pi"] }, () => {
+  it.live(
+    "a program that never ends is stopped at EvalQuickJS's timeout",
+    () =>
+      Effect.gen(function* () {
+        class Scripter extends (AI.Process<Scripter>()("Scripter", { description: "Script." })`
+          Add numbers from a program, with ${AI.CodeMode(Add)}.
+        `) {}
+        const scripter = yield* Scripter;
+        yield* scripter.start("ada");
+        const answer = yield* scripter.get("ada").prompt("Loop.");
+        expect(answer.text).toContain("timed out after 1000 ms");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Pi.HarnessLive,
+            AI.DefaultModel(Looper),
+            AddLive,
+            RuntimeContext.phantom,
+          ).pipe(
+            Layer.provideMerge(Looper.layer(Looping)),
+            Layer.provideMerge(
+              AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS({ timeoutMs: 1000 }))),
+            ),
+            Layer.provide(Pi.MemoryStorage),
+          ),
+        ),
+      ),
+    { timeout: 20_000 },
+  );
+});
