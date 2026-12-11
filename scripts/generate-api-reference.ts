@@ -157,6 +157,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/stripe/src",
   },
   {
+    srcRoot: "packages/polar/src",
+    providerPrefix: "Polar",
+    sourceDisplayPrefix: "packages/polar/src",
+  },
+  {
     srcRoot: "packages/cloudflare/src",
     providerPrefix: "Cloudflare",
     sourceDisplayPrefix: "packages/cloudflare/src",

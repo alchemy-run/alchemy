@@ -70,12 +70,13 @@ describe(
 
           expect(swarm.id.length).toBeGreaterThan(0);
           expect(swarm.nodeId.length).toBeGreaterThan(0);
-          expect(swarm.context).toBe("alchemy-test-dind-swarm-ctx");
+          // Resources reach the engine through the context's recorded endpoint.
+          expect(swarm.context).toEqual({ host });
           expect(swarm.managers).toBe(1);
           expect(swarm.nodes).toBe(1);
           // The service inherited the swarm's context and landed on the dind
           // engine, ordered after the swarm init.
-          expect(service.context).toBe("alchemy-test-dind-swarm-ctx");
+          expect(service.context).toEqual({ host });
           expect(service.replicas).toBe(1);
 
           // Idempotent: a second deploy converges on the same cluster.

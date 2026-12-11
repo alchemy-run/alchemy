@@ -1406,6 +1406,58 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
     { timeout: 60_000 },
   );
 
+  it.live(
+    "takes a call's deliveries at once: each source's cursor read once, each written once",
+    () => {
+      const t = countingSim();
+      return Effect.gen(function* () {
+        yield* count("a");
+        // 300 from two sources in one call, with a late and a repeated one.
+        const deliveries = [
+          ...Array.from({ length: 150 }, (_, n) => counted("a", n + 2)),
+          counted("a", 1),
+          ...Array.from({ length: 150 }, (_, n) => counted("b", n + 1)),
+          counted("b", 150),
+        ];
+        const read = t.stats.rowsRead;
+        yield* t.sim.call(COUNTS, "all", "receive", "all", deliveries);
+        // One read per source and a few for the key, not a few per delivery.
+        expect(t.stats.rowsRead - read).toBeLessThan(20);
+        yield* eventually(() => t.handled.length === 301);
+        expect(t.handled).toEqual([
+          "Counter/a#1",
+          ...Array.from({ length: 150 }, (_, n) => `Counter/a#${n + 2}`),
+          ...Array.from({ length: 150 }, (_, n) => `Counter/b#${n + 1}`),
+        ]);
+        expect(t.meta()).toMatchObject({ accepted: 301, processed: 301 });
+        expect(t.prefixed("intake:")).toEqual({ "Counter/a": 151, "Counter/b": 150 });
+        expect(t.prefixed("in:")).toEqual({});
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "is sent what an outbox staged in one call, not a call per 128",
+    () => {
+      let calls = 0;
+      const t = countingSim({
+        around: (call, run) => {
+          if (call.cls === COUNTS && call.method === "receive") calls += 1;
+          return run;
+        },
+      });
+      return Effect.gen(function* () {
+        const counters = yield* Counter;
+        const events = Array.from({ length: 1_000 }, (_, n) => new Counted({ n: n + 1 }));
+        yield* counters.import(Counter.ref("a"), events, { commandId: "bulk" });
+        yield* eventually(() => t.handled.length === 1_000);
+        expect(calls).toBeLessThanOrEqual(2);
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 60_000 },
+  );
+
   it.effect("a drain that runs longer than its lease is never joined by a second one", () => {
     const t = countingSim();
     /** Let virtual time pass, a second at a time, until `done`. */
