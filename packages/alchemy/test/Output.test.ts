@@ -307,6 +307,28 @@ describe("Output.evaluate", { tags: ["unit", "local"] }, () => {
       ),
     );
 
+    it.effect("preserves Output types across BaseExpr.pipe", () =>
+      provideState(
+        Effect.gen(function* () {
+          type IsAny<T> = 0 extends 1 & T ? true : false;
+          type AssertFalse<T extends false> = T;
+          type Equal<A, B> =
+            (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+          type AssertTrue<T extends true> = T;
+
+          const raw = new Output.LiteralExpr("hello");
+          const mapped = raw.pipe(Output.map((value: string) => value.length));
+
+          type _PipeNotAny = AssertFalse<IsAny<typeof mapped>>;
+          type _PipePreservesOutput = AssertTrue<
+            Equal<typeof mapped, Output.Output<number, never>>
+          >;
+
+          expect(yield* Output.evaluate(mapped, {})).toBe(5);
+        }),
+      ),
+    );
+
     it.effect("maps over a resource attribute", () =>
       provideState(
         Effect.gen(function* () {
