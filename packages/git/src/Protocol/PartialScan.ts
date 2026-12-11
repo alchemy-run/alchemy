@@ -37,6 +37,7 @@ import {
   inflate,
   inflateEntrySync,
   inflateExactSpan,
+  RESOLVED_ZLIB_LEVEL,
   type InflatedEntry,
 } from "./Zlib.ts";
 
@@ -104,6 +105,14 @@ export const scanPart = (
     /** Resolved content LRU budget for in-buffer delta bases. */
     readonly cacheBytes?: number | undefined;
     /**
+     * Bound on the bytes the in-buffer delta resolutions hand back (fresh
+     * zlib plus content): once spent, further deltas are reported
+     * unresolved for the caller to resolve in bounded batches. A small
+     * delta can rebuild a large object, so without it a 1 MiB chunk of
+     * 200-byte deltas against a 6 MiB file returns gigabytes (DESIGN §22.16).
+     */
+    readonly resolveBudget?: number | undefined;
+    /**
      * `buf` does NOT necessarily start at an entry boundary (a raw chunk of
      * a pack, DESIGN §22.9): find the first boundary with {@link findBoundary}
      * and scan from there. No boundary within the chunk ⇒ no entries.
@@ -154,6 +163,8 @@ export const scanPart = (
       cached += content.length;
     };
 
+    const resolveBudget = options.resolveBudget ?? Number.POSITIVE_INFINITY;
+    let resolvedBytes = 0;
     let pos = startAt;
     let count = 0;
     while (count < options.remaining && pos < buf.length) {
@@ -241,7 +252,12 @@ export const scanPart = (
         });
         remember(offset, oid, type, payload);
       } else {
-        const found = baseOffset !== undefined ? byOffset.get(baseOffset) : byOid.get(baseOid!);
+        const found =
+          resolvedBytes >= resolveBudget
+            ? undefined
+            : baseOffset !== undefined
+              ? byOffset.get(baseOffset)
+              : byOid.get(baseOid!);
         if (found === undefined) {
           unresolved.push({
             offset,
@@ -266,9 +282,10 @@ export const scanPart = (
             });
           }
           const oid = hashObjectSync(found.type, content);
-          const zdata = yield* deflate(content).pipe(
+          const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
             Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
           );
+          resolvedBytes += zdata.length + (found.type === 3 ? 0 : content.length);
           entries.push({
             oid,
             type: found.type,
@@ -487,7 +504,7 @@ export const hashBounds = (
         });
       }
       const oid = hashObjectSync(found.type, content);
-      const zdata = yield* deflate(content).pipe(
+      const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
         Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
       );
       entries.push({
@@ -663,7 +680,7 @@ export const resolveDeltas = (
         });
       }
       const oid = hashObjectSync(job.type, content);
-      const zdata = yield* deflate(content).pipe(
+      const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
         Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
       );
       out.push({

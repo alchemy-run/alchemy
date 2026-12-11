@@ -2096,3 +2096,132 @@ The next lever for it is more than four hashers per push: a loaded
 hasher can hold a loader binding of its own and fan a chunk out a
 second time, or a push can split its chunks across the loader and a
 Lambda. Neither is built here.
+
+### §22.16 Bounded push memory
+
+The pump above held the whole body in memory until the delta rounds
+ended (every span read went to the retained parts), one JS object per
+entry with every tree's and commit's content and every resolved delta's
+fresh zlib, and each chunk's scan result for as long as `chunks` lived.
+In a 128 MB Worker that capped a push at about 10–16 MiB of a typical
+history (vite's 74 MiB, 115k-object history and GitApprove's 42 MiB one
+died with `exceededMemory`), and a single blob at about 30–40 MiB.
+
+What a spilled push now holds, and the bound:
+
+| | bound |
+| --- | --- |
+| body read ahead of what the consumer still needs | `PUMP_AHEAD_BYTES` (2 MiB) + a straddler being stitched |
+| body buffered ahead of the pump | `PUSH_BACKPRESSURE_BYTES` (2 MiB) |
+| chunk payloads | dropped once settled and handed to their part's upload; one part upload in flight |
+| per-entry facts | `EntryIndex` / `OidMap` typed arrays (~70 B an entry); no content |
+| one scan call | 1 MiB chunks (`HasherInline`), `RESOLVE_BUDGET_BYTES` of in-chunk resolutions, `SCAN_CACHE_BYTES` of bases |
+| resolved blobs and delta-resolved trees/commits | written every `RESOLVED_FLUSH_BYTES` (4 MiB): blobs to resolved packs (rows point in), the rest to scratch objects deleted when ingest ends |
+| delta rounds | after the spill completes: deltas and bases by coalesced ranged reads (`RANGE_READ_BYTES` 1 MiB), `DELTA_SEGMENT_BYTES` per segment, `BASE_CACHE_BYTES` (4 MiB) of bases |
+| a non-delta blob over `STREAM_ENTRY_BYTES` | inflated and hashed as it streams (`makeStreamInflater`), never whole |
+| staging | `STAGE_BATCH_BYTES` (4 MiB) batches, one RPC in flight per push |
+
+Two workerd specifics mattered as much as the pipeline. Inflate output
+there can be a view into a larger chunk, so every small tree a scan
+inflated pinned the whole chunk (`exactBytes` copies it out); and an
+entry inflate is offered a window bounded by zlib's worst case for the
+declared size instead of the rest of the chunk.
+
+The copy has to be `Uint8Array.prototype.slice`: workerd's engine
+returns a Node `Buffer`, whose own `slice` is a view. With
+`output.slice()` every tree kept its own 16 KiB, and a pack laid out as
+GitHub serves it (13,500 undeltified trees in 4 MiB; vite `main` pushed
+from a fresh `git clone --mirror`) ran out of memory on every attempt,
+while the same commits from a locally repacked clone passed. With the
+real copy that push passes with 72 MiB of ballast held for its whole
+duration. Bun's zlib returns exact buffers, so local profiles under Bun
+do not show the difference.
+
+Measured on a throwaway Cloudflare deployment (Workers Paid, plain
+`git push` from a laptop, `HasherInline`, with the iterative commit
+generations of the companion fix, which vite's push needs), each in one
+push, `git fsck --strict` clean on a clone and refs identical. On
+`2.0.0-beta.88` every one of them failed with `exceededMemory`:
+
+| push | body | objects | wall | CPU |
+| --- | --- | --- | --- | --- |
+| GitApprove history, 11 refs | 42 MiB | 26k | 41 s | 14 s |
+| vite `main` | 71 MiB | 115k | 101 s | 36 s |
+| vitest, 550 refs | 76 MiB | 105k | 80 s | 34 s |
+| tailwindcss `main` | 90 MiB | 55k | 125 s | 46 s |
+| one 60 MiB random file | 60 MiB | 3 | 7 s | 5 s |
+| one 63 MiB random file | 63 MiB | 3 | 7 s | 6 s |
+
+Most of the wall time of a history push is the delta rounds: every
+cross-chunk delta's base comes back by ranged read, and every resolved
+blob is re-deflated into the resolved pack (vite: 52k rounds deltas,
+304 MB of resolved packs). A blob over `MAX_OBJECT_SIZE` is refused at
+its header.
+
+### §22.20 Depth-first delta resolution
+
+Measured on GitApprove's history (42 MiB, 26k objects, 11 refs), most of
+a large push was the delta rounds after the spill, not the receive or the
+scan: upload and scan 8.0 s, rounds 48.0 s of a 58.4 s push (Worker CPU
+17.3 s). The 12,421 deltas whose base lay in another scan chunk were
+resolved one depth level per round: each round wrote what it resolved to
+R2 (43 resolved packs, 107 MB, plus 11 MB of scratch trees) and read it
+back by range as the next level's bases (2,003 ranged reads), so the time
+was R2 round trips, not CPU (the same ingest with instant storage took
+7.5 s locally).
+
+The rounds are replaced by git's index-pack order. After the spill, the
+unresolved deltas form a forest: OFS bases and identified REF bases are
+linked as children up front; a REF base that is itself an unresolved
+delta is matched when its oid appears; one in no entry is a thin base,
+read from the live store after the pack's own bases. Each base with
+children (an entry of the wire pack, or an object the scan resolved and
+wrote) is read once, in storage order, by coalesced ranged reads a batch
+ahead of the resolution (`RESOLVE_BATCH_BYTES`); its children are applied
+while its content is in hand, and each child's content stays on a stack
+for its own children. Nothing resolved here is read back as a base.
+
+| bound | |
+| --- | --- |
+| deltas kept from the scan | `DELTA_RETAIN_BYTES` (4 MiB, in 1 MiB slabs); the rest are read with the batch that needs them, or, past it, with the deltas the walk reaches next (`RESOLVE_BATCH_BYTES` per read set) |
+| contents on the stack | `RESOLVE_STACK_BYTES` (6 MiB); a base is released as soon as its last child is computed, so a chain holds one content at a time; past the bound the frames needed last drop theirs and are re-derived from the nearest frame that kept one (or the base, re-inflated) |
+| a leaf blob's result | written into one reused buffer up to `RESOLVE_REUSE_BYTES` (it is only hashed and compressed) |
+| results waiting for staging | `RESOLVE_OUT_BYTES` (1 MiB) or 256 objects |
+| chain depth | `MAX_RESOLVE_DEPTH` (4095, git's own `pack.depth` maximum) |
+
+Thin pushes resolve the same way (their live bases arrive last), and an
+unspilled push reads its bases and deltas from memory.
+
+Resolved objects are still compressed for storage. Lower zlib levels were
+measured on Cloudflare and rejected: on workerd, level 1 saved about 2 s
+of a 13 s push for 46% more bytes (155.7 MB of resolved packs against
+106.8 MB), and levels 3 and 4 cost more CPU than level 6 (scan 11–12 s
+against 5.6–7.3 s). `RESOLVED_ZLIB_LEVEL` stays 6.
+
+R2 answered bursts of ingest writes with occasional `(10043)` internal
+errors, each of which failed a whole push; byte-array puts and part
+uploads now retry up to `R2_WRITE_ATTEMPTS` (4) times with exponential
+backoff from 200 ms.
+
+Measured on a throwaway deployment of the spike host (Workers Paid,
+plain `git push` from a laptop in Boston, the same day for both builds;
+client wall / Worker CPU; `git fsck --strict` clean and refs identical on
+a mirror clone of every completed push):
+
+| push | before | after |
+| --- | --- | --- |
+| GitApprove history (42 MiB, 26k objects) | 50.2–58.4 s / 16.7–19.8 s | 21.9–29.2 s / 13.1–15.0 s (rounds 38.8–48.0 s → 10.3–10.9 s, 2,003 → 245 ranged reads) |
+| vitest, 550 refs (76 MiB, 105k) | 124.4 s / 58.2 s | 66.0–99.3 s / 36–77 s (upload alone 13–41 s) |
+| tailwindcss `main` (90 MiB, 55k) | 146.4 s / 74.9 s | 69.8–71.8 s / 47–51 s |
+| vite `main` (71 MiB, 115k) | `exceededMemory` at ~35 s | `exceededMemory` at ~35 s |
+
+Pushes of 70–90 MiB are at the edge of the Worker's 128 MB on both
+builds: on that day vite failed with `exceededMemory` on every attempt
+with either build (it had passed once, in 104 s, the day before), and
+tailwindcss and vitest each failed on some attempts with this build before
+its buffers were trimmed to the bounds above (one of those overlapped
+another repository's bundle cut, which can run in the same isolate
+through the self binding). Local profiles of the two builds peak
+at the same live memory; what workerd holds beyond them was not found.
+Bounding push memory with real headroom at that size is the open item;
+GitApprove's history and smaller pushes are far from it.
