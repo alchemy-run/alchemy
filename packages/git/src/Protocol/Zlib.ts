@@ -43,11 +43,13 @@ export interface InflatedEntry {
  * engine's output can be a view into a larger chunk (workerd's node:zlib
  * hands back a slice of its output chunk): kept as is, every small tree a
  * scan inflates would pin the whole chunk, and a chunk of 5,000 trees
- * pinned far more than a Worker has (DESIGN §22.16).
+ * pinned far more than a Worker has (DESIGN §22.16). The copy must be
+ * `Uint8Array.prototype.slice`: the engine hands back a `Buffer`, whose
+ * own `slice` is a view, so `output.slice()` would copy nothing.
  */
 const exactBytes = (output: Uint8Array): Uint8Array =>
   output.byteLength + 4096 < output.buffer.byteLength
-    ? output.slice()
+    ? Uint8Array.prototype.slice.call(output)
     : new Uint8Array(output.buffer, output.byteOffset, output.length);
 
 /** Feed granularity for the streaming inflater. */

@@ -2127,6 +2127,16 @@ inflated pinned the whole chunk (`exactBytes` copies it out); and an
 entry inflate is offered a window bounded by zlib's worst case for the
 declared size instead of the rest of the chunk.
 
+The copy has to be `Uint8Array.prototype.slice`: workerd's engine
+returns a Node `Buffer`, whose own `slice` is a view. With
+`output.slice()` every tree kept its own 16 KiB, and a pack laid out as
+GitHub serves it (13,500 undeltified trees in 4 MiB; vite `main` pushed
+from a fresh `git clone --mirror`) ran out of memory on every attempt,
+while the same commits from a locally repacked clone passed. With the
+real copy that push passes with 72 MiB of ballast held for its whole
+duration. Bun's zlib returns exact buffers, so local profiles under Bun
+do not show the difference.
+
 Measured on a throwaway Cloudflare deployment (Workers Paid, plain
 `git push` from a laptop, `HasherInline`, with the iterative commit
 generations of the companion fix, which vite's push needs), each in one
