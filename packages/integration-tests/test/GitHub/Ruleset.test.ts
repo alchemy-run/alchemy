@@ -26,6 +26,7 @@ const fixtureNames = [
   "alchemy-pr-1570-ruleset-replace-b",
   "alchemy-pr-1570-ruleset-adopt",
   "alchemy-pr-1570-ruleset-legacy-rules",
+  "alchemy-pr-1570-ruleset-copilot-review",
 ];
 
 // Retain public fixtures: the gh token lacks delete_repo, and private rulesets are plan-gated.
@@ -406,6 +407,60 @@ test.provider(
       expect(yield* getRuleset(repoB, replaced.rulesetId)).toBeUndefined();
       expect(yield* getRulesets(repoA)).toEqual([]);
       expect(yield* getRulesets(repoB)).toEqual([]);
+      yield* stack.destroy();
+    }),
+  { tags: ["provider:github", "provider:github:repository", "provider:github:ruleset", "live"] },
+);
+
+test.provider(
+  "requests Copilot code review through a ruleset rule",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const repo = fixtureNames[6]!;
+      const deploy = (copilotCodeReview: GitHub.RulesetProps["copilotCodeReview"]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const fixture = yield* repository(repo);
+            return yield* GitHub.Ruleset("CopilotReview", {
+              owner,
+              repository: repoName(fixture),
+              name: "copilot review",
+              conditions: { include: ["~DEFAULT_BRANCH"] },
+              deletion: true,
+              copilotCodeReview,
+            }).pipe(destroy());
+          }),
+        );
+      const copilotRule = (rulesetId: number) =>
+        Effect.map(getRuleset(repo, rulesetId), (ruleset) =>
+          ruleset?.rules?.find((rule) => rule.type === "copilot_code_review"),
+        );
+
+      // An empty rule converges to GitHub's defaults.
+      const created = yield* deploy({});
+      expect(yield* copilotRule(created.rulesetId)).toEqual({
+        type: "copilot_code_review",
+        parameters: { review_on_push: false, review_draft_pull_requests: false },
+      });
+
+      const updated = yield* deploy({ reviewOnPush: true, reviewDraftPullRequests: true });
+      expect(updated.rulesetId).toBe(created.rulesetId);
+      expect(yield* copilotRule(created.rulesetId)).toEqual({
+        type: "copilot_code_review",
+        parameters: { review_on_push: true, review_draft_pull_requests: true },
+      });
+
+      // Dropping the prop removes the rule and keeps the others.
+      const removed = yield* deploy(undefined);
+      expect(removed.rulesetId).toBe(created.rulesetId);
+      expect(yield* copilotRule(created.rulesetId)).toBeUndefined();
+      expect((yield* getRuleset(repo, created.rulesetId))?.rules?.map((rule) => rule.type)).toEqual(
+        ["deletion"],
+      );
+
+      yield* stack.deploy(repository(repo));
+      expect(yield* getRulesets(repo)).toEqual([]);
       yield* stack.destroy();
     }),
   { tags: ["provider:github", "provider:github:repository", "provider:github:ruleset", "live"] },
