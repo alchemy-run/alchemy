@@ -79,7 +79,7 @@ export interface WorkerdWorkerBridgeOptions<Runtime extends WorkerRuntimeContext
     context: cf.ExecutionContext,
     env: Record<string, unknown>,
     built: WorkerBuild<any, Runtime>,
-  ) => Layer.Layer<never>;
+  ) => Context.Context<never> | Layer.Layer<never>;
 }
 
 /**

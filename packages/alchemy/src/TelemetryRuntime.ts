@@ -333,6 +333,88 @@ export const configuredDestinations: Effect.Effect<ResolvedDestination[]> = Effe
   },
 );
 
+const buildExporterLayerFromTargets = (
+  {
+    traces,
+    logs,
+    metrics,
+  }: {
+    readonly traces: ResolvedSignal[];
+    readonly logs: ResolvedSignal[];
+    readonly metrics: ResolvedSignal[];
+  },
+  options?: {
+    exportInterval?: Duration.Input;
+    shutdownTimeout?: Duration.Input;
+    maxBatchSize?: number;
+  },
+) =>
+  Effect.gen(function* () {
+    const resource = yield* defaultResource;
+    const routes = new Map<string, ResolvedSignal[]>();
+    const layers: Layer.Layer<never, never, any>[] = [];
+    if (traces.length > 0) {
+      routes.set(SENTINEL.traces, traces);
+      layers.push(
+        OtlpTracer.layer({
+          url: SENTINEL.traces,
+          resource,
+          exportInterval: options?.exportInterval,
+          maxBatchSize: options?.maxBatchSize,
+          shutdownTimeout: options?.shutdownTimeout,
+        }),
+      );
+    }
+    if (logs.length > 0) {
+      routes.set(SENTINEL.logs, logs);
+      layers.push(
+        OtlpLogger.layer({
+          url: SENTINEL.logs,
+          resource,
+          exportInterval: options?.exportInterval,
+          maxBatchSize: options?.maxBatchSize,
+          shutdownTimeout: options?.shutdownTimeout,
+        }),
+      );
+    }
+    if (metrics.length > 0) {
+      routes.set(SENTINEL.metrics, metrics);
+      layers.push(
+        OtlpMetrics.layer({
+          url: SENTINEL.metrics,
+          resource,
+          exportInterval: options?.exportInterval,
+          shutdownTimeout: options?.shutdownTimeout,
+        }).pipe(
+          // Metrics go out as protobuf: OTLP/HTTP receivers must accept
+          // it, while JSON is optional and some reject it on /v1/metrics
+          // (Axiom answers 415 Unsupported Media Type).
+          Layer.provide(OtlpSerialization.layerProtobuf),
+        ),
+      );
+    }
+    return Layer.mergeAll(...(layers as [Layer.Layer<never>])).pipe(
+      Layer.provide(OtlpSerialization.layerJson),
+      Layer.provide(fanoutClient(routes)),
+    );
+  });
+
+const resolveDestinationTargets = (
+  destinations: readonly ResolvedDestination[],
+  withoutMetrics?: boolean,
+) => {
+  const targets = (signal: keyof ResolvedDestination) =>
+    destinations.flatMap((destination) => {
+      const resolved = destination[signal];
+      return resolved !== undefined ? [resolved] : [];
+    });
+  return {
+    traces: targets("traces"),
+    logs: targets("logs"),
+    metrics: withoutMetrics ? [] : targets("metrics"),
+  };
+};
+
 const makeExporterLayer = (options?: {
   exportInterval?: Duration.Input;
   shutdownTimeout?: Duration.Input;
@@ -343,65 +425,18 @@ const makeExporterLayer = (options?: {
 }): TelemetryLayer =>
   Layer.unwrap(
     Effect.gen(function* () {
-      const destinations = yield* configuredDestinations;
-      const targets = (signal: keyof ResolvedDestination) =>
-        destinations.flatMap((destination) => {
-          const resolved = destination[signal];
-          return resolved !== undefined ? [resolved] : [];
-        });
-      const traces = targets("traces");
-      const logs = targets("logs");
-      const metrics = options?.withoutMetrics ? [] : targets("metrics");
-      if (traces.length === 0 && logs.length === 0 && metrics.length === 0) {
+      const resolved = resolveDestinationTargets(
+        yield* configuredDestinations,
+        options?.withoutMetrics,
+      );
+      if (
+        resolved.traces.length === 0 &&
+        resolved.logs.length === 0 &&
+        resolved.metrics.length === 0
+      ) {
         return Layer.empty;
       }
-      const resource = yield* defaultResource;
-      const routes = new Map<string, ResolvedSignal[]>();
-      const layers: Layer.Layer<never, never, any>[] = [];
-      if (traces.length > 0) {
-        routes.set(SENTINEL.traces, traces);
-        layers.push(
-          OtlpTracer.layer({
-            url: SENTINEL.traces,
-            resource,
-            exportInterval: options?.exportInterval,
-            maxBatchSize: options?.maxBatchSize,
-            shutdownTimeout: options?.shutdownTimeout,
-          }),
-        );
-      }
-      if (logs.length > 0) {
-        routes.set(SENTINEL.logs, logs);
-        layers.push(
-          OtlpLogger.layer({
-            url: SENTINEL.logs,
-            resource,
-            exportInterval: options?.exportInterval,
-            maxBatchSize: options?.maxBatchSize,
-            shutdownTimeout: options?.shutdownTimeout,
-          }),
-        );
-      }
-      if (metrics.length > 0) {
-        routes.set(SENTINEL.metrics, metrics);
-        layers.push(
-          OtlpMetrics.layer({
-            url: SENTINEL.metrics,
-            resource,
-            exportInterval: options?.exportInterval,
-            shutdownTimeout: options?.shutdownTimeout,
-          }).pipe(
-            // Metrics go out as protobuf: OTLP/HTTP receivers must accept
-            // it, while JSON is optional and some reject it on /v1/metrics
-            // (Axiom answers 415 Unsupported Media Type).
-            Layer.provide(OtlpSerialization.layerProtobuf),
-          ),
-        );
-      }
-      return Layer.mergeAll(...(layers as [Layer.Layer<never>])).pipe(
-        Layer.provide(OtlpSerialization.layerJson),
-        Layer.provide(fanoutClient(routes)),
-      );
+      return yield* buildExporterLayerFromTargets(resolved, options);
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Invalid telemetry configuration; telemetry disabled", cause).pipe(
@@ -431,10 +466,12 @@ const makeExporterLayer = (options?: {
  * A malformed configuration degrades to `Layer.empty` with a warning
  * instead of failing the event.
  */
-export const fromBoundConfig: TelemetryLayer = makeExporterLayer({
+const eventExporterOptions = {
   exportInterval: "1 hour",
   shutdownTimeout: "10 seconds",
-});
+} as const;
+
+export const fromBoundConfig: TelemetryLayer = makeExporterLayer(eventExporterOptions);
 
 /**
  * The process-runtime half of the binding: same bound-value resolution with
@@ -471,6 +508,25 @@ export const Telemetry = Context.Reference<TelemetryLayer>("alchemy/Telemetry", 
 
 const reference = Telemetry;
 
+const emptyBoundContexts = new WeakSet<Context.Context<never>>();
+
+/**
+ * Synchronously checks whether `fromBoundConfig` has already resolved to no
+ * configured destinations for `context` and no custom override or base layer
+ * is present, allowing runtime bridges to skip per-event telemetry building.
+ *
+ * @internal
+ */
+export const hasCachedEmptyTelemetry = (
+  context: Context.Context<never>,
+  override?: TelemetryLayer,
+  base?: TelemetryLayer,
+): boolean =>
+  override === undefined &&
+  base === undefined &&
+  emptyBoundContexts.has(context) &&
+  Context.get(context, reference) === fromBoundConfig;
+
 /**
  * Build the configured {@link Telemetry} Layer into an event's request
  * scope, returning the Context of telemetry services to provide to the
@@ -504,6 +560,42 @@ export const buildEventTelemetry = (
 ): Effect.Effect<Context.Context<never>> =>
   Effect.suspend(() => {
     const bound = base ?? Context.get(context, reference);
+    if (bound === fromBoundConfig) {
+      if (emptyBoundContexts.has(context)) {
+        return override === undefined
+          ? Effect.succeed(Context.empty())
+          : Layer.buildWithScope(override, scope);
+      }
+      return Effect.gen(function* () {
+        const resolved = yield* configuredDestinations.pipe(
+          Effect.map((destinations) => resolveDestinationTargets(destinations)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Invalid telemetry configuration; telemetry disabled", cause).pipe(
+              Effect.as({
+                traces: [] as ResolvedSignal[],
+                logs: [] as ResolvedSignal[],
+                metrics: [] as ResolvedSignal[],
+              }),
+            ),
+          ),
+        );
+        if (
+          resolved.traces.length === 0 &&
+          resolved.logs.length === 0 &&
+          resolved.metrics.length === 0
+        ) {
+          emptyBoundContexts.add(context);
+          return override === undefined
+            ? Context.empty()
+            : yield* Layer.buildWithScope(override, scope);
+        }
+        const boundLayer = yield* buildExporterLayerFromTargets(resolved, eventExporterOptions);
+        return yield* Layer.buildWithScope(
+          override === undefined ? boundLayer : Layer.mergeAll(boundLayer, override),
+          scope,
+        );
+      });
+    }
     return Layer.buildWithScope(
       override === undefined ? bound : Layer.mergeAll(bound, override),
       scope,
