@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { InferEnv } from "@alchemy.run/cloudflare/Workers/InferEnv";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Data from "effect/Data";
@@ -7,8 +8,23 @@ import * as HttpClient from "effect/http/HttpClient";
 import type { HttpClientResponse } from "effect/http/HttpClientResponse";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { SECRET_VALUE } from "./fixtures/secret.ts";
+import { ApiKey, SECRET_VALUE } from "./fixtures/secret.ts";
 import Stack from "./fixtures/stack.ts";
+
+// Compile-time: a SecretsStore.Secret (direct, Effect-wrapped, or lookup) in
+// `env` is typed as Cloudflare's runtime SecretsStoreSecret (#1616).
+type SecretEnv = InferEnv<{
+  DIRECT: Cloudflare.SecretsStore.Secret;
+  EFFECT: typeof ApiKey;
+  LOOKUP: ReturnType<typeof Cloudflare.SecretsStore.Secret.lookup>;
+}>;
+type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+const _directSecret: AssertExact<SecretEnv["DIRECT"], SecretsStoreSecret> = true;
+const _effectSecret: AssertExact<SecretEnv["EFFECT"], SecretsStoreSecret> = true;
+const _lookupSecret: AssertExact<SecretEnv["LOOKUP"], SecretsStoreSecret> = true;
+void _directSecret;
+void _effectSecret;
+void _lookupSecret;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
