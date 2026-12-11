@@ -90,7 +90,8 @@ export const RulesetProvider = () =>
               deleteFirst: !("repositoryId" in news) || news.name !== undefined,
             } as const;
           }
-          if (news.repositoryId !== olds.repositoryId) return { action: "replace" } as const;
+          if (news.repositoryId !== olds.repositoryId)
+            return { action: "replace", deleteFirst: false } as const;
         }),
         read: Effect.fn(function* ({ id, olds, output, previous, deleteFirst }) {
           if (output) return yield* find(output);

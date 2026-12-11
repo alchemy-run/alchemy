@@ -1,10 +1,12 @@
 import * as GitHub from "@alchemy.run/github";
+import { config } from "@alchemy.run/github/Credentials";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import { mockGitHub, scopedToOwner } from "./scope.ts";
 
@@ -50,7 +52,15 @@ const { test: offline } = Test.make({
         throw new Error(`Unexpected GitHub request: ${init?.method} ${address}`);
     }
     return Response.json({ message: "Not Found" }, { status: 404 });
-  }).pipe(Layer.provideMerge(GitHub.providers({ baseUrl: "github.com" }))),
+  }).pipe(
+    Layer.provideMerge(GitHub.providers({ baseUrl: "github.com" })),
+    Layer.merge(
+      Layer.succeed(
+        GitHub.Credentials,
+        Effect.succeed(config(Redacted.make("test-token"), "https://API.GITHUB.COM:443")),
+      ),
+    ),
+  ),
 });
 
 offline.provider(

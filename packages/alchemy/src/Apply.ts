@@ -1321,7 +1321,15 @@ const executeNode = (
             : undefined;
       const identityFromProps =
         typeof identityConfig === "function"
-          ? identityConfig
+          ? (props: Record<string, unknown>, generationId: string) =>
+              identityConfig(props).pipe(
+                provideLifecycleScope({
+                  logicalId,
+                  fqn,
+                  instanceId: generationId,
+                  type: node.resource.Type,
+                }),
+              )
           : typeof identityConfig === "object"
             ? (props: Record<string, unknown>) => Effect.succeed(props[identityConfig.prop])
             : undefined;
@@ -1345,7 +1353,7 @@ const executeNode = (
                 : identityFromProps &&
                     old.props !== undefined &&
                     (old.attr !== undefined || recoverable)
-                  ? yield* identityFromProps(old.props)
+                  ? yield* identityFromProps(old.props, old.instanceId)
                   : undefined;
             if (oldIdentity === identity) {
               return yield* new ReplacementIdentityPendingCleanup({
@@ -1366,7 +1374,7 @@ const executeNode = (
         key === undefined ? Effect.void : validateIdentity(observed[key]);
       const validateRequestedIdentity = Effect.fn(function* (props: Record<string, unknown>) {
         if (node.deleteFirst || identityFromProps === undefined) return;
-        yield* validateIdentity(yield* identityFromProps(props));
+        yield* validateIdentity(yield* identityFromProps(props, instanceId));
       });
 
       // ── replacement admission ──

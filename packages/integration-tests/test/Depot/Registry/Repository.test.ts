@@ -14,13 +14,16 @@ import * as Stream from "effect/Stream";
 import { enabled, test } from "../setup.ts";
 
 const Destination =
-  Resource<Resource<"Test.DepotDestination", {}, { repository: string }>>("Test.DepotDestination");
+  Resource<Resource<"Test.DepotDestination", { repository: string }, { repository: string }>>(
+    "Test.DepotDestination",
+  );
 const policies = new Map<string, Api.RetentionPolicy>();
+let rejectDelete = false;
 const { test: offline } = Test.make({
   providers: Layer.mergeAll(
     Depot.providers().pipe(Layer.provide(Depot.fromToken(Redacted.make("test-token"), "test-org"))),
     Provider.succeed(Destination, {
-      reconcile: () => Effect.succeed({ repository: "team/next" }),
+      reconcile: ({ news }) => Effect.succeed(news),
       delete: () => Effect.void,
     }),
     Layer.succeed(
@@ -38,6 +41,12 @@ const { test: offline } = Test.make({
               return Response.json({ policy });
             }
             case "DeleteRetentionPolicy":
+              if (rejectDelete) {
+                return Response.json(
+                  { code: "permission_denied", message: "Forbidden" },
+                  { status: 403 },
+                );
+              }
               policies.delete(repository);
               return Response.json({});
             default:
@@ -67,7 +76,7 @@ offline.provider(
       const refused = yield* stack
         .deploy(
           Effect.gen(function* () {
-            const target = yield* Destination("Destination", {});
+            const target = yield* Destination("Destination", { repository: next });
             return yield* policy(target.repository);
           }),
         )
@@ -76,7 +85,34 @@ offline.provider(
       expect(policies.get(previous)?.keepCount).toBe(20);
       expect(policies.get(next)?.keepCount).toBe(100);
 
-      yield* stack.deploy(policy(next));
+      const vacant = "team/vacant";
+      const vacantTarget = Destination("VacantDestination", { repository: vacant });
+      rejectDelete = true;
+      const interrupted = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            const target = yield* vacantTarget;
+            return yield* policy(target.repository);
+          }),
+        )
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              rejectDelete = false;
+            }),
+          ),
+          Effect.flip,
+        );
+      expect(interrupted._tag).toBe("Forbidden");
+      expect(policies.get(previous)?.keepCount).toBe(20);
+      expect(policies.has(vacant)).toBe(false);
+
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* vacantTarget;
+          return yield* policy(next);
+        }),
+      );
       expect(policies.has(previous)).toBe(false);
       expect(policies.get(next)?.keepCount).toBe(20);
       yield* stack.destroy();

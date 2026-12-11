@@ -66,7 +66,8 @@ export const RetentionPolicyProvider = () =>
         diff: Effect.fn(function* ({ olds, news }) {
           if (!("repository" in news) || !isResolved(news.repository))
             return { action: "replace", deleteFirst: true } as const;
-          if (olds.repository !== news.repository) return { action: "replace" } as const;
+          if (olds.repository !== news.repository)
+            return { action: "replace", deleteFirst: false } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           const policy = yield* find(olds);

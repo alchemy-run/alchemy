@@ -89,7 +89,8 @@ export const AssignmentProvider = () =>
           const { profileId: _, ...scope } = news;
           if (!isResolved<AssignmentScope>(scope))
             return { action: "replace", deleteFirst: true } as const;
-          if (scopeKey(olds) !== scopeKey(scope)) return { action: "replace" } as const;
+          if (scopeKey(olds) !== scopeKey(scope))
+            return { action: "replace", deleteFirst: false } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           const current = yield* find(olds);
