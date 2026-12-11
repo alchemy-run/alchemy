@@ -23,6 +23,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Tool as AiTool, type Prompt, type Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -80,7 +81,6 @@ const stopOf = (
 const systemOf = (messages: ReadonlyArray<Message>) => {
   const text: string[] = [];
   const sections = new Map<string, string>();
-  const tools = new Map<string, PiTool>();
   for (const message of messages) {
     if (message.role !== "system") continue;
     const content =
@@ -92,10 +92,13 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
       if (section === null) sections.delete(name);
       else sections.set(name, section);
     }
-    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
   }
-  return { prompt: [...text, ...sections.values()].join("\n\n"), tools: [...tools.values()] };
+  // Pi's own replay: it writes a changed tool as a removal and an addition in
+  // one message, and applies the removal first.
+  return {
+    prompt: [...text, ...sections.values()].join("\n\n"),
+    tools: getCurrentTools(messages),
+  };
 };
 
 const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
