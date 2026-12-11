@@ -22,13 +22,20 @@ export type TempCredentialsAction = r2.TemporaryCredentialsCreateRequestActionsI
 /** Bind-time configuration for {@link TempCredentials}. */
 export interface TempCredentialsOptions {
   /**
-   * Maximum permission level granted to the host's parent API token for this
-   * bucket (`Workers R2 Storage Bucket Item Read` and/or `Write`).
+   * Maximum S3 credential access level allowed on this binding (`"read"` or
+   * `"read-write"`).
    *
    * Temporary credentials created at runtime cannot exceed this scope:
    * `"read"` only permits read-only credentials (`"object-read-only"`,
    * `"admin-read-only"`, or read-only S3 actions). Pass `"read-write"` when
    * minting read-write temporary credentials.
+   *
+   * Note that calling `/r2/temp-access-credentials` itself binds an
+   * account-level `Workers R2 Storage Write` policy on the host's parent
+   * {@link AccountApiToken}, because Cloudflare rejects bucket-item-only
+   * tokens on that endpoint. For untrusted sandboxes, keep `TempCredentialsHttp`
+   * on a `SandboxGateway` and pass only the minted temporary credentials into
+   * the sandbox.
    *
    * @default "read"
    */
@@ -137,12 +144,13 @@ export interface TempCredentialsClient {
  * Mint short-lived, prefix- or object-scoped S3 credentials for an R2
  * {@link Bucket} at runtime (`POST /accounts/{account_id}/r2/temp-access-credentials`).
  *
- * At deploy time, the binding attaches a bucket-scoped `AccountApiToken`
- * (`Workers R2 Storage Bucket Item Read` and/or `Write` on that bucket only)
- * to the host. At runtime, {@link TempCredentialsClient.create} derives scoped
- * STS credentials (`accessKeyId`, `secretAccessKey`, `sessionToken`) from that
- * parent token, restricted to the requested `prefixes`, `objects`,
- * `permission` or `actions`, and `ttlSeconds` (up to 7 days).
+ * At deploy time, the binding attaches an account-level `Workers R2 Storage Write`
+ * {@link AccountApiToken} to the host (required by Cloudflare's
+ * `temp-access-credentials` endpoint). At runtime,
+ * {@link TempCredentialsClient.create} derives single-bucket STS credentials
+ * (`accessKeyId`, `secretAccessKey`, `sessionToken`) from that parent token,
+ * restricted to the requested `prefixes`, `objects`, `permission` or `actions`,
+ * and `ttlSeconds` (up to 7 days).
  *
  * Unlike {@link S3Credentials}, temporary credentials work on any host (Workers,
  * Containers, Daytona sandboxes, Lambda, ECS tasks), can narrow access to

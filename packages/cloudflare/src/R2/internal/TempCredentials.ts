@@ -161,6 +161,9 @@ export const makeTempCredentialsClient = (auth: TempCredentialsAuth): TempCreden
     const jurisdiction = yield* auth.jurisdiction;
     const now = yield* DateTime.now;
 
+    // Cloudflare's `/r2/temp-access-credentials` API takes no `cf-r2-jurisdiction`
+    // header or `jurisdiction` field; jurisdictional isolation is enforced on
+    // the data-plane S3 endpoint (`liveEndpoint(accountId, jurisdiction)` below).
     const response = yield* auth.authorize(
       r2.createTemporaryCredential({
         accountId,
