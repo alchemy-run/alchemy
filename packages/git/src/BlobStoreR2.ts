@@ -8,6 +8,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import {
   BlobStore,
@@ -21,6 +22,25 @@ import {
 
 const r2Error = (what: string) => (error: R2Error) =>
   new BlobStoreError({ reason: `${what}: ${error.message}` });
+
+/** Attempts of a write R2 failed transiently (its `(10043)` "temporarily unavailable"). */
+export const R2_WRITE_ATTEMPTS = 4;
+
+/**
+ * Retries an idempotent write (a byte-array put, a part upload) with
+ * exponential backoff from 200 ms. R2 answers bursts of writes with
+ * occasional internal errors; without a retry one of them failed a whole
+ * history push (DESIGN §22.20).
+ */
+const retryWrite = <A, E, R>(write: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    for (let attempt = 1; ; attempt++) {
+      const result = yield* Effect.result(write);
+      if (Result.isSuccess(result)) return result.success;
+      if (attempt >= R2_WRITE_ATTEMPTS) return yield* Effect.fail(result.failure);
+      yield* Effect.sleep(200 * 2 ** (attempt - 1));
+    }
+  });
 
 /**
  * Builds the R2-backed shape from an already-resolved bucket client.
@@ -47,7 +67,7 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
     // only the R2 side, pass ours through.
     const write: Effect.Effect<unknown, R2Error | BlobStoreError, RuntimeContext> =
       body instanceof Uint8Array
-        ? bucket.put(key, body)
+        ? retryWrite(bucket.put(key, body))
         : bucket.put(key, body, {
             contentLength: options?.contentLength ?? 0,
           });
@@ -69,9 +89,9 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
       Effect.map((upload): BlobMultipart => ({
         uploadId: upload.uploadId,
         uploadPart: (partNumber, part) =>
-          upload
-            .uploadPart(partNumber, part)
-            .pipe(Effect.mapError(r2Error(`part ${partNumber} of ${key}`))),
+          retryWrite(upload.uploadPart(partNumber, part)).pipe(
+            Effect.mapError(r2Error(`part ${partNumber} of ${key}`)),
+          ),
         complete: (parts) =>
           upload
             .complete(orderedParts(parts))
@@ -80,8 +100,11 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
       })),
     ),
   uploadPart: (key, uploadId, partNumber, part) =>
-    bucket.resumeMultipartUpload(key, uploadId).pipe(
-      Effect.flatMap((upload) => upload.uploadPart(partNumber, part)),
+    retryWrite(
+      bucket
+        .resumeMultipartUpload(key, uploadId)
+        .pipe(Effect.flatMap((upload) => upload.uploadPart(partNumber, part))),
+    ).pipe(
       Effect.mapError(r2Error(`part ${partNumber} of ${key}`)),
     ),
   delete: (keys) =>

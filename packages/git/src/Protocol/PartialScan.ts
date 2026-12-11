@@ -37,6 +37,7 @@ import {
   inflate,
   inflateEntrySync,
   inflateExactSpan,
+  RESOLVED_ZLIB_LEVEL,
   type InflatedEntry,
 } from "./Zlib.ts";
 
@@ -281,7 +282,7 @@ export const scanPart = (
             });
           }
           const oid = hashObjectSync(found.type, content);
-          const zdata = yield* deflate(content).pipe(
+          const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
             Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
           );
           resolvedBytes += zdata.length + (found.type === 3 ? 0 : content.length);
@@ -503,7 +504,7 @@ export const hashBounds = (
         });
       }
       const oid = hashObjectSync(found.type, content);
-      const zdata = yield* deflate(content).pipe(
+      const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
         Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
       );
       entries.push({
@@ -679,7 +680,7 @@ export const resolveDeltas = (
         });
       }
       const oid = hashObjectSync(job.type, content);
-      const zdata = yield* deflate(content).pipe(
+      const zdata = yield* deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
         Effect.mapError((error) => PackFormatError.make({ reason: error.reason })),
       );
       out.push({

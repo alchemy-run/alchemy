@@ -68,7 +68,7 @@ import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compa
 import { runForkJob, snapshotStream, type SnapshotChunk } from "./Jobs/Fork.ts";
 import { runImport, type ImportSource } from "./Jobs/Import.ts";
 import { runPurgeJob } from "./Jobs/Purge.ts";
-import { applyDelta } from "./Protocol/Delta.ts";
+import { applyDelta, readDeltaHeader } from "./Protocol/Delta.ts";
 import {
   bytesToHex,
   concatBytes,
@@ -77,6 +77,7 @@ import {
   encodeCommit,
   encodeTypeSize,
   hashObject,
+  hashObjectSync,
   isDeltaType,
   isOid,
   looseHeader,
@@ -96,7 +97,7 @@ import * as PackParser from "./Protocol/PackParser.ts";
 import type { RandomAccess } from "./Protocol/PackParser.ts";
 import * as PartialScan from "./Protocol/PartialScan.ts";
 import type { ScanResult } from "./Protocol/PartialScan.ts";
-import type { DeltaBase, DeltaJob } from "./Protocol/PartialScan.ts";
+import type { DeltaBase } from "./Protocol/PartialScan.ts";
 import {
   decodePktLines,
   errPkt,
@@ -115,6 +116,7 @@ import {
   type DiffEntryData,
 } from "./Protocol/TreeDiff.ts";
 import * as Zlib from "./Protocol/Zlib.ts";
+import { RESOLVED_ZLIB_LEVEL } from "./Protocol/Zlib.ts";
 import { decodeStagedBatch } from "./PushWire.ts";
 import { RegistryStore, ulid } from "./RegistryObject.ts";
 import { computeClosure } from "./Store/Closure.ts";
@@ -215,16 +217,47 @@ export const RESOLVE_BUDGET_BYTES = 2 * 1024 * 1024;
  * scanner's default is 20 MiB, most of a Worker for one synchronous call).
  */
 export const SCAN_CACHE_BYTES = 1 * 1024 * 1024;
-/** Delta bases kept in memory across the resolution rounds. */
-export const BASE_CACHE_BYTES = 4 * 1024 * 1024;
-/** Delta and base bytes resolved per set of ranged reads. */
-export const DELTA_SEGMENT_BYTES = 2 * 1024 * 1024;
 /** Ranged reads merge neighbours closer than this… */
 export const RANGE_GAP_BYTES = 32 * 1024;
 /** …up to this much per read. */
 export const RANGE_READ_BYTES = 1024 * 1024;
 /** Ranged reads in flight. */
 export const RANGE_READ_CONCURRENCY = 4;
+/**
+ * Compressed bytes of cross-chunk deltas kept in memory from the scan for
+ * the depth-first resolution (DESIGN §22.20); the rest are read back by
+ * range, a batch ahead of the resolution. Small on purpose: the scan's
+ * memory is the push's peak (GitApprove's 12k cross-chunk deltas fit, about
+ * 4 MiB; vite's 65k pass 20 MiB and are mostly read back).
+ */
+export const DELTA_RETAIN_BYTES = 4 * 1024 * 1024;
+/** Slab size of the retained-delta arena (one allocation per slab, not per delta). */
+const DELTA_ARENA_SLAB = 1024 * 1024;
+/**
+ * Base contents the depth-first resolution holds along its current chain
+ * (DESIGN §22.20). Past it, the deepest-needed-last frames drop their
+ * content and re-derive it from the nearest frame that kept one.
+ */
+export const RESOLVE_STACK_BYTES = 6 * 1024 * 1024;
+/**
+ * The depth-first resolution returns to the event loop after this many bytes
+ * of results, so the R2 writes and the next batch's reads progress.
+ */
+export const RESOLVE_YIELD_BYTES = 2 * 1024 * 1024;
+/** Results handed to staging at once (they are copied into the resolved pack or a row batch). */
+export const RESOLVE_OUT_BYTES = 1024 * 1024;
+/** Leaf blobs up to this size are resolved into one reused buffer. */
+export const RESOLVE_REUSE_BYTES = 1024 * 1024;
+/** Stored bytes of bases, plus the deltas they need that were not retained, read per batch. */
+export const RESOLVE_BATCH_BYTES = 2 * 1024 * 1024;
+/** A delta chain deeper than this is refused (git's own `pack.depth` maximum is 4095). */
+export const MAX_RESOLVE_DEPTH = 4095;
+/**
+ * Resolved-pack writes in flight at once during the depth-first resolution,
+ * each holding its bytes; during the scan, which holds the body's read-ahead
+ * and the chunk results, one.
+ */
+export const MATERIAL_WRITES_IN_FLIGHT = 1;
 const EMPTY_BYTES = new Uint8Array(0);
 const flatEncoder = new TextEncoder();
 const flatDecoder = new TextDecoder();
@@ -1229,6 +1262,20 @@ export interface IngestResult {
   readonly referencedParents: ReadonlyArray<Oid>;
 }
 
+/** Returns to the event loop (a macrotask), so pending I/O completions run. */
+const yieldToLoop: Effect.Effect<void> = Effect.promise(
+  () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+);
+
+/** A delta payload's declared result size (0 when the header is unreadable; `applyDelta` then fails). */
+const deltaResultSize = (delta: Uint8Array): number => {
+  try {
+    return readDeltaHeader(delta).resultSize;
+  } catch {
+    return 0;
+  }
+};
+
 /** Bounded LRU of inflated contents shared across delta resolution. */
 const makeContentCache = (budget: number) => {
   const map = new Map<string, Uint8Array>();
@@ -1541,10 +1588,10 @@ export const ingestPackFrom = (
      */
     const resolvedBlobs: Array<Incoming> = [];
     /**
-     * Delta-resolved trees, commits and tags while the body spills: their
-     * rows stay inline, and their fresh zlib is also written to a scratch
-     * object so a later delta can use them as a base without the ingest
-     * holding them (DESIGN §22.16).
+     * Trees, commits and tags the scan resolved while the body spills:
+     * their rows stay inline, and their fresh zlib is also written to a
+     * scratch object so the depth-first resolution can read one back when
+     * it is a base, without the ingest holding them (DESIGN §22.16, §22.20).
      */
     const scratch: Array<Incoming> = [];
     let materialBytes = 0;
@@ -1616,8 +1663,8 @@ export const ingestPackFrom = (
      * the consumer still needs, chunk payloads are dropped once settled and
      * uploaded, per-entry facts live in an {@link EntryIndex}, an entry too
      * large to hold is hashed as it streams, and the cross-chunk deltas are
-     * resolved after the spill completes from ranged reads of the wire pack
-     * and of the resolved/scratch objects, through a bounded base cache.
+     * resolved after the spill completes, depth-first from each base, with
+     * bases read once by range and a bounded stack of contents (§22.20).
      */
     const pumpThroughHasher = (hasher: HasherShape) =>
       Effect.gen(function* () {
@@ -1673,26 +1720,59 @@ export const ingestPackFrom = (
         pipelineIndex = index;
         /** Unspilled pushes: delta-resolved bytes stay in memory (bounded by the threshold). */
         const pinned = new Map<number, DeltaBase>();
-        /** Thin bases read from the live store, by oid. */
-        const liveBases = new Map<
-          string,
-          { readonly type: ObjectType; readonly base: DeltaBase; readonly key: number }
-        >();
         // Deltas the scan left unresolved, as plain numbers (tens of
         // thousands in a history push): the entry's index, its OFS base's
         // header offset (-1 for a REF base), and the REF bases by position.
         const unresolvedIndex: Array<number> = [];
         const unresolvedBase: Array<number> = [];
         const unresolvedOid = new Map<number, Oid>();
+        // Their compressed bytes, kept from the scan in slabs up to
+        // DELTA_RETAIN_BYTES (DESIGN §22.20): by position, the slab (-1 when
+        // not kept) and the offset in it; the length is the entry's span.
+        const arena: Array<Uint8Array> = [];
+        let arenaUsed = DELTA_ARENA_SLAB;
+        let arenaBytes = 0;
+        const retainedSlab: Array<number> = [];
+        const retainedAt: Array<number> = [];
+        const retainDelta = (bytes: Uint8Array | undefined) => {
+          if (bytes === undefined || arenaBytes + bytes.length > DELTA_RETAIN_BYTES) {
+            retainedSlab.push(-1);
+            retainedAt.push(0);
+            return;
+          }
+          if (bytes.length > DELTA_ARENA_SLAB / 4) {
+            arena.push(Uint8Array.from(bytes));
+            arenaBytes += bytes.length;
+            retainedSlab.push(arena.length - 1);
+            retainedAt.push(0);
+            // A dedicated slab: the next small delta starts a fresh one.
+            arenaUsed = DELTA_ARENA_SLAB;
+            return;
+          }
+          if (arenaUsed + bytes.length > DELTA_ARENA_SLAB) {
+            arena.push(new Uint8Array(DELTA_ARENA_SLAB));
+            arenaBytes += DELTA_ARENA_SLAB;
+            arenaUsed = 0;
+          }
+          arena[arena.length - 1]!.set(bytes, arenaUsed);
+          retainedSlab.push(arena.length - 1);
+          retainedAt.push(arenaUsed);
+          arenaUsed += bytes.length;
+        };
         // ── material: resolved packs (rows point in) and scratch bases ──
         const materialKeys: Array<string> = [];
         const materialWrites: Array<Fiber.Fiber<void, PackIngestError> | undefined> = [];
-        let lastWrite: Fiber.Fiber<void, PackIngestError> | undefined;
+        const inFlightWrites: Array<Fiber.Fiber<void, PackIngestError>> = [];
+        /** Set once the scan's memory is released and the depth-first resolution runs. */
+        let resolving = false;
         let materialSeq = 0;
         const writeMaterial = (key: string, pieces: Array<Uint8Array>) =>
           Effect.gen(function* () {
-            // One write in flight: each holds its concatenated bytes.
-            if (lastWrite !== undefined) yield* Fiber.join(lastWrite);
+            // A few writes in flight, each holding its concatenated bytes:
+            // one at a time left the resolution waiting on R2 (DESIGN §22.20).
+            while (inFlightWrites.length >= (resolving ? MATERIAL_WRITES_IN_FLIGHT : 1)) {
+              yield* Fiber.join(inFlightWrites.shift()!);
+            }
             const bytes = concatBytes(pieces);
             pieces.length = 0;
             const keyIndex = materialKeys.push(key) - 1;
@@ -1705,7 +1785,7 @@ export const ingestPackFrom = (
               ),
             );
             materialWrites.push(fiber);
-            lastWrite = fiber;
+            inFlightWrites.push(fiber);
             return { keyIndex, size: bytes.length };
           });
         flushMaterial = (): Effect.Effect<void, PackIngestError | StoreError> =>
@@ -1837,6 +1917,12 @@ export const ingestPackFrom = (
                 if (u.baseOid !== undefined) unresolvedOid.set(unresolvedIndex.length, u.baseOid);
                 unresolvedIndex.push(index.add(u.offset, u.dataOffset, u.span));
                 unresolvedBase.push(u.baseOffset ?? -1);
+                const at = u.dataOffset - base;
+                retainDelta(
+                  at >= 0 && at + u.span <= payload.length
+                    ? payload.subarray(at, at + u.span)
+                    : undefined,
+                );
               }
             };
             for (const e of result.entries) {
@@ -2562,12 +2648,19 @@ export const ingestPackFrom = (
           );
           parkedKey = spill.key;
         }
-        // Cross-part and thin deltas (DESIGN §22.13, §22.16). Rounds: every
-        // delta whose base is known goes into byte-bounded batches the
-        // hasher resolves (its bases shipped once per batch); a delta on a
-        // still-unresolved delta waits for the next round.
+        // Cross-part and thin deltas (DESIGN §22.20): resolved depth-first
+        // from each base, as git's index-pack does. A base is read once, its
+        // delta children are applied while its content is in hand, and each
+        // child's content stays on the stack for its own children — so no
+        // resolved object is written and read back to serve as a base, and
+        // there are no rounds. Deltas come from the scan's arena (or by
+        // range for what it did not keep); bases by coalesced ranged reads
+        // in storage order, one batch read ahead of the one resolving.
         const deltasStarted = yield* Clock.currentTimeMillis;
-        phases.unresolved = unresolvedIndex.length;
+        resolving = true;
+        const unresolvedCount = unresolvedIndex.length;
+        phases.unresolved = unresolvedCount;
+        phases.retainedDeltaBytes = arenaBytes;
         let rangeReads = 0;
         /** Reads `ranges` of `key` (or of the pack, unspilled), coalescing neighbours. */
         const readRanges = (
@@ -2582,7 +2675,7 @@ export const ingestPackFrom = (
             if (key === undefined) {
               for (const r of ranges) {
                 const bytes = readSpan?.(r.at, r.length) ?? (yield* source.read(r.at, r.length));
-                r.put(bytes);
+                r.put(Uint8Array.from(bytes));
               }
               return;
             }
@@ -2633,283 +2726,413 @@ export const ingestPackFrom = (
               { concurrency: RANGE_READ_CONCURRENCY, discard: true },
             );
           });
-        // Recently used bases, by entry index (insertion-ordered LRU).
-        const baseCache = new Map<number, DeltaBase>();
-        let baseCacheBytes = 0;
-        const cacheBase = (i: number, base: DeltaBase) => {
-          if (!spilling || base.bytes.length > BASE_CACHE_BYTES / 4) return;
-          const had = baseCache.get(i);
-          if (had !== undefined) {
-            baseCache.delete(i);
-            baseCacheBytes -= had.bytes.length;
-          }
-          baseCache.set(i, base);
-          baseCacheBytes += base.bytes.length;
-          while (baseCacheBytes > BASE_CACHE_BYTES) {
-            const oldest = baseCache.keys().next().value!;
-            baseCacheBytes -= baseCache.get(oldest)!.bytes.length;
-            baseCache.delete(oldest);
-          }
-        };
         const wireKey = spilling && spill !== undefined ? spill.key : undefined;
         const wireAt = (at: number) => (wireKey === undefined ? at : at + spill!.packStart);
-        const batchBudget = hasher.chunkBytes ?? HASH_PART_BYTES;
-        /** The base of unresolved delta `pos`: an entry index, a live key (≤ -2), or -1. */
-        const baseOf = (pos: number): number => {
-          const at = unresolvedBase[pos]!;
-          if (at >= 0) return index.atOffset(at);
-          const oid = unresolvedOid.get(pos)!;
-          const inPack = index.withOid(oid);
-          return inPack >= 0 ? inPack : (liveBases.get(oid)?.key ?? -1);
+        // ── the delta forest: children by base ──
+        // OFS bases and REF bases already identified are linked now; a REF
+        // base that is itself an unresolved delta is matched when its oid
+        // appears, and one that is in no entry is a live (thin) base.
+        const firstChild = new Int32Array(index.size).fill(-1);
+        const nextSibling = new Int32Array(unresolvedCount).fill(-1);
+        const isUnresolved = new Uint8Array(index.size);
+        const waiting = new Map<string, Array<number>>();
+        const link = (parent: number, pos: number) => {
+          nextSibling[pos] = firstChild[parent]!;
+          firstChild[parent] = pos;
         };
-        const liveByKey = new Map<
-          number,
-          { readonly type: ObjectType; readonly base: DeltaBase }
-        >();
-        let pending: Array<number> = unresolvedIndex.map((_, pos) => pos);
-        while (pending.length > 0) {
-          // Whatever the last round resolved becomes readable by range.
-          yield* flushMaterial();
-          const next: Array<number> = [];
-          const ready: Array<number> = [];
-          for (const pos of pending) {
-            const base = baseOf(pos);
-            if (base >= 0 ? index.loc[base] !== LocNone : base <= -2) {
-              ready.push(pos);
-              continue;
+        for (let pos = 0; pos < unresolvedCount; pos++) isUnresolved[unresolvedIndex[pos]!] = 1;
+        for (let pos = unresolvedCount - 1; pos >= 0; pos--) {
+          const at = unresolvedBase[pos]!;
+          if (at >= 0) {
+            const parent = index.atOffset(at);
+            if (parent < 0) {
+              return yield* PackIngestError.make({
+                reason: `delta at ${index.offsets[unresolvedIndex[pos]!]} has no base entry at ${at}`,
+              });
             }
-            const oid = unresolvedOid.get(pos);
-            if (base === -1 && oid !== undefined) {
-              const found = yield* store.readBase(oid);
-              if (found !== undefined) {
-                const live = {
-                  type: found.type,
-                  base: { bytes: found.content, isContent: true },
-                  key: -2 - liveBases.size,
-                };
-                liveBases.set(oid, live);
-                liveByKey.set(live.key, live);
-                ready.push(pos);
+            link(parent, pos);
+            continue;
+          }
+          const oid = unresolvedOid.get(pos)!;
+          const parent = index.withOid(oid);
+          if (parent >= 0) {
+            link(parent, pos);
+            continue;
+          }
+          const list = waiting.get(oid);
+          if (list === undefined) waiting.set(oid, [pos]);
+          else list.push(pos);
+        }
+        // Deltas the arena did not keep, read for the batch that needs them.
+        const fetched = new Map<number, Uint8Array>();
+        const deltaOf = (pos: number) =>
+          Effect.gen(function* () {
+            const slab = retainedSlab[pos]!;
+            const i = unresolvedIndex[pos]!;
+            if (slab >= 0) {
+              const at = retainedAt[pos]!;
+              return arena[slab]!.subarray(at, at + index.spans[i]!);
+            }
+            const hit = fetched.get(pos);
+            if (hit !== undefined) {
+              // Used once (a re-derivation reads it again).
+              fetched.delete(pos);
+              return hit;
+            }
+            // Past what the batch read: this delta and the ones the walk
+            // reaches next, in one set of coalesced reads.
+            type Range = { at: number; length: number; put: (b: Uint8Array) => void };
+            const ranges: Array<Range> = [];
+            let bytes = 0;
+            const want = (p: number) => {
+              const j = unresolvedIndex[p]!;
+              bytes += index.spans[j]!;
+              ranges.push({
+                at: wireAt(index.dataOffsets[j]!),
+                length: index.spans[j]!,
+                put: (b) => fetched.set(p, b),
+              });
+            };
+            const visit = (start: number) => {
+              const walk = start >= 0 ? [start] : [];
+              while (walk.length > 0 && bytes < RESOLVE_BATCH_BYTES) {
+                for (let p = walk.pop()!; p >= 0 && bytes < RESOLVE_BATCH_BYTES; p = nextSibling[p]!) {
+                  if (retainedSlab[p]! < 0 && !fetched.has(p)) want(p);
+                  const child = firstChild[unresolvedIndex[p]!]!;
+                  if (child >= 0) walk.push(child);
+                }
+              }
+            };
+            want(pos);
+            visit(firstChild[i]!);
+            for (let k = stack.length - 1; k >= 0 && bytes < RESOLVE_BATCH_BYTES; k--) {
+              visit(stack[k]!.next);
+            }
+            yield* readRanges(wireKey, ranges);
+            const read = fetched.get(pos)!;
+            fetched.delete(pos);
+            return read;
+          });
+        // ── resolution ──
+        let resolvedCount = 0;
+        let sinceYield = 0;
+        let pendingOut: Array<Incoming> = [];
+        let pendingOutBytes = 0;
+        const flushOut = Effect.suspend(() => {
+          if (pendingOut.length === 0) return Effect.void;
+          const out = pendingOut;
+          pendingOut = [];
+          pendingOutBytes = 0;
+          return stage(out);
+        });
+        interface Frame {
+          /** Entry index; -1 for a live base. */
+          readonly entry: number;
+          /** Unresolved position; -1 for the root. */
+          readonly pos: number;
+          readonly type: ObjectType;
+          content: Uint8Array | undefined;
+          /** Next static child (a position, or -1). */
+          next: number;
+          /** REF children matched by oid once the frame's object was known. */
+          refs: Array<number> | undefined;
+          refAt: number;
+        }
+        const stack: Array<Frame> = [];
+        let stackBytes = 0;
+        const holdContent = (frame: Frame, content: Uint8Array) => {
+          // Drop the frames needed last (the bottom) until this one fits;
+          // they are re-derived when the walk returns to them.
+          for (let k = 0; stackBytes + content.length > RESOLVE_STACK_BYTES && k < stack.length; k++) {
+            const f = stack[k]!;
+            if (f === frame || f.content === undefined) continue;
+            stackBytes -= f.content.length;
+            f.content = undefined;
+          }
+          frame.content = content;
+          stackBytes += content.length;
+        };
+        const releaseFrame = (frame: Frame) => {
+          if (frame.content !== undefined) stackBytes -= frame.content.length;
+          frame.content = undefined;
+        };
+        const inflateDelta = (pos: number) =>
+          Effect.gen(function* () {
+            const zdelta = yield* deltaOf(pos);
+            return yield* Zlib.inflateTransient(zdelta).pipe(Effect.mapError(asIngest));
+          });
+        // A leaf blob's result is only hashed and compressed, so it goes
+        // into one reused buffer instead of a fresh allocation per object:
+        // the resolution is a tight loop, and dead buffers count against
+        // the isolate until a collection frees them (DESIGN §22.20).
+        let reuse = new Uint8Array(0);
+        const reuseFor = (size: number): Uint8Array | undefined => {
+          if (size > RESOLVE_REUSE_BYTES) return undefined;
+          if (reuse.length < size) {
+            reuse = new Uint8Array(Math.min(RESOLVE_REUSE_BYTES, Math.max(size, 2 * reuse.length, 65536)));
+          }
+          return reuse;
+        };
+        const apply = (base: Uint8Array, delta: Uint8Array, pos: number, into?: Uint8Array) =>
+          applyDelta(base, delta, into).pipe(
+            Effect.mapError((error) =>
+              PackIngestError.make({
+                reason: `delta at ${index.offsets[unresolvedIndex[pos]!]}: ${error.reason}`,
+              }),
+            ),
+          );
+        /** The content of stack frame `k`, re-derived when it was dropped. */
+        const contentAt = (k: number, root: () => Effect.Effect<Uint8Array, PackIngestError>) =>
+          Effect.gen(function* () {
+            const have = stack[k]!.content;
+            if (have !== undefined) return have;
+            let j = k;
+            while (j >= 0 && stack[j]!.content === undefined) j--;
+            let content = j >= 0 ? stack[j]!.content! : yield* root();
+            for (let m = Math.max(j, 0) + 1; m <= k; m++) {
+              const pos = stack[m]!.pos;
+              content = yield* apply(content, yield* inflateDelta(pos), pos);
+            }
+            holdContent(stack[k]!, content);
+            return content;
+          });
+        const nextChild = (frame: Frame): number => {
+          if (frame.next >= 0) {
+            const pos = frame.next;
+            frame.next = nextSibling[pos]!;
+            return pos;
+          }
+          if (frame.refs !== undefined && frame.refAt < frame.refs.length) {
+            return frame.refs[frame.refAt++]!;
+          }
+          return -1;
+        };
+        /** Resolves every delta below one base, depth-first. */
+        const resolveFrom = (
+          rootFrame: Frame,
+          root: () => Effect.Effect<Uint8Array, PackIngestError>,
+        ) =>
+          Effect.gen(function* () {
+            stack.push(rootFrame);
+            while (stack.length > 0) {
+              const top = stack[stack.length - 1]!;
+              const pos = nextChild(top);
+              if (pos < 0) {
+                releaseFrame(stack.pop()!);
                 continue;
               }
-            }
-            next.push(pos);
-          }
-          if (ready.length === 0) {
-            return yield* PackIngestError.make({
-              reason: `delta base not found for ${next.length} entries`,
-            });
-          }
-          pending = [];
-          // Deltas in pack order: their spans coalesce into few reads.
-          ready.sort(
-            (a, b) =>
-              index.dataOffsets[unresolvedIndex[a]!]! - index.dataOffsets[unresolvedIndex[b]!]!,
-          );
-          interface Ready {
-            /** The delta's entry index. */
-            readonly index: number;
-            readonly dataOffset: number;
-            readonly span: number;
-            /** The base's entry index, or a negative key for a live (thin) base. */
-            readonly base: number;
-            readonly baseType: ObjectType;
-            readonly live?: DeltaBase | undefined;
-          }
-          const readyAt = (k: number): Ready => {
-            const pos = ready[k]!;
-            const i = unresolvedIndex[pos]!;
-            const base = baseOf(pos);
-            const live = base < 0 ? liveByKey.get(base) : undefined;
-            return {
-              index: i,
-              dataOffset: index.dataOffsets[i]!,
-              span: index.spans[i]!,
-              base,
-              baseType: (live?.type ?? index.types[base]) as ObjectType,
-              live: live?.base,
-            };
-          };
-          /** The next segment from `from`: what one set of ranged reads serves, bounded by its deltas plus the bases they bring in. */
-          const segmentFrom = (from: number): Array<Ready> => {
-            const segment: Array<Ready> = [];
-            let segmentBytes = 0;
-            const segmentBases = new Set<number>();
-            for (
-              let k = from;
-              k < ready.length && (k === from || segmentBytes < DELTA_SEGMENT_BYTES);
-              k++
-            ) {
-              const r = readyAt(k);
-              segment.push(r);
-              segmentBytes += r.span;
-              if (r.base >= 0 && !segmentBases.has(r.base)) {
-                segmentBases.add(r.base);
-                segmentBytes +=
-                  (pinned.get(r.base) ?? baseCache.get(r.base))?.bytes.length ??
-                  (index.loc[r.base] === LocBlob ? index.locLength[r.base]! : index.spans[r.base]!);
-              }
-            }
-            return segment;
-          };
-          /** Reads a segment's deltas and the bases it does not have in memory. */
-          const fetchSegment = (segment: ReadonlyArray<Ready>) =>
-            Effect.gen(function* () {
-              const deltas = new Map<number, Uint8Array>();
-              const bases = new Map<number, DeltaBase>();
-              type Range = { at: number; length: number; put: (b: Uint8Array) => void };
-              const wire: Array<Range> = [];
-              const byKey = new Map<number, Array<Range>>();
-              for (const r of segment) {
-                wire.push({
-                  at: wireAt(r.dataOffset),
-                  length: r.span,
-                  put: (bytes) => deltas.set(r.index, bytes),
-                });
-                if (r.base < 0 || bases.has(r.base)) continue;
-                const b = r.base;
-                const hit = pinned.get(b) ?? baseCache.get(b);
-                if (hit !== undefined) {
-                  bases.set(b, hit);
-                  continue;
-                }
-                // Reserve the slot so a base shared by the segment is read once.
-                bases.set(b, { bytes: EMPTY_BYTES, isContent: false });
-                const put = (bytes: Uint8Array) => {
-                  const base = { bytes, isContent: false };
-                  bases.set(b, base);
-                  cacheBase(b, base);
-                };
-                if (index.loc[b] === LocWire) {
-                  wire.push({ at: wireAt(index.dataOffsets[b]!), length: index.spans[b]!, put });
-                } else if (index.loc[b] === LocBlob) {
-                  const keyIndex = index.locKey[b]!;
-                  let list = byKey.get(keyIndex);
-                  if (list === undefined) byKey.set(keyIndex, (list = []));
-                  list.push({ at: index.locOffset[b]!, length: index.locLength[b]!, put });
-                } else {
-                  return yield* PackIngestError.make({
-                    reason: `delta base ${index.oid(b)} has no readable bytes`,
-                  });
-                }
-              }
-              const reads: Array<Effect.Effect<void, PackIngestError | StoreError>> = [
-                readRanges(wireKey, wire),
-              ];
-              for (const [keyIndex, list] of byKey) {
-                reads.push(
-                  Effect.gen(function* () {
-                    const writing = materialWrites[keyIndex];
-                    if (writing !== undefined) yield* Fiber.join(writing);
-                    yield* readRanges(materialKeys[keyIndex]!, list);
-                  }),
-                );
-              }
-              yield* Effect.all(reads, { concurrency: "unbounded", discard: true });
-              return { segment, deltas, bases };
-            });
-          // One segment's reads run while the one before it resolves.
-          let nextFrom = 0;
-          const fetchNext = () => {
-            const segment = segmentFrom(nextFrom);
-            nextFrom += segment.length;
-            return Effect.forkChild(fetchSegment(segment));
-          };
-          let prefetch:
-            | Fiber.Fiber<
-                {
-                  readonly segment: ReadonlyArray<Ready>;
-                  readonly deltas: Map<number, Uint8Array>;
-                  readonly bases: Map<number, DeltaBase>;
-                },
-                PackIngestError | StoreError
-              >
-            | undefined = yield* fetchNext();
-          for (let si = 0; prefetch !== undefined; si++) {
-            const { segment, deltas, bases } = yield* Fiber.join(prefetch);
-            prefetch = nextFrom < ready.length ? yield* fetchNext() : undefined;
-            phases.rangeReads = rangeReads;
-            // Greedy byte-bounded batches; a base shared by several deltas
-            // is carried once per batch.
-            interface Batch {
-              readonly bases: Array<DeltaBase>;
-              readonly slot: Map<number, number>;
-              readonly jobs: Array<DeltaJob>;
-              readonly items: Array<Ready>;
-              bytes: number;
-            }
-            let current: Batch | undefined;
-            const resolveBatch = (b: Batch) =>
-              hasher.resolveDeltas(b.bases, b.jobs, { maxObjectSize: MAX_OBJECT_SIZE }).pipe(
-                Effect.catchTag("HashError", (error) => {
-                  console.warn(`[pump] ${error.reason}; resolving inline`);
-                  return PartialScan.resolveDeltas(b.bases, b.jobs, {
-                    maxObjectSize: MAX_OBJECT_SIZE,
-                  });
-                }),
-                Effect.mapError(asIngest),
-                Effect.flatMap((results) =>
-                  Effect.gen(function* () {
-                    const incoming: Array<Incoming> = [];
-                    for (const result of results) {
-                      const r = b.items[result.id]!;
-                      index.identify(r.index, result.oid, r.baseType);
-                      const base: DeltaBase =
-                        result.content !== undefined
-                          ? { bytes: result.content, isContent: true }
-                          : { bytes: result.zdata, isContent: false };
-                      if (spilling) {
-                        index.locate(r.index, LocPending);
-                        cacheBase(r.index, base);
-                      } else {
-                        index.locate(r.index, LocMemory);
-                        pinned.set(r.index, base);
-                      }
-                      incoming.push({
-                        oid: result.oid,
-                        type: r.baseType,
-                        size: result.size,
-                        zdata: result.zdata,
-                        span: r.span,
-                        dataOffset: r.dataOffset,
-                        fromDelta: true,
-                        content: result.content,
-                        index: r.index,
-                      });
-                    }
-                    yield* stage(incoming);
-                  }),
-                ),
+              const i = unresolvedIndex[pos]!;
+              const delta = yield* inflateDelta(pos);
+              const base = yield* contentAt(stack.length - 1, root);
+              // A blob with no children here: its content is not kept.
+              const leafBlob = top.type === ObjectType.blob && firstChild[i]! < 0;
+              let content = yield* apply(
+                base,
+                delta,
+                pos,
+                leafBlob ? reuseFor(deltaResultSize(delta)) : undefined,
               );
-            for (const r of segment) {
-              const delta = deltas.get(r.index)!;
-              const baseBytes = r.live ?? bases.get(r.base)!;
-              const key = r.base;
-              const baseCost = current?.slot.has(key) === true ? 0 : baseBytes.bytes.length;
-              if (
-                current === undefined ||
-                (current.jobs.length > 0 &&
-                  current.bytes + delta.length + baseCost + baseBytes.bytes.length > batchBudget)
-              ) {
-                if (current !== undefined) yield* resolveBatch(current);
-                current = { bases: [], slot: new Map(), jobs: [], items: [], bytes: 0 };
+              if (content.length > MAX_OBJECT_SIZE) {
+                return yield* PackIngestError.make({
+                  reason: packParserReason({
+                    _tag: "ObjectTooLargeError",
+                    size: content.length,
+                    limit: MAX_OBJECT_SIZE,
+                  }),
+                });
               }
-              let slot = current.slot.get(key);
-              if (slot === undefined) {
-                slot = current.bases.push(baseBytes) - 1;
-                current.slot.set(key, slot);
-                current.bytes += baseBytes.bytes.length;
+              // The base's last child: its content is not needed again.
+              if (top.next < 0 && (top.refs === undefined || top.refAt >= top.refs.length)) {
+                releaseFrame(top);
               }
-              current.jobs.push({ id: current.jobs.length, type: r.baseType, base: slot, delta });
-              current.items.push(r);
-              // The result is about the size of its base: a batch of small
-              // deltas against a large object returns far more than it sends.
-              current.bytes += delta.length + baseBytes.bytes.length;
+              const type = top.type;
+              const oid = hashObjectSync(type, content);
+              index.identify(i, oid, type);
+              index.locate(i, LocPending);
+              const zdata = yield* Zlib.deflate(content, RESOLVED_ZLIB_LEVEL).pipe(
+                Effect.mapError(asIngest),
+              );
+              resolvedCount += 1;
+              pendingOut.push({
+                oid,
+                type,
+                size: content.length,
+                zdata,
+                span: index.spans[i]!,
+                dataOffset: index.dataOffsets[i]!,
+                fromDelta: true,
+                content: type === ObjectType.blob ? undefined : content,
+              });
+              pendingOutBytes += zdata.length;
+              if (pendingOut.length >= 256 || pendingOutBytes >= RESOLVE_OUT_BYTES) {
+                yield* flushOut;
+              }
+              const refs = waiting.get(oid);
+              if (refs !== undefined) {
+                waiting.delete(oid);
+                // A REF child after all: it needs a content of its own.
+                if (content.buffer === reuse.buffer) content = Uint8Array.from(content);
+              }
+              if (firstChild[i]! >= 0 || refs !== undefined) {
+                if (stack.length >= MAX_RESOLVE_DEPTH) {
+                  return yield* PackIngestError.make({
+                    reason: `delta chain deeper than ${MAX_RESOLVE_DEPTH}`,
+                  });
+                }
+                const frame: Frame = {
+                  entry: i,
+                  pos,
+                  type,
+                  content: undefined,
+                  next: firstChild[i]!,
+                  refs,
+                  refAt: 0,
+                };
+                stack.push(frame);
+                holdContent(frame, content);
+              }
+              // Return to the event loop now and then: the writes and the
+              // next batch's reads progress meanwhile.
+              sinceYield += content.length + zdata.length + 4096;
+              if (sinceYield >= RESOLVE_YIELD_BYTES) {
+                sinceYield = 0;
+                yield* yieldToLoop;
+              }
             }
-            if (current !== undefined) yield* resolveBatch(current);
-          }
-          pending = next;
+          });
+        // Bases in the pack (or in this ingest's resolved objects) with
+        // children, in storage order so their reads coalesce.
+        const roots: Array<number> = [];
+        for (let e = 0; e < index.size; e++) {
+          if (firstChild[e]! >= 0 && isUnresolved[e] === 0) roots.push(e);
         }
+        const storageKey = (e: number) =>
+          index.loc[e] === LocBlob ? index.locKey[e]! + 1 : index.loc[e] === LocWire ? 0 : -1;
+        const storageAt = (e: number) =>
+          index.loc[e] === LocBlob ? index.locOffset[e]! : index.dataOffsets[e]!;
+        roots.sort((a, b) => storageKey(a) - storageKey(b) || storageAt(a) - storageAt(b));
+        const storedLength = (e: number) =>
+          index.loc[e] === LocBlob ? index.locLength[e]! : index.spans[e]!;
+        /** Reads one batch of roots' stored bytes, and the deltas below them the arena lacks. */
+        const fetchBatch = (from: number) =>
+          Effect.gen(function* () {
+            const bytes = new Map<number, Uint8Array>();
+            const deltas = new Map<number, Uint8Array>();
+            type Range = { at: number; length: number; put: (b: Uint8Array) => void };
+            const wire: Array<Range> = [];
+            const byKey = new Map<number, Array<Range>>();
+            let budget = 0;
+            let k = from;
+            for (; k < roots.length && (k === from || budget < RESOLVE_BATCH_BYTES); k++) {
+              const e = roots[k]!;
+              const loc = index.loc[e];
+              if (loc === LocMemory) continue;
+              const put = (b: Uint8Array) => bytes.set(e, b);
+              budget += storedLength(e);
+              if (loc === LocWire) {
+                wire.push({ at: wireAt(index.dataOffsets[e]!), length: index.spans[e]!, put });
+              } else if (loc === LocBlob) {
+                const keyIndex = index.locKey[e]!;
+                let list = byKey.get(keyIndex);
+                if (list === undefined) byKey.set(keyIndex, (list = []));
+                list.push({ at: index.locOffset[e]!, length: index.locLength[e]!, put });
+              } else {
+                return yield* PackIngestError.make({
+                  reason: `delta base ${index.oid(e)} has no readable bytes`,
+                });
+              }
+              // The deltas below it that the arena did not keep.
+              const walk: Array<number> = [firstChild[e]!];
+              while (walk.length > 0 && budget < 2 * RESOLVE_BATCH_BYTES) {
+                let pos = walk.pop()!;
+                for (; pos >= 0; pos = nextSibling[pos]!) {
+                  const at = pos;
+                  const i = unresolvedIndex[at]!;
+                  if (retainedSlab[at]! < 0) {
+                    budget += index.spans[i]!;
+                    wire.push({
+                      at: wireAt(index.dataOffsets[i]!),
+                      length: index.spans[i]!,
+                      put: (b) => deltas.set(at, b),
+                    });
+                  }
+                  if (firstChild[i]! >= 0) walk.push(firstChild[i]!);
+                }
+              }
+            }
+            const reads: Array<Effect.Effect<void, PackIngestError | StoreError>> = [
+              readRanges(wireKey, wire),
+            ];
+            for (const [keyIndex, list] of byKey) {
+              reads.push(
+                Effect.gen(function* () {
+                  const writing = materialWrites[keyIndex];
+                  if (writing !== undefined) yield* Fiber.join(writing);
+                  yield* readRanges(materialKeys[keyIndex]!, list);
+                }),
+              );
+            }
+            yield* Effect.all(reads, { concurrency: "unbounded", discard: true });
+            return { from, to: k, bytes, deltas };
+          });
+        let batch = roots.length > 0 ? yield* Effect.forkChild(fetchBatch(0)) : undefined;
+        while (batch !== undefined) {
+          const { from, to, bytes, deltas } = yield* Fiber.join(batch);
+          batch = to < roots.length ? yield* Effect.forkChild(fetchBatch(to)) : undefined;
+          fetched.clear();
+          for (const [pos, b] of deltas) fetched.set(pos, b);
+          for (let k = from; k < to; k++) {
+            const e = roots[k]!;
+            const memory = index.loc[e] === LocMemory ? pinned.get(e) : undefined;
+            const stored = memory ?? { bytes: bytes.get(e)!, isContent: false };
+            const root = () =>
+              stored.isContent
+                ? Effect.succeed(stored.bytes)
+                : Zlib.inflate(stored.bytes).pipe(Effect.mapError(asIngest));
+            const frame: Frame = {
+              entry: e,
+              pos: -1,
+              type: index.types[e] as ObjectType,
+              content: undefined,
+              next: firstChild[e]!,
+              refs: undefined,
+              refAt: 0,
+            };
+            yield* resolveFrom(frame, root);
+          }
+        }
+        fetched.clear();
+        // Thin bases: REF deltas on objects the repository already has.
+        while (waiting.size > 0) {
+          let progressed = false;
+          for (const oid of [...waiting.keys()]) {
+            const refs = waiting.get(oid);
+            if (refs === undefined) continue;
+            const found = yield* store.readBase(oid as Oid);
+            if (found === undefined) continue;
+            waiting.delete(oid);
+            progressed = true;
+            const frame: Frame = {
+              entry: -1,
+              pos: -1,
+              type: found.type,
+              content: undefined,
+              next: -1,
+              refs,
+              refAt: 0,
+            };
+            yield* resolveFrom(frame, () => Effect.succeed(found.content));
+          }
+          if (!progressed) break;
+        }
+        yield* flushOut;
+        phases.rangeReads = rangeReads;
+        if (resolvedCount !== unresolvedCount) {
+          return yield* PackIngestError.make({
+            reason: `delta base not found for ${unresolvedCount - resolvedCount} entries`,
+          });
+        }
+        arena.length = 0;
         phases.deltas = (yield* Clock.currentTimeMillis) - deltasStarted;
         yield* flushMaterial();
         yield* flush();
