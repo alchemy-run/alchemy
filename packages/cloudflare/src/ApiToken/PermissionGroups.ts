@@ -1277,12 +1277,6 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account.zone"],
   },
   {
-    id: "81d2b1ae7db44622ab35e8db58ed4e9a",
-    name: "Flagship App Bind",
-    description: "Grants permission to bind a Flagship app to Cloudflare Workers.",
-    scopes: ["com.cloudflare.api.account.flagship.app"],
-  },
-  {
     id: "f5292409995b4c8680bff98766de9700",
     name: "Flagship App Evaluate",
     description: "Grants access to evaluating flags in a single Flagship app.",
@@ -2732,6 +2726,12 @@ export const PERMISSION_GROUPS = [
   },
   // No longer listed by Cloudflare's permission-groups API; kept so existing
   // configs that reference them keep resolving.
+  {
+    id: "81d2b1ae7db44622ab35e8db58ed4e9a",
+    name: "Flagship App Bind",
+    description: "Grants permission to bind a Flagship app to Cloudflare Workers.",
+    scopes: ["com.cloudflare.api.account.flagship.app"],
+  },
   {
     id: "3a1e1ef09dd34271bb44fc4c6a419952",
     name: "Cloudflare DEX",
