@@ -40,12 +40,18 @@ import { sliceRandomAccess } from "./Store/PackSource.ts";
 
 const path = (repo: RepoMetaData) => ({ owner: repo.owner, repo: repo.name });
 
-const asStoreError = (error: { readonly _tag: string; readonly reason?: string }) =>
-  Schema.is(StoreError)(error)
-    ? error
-    : StoreError.make({
-        reason: `${error._tag}${error.reason === undefined ? "" : `: ${error.reason}`}`,
-      });
+const asStoreError = (error: {
+  readonly _tag: string;
+  readonly reason?: string;
+  readonly message?: string;
+}) => {
+  if (Schema.is(StoreError)(error)) return error;
+  // An RPC failure carries no `reason`: its message names the method and the cause.
+  const detail = error.reason ?? (error.message === "" ? undefined : error.message);
+  return StoreError.make({
+    reason: `${error._tag}${detail === undefined ? "" : `: ${detail}`}`,
+  });
+};
 
 const scopedMutation = <A, E, R>(
   updates: ReadonlyArray<RefUpdate>,
