@@ -10679,6 +10679,49 @@ describe("resource selection apply barriers", { tags: ["unit", "local"] }, () =>
   }
 });
 
+describe("singleton targets", { tags: ["unit", "local"] }, () => {
+  const Singleton =
+    Resource<Resource<"Test.Singleton", { key: string }, { key: string }>>("Test.Singleton");
+  const writes: string[] = [];
+  const { test } = Test.make({
+    providers: Layer.mergeAll(
+      TestLayers(),
+      Provider.succeed(Singleton, {
+        uniqueKey: (props) =>
+          "key" in props && typeof props.key === "string" ? props.key : undefined,
+        reconcile: ({ id, news }) =>
+          Effect.sync(() => {
+            writes.push(id);
+            return news;
+          }),
+        delete: () => Effect.void,
+      }),
+    ),
+  });
+
+  test.provider("rejects known and late-bound duplicates before they can write", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const duplicates = (late: boolean) =>
+        Effect.gen(function* () {
+          yield* Singleton("First", { key: "shared" });
+          const key = late ? (yield* TestResource("Key", { string: "shared" })).string : "shared";
+          yield* Singleton("Second", { key });
+        });
+
+      const known = yield* stack.deploy(duplicates(false)).pipe(Effect.flip);
+      expect(known._tag).toBe("DuplicateResourceTarget");
+      expect(writes).toEqual([]);
+
+      yield* stack.deploy(Singleton("First", { key: "shared" }));
+      const late = yield* stack.deploy(duplicates(true)).pipe(Effect.flip);
+      expect(late._tag).toBe("DuplicateResourceTarget");
+      expect(writes).toEqual(["First"]);
+      yield* stack.destroy();
+    }),
+  );
+});
+
 describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
   // A fake cloud keyed by physical name; each entry records which logical id owns it.
   interface Named extends Resource<

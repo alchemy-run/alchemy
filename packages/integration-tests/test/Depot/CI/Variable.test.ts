@@ -57,8 +57,23 @@ test.provider.skipIf(!enabled)(
           Api.deleteVariableVariant({ variantId: foreign.variant?.id }).pipe(Effect.ignore),
         ),
       );
+      const moved = yield* stack.deploy(
+        Depot.CI.Variable("Variable", {
+          name,
+          variantName: "renamed",
+          value: "staging-only",
+          attributes,
+        }),
+      );
+      expect(moved.id).not.toBe(updated.id);
+      const { variant: restricted } = yield* Api.getVariableVariant({ id: moved.id });
+      expect(restricted?.attributes).toEqual(attributes);
+      expect(restricted?.value).toBe("staging-only");
+      const previous = yield* Api.getVariableVariant({ id: created.id }).pipe(Effect.flip);
+      expect(previous._tag).toBe("DepotNotFound");
+
       yield* stack.destroy();
-      const missing = yield* Api.getVariableVariant({ id: created.id }).pipe(Effect.flip);
+      const missing = yield* Api.getVariableVariant({ id: moved.id }).pipe(Effect.flip);
       expect(missing._tag).toBe("DepotNotFound");
     }),
   { tags: ["provider:depot", "live"], timeout: 90_000 },

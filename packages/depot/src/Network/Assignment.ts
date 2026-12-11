@@ -1,6 +1,7 @@
 import * as Api from "@distilled.cloud/depot/network-policies";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
+import type { Input } from "alchemy/Input";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
@@ -46,9 +47,16 @@ const scopeKey = (scope: AssignmentScope) =>
     scope.projectId ?? "",
   ]);
 
+const resolvedScopeKey = (props: Input<AssignmentProps>) => {
+  if (!props || !("product" in props)) return;
+  const { profileId: _, ...scope } = props;
+  if (isResolved<AssignmentScope>(scope)) return scopeKey(scope);
+};
+
 /**
  * Installs a Depot network profile at the scope of a product or workload.
  * Set the project, repository, workflow, or agent scope where applicable.
+ * Manage each scope from one stack and stage.
  *
  * ### Assigning a build policy
  * **Example:** Isolate the assignment to one project
@@ -80,14 +88,13 @@ export const AssignmentProvider = () =>
         );
       return {
         stables: ["assignmentId"],
+        uniqueKey: resolvedScopeKey,
         replacementIdentity: "assignmentId",
         nuke: { dependsOn: ["Depot.Network.Profile", "Depot.Build.Project"] },
         list: () => list({}).pipe(Effect.map(({ assignments }) => assignments)),
         lookup: find,
         diff: Effect.fn(function* ({ olds, news }) {
-          if (!("product" in news)) return { action: "replace", deleteFirst: false } as const;
-          const { profileId: _, ...scope } = news;
-          if (!isResolved<AssignmentScope>(scope) || scopeKey(olds) !== scopeKey(scope))
+          if (scopeKey(olds) !== resolvedScopeKey(news))
             return { action: "replace", deleteFirst: false } as const;
         }),
         read: Effect.fn(function* ({ olds, output, previous }) {

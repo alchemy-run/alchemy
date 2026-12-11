@@ -276,6 +276,30 @@ const observeResolved = Effect.fn(function* (
   return observed;
 });
 
+export class DuplicateResourceTarget extends Data.TaggedError("DuplicateResourceTarget")<{
+  message: string;
+}> {}
+
+const makeTargetClaims = () => {
+  const owners = new Map<string, string>();
+  return (node: Apply, props: unknown) => {
+    const key = node.provider.uniqueKey?.(props);
+    if (key === undefined) return Effect.void;
+    const { Type, FQN } = node.resource;
+    const target = JSON.stringify([Type, node.mode, key]);
+    const owner = owners.get(target);
+    if (owner !== undefined && owner !== FQN) {
+      return Effect.fail(
+        new DuplicateResourceTarget({
+          message: `Resources '${owner}' and '${FQN}' both manage the same ${Type} target.`,
+        }),
+      );
+    }
+    owners.set(target, FQN);
+    return Effect.void;
+  };
+};
+
 export const apply = <P extends Plan>(
   plan: P,
 ): Effect.Effect<
@@ -285,6 +309,7 @@ export const apply = <P extends Plan>(
   | StateStoreError
   | DestroyError
   | ReplacementIdentityPendingCleanup
+  | DuplicateResourceTarget
   | CredentialsRequired
   | AuthError
   | NeedsReauth
@@ -336,6 +361,13 @@ export const apply = <P extends Plan>(
       }
     >();
 
+    // Reserve targets already known to the plan before any lifecycle runs.
+    // Claims for late-bound targets use the same map once their inputs resolve.
+    const claimTarget = makeTargetClaims();
+    for (const node of Object.values(plan.resources)) {
+      yield* claimTarget(node, node.action === "noop" ? node.state.props : node.props);
+    }
+
     // ── FQN migrations (renamedFrom) ──
     // Persist renames before any lifecycle operation runs: a node whose row
     // was found under a former FQN carries that row pre-remapped in
@@ -382,6 +414,7 @@ export const apply = <P extends Plan>(
       state,
       stackName,
       stage,
+      claimTarget,
     );
 
     // TODO(sam): support roll back to previous state if errors occur during expansion
@@ -390,7 +423,17 @@ export const apply = <P extends Plan>(
 
     yield* collectGarbage(plan, reportEvent);
 
-    yield* converge(plan, tracker, outputs, terminalStatuses, reportEvent, state, stackName, stage);
+    yield* converge(
+      plan,
+      tracker,
+      outputs,
+      terminalStatuses,
+      reportEvent,
+      state,
+      stackName,
+      stage,
+      claimTarget,
+    );
 
     // Cycle members hold their terminal status until `converge` settles
     // it; everything else announced it as it finished.
@@ -482,6 +525,7 @@ const executePlan = Effect.fn(function* (
   state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ) {
   // Resources and tasks share the same FQN namespace and DAG, so the
   // scheduler tracks them together. Each entry gets a single Deferred that
@@ -574,6 +618,7 @@ const executePlan = Effect.fn(function* (
             (fqns) => waitForDeps(fqn, fqns),
             failures,
             plan.cycles.get(fqn),
+            claimTarget,
           ),
     { concurrency: "unbounded" },
   );
@@ -635,6 +680,7 @@ const executeNode = (
   failures: LifecycleFailure[],
   /** The members of this node's cycle, or `undefined` outside any cycle. */
   cyclePeers: ReadonlySet<string> | undefined,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ): Effect.Effect<void, never, never> =>
   Effect.gen(function* () {
     const inCycle = cyclePeers !== undefined;
@@ -915,6 +961,7 @@ const executeNode = (
       // version propagates.
       if (inCycle && node.provider.precreate && attr === undefined) {
         const props = yield* resolvePrecreateProps;
+        yield* claimTarget(node, props);
         // Without `observe`, precreate and reconcile claim the identity unchecked.
         admitted =
           (yield* observeBeforePrecreate(node, props, fqn, logicalId, instanceId)) !== "unresolved";
@@ -963,6 +1010,7 @@ const executeNode = (
       yield* report("creating");
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
 
       const bindingOutputs = excludeDeletedBindings(yield* Output.evaluate(node.bindings, outputs));
 
@@ -1085,6 +1133,7 @@ const executeNode = (
       yield* waitForDeps(allUpstreamFqns());
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
       const adopting =
         node.adopting === true ||
         (node.state.status === "updating" && node.state.adopting === true);
@@ -1347,14 +1396,16 @@ const executeNode = (
               node.provider.read !== undefined &&
               old.adoptionBlocked !== "migrated-fqn" &&
               !old.propsIncomplete;
-            const oldIdentity =
-              key !== undefined && old.attr !== undefined
-                ? old.attr[key]
-                : identityFromProps &&
-                    old.props !== undefined &&
-                    (old.attr !== undefined || recoverable)
-                  ? yield* identityFromProps(old.props, old.instanceId)
-                  : undefined;
+            let oldIdentity: unknown;
+            if (key !== undefined && old.attr !== undefined) {
+              oldIdentity = old.attr[key];
+            } else if (
+              identityFromProps !== undefined &&
+              old.props !== undefined &&
+              (old.attr !== undefined || recoverable)
+            ) {
+              oldIdentity = yield* identityFromProps(old.props, old.instanceId);
+            }
             if (oldIdentity === identity) {
               return yield* new ReplacementIdentityPendingCleanup({
                 message:
@@ -1421,6 +1472,7 @@ const executeNode = (
       // A cycle precreates on the props its upstreams outside the cycle
       // determine; anything else waits for every upstream.
       const precreateProps = inCycle ? yield* resolvePrecreateProps : node.props;
+      if (inCycle) yield* claimTarget(node, precreateProps);
 
       if (!admitted && isResolved(precreateProps)) {
         yield* admit(precreateProps);
@@ -1511,6 +1563,7 @@ const executeNode = (
       yield* report("creating replacement");
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
 
       const bindingOutputs = excludeDeletedBindings(yield* Output.evaluate(node.bindings, outputs));
 
@@ -1840,6 +1893,7 @@ const converge = Effect.fn(function* (
   state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ) {
   for (;;) {
     let anyUpdated = false;
@@ -1860,6 +1914,7 @@ const converge = Effect.fn(function* (
 
       if (!propsChanged && !bindingsChanged) continue;
 
+      yield* claimTarget(node, newProps);
       anyUpdated = true;
 
       const logicalId = node.resource.LogicalId;

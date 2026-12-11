@@ -206,11 +206,11 @@ test.provider.skipIf(!owner)(
   "environment-scoped variable lifecycle",
   (stack) =>
     Effect.gen(function* () {
-      const name = "alchemy-test-variables";
+      const name = `alchemy-test-variables-${stack.stage}`;
 
       yield* stack.destroy();
 
-      const deployVariable = (value: string) =>
+      const deployVariable = (value: string, environmentName = name, force = false) =>
         stack.deploy(
           Effect.gen(function* () {
             const repository = yield* GitHub.Repository("Repo", {
@@ -221,22 +221,24 @@ test.provider.skipIf(!owner)(
               autoInit: true,
             });
 
+            const repositoryName = force ? repo : repoName(repository);
             const environment = yield* GitHub.Environment("Env", {
               owner,
-              repository: repoName(repository),
-              name,
+              repository: repositoryName,
+              name: environmentName,
             }).pipe(destroy());
 
-            // Pass the Environment resource itself — the `environment` prop
-            // accepts `string | Environment` and resolves the name.
-            return yield* GitHub.Variable("Variable", {
+            yield* GitHub.Variable("Variable", {
               owner,
-              repository: repoName(repository),
-              environment,
+              repository: repositoryName,
+              environment: environment.name,
               name: "ALCHEMY_ENV_TEST",
               value,
+              requireAdoption: true,
             }).pipe(destroy());
+            return environment.environmentId;
           }),
+          { force },
         );
 
       const readVariable = Effect.gen(function* () {
@@ -251,7 +253,7 @@ test.provider.skipIf(!owner)(
       });
 
       // Create — the variable lands in the environment, not the repo.
-      yield* deployVariable("one");
+      const environmentId = yield* deployVariable("one");
       const fetched = yield* readVariable;
       expect(fetched?.value).toEqual("one");
 
@@ -259,6 +261,13 @@ test.provider.skipIf(!owner)(
       yield* deployVariable("two");
       const afterUpdate = yield* readVariable;
       expect(afterUpdate?.value).toEqual("two");
+
+      expect(yield* deployVariable("two", name.toUpperCase())).toBe(environmentId);
+      expect((yield* getEnvironment(name))?.id).toBe(environmentId);
+      expect((yield* readVariable)?.value).toBe("two");
+
+      expect(yield* deployVariable("two", name.toUpperCase(), true)).toBe(environmentId);
+      expect((yield* readVariable)?.value).toBe("two");
 
       // Delete — destroying the stack removes the variable (and environment).
       yield* stack.destroy();

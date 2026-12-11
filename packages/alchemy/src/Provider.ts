@@ -315,6 +315,11 @@ export interface ProviderService<
    */
   stables?: Extract<keyof Res["Attributes"], string>[];
   /**
+   * A singleton target that only one declaration of this resource type may
+   * manage per apply. Return undefined until the key's inputs resolve.
+   */
+  uniqueKey?(props: Input<Props<Res>>): string | undefined;
+  /**
    * An attribute containing the immutable cloud ID or key (string or number), unique within this
    * provider's scope. Create-first admission refuses a read or observation
    * with an ID already queued for cleanup under the same logical resource.

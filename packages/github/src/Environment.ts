@@ -300,16 +300,17 @@ export const EnvironmentProvider = () =>
       )
         return;
       if (
-        identity.owner !== olds.owner ||
-        identity.repository !== olds.repository ||
-        identity.name !== olds.name ||
+        identity.owner.toLowerCase() !== olds.owner?.toLowerCase() ||
+        identity.repository.toLowerCase() !== olds.repository?.toLowerCase() ||
+        identity.name.toLowerCase() !== olds.name?.toLowerCase() ||
         (yield* gitHubBaseUrlChanged(olds, identity))
       ) {
         return { action: "replace" };
       }
-      if (havePropsChanged<object>(olds, news)) {
-        return { action: "update", stables: ["environmentId", "nodeId", "name"] };
-      }
+      return {
+        action: havePropsChanged<object>(olds, news) ? "update" : "noop",
+        stables: ["environmentId", "nodeId", "name"],
+      };
     }),
 
     lookup: Effect.fn(

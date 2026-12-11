@@ -81,11 +81,24 @@ export const VariableProvider = () =>
         stables: ["id", "variableId"],
         replacementIdentity: "id",
         lookup: find,
-        diff: Effect.fn(function* ({ olds, news }) {
-          if (!("name" in news) || !isResolved(news.name) || news.name !== olds.name)
-            return { action: "replace" } as const;
+        diff: Effect.fn(function* ({ olds, news, output }) {
+          if (!("name" in news)) return { action: "replace", deleteFirst: true } as const;
+          const knownName = isResolved(news.name);
+          if (knownName && news.name !== olds.name)
+            return { action: "replace", deleteFirst: false } as const;
+          const selectorsChanged =
+            !isResolved(news.attributes) ||
+            !sameSelectors(output?.attributes ?? olds.attributes, news.attributes);
+          if (!knownName || selectorsChanged)
+            return {
+              action: "replace",
+              deleteFirst:
+                selectorsChanged &&
+                (!isResolved(news.variantName) ||
+                  news.variantName === (output?.name ?? olds.variantName)),
+            } as const;
         }),
-        read: Effect.fn(function* ({ olds, output, previous }) {
+        read: Effect.fn(function* ({ olds, output, previous, deleteFirst }) {
           if (output) return yield* byId(output.id);
           const variants = yield* variantsByName(olds.name);
           const matching = variants.filter(
@@ -101,11 +114,20 @@ export const VariableProvider = () =>
             });
           const variant = matching[0];
           if (!variant) return;
-          if (variant.id === previous?.id)
+          const selectorsMatch = sameSelectors(variant.attributes, olds.attributes);
+          if (variant.id === previous?.id) {
+            if (deleteFirst && !selectorsMatch) return variant;
             return yield* new ProviderConflict({
               resource: "CI variable variant",
               reason:
-                "The replacement resolves to the current Depot CI variable variant. Deploy again once its name has resolved.",
+                "The replacement resolves to the current Depot CI variable variant. Deploy again once its identity inputs have resolved.",
+            });
+          }
+          if (deleteFirst || (deleteFirst === false && !selectorsMatch))
+            return yield* new ProviderConflict({
+              resource: "CI variable variant",
+              reason:
+                "The replacement destination is occupied. Resolve the identity inputs and use matching selectors to adopt it, or choose another variant.",
             });
           return Unowned(variant);
         }),
@@ -126,15 +148,29 @@ export const VariableProvider = () =>
             });
             return yield* requireResource(response.variant, "CreateVariableVariant");
           }
+          if (!sameSelectors(current.attributes, news.attributes))
+            return yield* new ProviderConflict({
+              resource: "CI variable variant",
+              reason:
+                "The live Depot CI variable selectors differ. Deploy again to replace the variant.",
+            });
+          let variant = current;
+          if (current.value !== news.value) {
+            const updated = yield* updateValue({ variantId: current.id, value: news.value });
+            variant = yield* requireResource(updated.variant, "UpdateVariableVariantValue");
+          }
+          if (
+            variant.name === news.variantName &&
+            (variant.description ?? "") === metadata.description
+          )
+            return variant;
           const response = yield* updateMetadata({
             variantId: current.id,
             name: news.variantName,
-            ...metadata,
+            description: metadata.description,
+            attributes: current.attributes,
           });
-          const variant = yield* requireResource(response.variant, "UpdateVariableVariantMetadata");
-          if (current.value === news.value) return variant;
-          const updated = yield* updateValue({ variantId: current.id, value: news.value });
-          return yield* requireResource(updated.variant, "UpdateVariableVariantValue");
+          return yield* requireResource(response.variant, "UpdateVariableVariantMetadata");
         }),
         delete: ({ output }) =>
           remove({ variantId: output.id }).pipe(
