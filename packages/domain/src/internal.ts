@@ -93,6 +93,9 @@ const member = (path: string, name: PropertyKey) =>
     ? `${path}.${name}`
     : `${path}[${JSON.stringify(String(name))}]`;
 
+/** ASTs already verified to have a JSON form (no non-JSON declarations). */
+const jsonValidAsts = new WeakSet<SchemaAST.AST>();
+
 /**
  * Where a schema has no JSON form: the paths under `path` of each declaration
  * (such as `Schema.instanceOf`) with no `toCodecJson` annotation. Its values
@@ -104,37 +107,73 @@ const member = (path: string, name: PropertyKey) =>
 export const pathsWithoutJson = (
   ast: SchemaAST.AST,
   path: string,
-  seen: Set<SchemaAST.AST> = new Set(),
+  seen?: Set<SchemaAST.AST>,
 ): ReadonlyArray<string> => {
+  const topLevel = seen === undefined;
+  if (jsonValidAsts.has(ast)) return [];
+  const active = seen ?? new Set<SchemaAST.AST>();
   const encoding = ast.encoding?.at(-1)?.to;
-  if (encoding) return pathsWithoutJson(encoding, path, seen);
-  const within = (child: SchemaAST.AST, at = path) => pathsWithoutJson(child, at, seen);
+  if (encoding) {
+    const out = pathsWithoutJson(encoding, path, active);
+    if (topLevel && out.length === 0) jsonValidAsts.add(ast);
+    return out;
+  }
+  const within = (child: SchemaAST.AST, at = path) => pathsWithoutJson(child, at, active);
+  let result: ReadonlyArray<string>;
   switch (ast._tag) {
     case "Declaration": {
       const { toCodecJson, toCodec } = ast.annotations ?? {};
-      return toCodecJson || toCodec ? ast.typeParameters.flatMap((tp) => within(tp)) : [path];
+      result = toCodecJson || toCodec ? ast.typeParameters.flatMap((tp) => within(tp)) : [path];
+      break;
     }
-    case "Objects":
-      return [
-        ...ast.propertySignatures.flatMap((p) => within(p.type, member(path, p.name))),
-        ...ast.indexSignatures.flatMap((signature) => within(signature.type, `${path}[key]`)),
-      ];
-    case "Arrays":
-      return [
-        ...ast.elements.flatMap((element, index) => within(element, `${path}[${index}]`)),
-        ...ast.rest.flatMap((element) => within(element, `${path}[]`)),
-      ];
-    case "Union":
-      return ast.types.flatMap((type) => within(type));
+    case "Objects": {
+      const out: Array<string> = [];
+      for (const p of ast.propertySignatures) {
+        const sub = within(p.type, member(path, p.name));
+        for (let i = 0; i < sub.length; i++) out.push(sub[i]!);
+      }
+      for (const signature of ast.indexSignatures) {
+        const sub = within(signature.type, `${path}[key]`);
+        for (let i = 0; i < sub.length; i++) out.push(sub[i]!);
+      }
+      result = out;
+      break;
+    }
+    case "Arrays": {
+      const out: Array<string> = [];
+      for (let idx = 0; idx < ast.elements.length; idx++) {
+        const sub = within(ast.elements[idx]!, `${path}[${idx}]`);
+        for (let i = 0; i < sub.length; i++) out.push(sub[i]!);
+      }
+      for (const element of ast.rest) {
+        const sub = within(element, `${path}[]`);
+        for (let i = 0; i < sub.length; i++) out.push(sub[i]!);
+      }
+      result = out;
+      break;
+    }
+    case "Union": {
+      const out: Array<string> = [];
+      for (const type of ast.types) {
+        const sub = within(type);
+        for (let i = 0; i < sub.length; i++) out.push(sub[i]!);
+      }
+      result = out;
+      break;
+    }
     case "Suspend": {
       // A recursive schema: one pass over it finds what is there.
-      if (seen.has(ast)) return [];
-      seen.add(ast);
-      return within(ast.thunk());
+      if (active.has(ast)) return [];
+      active.add(ast);
+      result = within(ast.thunk());
+      break;
     }
     default:
-      return [];
+      result = [];
+      break;
   }
+  if (topLevel && result.length === 0) jsonValidAsts.add(ast);
+  return result;
 };
 
 /**
@@ -189,6 +228,26 @@ export type Judged =
   | { readonly _tag: "Rejected"; readonly rejection: { readonly _tag: string } }
   | { readonly _tag: "Undeclared"; readonly error: DefinitionError };
 
+const declaredSets = new WeakMap<
+  object,
+  { readonly events: ReadonlySet<string>; readonly rejects: ReadonlySet<string> }
+>();
+
+const declaredOf = (command: {
+  readonly events: ReadonlyArray<{ readonly tag: string }>;
+  readonly rejects: ReadonlyArray<Schema.Top>;
+}) => {
+  let cached = declaredSets.get(command);
+  if (cached === undefined) {
+    cached = {
+      events: new Set(command.events.map((e) => e.tag)),
+      rejects: new Set(command.rejects.map(rejectionTag)),
+    };
+    declaredSets.set(command, cached);
+  }
+  return cached;
+};
+
 /**
  * Judge a settled decision: the events to commit, the rejection, or the
  * {@link DefinitionError} for an event or rejection the command does not
@@ -205,16 +264,18 @@ export const judge = (
   },
   decision: unknown,
 ): Judged => {
+  const declared = declaredOf(command);
   if (!Array.isArray(decision)) {
     const rejection = decision as { readonly _tag: string };
-    if (!command.rejects.some((r) => rejectionTag(r) === rejection?._tag)) {
+    const tag = rejection?._tag;
+    if (tag === undefined || !declared.rejects.has(tag)) {
       return {
         _tag: "Undeclared",
         error: new DefinitionError({
           reason: new UndeclaredDecision({
             aggregate: aggregateName,
             command: command.tag,
-            returned: String(rejection?._tag),
+            returned: String(tag),
             list: "rejects",
           }),
         }),
@@ -222,8 +283,10 @@ export const judge = (
     }
     return { _tag: "Rejected", rejection };
   }
-  for (const event of decision as ReadonlyArray<{ readonly _tag: string }>) {
-    if (!command.events.some((e) => e.tag === event._tag)) {
+  const events = decision as ReadonlyArray<{ readonly _tag: string }>;
+  for (let i = 0; i < events.length; i++) {
+    const event = events[i]!;
+    if (!declared.events.has(event._tag)) {
       return {
         _tag: "Undeclared",
         error: new DefinitionError({
@@ -237,7 +300,7 @@ export const judge = (
       };
     }
   }
-  return { _tag: "Accepted", events: decision };
+  return { _tag: "Accepted", events };
 };
 
 type AnyHandler = (...args: ReadonlyArray<unknown>) => unknown;

@@ -22,11 +22,22 @@ export const stableValue = (value: unknown): unknown => {
     return value.map(stableValue);
   }
   if (isPlainObject(value)) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, nested]) => [key, stableValue(nested)]),
-    );
+    const keys = Object.keys(value);
+    if (keys.length === 0) return value;
+    if (keys.length === 1) {
+      const key = keys[0]!;
+      const nested = (value as Record<string, unknown>)[key];
+      const stable = stableValue(nested);
+      return stable === nested ? value : { [key]: stable };
+    }
+    keys.sort((a, b) => a.localeCompare(b));
+    const out: Record<string, unknown> = {};
+    const record = value as Record<string, unknown>;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      out[key] = stableValue(record[key]);
+    }
+    return out;
   }
   return value;
 };

@@ -14,19 +14,20 @@ import { Workflow, WorkflowEngine } from "effect/workflow";
  */
 
 const ExitJson = Schema.toCodecJson(Schema.Exit(Schema.Unknown, Schema.Unknown, Schema.Defect()));
+const encodeExitJson = Schema.encodeEffect(ExitJson);
+const decodeExitJson = Schema.decodeEffect(ExitJson);
 
 /**
  * Activity and deferred exits arrive with their values already encoded; a
  * void value is stored as null, since undefined isn't JSON.
  */
 export const encodeExit = (exit: Exit.Exit<unknown, unknown>) =>
-  Schema.encodeEffect(ExitJson)(Exit.map(exit, (value) => value ?? null)).pipe(
+  encodeExitJson(Exit.map(exit, (value) => value ?? null)).pipe(
     Effect.map(JSON.stringify),
     Effect.orDie,
   );
 
-export const decodeExit = (text: string) =>
-  Schema.decodeEffect(ExitJson)(JSON.parse(text)).pipe(Effect.orDie);
+export const decodeExit = (text: string) => decodeExitJson(JSON.parse(text)).pipe(Effect.orDie);
 
 /**
  * The schemas a workflow's payload and result are stored through. Concrete
@@ -38,8 +39,19 @@ export type WorkflowSchemas = Pick<
   "payloadSchema" | "successSchema" | "errorSchema"
 >;
 
-export const payloadCodec = (workflow: WorkflowSchemas) =>
-  Schema.toCodecJson(workflow.payloadSchema) as unknown as Schema.Codec<unknown, unknown>;
+const payloadCodecs = new WeakMap<Schema.Top, Schema.Codec<unknown, unknown>>();
+
+export const payloadCodec = (workflow: WorkflowSchemas): Schema.Codec<unknown, unknown> => {
+  let cached = payloadCodecs.get(workflow.payloadSchema);
+  if (cached === undefined) {
+    cached = Schema.toCodecJson(workflow.payloadSchema) as unknown as Schema.Codec<
+      unknown,
+      unknown
+    >;
+    payloadCodecs.set(workflow.payloadSchema, cached);
+  }
+  return cached;
+};
 
 interface ResultCodec {
   readonly encode: (

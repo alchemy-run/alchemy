@@ -4,9 +4,11 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 import * as Aggregate from "./Aggregate.ts";
 import type { Plan } from "./Backfill.ts";
 import * as CatchUp from "./CatchUp.ts";
@@ -83,7 +85,7 @@ import * as RequestContext from "./RequestContext.ts";
 import type * as Rewrite from "./Rewrite.ts";
 import type * as DomainStream from "./Stream.ts";
 import * as Telemetry from "./Telemetry.ts";
-import { findPlain, Unsealed } from "./Vault.ts";
+import { findPlain, mayContainSealed, Unsealed } from "./Vault.ts";
 import type * as View from "./View.ts";
 
 /**
@@ -140,18 +142,26 @@ export interface InputMetaValue {
 export { DefinitionError };
 
 interface JsonCodec {
+  readonly schema: Schema.Codec<unknown, unknown>;
   readonly encode: (value: unknown) => Json;
   readonly decode: (json: Json) => any;
 }
 
+const jsonCodecCache = new WeakMap<Schema.Top, JsonCodec>();
+
 const jsonCodec = (schema: Schema.Top): JsonCodec => {
-  const codec = Schema.toCodecJson(schema as any) as any;
-  return {
+  let cached = jsonCodecCache.get(schema);
+  if (cached !== undefined) return cached;
+  const codec = Schema.toCodecJson(schema as any) as unknown as Schema.Codec<unknown, unknown>;
+  cached = {
+    schema: codec,
     // oxlint-disable-next-line effecttsgo/schema-sync -- JsonCodec is sync by contract
-    encode: Schema.encodeUnknownSync(codec),
+    encode: Schema.encodeUnknownSync(codec as any),
     // oxlint-disable-next-line effecttsgo/schema-sync -- JsonCodec is sync by contract
-    decode: Schema.decodeUnknownSync(codec),
+    decode: Schema.decodeUnknownSync(codec as any),
   };
+  jsonCodecCache.set(schema, cached);
+  return cached;
 };
 
 /** @internal */
@@ -306,6 +316,10 @@ export interface Kernel {
     aggregate: Aggregate.Any,
     command: { readonly _tag: string },
   ) => Effect.Effect<Json>;
+  /** Whether an aggregate command's encoded JSON could contain any Vault.Sealed value. */
+  readonly commandMayContainSealed: (aggregate: Aggregate.Any, tag: string) => boolean;
+  /** Whether a decision command's encoded JSON could contain any Vault.Sealed value. */
+  readonly decisionMayContainSealed: (decision: Decision.Any) => boolean;
   readonly decodeRejection: (aggregate: Aggregate.Any, json: Json) => unknown;
   readonly decodeReceipt: (
     aggregate: Aggregate.Any,
@@ -372,25 +386,134 @@ const describe = (cause: unknown) =>
 
 /** Build the kernel and collect every definition problem, each once, in order. */
 const collect = (definitions: Definitions, telemetry: Telemetry.Resolved) => {
+  const blueprint = compileBlueprint(definitions);
+  if (blueprint.problems.length > 0) {
+    return { kernel: undefined as unknown as Kernel, problems: blueprint.problems };
+  }
+  return { kernel: instantiate(blueprint, telemetry), problems: blueprint.problems };
+};
+
+interface AggregateCodecs {
+  readonly state: JsonCodec;
+  readonly initial: Json;
+  readonly commands: Map<
+    string,
+    {
+      readonly cls: Command.Any;
+      readonly codec: JsonCodec;
+      readonly reply?: JsonCodec;
+      readonly mayContainSealed: boolean;
+    }
+  >;
+  readonly rejections: Map<string, JsonCodec>;
+  readonly events: Set<string>;
+}
+
+interface DecisionCodecs {
+  readonly command: JsonCodec;
+  readonly reply?: JsonCodec;
+  readonly rejections: Map<string, JsonCodec>;
+  readonly mayContainSealed: boolean;
+}
+
+type SourceEntry =
+  | { readonly kind: "aggregate"; readonly aggregate: Aggregate.Any }
+  | { readonly kind: "view"; readonly view: View.Any };
+
+/** What routing sees of an event. */
+interface RouteInput {
+  readonly event: unknown;
+  /** The source instance: a ref, or a Schema-keyed view's key value. */
+  readonly source: unknown;
+  readonly envelope: Aggregate.Envelope;
+  readonly state: unknown;
+  /** The source stream, e.g. `Account/a-1`. */
+  readonly stream: string;
+}
+
+type Route = (input: RouteInput) => ReadonlyArray<{
+  readonly key: string;
+  readonly routes?: ReadonlyArray<string>;
+}>;
+
+interface Subscriber {
+  readonly kind: "view" | "policy" | "projection";
+  readonly name: string;
+  readonly route: Route;
+}
+
+type Handler = (...args: ReadonlyArray<unknown>) => unknown;
+type HandlerMap = { readonly [key: string]: Handler | Record<string, Handler | undefined> };
+const handlers = (value: unknown) => value as HandlerMap | undefined;
+
+const nameOf = (source: View.Source) =>
+  source.kind === "Aggregate"
+    ? (source as Aggregate.Any).aggregateName
+    : (source as View.Any).viewName;
+
+/** The key that identifies a source's instances: its aggregate, or a view's key. */
+const keyOfSource = (entry: SourceEntry): Key.Any =>
+  entry.kind === "aggregate" ? entry.aggregate : entry.view.definition.key;
+
+/** Does a view take this event from this source? */
+const consumes = (view: View.Any, tag: string, source: string) => {
+  const def = view.definition;
+  return Boolean(
+    def.evolve?.[tag] ||
+    def.evolve?.[source] ||
+    def.emit?.[tag] ||
+    def.emit?.[source] ||
+    def.events?.some((event) => event.tag === tag),
+  );
+};
+
+interface Blueprint {
+  readonly definitions: Definitions;
+  readonly problems: ReadonlyArray<DefinitionError>;
+  readonly eventCodecs: ReadonlyMap<
+    string,
+    { readonly cls: Event.Any; readonly codec: JsonCodec; readonly mayContainSealed: boolean }
+  >;
+  readonly aggregateCodecs: ReadonlyMap<string, AggregateCodecs>;
+  readonly aggregateByName: ReadonlyMap<string, Aggregate.Any>;
+  readonly rewriteByName: ReadonlyMap<
+    string,
+    { readonly cls: Rewrite.Any; readonly codec: JsonCodec }
+  >;
+  readonly compactionByName: ReadonlyMap<string, Compaction.Any>;
+  readonly decisionCodecs: ReadonlyMap<string, DecisionCodecs>;
+  readonly sources: ReadonlyMap<string, SourceEntry>;
+  readonly outputs: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly subscribers: ReadonlyMap<string, ReadonlyMap<string, ReadonlyArray<Subscriber>>>;
+  readonly identityRoutes: WeakSet<Route>;
+  readonly policyByName: ReadonlyMap<string, Policy.Any>;
+  readonly projectionByName: ReadonlyMap<string, Projection.Any>;
+  readonly writers: ReadonlyMap<string, Projection.Any>;
+  readonly viewByName: ReadonlyMap<string, View.Any>;
+  readonly viewCodecs: Map<string, JsonCodec>;
+  readonly singleSourceCache: Map<string, boolean>;
+  readonly sourcesOfCache: Map<string, ReadonlyArray<string> | undefined>;
+  readonly inPlaceCache: Map<string, boolean>;
+  readonly rewriteReachCache: Map<string, ReadonlyArray<string>>;
+}
+
+const blueprintCache = new WeakMap<Definitions, Blueprint>();
+
+/**
+ * Compile the static part of a kernel: validation, codecs, and routing tables.
+ * Cached per `definitions` object reference so repeated builds of the same
+ * Model (e.g. Story runs) skip schema compilation and graph validation.
+ */
+const compileBlueprint = (definitions: Definitions): Blueprint => {
+  const cached = blueprintCache.get(definitions);
+  if (cached !== undefined) return cached;
   const problems: Array<DefinitionError> = [];
   const seen = new Set<string>();
-  const kernel = build(definitions, telemetry, (problem) => {
+  const report = (problem: DefinitionError) => {
     if (seen.has(problem.message)) return;
     seen.add(problem.message);
     problems.push(problem);
-  });
-  return { kernel, problems };
-};
-
-/**
- * Build the kernel. Each definition problem goes to `report`, and the build
- * goes on past it, so {@link make} reports every problem.
- */
-const build = (
-  definitions: Definitions,
-  telemetry: Telemetry.Resolved,
-  report: (problem: DefinitionError) => void,
-): Kernel => {
+  };
   const problem = (reason: Reason) => report(new DefinitionError({ reason }));
   /** A host stores and sends every value as JSON: each schema must have a JSON form. */
   const requireJson = (schema: Schema.Top, path: string) => {
@@ -405,7 +528,7 @@ const build = (
   };
   /** The JSON an `initial` state is stored as, once it is known to survive JSON. */
   const encodeInitial = (owner: string, schema: Schema.Top, initial: unknown): Json => {
-    const codec: Schema.Codec<unknown, unknown> = Schema.toCodecJson(schema as any) as any;
+    const codec = jsonCodec(schema).schema;
     const encoded = Schema.encodeUnknownExit(codec)(initial);
     if (Exit.isFailure(encoded)) {
       problem(new InvalidInitial({ owner, cause: Cause.squash(encoded.cause) }));
@@ -416,7 +539,10 @@ const build = (
     return encoded.value;
   };
   // ---------------------------------------------------------------- events
-  const eventCodecs = new Map<string, { readonly cls: Event.Any; readonly codec: JsonCodec }>();
+  const eventCodecs = new Map<
+    string,
+    { readonly cls: Event.Any; readonly codec: JsonCodec; readonly mayContainSealed: boolean }
+  >();
   const registerEvent = (cls: Event.Any) => {
     const existing = eventCodecs.get(cls.tag);
     if (existing && existing.cls !== cls) {
@@ -424,42 +550,18 @@ const build = (
     }
     if (!existing) {
       requireJson(cls, `Event ${cls.tag}`);
-      eventCodecs.set(cls.tag, { cls, codec: jsonCodec(cls) });
+      eventCodecs.set(cls.tag, {
+        cls,
+        codec: jsonCodec(cls),
+        mayContainSealed: mayContainSealed(cls.ast),
+      });
     }
   };
   for (const aggregate of definitions.aggregates) {
     for (const event of aggregate.definition.events) registerEvent(event);
   }
-  const eventCodec = (tag: string) => {
-    const entry = eventCodecs.get(tag);
-    return entry
-      ? Effect.succeed(entry.codec)
-      : Effect.die(new DefinitionError({ reason: new UnknownEvent({ event: tag }) }));
-  };
-  const encodeEvent = (event: { readonly _tag: string }): Effect.Effect<Json> =>
-    Effect.flatMap(eventCodec(event._tag), (codec) => {
-      const encoded = codec.encode(event);
-      // A value made with `plain` is sealed when a command carries it in; one
-      // that reaches an event any other way is never stored.
-      const plain = findPlain(encoded);
-      return plain === undefined
-        ? Effect.succeed(encoded)
-        : Effect.die(Unsealed.make({ subject: plain.subject, event: event._tag }));
-    });
-  const decodeEvent = (json: Json): Effect.Effect<unknown> =>
-    Effect.map(eventCodec((json as { _tag: string })._tag), (codec) => codec.decode(json));
 
   // ----------------------------------------------------- aggregate codecs
-  interface AggregateCodecs {
-    readonly state: JsonCodec;
-    readonly initial: Json;
-    readonly commands: Map<
-      string,
-      { readonly cls: Command.Any; readonly codec: JsonCodec; readonly reply?: JsonCodec }
-    >;
-    readonly rejections: Map<string, JsonCodec>;
-    readonly events: Set<string>;
-  }
   const aggregateCodecs = new Map<string, AggregateCodecs>();
   const aggregateByName = new Map<string, Aggregate.Any>();
   for (const aggregate of definitions.aggregates) {
@@ -471,7 +573,10 @@ const build = (
     const def = aggregate.definition;
     const state = jsonCodec(def.state);
     requireJson(def.state, `${aggregate.aggregateName}.state`);
-    const commands = new Map<string, { cls: Command.Any; codec: JsonCodec; reply?: JsonCodec }>();
+    const commands = new Map<
+      string,
+      { cls: Command.Any; codec: JsonCodec; reply?: JsonCodec; mayContainSealed: boolean }
+    >();
     const rejections = new Map<string, JsonCodec>();
     for (const command of def.commands) {
       requireCommandJson(command);
@@ -479,6 +584,7 @@ const build = (
         cls: command,
         codec: jsonCodec(command),
         reply: command.reply ? jsonCodec(command.reply) : undefined,
+        mayContainSealed: mayContainSealed(command.ast),
       });
       for (const rejection of command.rejects) {
         const tag = rejectionTag(rejection);
@@ -513,7 +619,6 @@ const build = (
     rewriteByName.set(name, { cls: rewrite, codec: jsonCodec(rewrite) });
   }
   const compactionByName = new Map<string, Compaction.Any>();
-  const compactionRuntimes = new Map<string, CompactionRuntime>();
   for (const compaction of definitions.compactions ?? []) {
     const name = compaction.compactionName;
     if (compactionByName.has(name)) {
@@ -529,11 +634,6 @@ const build = (
   }
 
   // ------------------------------------------------------ decision codecs
-  interface DecisionCodecs {
-    readonly command: JsonCodec;
-    readonly reply?: JsonCodec;
-    readonly rejections: Map<string, JsonCodec>;
-  }
   const decisionCodecs = new Map<string, DecisionCodecs>();
   // Every command has one implementation: an aggregate, or a decision.
   const implementers = new Map<string, string>();
@@ -577,13 +677,11 @@ const build = (
       command: jsonCodec(command),
       reply: command.reply ? jsonCodec(command.reply) : undefined,
       rejections,
+      mayContainSealed: mayContainSealed(command.ast),
     });
   }
 
   // --------------------------------------------------------------- sources
-  type SourceEntry =
-    | { readonly kind: "aggregate"; readonly aggregate: Aggregate.Any }
-    | { readonly kind: "view"; readonly view: View.Any };
   const sources = new Map<string, SourceEntry>();
   const addSource = (name: string, entry: SourceEntry) => {
     if (sources.has(name)) return problem(new DuplicateName({ entity: name }));
@@ -596,10 +694,6 @@ const build = (
     addSource(view.viewName, { kind: "view", view });
     for (const event of view.definition.events ?? []) registerEvent(event);
   }
-  const nameOf = (source: View.Source) =>
-    source.kind === "Aggregate"
-      ? (source as Aggregate.Any).aggregateName
-      : (source as View.Any).viewName;
   const sourceEntry = (owner: string, source: View.Source): SourceEntry | undefined => {
     const entry = sources.get(nameOf(source));
     const entity = entry?.kind === "aggregate" ? entry.aggregate : entry?.view;
@@ -609,9 +703,6 @@ const build = (
     }
     return entry;
   };
-  /** The key that identifies a source's instances: its aggregate, or a view's key. */
-  const keyOfSource = (entry: SourceEntry): Key.Any =>
-    entry.kind === "aggregate" ? entry.aggregate : entry.view.definition.key;
 
   for (const stream of definitions.streams) {
     if (sources.has(stream.streamName)) {
@@ -620,17 +711,6 @@ const build = (
     for (const event of stream.definition.entries) registerEvent(event);
   }
 
-  /** Does a view take this event from this source? */
-  const consumes = (view: View.Any, tag: string, source: string) => {
-    const def = view.definition;
-    return Boolean(
-      def.evolve?.[tag] ||
-      def.evolve?.[source] ||
-      def.emit?.[tag] ||
-      def.emit?.[source] ||
-      def.events?.some((event) => event.tag === tag),
-    );
-  };
   /** The tags of the events a source produces. */
   const outputs = new Map<string, ReadonlySet<string>>();
   const visiting = new Set<string>();
@@ -663,35 +743,12 @@ const build = (
   };
 
   // --------------------------------------------------------------- routing
-  /** What routing sees of an event. */
-  interface RouteInput {
-    readonly event: unknown;
-    /** The source instance: a ref, or a Schema-keyed view's key value. */
-    readonly source: unknown;
-    readonly envelope: Aggregate.Envelope;
-    readonly state: unknown;
-    /** The source stream, e.g. `Account/a-1`. */
-    readonly stream: string;
-  }
-  type Route = (input: RouteInput) => ReadonlyArray<{
-    readonly key: string;
-    readonly routes?: ReadonlyArray<string>;
-  }>;
-  interface Subscriber {
-    readonly kind: "view" | "policy" | "projection";
-    readonly name: string;
-    readonly route: Route;
-  }
-  type Handler = (...args: ReadonlyArray<unknown>) => unknown;
-  type HandlerMap = { readonly [key: string]: Handler | Record<string, Handler | undefined> };
-  const handlers = (value: unknown) => value as HandlerMap | undefined;
-
   const subscribers = new Map<string, Map<string, Array<Subscriber>>>();
   const subscribe = (source: string, tag: string, subscriber: Subscriber) => {
-    const byTag = subscribers.get(source) ?? new Map<string, Array<Subscriber>>();
-    subscribers.set(source, byTag);
-    const list = byTag.get(tag) ?? [];
-    byTag.set(tag, list);
+    let byTag = subscribers.get(source);
+    if (byTag === undefined) subscribers.set(source, (byTag = new Map()));
+    let list = byTag.get(tag);
+    if (list === undefined) byTag.set(tag, (list = []));
     list.push(subscriber);
   };
 
@@ -707,29 +764,34 @@ const build = (
     tag: string,
   ): Route => {
     const custom = handlers(def.keyOf)?.[tag] ?? handlers(def.keyOf)?.[source];
-    const routing = (input: RouteInput) => ({
-      event: input.event,
-      source: input.source,
-      state: input.state,
-      envelope: input.envelope,
-    });
     // A route returns a ref for an aggregate key, or the value of a Schema key.
     if (typeof custom === "function") {
       return (input) => {
-        const ref = custom(routing(input));
+        const ref = custom({
+          event: input.event,
+          source: input.source,
+          state: input.state,
+          envelope: input.envelope,
+        });
         return ref === undefined ? [] : [{ key: Aggregate.targetId(ref) }];
       };
     }
     if (custom) {
       const routes = Object.entries(custom);
       return (input) => {
+        const routingInput = {
+          event: input.event,
+          source: input.source,
+          state: input.state,
+          envelope: input.envelope,
+        };
         const byKey = new Map<string, Array<string>>();
         for (const [route, fn] of routes) {
-          const ref = fn?.(routing(input));
+          const ref = fn?.(routingInput);
           if (ref === undefined) continue;
           const key = Aggregate.targetId(ref);
-          const list = byKey.get(key) ?? [];
-          byKey.set(key, list);
+          let list = byKey.get(key);
+          if (list === undefined) byKey.set(key, (list = []));
           list.push(route);
         }
         return [...byKey].map(([key, names]) => ({ key, routes: names }));
@@ -751,12 +813,14 @@ const build = (
     return () => [];
   };
 
+  const viewCodecs = new Map<string, JsonCodec>();
   for (const view of definitions.views) {
     const def = view.definition;
     if (def.state !== undefined && def.initial === undefined) {
       problem(new MissingInitial({ view: view.viewName }));
     }
     if (def.state !== undefined) {
+      viewCodecs.set(view.viewName, jsonCodec(def.state));
       requireJson(def.state, `${view.viewName}.state`);
       if (def.initial !== undefined) encodeInitial(view.viewName, def.state, def.initial);
     }
@@ -918,12 +982,96 @@ const build = (
     }
   }
 
+  const viewByName = new Map(definitions.views.map((view) => [view.viewName, view]));
+
+  const blueprint: Blueprint = {
+    definitions,
+    problems,
+    eventCodecs,
+    aggregateCodecs,
+    aggregateByName,
+    rewriteByName,
+    compactionByName,
+    decisionCodecs,
+    sources,
+    outputs,
+    subscribers,
+    identityRoutes,
+    policyByName,
+    projectionByName,
+    writers,
+    viewByName,
+    viewCodecs,
+    singleSourceCache: new Map(),
+    sourcesOfCache: new Map(),
+    inPlaceCache: new Map(),
+    rewriteReachCache: new Map(),
+  };
+  blueprintCache.set(definitions, blueprint);
+  return blueprint;
+};
+
+/** Instantiate a live Kernel from a compiled Blueprint with fresh mutable version/compaction state. */
+const instantiate = (blueprint: Blueprint, telemetry: Telemetry.Resolved): Kernel => {
+  const {
+    definitions,
+    eventCodecs,
+    aggregateCodecs,
+    rewriteByName,
+    compactionByName,
+    decisionCodecs,
+    sources,
+    outputs,
+    subscribers,
+    identityRoutes,
+    projectionByName,
+    writers,
+    viewByName,
+    viewCodecs,
+    singleSourceCache,
+    sourcesOfCache,
+    inPlaceCache,
+    rewriteReachCache,
+  } = blueprint;
+  const codecsOf = (aggregate: Aggregate.Any) => aggregateCodecs.get(aggregate.aggregateName)!;
+  const compactionRuntimes = new Map<string, CompactionRuntime>();
+
+  const outputTags = (entry: SourceEntry): ReadonlySet<string> =>
+    entry.kind === "aggregate"
+      ? codecsOf(entry.aggregate).events
+      : (outputs.get(entry.view.viewName) ?? new Set());
+
+  const encodeEvent = (event: { readonly _tag: string }): Effect.Effect<Json> =>
+    Effect.suspend(() => {
+      const entry = eventCodecs.get(event._tag);
+      if (entry === undefined) {
+        return Effect.die(new DefinitionError({ reason: new UnknownEvent({ event: event._tag }) }));
+      }
+      const encoded = entry.codec.encode(event);
+      if (!entry.mayContainSealed) return Effect.succeed(encoded);
+      // A value made with `plain` is sealed when a command carries it in; one
+      // that reaches an event any other way is never stored.
+      const plain = findPlain(encoded);
+      return plain === undefined
+        ? Effect.succeed(encoded)
+        : Effect.die(Unsealed.make({ subject: plain.subject, event: event._tag }));
+    });
+  const decodeEvent = (json: Json): Effect.Effect<unknown> =>
+    Effect.suspend(() => {
+      const tag = (json as { _tag: string })._tag;
+      const entry = eventCodecs.get(tag);
+      return entry !== undefined
+        ? Effect.succeed(entry.codec.decode(json))
+        : Effect.die(new DefinitionError({ reason: new UnknownEvent({ event: tag }) }));
+    });
+
   // ------------------------------------------------------------ generations
   const versions = new Map<string, number>();
   const generations = new Map<string, number>();
+  const targetsOfCache = new Map<string, ReadonlyArray<string>>();
+  const targetOfCache = new Map<string, Delivery["target"]>();
   const viewSources = (from: ReadonlyArray<View.Source>) =>
     from.flatMap((source) => (source.kind === "Aggregate" ? [] : [(source as View.Any).viewName]));
-  const viewByName = new Map(definitions.views.map((view) => [view.viewName, view]));
   /** A consumer's own version: a view's from its declaration, a projection's from its Layer. */
   const versionOf = (kind: "view" | "projection", name: string) =>
     versions.get(`${kind}:${name}`) ??
@@ -953,12 +1101,15 @@ const build = (
    */
   const inPlace = (kind: "view" | "projection" | "policy", name: string): boolean => {
     if (kind !== "view") return false;
+    const cached = inPlaceCache.get(name);
+    if (cached !== undefined) return cached;
     const from = viewByName.get(name)?.definition.from ?? [];
-    return (
+    const result =
       from.length === 1 &&
       from[0]!.kind === "Aggregate" &&
-      singleSource(CatchUp.targetId({ kind, name }))
-    );
+      singleSource(CatchUp.targetId({ kind, name }));
+    inPlaceCache.set(name, result);
+    return result;
   };
   /**
    * The generation of a consumer's storage (its Durable Object class): its
@@ -968,13 +1119,18 @@ const build = (
     inPlace(kind, name) ? 0 : generationOf(kind, name);
   /** Where a subscriber's deliveries go, with its generation when it has one. */
   const targetOf = (subscriber: Pick<Subscriber, "kind" | "name">): Delivery["target"] => {
+    const cacheKey = `${subscriber.kind}:${subscriber.name}`;
+    let cached = targetOfCache.get(cacheKey);
+    if (cached !== undefined) return cached;
     const generation = generationOf(subscriber.kind, subscriber.name);
-    return {
+    cached = {
       kind: subscriber.kind,
       name: subscriber.name,
       ...(generation > 0 ? { generation } : {}),
       ...(generation > 0 && inPlace(subscriber.kind, subscriber.name) ? { inPlace: true } : {}),
     };
+    targetOfCache.set(cacheKey, cached);
+    return cached;
   };
   /** A consumer's id, by `CatchUp.targetId`, in this code. */
   const targetIdOf = (kind: "view" | "projection", name: string) =>
@@ -986,11 +1142,16 @@ const build = (
     delivery: Omit<Delivery, "target" | "key" | "routes">,
     only?: ReadonlySet<string>,
   ): Array<Delivery> => {
+    const subs = subscribers.get(delivery.origin)?.get(delivery.tag);
+    if (subs === undefined || subs.length === 0) return [];
     const out: Array<Delivery> = [];
-    for (const subscriber of subscribers.get(delivery.origin)?.get(delivery.tag) ?? []) {
+    for (let i = 0; i < subs.length; i++) {
+      const subscriber = subs[i]!;
       const target = targetOf(subscriber);
       if (only && !only.has(CatchUp.targetId(target))) continue;
-      for (const { key, routes } of subscriber.route(input)) {
+      const routed = subscriber.route(input);
+      for (let j = 0; j < routed.length; j++) {
+        const { key, routes } = routed[j]!;
         out.push({
           ...delivery,
           target,
@@ -1004,13 +1165,17 @@ const build = (
 
   /** The views and projections that consume a source: the consumers it catches up. */
   const targetsOf = (source: string): ReadonlyArray<string> => {
+    const cached = targetsOfCache.get(source);
+    if (cached !== undefined) return cached;
     const out = new Set<string>();
     for (const list of subscribers.get(source)?.values() ?? []) {
       for (const subscriber of list) {
         if (subscriber.kind !== "policy") out.add(CatchUp.targetId(targetOf(subscriber)));
       }
     }
-    return [...out].sort();
+    const result = [...out].sort();
+    targetsOfCache.set(source, result);
+    return result;
   };
 
   /**
@@ -1021,17 +1186,25 @@ const build = (
   const singleSource = (target: string): boolean => {
     const [kind, rest] = target.split(":") as [string, string];
     const name = rest.replace(/[#@]\d+$/, "");
-    const sources = new Set<string>();
+    const cacheKey = `${kind}:${name}`;
+    const cached = singleSourceCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const foundSources = new Set<string>();
     for (const [source, byTag] of subscribers) {
       for (const list of byTag.values()) {
         for (const subscriber of list) {
           if (subscriber.kind !== kind || subscriber.name !== name) continue;
-          if (!identityRoutes.has(subscriber.route)) return false;
-          sources.add(source);
+          if (!identityRoutes.has(subscriber.route)) {
+            singleSourceCache.set(cacheKey, false);
+            return false;
+          }
+          foundSources.add(source);
         }
       }
     }
-    return sources.size === 1;
+    const result = foundSources.size === 1;
+    singleSourceCache.set(cacheKey, result);
+    return result;
   };
 
   /**
@@ -1041,36 +1214,40 @@ const build = (
   const sourcesOf = (target: string): ReadonlyArray<string> | undefined => {
     const [kind, rest] = target.split(":") as [string, string];
     const name = (rest ?? "").replace(/[#@]\d+$/, "");
-    const known =
-      kind === "view"
-        ? definitions.views.some((view) => view.viewName === name)
-        : definitions.projections.some((projection) => projection.projectionName === name);
-    if (!known) return undefined;
-    const sources = new Set<string>();
+    const cacheKey = `${kind}:${name}`;
+    if (sourcesOfCache.has(cacheKey)) return sourcesOfCache.get(cacheKey);
+    const known = kind === "view" ? viewByName.has(name) : projectionByName.has(name);
+    if (!known) {
+      sourcesOfCache.set(cacheKey, undefined);
+      return undefined;
+    }
+    const foundSources = new Set<string>();
     for (const [source, byTag] of subscribers) {
       for (const list of byTag.values()) {
         if (list.some((subscriber) => subscriber.kind === kind && subscriber.name === name))
-          sources.add(source);
+          foundSources.add(source);
       }
     }
-    return [...sources].sort();
+    const result = [...foundSources].sort();
+    sourcesOfCache.set(cacheKey, result);
+    return result;
   };
 
   const planOf = (target: string): Plan | undefined => {
-    const sources = sourcesOf(target);
-    if (sources === undefined) return undefined;
+    const foundSources = sourcesOf(target);
+    if (foundSources === undefined) return undefined;
     // Rebuilt views among its sources: their keys are the objects named for their generation.
-    const generations: Record<string, number> = {};
-    for (const source of sources) {
-      if (!definitions.views.some((view) => view.viewName === source)) continue;
+    const viewGenerations: Record<string, number> = {};
+    for (const source of foundSources) {
+      if (!viewByName.has(source)) continue;
       // Where the source's keys are stored: a view rebuilt in place keeps its storage.
       const generation = classGenerationOf("view", source);
-      if (generation > 0) generations[source] = generation;
+      if (generation > 0) viewGenerations[source] = generation;
     }
     return {
-      sources,
+      sources: foundSources,
       singleSource: singleSource(target),
-      ...(Object.keys(generations).length > 0 ? { generations } : {}),
+      ...(Object.keys(viewGenerations).length > 0 ? { generations: viewGenerations } : {}),
     };
   };
 
@@ -1085,16 +1262,15 @@ const build = (
   const replayerOf = (source: string) => {
     let found = replayers.get(source);
     if (found) return found;
-    const aggregate = definitions.aggregates.find((a) => a.aggregateName === source);
-    const view = definitions.views.find((v) => v.viewName === source);
-    if (aggregate)
+    const entry = sources.get(source);
+    if (entry?.kind === "aggregate")
       found = {
-        replay: aggregateKit(aggregate, () => Effect.void).replay,
+        replay: aggregateKit(entry.aggregate, () => Effect.void).replay,
         seqOf: (row: StoredEvent) => row.envelope.seq,
       };
-    else if (view)
+    else if (entry?.kind === "view")
       found = {
-        replay: viewKit(view, () => Effect.void).replay,
+        replay: viewKit(entry.view, () => Effect.void).replay,
         seqOf: (row: ViewEntry) => row.seq,
       };
     if (found) replayers.set(source, found);
@@ -1145,7 +1321,6 @@ const build = (
     return { deliveries, routed } satisfies CatchUp.ReplayResult;
   });
 
-  const viewCodecs = new Map<string, JsonCodec>();
   const viewCodec = (view: View.Any) => {
     let codec = viewCodecs.get(view.viewName);
     if (!codec) viewCodecs.set(view.viewName, (codec = jsonCodec(view.definition.state!)));
@@ -1237,9 +1412,10 @@ const build = (
       const stream = `${aggregate.aggregateName}/${id}`;
       const events: Array<StoredEvent> = [];
       const deliveries: Array<Delivery> = [];
-      const sourceRef = Aggregate.makeRef(aggregate, id);
+      const sourceRef = Aggregate.makeFastRef(aggregate, id);
       let next = state;
-      for (const [index, event] of decided.entries()) {
+      for (let index = 0; index < decided.length; index++) {
+        const event = decided[index]!;
         if (!codecs.events.has(event._tag)) {
           return yield* Effect.die(
             new DefinitionError({
@@ -1250,11 +1426,12 @@ const build = (
             }),
           );
         }
+        const atValue = at?.[index];
         const envelope: Aggregate.Envelope = {
           id,
           stream,
           seq: version + index + 1,
-          at: typeof at?.[index] === "number" ? DateTime.makeUnsafe(at[index]) : now,
+          at: typeof atValue === "number" ? DateTime.makeUnsafe(atValue) : now,
           commandId,
           correlationId,
         };
@@ -1268,20 +1445,19 @@ const build = (
           envelope: encodeEnvelope(envelope, trace),
         };
         events.push(stored);
-        deliveries.push(
-          ...fanOut(
-            { event, source: sourceRef, envelope, state: undefined, stream },
-            {
-              source: stream,
-              seq: envelope.seq,
-              origin: aggregate.aggregateName,
-              tag: event._tag,
-              event: stored.event,
-              envelope: stored.envelope,
-              ...(history ? { history } : {}),
-            },
-          ),
+        const routed = fanOut(
+          { event, source: sourceRef, envelope, state: undefined, stream },
+          {
+            source: stream,
+            seq: envelope.seq,
+            origin: aggregate.aggregateName,
+            tag: event._tag,
+            event: stored.event,
+            envelope: stored.envelope,
+            ...(history ? { history } : {}),
+          },
         );
+        for (let r = 0; r < routed.length; r++) deliveries.push(routed[r]!);
       }
       return { next, events, deliveries };
     });
@@ -1300,7 +1476,7 @@ const build = (
     const routerOf = (rawId: string) => {
       const id = decodeId(rawId) as string;
       const stream = `${aggregate.aggregateName}/${id}`;
-      const sourceRef = Aggregate.makeRef(aggregate, id);
+      const sourceRef = Aggregate.makeFastRef(aggregate, id);
       return (row: StoredEvent, only?: ReadonlySet<string>) =>
         Effect.map(decodeEvent(row.event), (event) =>
           fanOut(
@@ -1441,7 +1617,7 @@ const build = (
       revise: (rawId, root, changes) => {
         const id = decodeId(rawId) as string;
         const stream = `${aggregate.aggregateName}/${id}`;
-        const sourceRef = Aggregate.makeRef(aggregate, id);
+        const sourceRef = Aggregate.makeFastRef(aggregate, id);
         return revise(root, changes, (row) =>
           Effect.map(decodeEvent(row.event), (event) =>
             fanOut(
@@ -1468,7 +1644,7 @@ const build = (
       reached: (rawId, events) => {
         const id = decodeId(rawId) as string;
         const stream = `${aggregate.aggregateName}/${id}`;
-        const sourceRef = Aggregate.makeRef(aggregate, id);
+        const sourceRef = Aggregate.makeFastRef(aggregate, id);
         return Effect.map(
           Effect.forEach(events, (row) =>
             Effect.map(decodeEvent(row.event), (event) =>
@@ -1675,7 +1851,13 @@ const build = (
             yield* Effect.annotateCurrentSpan({ "domain.outcome": rejection._tag });
             return { _tag: "Rejected", rejection: codec.encode(rejection) } as HandleResult;
           }
-          const trace = yield* Telemetry.currentTrace;
+          const parentSpan = yield* Effect.serviceOption(Tracer.ParentSpan);
+          const active = Option.isSome(parentSpan) ? parentSpan.value : undefined;
+          const span = active?._tag === "Span" ? active : undefined;
+          const trace: Telemetry.TraceJson | undefined =
+            active !== undefined
+              ? { traceId: active.traceId, spanId: active.spanId, sampled: active.sampled }
+              : undefined;
           const { next, events, deliveries } = yield* commit(
             id,
             state,
@@ -1693,14 +1875,14 @@ const build = (
           const reply =
             replyFn && command.reply ? command.reply.encode(replyFn(next, judged.events)) : null;
           const decided = judged.events;
-          yield* Effect.annotateCurrentSpan({
-            "domain.outcome": "accepted",
-            "domain.events": decided.length,
-            "domain.version": input.version + decided.length,
-          });
-          const span = yield* Effect.orElseSucceed(Effect.currentSpan, () => undefined);
+          if (span !== undefined) {
+            span.attribute("domain.outcome", "accepted");
+            span.attribute("domain.events", decided.length);
+            span.attribute("domain.version", input.version + decided.length);
+          }
           const at = BigInt(input.now) * 1_000_000n;
-          for (const [index, event] of decided.entries()) {
+          for (let index = 0; index < decided.length; index++) {
+            const event = decided[index]!;
             span?.event(event._tag, at, { "domain.seq": input.version + index + 1 });
             yield* Telemetry.record(Telemetry.events, {
               "domain.aggregate": aggregate.aggregateName,
@@ -1720,7 +1902,7 @@ const build = (
           const started = yield* Clock.currentTimeMillis;
           const result = yield* decideAndCommit.pipe(
             Effect.annotateLogs(base),
-            Effect.withSpan(`Domain.decide ${aggregate.aggregateName}.${tag}`, {
+            Telemetry.withSpan(`Domain.decide ${aggregate.aggregateName}.${tag}`, {
               kind: "server",
               attributes: base,
               ...(input.trace && !input.link ? { parent: Telemetry.spanOf(input.trace) } : {}),
@@ -1976,7 +2158,7 @@ const build = (
           const started = yield* Clock.currentTimeMillis;
           const result = yield* decide.pipe(
             Effect.annotateLogs(base),
-            Effect.withSpan(`Domain.decide ${name}`, {
+            Telemetry.withSpan(`Domain.decide ${name}`, {
               kind: "server",
               attributes: base,
               ...(input.trace && !input.link ? { parent: Telemetry.spanOf(input.trace) } : {}),
@@ -2093,7 +2275,7 @@ const build = (
           ...(batch.length === 1 ? deliveryAttributes(batch[0]!) : {}),
         };
         return effect.pipe(
-          Effect.withSpan(`Domain.view ${view.viewName}`, {
+          Telemetry.withSpan(`Domain.view ${view.viewName}`, {
             kind: "consumer",
             attributes,
             ...(single
@@ -2382,7 +2564,7 @@ const build = (
           const now = fanOut(
             {
               event: next,
-              source: Aggregate.makeRef(aggregate, envelope.id),
+              source: Aggregate.makeFastRef(aggregate, envelope.id),
               envelope,
               state: undefined,
               stream: delivery.source,
@@ -2482,7 +2664,7 @@ const build = (
             }),
           ),
           Effect.annotateLogs(attributes),
-          Effect.withSpan(`Domain.policy ${policy.policyName}`, {
+          Telemetry.withSpan(`Domain.policy ${policy.policyName}`, {
             kind: "consumer",
             attributes,
             ...(parent ? { parent } : {}),
@@ -2585,6 +2767,8 @@ const build = (
     });
 
   const rewriteReach = (rewrite: Rewrite.Any): ReadonlyArray<string> => {
+    const cached = rewriteReachCache.get(rewrite.rewriteName);
+    if (cached !== undefined) return cached;
     const of = rewrite.definition.of;
     const definition = rewrite.definition as {
       readonly delete?: boolean;
@@ -2611,7 +2795,7 @@ const build = (
         grew = true;
       }
     }
-    return definitions.projections
+    const result = definitions.projections
       .filter((projection) =>
         projection.definition.from.some((source) => {
           const tags = reached.get(nameOf(source));
@@ -2621,6 +2805,8 @@ const build = (
         }),
       )
       .map((projection) => projection.projectionName);
+    rewriteReachCache.set(rewrite.rewriteName, result);
+    return result;
   };
 
   const consumerKeys = (
@@ -2650,7 +2836,7 @@ const build = (
         event,
         source:
           entry.kind === "aggregate"
-            ? Aggregate.makeRef(entry.aggregate, id)
+            ? Aggregate.makeFastRef(entry.aggregate, id)
             : Key.refOf(keyOfSource(entry), id),
         envelope,
         state: entry.kind === "aggregate" ? undefined : sourceState(entry, state ?? null),
@@ -2719,6 +2905,8 @@ const build = (
     setVersion: (consumer, version) => {
       versions.set(consumer, version);
       generations.clear();
+      targetsOfCache.clear();
+      targetOfCache.clear();
     },
     generationOf,
     classGenerationOf,
@@ -2732,6 +2920,10 @@ const build = (
       })),
     decodeEvent,
     encodeEvent,
+    commandMayContainSealed: (aggregate, tag) =>
+      codecsOf(aggregate).commands.get(tag)?.mayContainSealed ?? true,
+    decisionMayContainSealed: (decision) =>
+      decisionCodecs.get(decision.decisionName)?.mayContainSealed ?? true,
     encodeCommand: (aggregate, command) => {
       const entry = codecsOf(aggregate).commands.get(command._tag);
       return entry
