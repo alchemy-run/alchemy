@@ -41,7 +41,7 @@ export const layer = Layer.effect(
     const login = (domain: string) =>
       ChildProcess.make("cloudflared", ["access", "login", domain]).pipe(
         (command) => spawner.spawn(command),
-        Effect.flatMap((process) => Stream.runCollect(process.stdout)),
+        Effect.flatMap((process) => process.stdout.pipe(Stream.decodeText(), Stream.mkString)),
         Effect.mapError((error) =>
           SystemError.make({
             subtag: "CloudflaredMissing",
@@ -51,15 +51,16 @@ export const layer = Layer.effect(
           }),
         ),
         Effect.flatMap((stdout) => {
-          const matches = stdout.toString().match(/fetched your token:\n\n(.*)/m);
-          return matches && matches.length >= 2
-            ? Effect.succeed({ Cookie: `CF_Authorization=${matches[1]}` })
+          const matches = stdout.match(/fetched your token:\r?\n\r?\n(.*)/m);
+          const token = matches?.[1]?.trim();
+          return token
+            ? Effect.succeed({ Cookie: `CF_Authorization=${token}` })
             : Effect.fail(
                 SystemError.make({
                   subtag: "CloudflaredAuth",
                   message: "Failed to extract a token from `cloudflared access login`.",
                   hint: "Try running `cloudflared access login <domain>` manually to debug.",
-                  detail: { stdout: stdout.toString() },
+                  detail: { stdout },
                 }),
               );
         }),

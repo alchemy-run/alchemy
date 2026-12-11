@@ -41,7 +41,7 @@ export const AccessLive = Layer.effect(
     const login = (domain: string) =>
       ChildProcess.make("cloudflared", ["access", "login", domain]).pipe(
         (command) => spawner.spawn(command),
-        Effect.flatMap((process) => Stream.runCollect(process.stdout)),
+        Effect.flatMap((process) => process.stdout.pipe(Stream.decodeText(), Stream.mkString)),
         Effect.mapError((error) =>
           AccessError.make({
             message:
@@ -51,9 +51,10 @@ export const AccessLive = Layer.effect(
           }),
         ),
         Effect.flatMap((stdout) => {
-          const matches = stdout.toString().match(/fetched your token:\n\n(.*)/m);
-          return matches && matches.length >= 2
-            ? Effect.succeed({ Cookie: `CF_Authorization=${matches[1]}` })
+          const matches = stdout.match(/fetched your token:\r?\n\r?\n(.*)/m);
+          const token = matches?.[1]?.trim();
+          return token
+            ? Effect.succeed({ Cookie: `CF_Authorization=${token}` })
             : Effect.fail(
                 AccessError.make({
                   message: "Failed to authenticate with Cloudflare Access",

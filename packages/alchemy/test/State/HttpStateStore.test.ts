@@ -375,4 +375,28 @@ describe("checkHttpStateStoreAuth", { tags: ["unit", "local"] }, () => {
       expect(calls).toBe(1);
     }).pipe(Effect.provide(stubHttpClient(stub)));
   });
+
+  it.effect("applies transformClient headers alongside the Bearer token", () => {
+    let received: Headers | undefined;
+    const stub: FetchStub = async (input, init) => {
+      received = new Request(input, init).headers;
+      return json([]);
+    };
+    return Effect.gen(function* () {
+      const isAuthed = yield* checkHttpStateStoreAuth(
+        { url: "https://state-store.test", authToken: "secret-token" },
+        {
+          retry: false,
+          transformClient: HttpClientRequest.setHeaders({
+            "CF-Access-Client-Id": "access-client-id",
+            "CF-Access-Client-Secret": "access-client-secret",
+          }),
+        },
+      );
+      expect(isAuthed).toBe(true);
+      expect(received?.get("authorization")).toBe("Bearer secret-token");
+      expect(received?.get("cf-access-client-id")).toBe("access-client-id");
+      expect(received?.get("cf-access-client-secret")).toBe("access-client-secret");
+    }).pipe(Effect.provide(stubHttpClient(stub)));
+  });
 });

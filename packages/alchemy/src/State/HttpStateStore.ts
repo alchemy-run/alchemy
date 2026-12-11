@@ -45,17 +45,22 @@ export interface HttpStateStoreProps extends HttpStateStoreCredentials {
 
 export const checkHttpStateStoreAuth = (
   { url, authToken }: { url: string; authToken: string },
-  /**
-   * `false` makes a single attempt, so a caller can react to a failure such as
-   * an unresolvable host before spending the retry budget on it.
-   */
-  options: { readonly retry?: boolean } = {},
+  options: {
+    /**
+     * `false` makes a single attempt, so a caller can react to a failure such as
+     * an unresolvable host before spending the retry budget on it.
+     */
+    readonly retry?: boolean;
+    readonly transformClient?: (
+      req: HttpClientRequest.HttpClientRequest,
+    ) => HttpClientRequest.HttpClientRequest;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const apiClient = yield* HttpApiClient.make(StateApi, {
       baseUrl: url,
       transformClient: HttpClient.mapRequest((req) =>
-        req.pipe(HttpClientRequest.bearerToken(authToken)),
+        req.pipe(HttpClientRequest.bearerToken(authToken), options.transformClient ?? identity),
       ),
     });
     return yield* apiClient.state.listStacks().pipe(
