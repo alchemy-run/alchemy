@@ -56,13 +56,20 @@ export const safeHttpEffect = <Req = never>(
       // file paths).
       causeResponse(cause).pipe(
         Effect.flatMap(([response, reportableCause]) =>
-          Effect.withFiber((fiber) =>
-            fiber.getRef(ErrorReporter.CurrentErrorReporters).size > 0
-              ? ErrorReporter.report(reportableCause)
-              : logUnreportedCause(reportableCause),
-          ).pipe(Effect.as(response)),
+          reportCause(reportableCause, "HTTP handler failed").pipe(Effect.as(response)),
         ),
       ),
+  );
+
+/**
+ * Report a cause the network is not told about: to the registered
+ * `ErrorReporter`s, or, with none, to the log under `message`.
+ */
+export const reportCause = (cause: Cause.Cause<unknown>, message: string): Effect.Effect<void> =>
+  Effect.withFiber((fiber) =>
+    fiber.getRef(ErrorReporter.CurrentErrorReporters).size > 0
+      ? ErrorReporter.report(cause)
+      : logUnreportedCause(cause, message),
   );
 
 /**
@@ -74,7 +81,7 @@ export const safeHttpEffect = <Req = never>(
  * RouteNotFound, and the response `causeResponse` appends) are not failures
  * and are skipped.
  */
-const logUnreportedCause = (cause: Cause.Cause<unknown>) => {
+const logUnreportedCause = (cause: Cause.Cause<unknown>, message: string) => {
   const failures = cause.reasons.filter(
     (reason) =>
       reason._tag !== "Interrupt" &&
@@ -82,7 +89,7 @@ const logUnreportedCause = (cause: Cause.Cause<unknown>) => {
   );
   return failures.length === 0
     ? Effect.void
-    : Effect.logError("HTTP handler failed", Cause.fromReasons(failures));
+    : Effect.logError(message, Cause.fromReasons(failures));
 };
 
 /**
