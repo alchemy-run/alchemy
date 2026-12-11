@@ -1,0 +1,115 @@
+---
+title: Query from a runtime
+description: Run SQL against a MotherDuck database from a Worker, a Lambda, or any other host.
+---
+
+`MotherDuck.Query` gives a Worker or a Lambda a SQL client for one database. Queries go over HTTPS to MotherDuck's remote MCP server, so the host needs no DuckDB client.
+
+MotherDuck has no workload identity to exchange, so the host signs in with an access token. You declare the token, and Alchemy stores it on the host as a secret.
+
+## Declare the database and a token
+
+```typescript
+// Deployed as the service account that owns the database.
+export const Warehouse = MotherDuck.Database("Warehouse", {
+  migrations: "./migrations",
+});
+export const ReaderToken = MotherDuck.AccessToken("ReaderToken", {
+  serviceAccount: "reporting",
+  tokenType: "read_scaling",
+});
+```
+
+The token's account must own the database, because an account sees only its own databases. Deploy this Stack with that account's token, in `MOTHERDUCK_TOKEN` or a [profile](/environments/profiles).
+
+## Read rows
+
+```typescript
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // init
+    const db = yield* MotherDuck.Query(Warehouse, ReaderToken);
+    return {
+      fetch: Effect.gen(function* () {
+        // runtime
+        const result = yield* db.query("SELECT id, email FROM users LIMIT 10");
+        return yield* HttpServerResponse.json(MotherDuck.queryRows(result));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(MotherDuck.QueryHttp)),
+) {}
+```
+
+`query` runs one read-only statement. A result holds `columns` and `rows`, and `MotherDuck.queryRows` turns the rows into objects keyed by column name.
+
+`BIGINT`, `HUGEINT` and `DECIMAL` values arrive as strings.
+
+## Handle a SQL error
+
+```typescript
+const rows = yield* db.query("SELECT * FROM missing").pipe(
+  Effect.map(MotherDuck.queryRows),
+  Effect.catchTag("QueryFailed", (error) => Effect.succeed([{ error: error.message }])),
+);
+```
+
+SQL that DuckDB rejects fails with `QueryFailed`. A statement that writes fails with `QueryNotReadOnly`, whatever the token's type. A query that runs past 55 seconds fails with `QueryTimedOut`.
+
+## Write
+
+```typescript
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  { main: import.meta.url },
+  Effect.gen(function* () {
+    // init
+    const db = yield* MotherDuck.QueryReadWrite(Warehouse, WriterToken);
+    return {
+      fetch: Effect.gen(function* () {
+        // runtime
+        yield* db.execute("INSERT INTO visits VALUES (now())");
+        const result = yield* db.query("SELECT count(*) AS visits FROM visits");
+        return yield* HttpServerResponse.json(MotherDuck.queryRows(result));
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(Effect.provide(MotherDuck.QueryReadWriteHttp)),
+) {}
+```
+
+`MotherDuck.QueryReadWrite` adds `execute`, for SQL that may write. It needs a `read_write` token:
+
+```typescript
+export const WriterToken = MotherDuck.AccessToken("WriterToken", {
+  serviceAccount: "ingest",
+});
+```
+
+## Several statements in one transaction
+
+```typescript
+yield* db.execute(
+  "BEGIN; UPDATE stock SET n = n - 1 WHERE sku = 'a1'; INSERT INTO orders VALUES ('a1'); COMMIT",
+);
+```
+
+Statements separated by `;` run in order, and the last one's rows come back.
+
+## What the token can reach
+
+The binding sets the database a statement runs in. It doesn't limit the token. A `read_write` token runs any SQL as its account, in every database the account owns, and MotherDuck has no narrower grant.
+
+Give the host a service account that owns nothing else.
+
+## Limits
+
+- MotherDuck stops a request after 55 seconds.
+- A result holds at most 2,000 rows and 50 KB. `truncated` is true when rows were dropped.
+- The server takes one SQL string with no parameters. Quote any value you put in it.
+- A `read_scaling` token reads a replica that trails the database by up to about a minute. The writer publishes its changes within seconds with `CREATE SNAPSHOT OF <database>`.
+
+## Where next
+
+- [Database reference](/providers/motherduck/reference/database)
+- [Service accounts & tokens](/motherduck/service-accounts)

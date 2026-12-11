@@ -179,6 +179,10 @@ const examples = [
   // "./examples/railway-website-waku",
   // "./examples/railway-website-vocs",
   // "./examples/fly-sprite", // needs a Sprites token the testing profile does not hold yet
+  // CI holds no MotherDuck token, and the CLI lifecycle would leave the
+  // example's service account behind (Alchemy never deletes one; the suite
+  // does). Run it by name: `node scripts/test-examples.ts motherduck-dives --skip-cli`.
+  // "./examples/motherduck-dives",
   "./examples/fly-redis",
   "./examples/fly-bucket",
   "./examples/fly-postgres",

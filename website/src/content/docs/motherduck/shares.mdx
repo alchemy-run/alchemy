@@ -1,0 +1,116 @@
+---
+title: Shares
+description: Give other users read access to a MotherDuck database, for the whole organization, anyone with the URL, or the users and roles you name.
+---
+
+A share is a read-only view of a database that other users attach by URL. It copies nothing, and it belongs to the user who owns the database.
+
+A user sees only their own databases. A share is how anyone else, a teammate or a service account, reads yours.
+
+## Share with your organization
+
+```typescript
+const db = yield* MotherDuck.Database("Warehouse", {});
+const share = yield* MotherDuck.Share("WarehouseShare", {
+  database: db.name,
+});
+```
+
+Every member of your organization can attach this share.
+
+## Hand out the URL
+
+```typescript
+const share = yield* MotherDuck.Share("WarehouseShare", { database: db.name });
+// In the consumer's DuckDB session: ATTACH '<share.url>' AS warehouse;
+return { shareUrl: share.url };
+```
+
+## Share with anyone who has the URL
+
+```typescript
+const share = yield* MotherDuck.Share("Public", {
+  database: db.name,
+  access: "unrestricted",
+});
+```
+
+## Share with the users you name
+
+```typescript
+const share = yield* MotherDuck.Share("Partners", {
+  database: db.name,
+  access: "restricted",
+  grants: {
+    users: ["jane_doe", "sam_lee"],
+    roles: ["analysts"],
+  },
+});
+```
+
+Only a share with `access: "restricted"` takes `grants`. Declaring them on any other share fails the deploy with `InvalidShare`.
+
+The list is exact. Each deploy grants the missing users and roles and revokes the rest, so a grant made by hand is removed. A restricted share without `grants` is readable by nobody but you.
+
+## Share with a service account
+
+```typescript
+const reader = yield* MotherDuck.ServiceAccount("Reader", {
+  username: "warehouse_reader",
+});
+const share = yield* MotherDuck.Share("Partners", {
+  database: db.name,
+  access: "restricted",
+  grants: { users: [reader.username] },
+});
+```
+
+## Expose part of a database
+
+```typescript
+const share = yield* MotherDuck.Share("Reporting", {
+  database: db.name,
+  include: ["reporting.*", "finance.salaries"],
+});
+```
+
+`include` lists the schemas and tables the share exposes. Without it the share exposes the whole database. Each pattern must match something that exists.
+
+## Hide a share and publish by hand
+
+```typescript
+const share = yield* MotherDuck.Share("Partners", {
+  database: db.name,
+  access: "restricted",
+  visibility: "hidden",
+  update: "manual",
+});
+```
+
+A `hidden` share isn't listed for the people who may attach it. MotherDuck allows that only with `access: "restricted"`.
+
+With `update: "manual"` the share shows new data only when you run `UPDATE SHARE`. By default it picks up a write within about a minute.
+
+## What changes the URL
+
+`include` and `grants` change in place, and the URL stays the same.
+
+MotherDuck has no statement that changes a share's `access`, `visibility` or `update`. Changing one of them, or the `name` or `database`, replaces the share. Its URL changes, so everyone who attached it has to attach the new one.
+
+## Declare a share that already exists
+
+MotherDuck has no tags, so Alchemy can't tell who created a share. One that already exists under a `name` you chose is only taken over with `--adopt` or `adopt(true)`:
+
+```typescript
+const share = yield* MotherDuck.Share("WarehouseShare", {
+  name: "warehouse",
+  database: "warehouse",
+}).pipe(adopt(true));
+```
+
+If its options differ from the ones you declare, it is created again under the same name, with a new URL.
+
+## Where next
+
+- [Share reference](/providers/motherduck/reference/share)
+- [Service accounts & tokens](/motherduck/service-accounts)

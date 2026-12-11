@@ -1,0 +1,52 @@
+---
+title: Setup
+description: Give Alchemy a MotherDuck access token.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+You need [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh), and a MotherDuck account. Sign up at [motherduck.com](https://motherduck.com).
+
+In the MotherDuck UI, open **Settings**, then **Access Tokens**, and create a token.
+
+MotherDuck only supports access tokens. There is no browser sign-in for deploys.
+
+A token acts as the user who owns it. Creating service accounts and their tokens needs the token of an organization Admin.
+
+## Add the provider
+
+Install `@alchemy.run/motherduck`:
+
+<PackageManagers add="@alchemy.run/motherduck" />
+
+Then add `MotherDuck.providers()` next to your cloud's providers:
+
+```typescript
+// alchemy.run.ts
+import * as MotherDuck from "@alchemy.run/motherduck";
+
+providers: Layer.mergeAll(Cloudflare.providers(), MotherDuck.providers()),
+```
+
+## Store the token in a profile
+
+<PackageManagers run="alchemy profile edit --add MotherDuck" />
+
+Paste the token when asked.
+
+See [Profiles](/environments/profiles) to learn how profiles work.
+
+## Use environment variables in CI
+
+Set `MOTHERDUCK_TOKEN` and Alchemy uses it instead of your profile:
+
+```sh
+MOTHERDUCK_TOKEN=... alchemy deploy
+```
+
+`MOTHERDUCK_ACCESS_TOKEN` works too. See [CI](/environments/ci).
+
+## Next steps
+
+- [Service accounts & tokens](/motherduck/service-accounts): who owns what you deploy
+- [MotherDuck overview](/motherduck)

@@ -1,0 +1,111 @@
+---
+title: Guides
+description: Publish MotherDuck Guides for AI agents, link them to the data they explain, and decide what a destroy does.
+---
+
+A Guide is a markdown document stored in MotherDuck. AI agents that query your warehouse read Guides to learn how the data is meant to be used: what a metric means, which table to trust.
+
+A Guide belongs to the user whose token deployed it.
+
+## Publish a Guide
+
+```typescript
+const guide = yield* MotherDuck.Guide("Revenue", {
+  title: "How revenue is computed",
+  topic: "core/metrics",
+  description: "Definitions of MRR, ARR and NRR",
+  content: "# Revenue\n\nMRR is the sum of `subscriptions.amount`...\n",
+});
+```
+
+`topic` is the folder the Guide is listed under. `description` is its one-line summary in the Guide index.
+
+## Keep the text in a file
+
+```typescript
+const fs = yield* FileSystem.FileSystem;
+const guide = yield* MotherDuck.Guide("Revenue", {
+  title: "How revenue is computed",
+  content: yield* fs.readFileString("./guides/revenue.md"),
+});
+```
+
+## Share it with your organization
+
+```typescript
+yield* MotherDuck.Guide("Revenue", {
+  title: "How revenue is computed",
+  content,
+  access: "organization",
+});
+```
+
+A Guide is private to you unless `access` is `organization`. Every deploy reads the access back and sets it to what you declare, so a Guide shared or unshared by hand returns to it.
+
+## Link it to what it explains
+
+```typescript
+yield* MotherDuck.Guide("Revenue", {
+  title: "How revenue is computed",
+  content,
+  references: [
+    {
+      type: "catalog",
+      url: "md:analytics",
+      schema: "main",
+      table: "subscriptions",
+      description: "MRR is computed over this table",
+    },
+    { type: "dive", uuid: dive.id },
+  ],
+});
+```
+
+A `catalog` reference points at a database, schema, table, column, view or macro. The database must exist. `dive`, `flight` and `guide` references point at one of those by its id.
+
+## Versions
+
+A change to `content` or `references` publishes a new version, and `guide.currentVersion` is its number. A `title`, `topic` or `description` change edits the Guide in place.
+
+Nothing replaces a Guide: Alchemy tracks it by its id.
+
+## A destroy keeps a Guide
+
+`alchemy destroy`, and removing the resource from your Stack, stop tracking a Guide and leave it in MotherDuck.
+
+Delete it with the Stack by opting in:
+
+```typescript
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
+
+yield* MotherDuck.Guide("Preview", {
+  title: "Preview",
+  content,
+}).pipe(RemovalPolicy.destroy());
+```
+
+A deleted Guide can't be read, listed or restored. Declaring it again creates a new Guide, with a new id, under the same title.
+
+## A kept Guide is found again
+
+Alchemy marks every version it publishes with an `external_id` that names the Stack, stage and resource. A Guide is the one MotherDuck object that can carry such a mark.
+
+So after a destroy, the next deploy of the same resource finds the Guide it kept, by its title and its mark, and continues with it. You don't need `--adopt`.
+
+## Declare a Guide somebody wrote by hand
+
+A Guide with the declared `title` that you own and that lacks the mark is only taken over with `--adopt` or `adopt(true)`:
+
+```typescript
+yield* MotherDuck.Guide("Revenue", {
+  title: "How revenue is computed",
+  content,
+}).pipe(adopt(true));
+```
+
+Adopting continues with that Guide and publishes a version that carries the mark. If you own several unmarked Guides with that title, the deploy fails until you rename or delete the others. Another user's Guide is never a candidate, because you can't change it.
+
+## Where next
+
+- [Guide reference](/providers/motherduck/reference/guide)
+- [Dives](/motherduck/dives)

@@ -4,9 +4,11 @@ import type * as Effect from "effect/Effect";
 /**
  * `googlesql` is Cloud Spanner's GoogleSQL dialect. Spanner's PostgreSQL
  * dialect is `postgres` with `migrationTableId: "spanner"` and
- * `defaultSchema: "public"`.
+ * `defaultSchema: "public"`. `duckdb` is DuckDB and MotherDuck: PostgreSQL's
+ * quoting and transactional DDL, no `SERIAL`, and an `information_schema`
+ * that spans every attached database.
  */
-export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql" | "tsql";
+export type MigrationDialect = "postgres" | "mysql" | "sqlite" | "googlesql" | "tsql" | "duckdb";
 
 /**
  * A single migration read from disk, normalized across directory layouts.

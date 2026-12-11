@@ -25,6 +25,7 @@ const packages = [
   "infisical",
   "1password",
   "turso",
+  "motherduck",
   "convex",
   "e2b",
   "daytona",

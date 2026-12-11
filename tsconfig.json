@@ -27,6 +27,9 @@
       "path": "./submodules/distilled/packages/turso/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/motherduck/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/convex/tsconfig.json"
     },
     {
@@ -146,6 +149,9 @@
     },
     {
       "path": "./packages/turso/tsconfig.json"
+    },
+    {
+      "path": "./packages/motherduck/tsconfig.json"
     },
     {
       "path": "./packages/convex/tsconfig.json"
@@ -705,6 +711,9 @@
     },
     {
       "path": "./examples/stripe-connect/tsconfig.json"
+    },
+    {
+      "path": "./examples/motherduck-dives/tsconfig.json"
     },
     {
       "path": "./examples/hetzner-app/tsconfig.json"
