@@ -1,8 +1,9 @@
 import * as GCP from "@alchemy.run/gcp";
-import { encodePublicKeyData } from "@alchemy.run/gcp/IAM/internal";
+import { certificateBody, encodePublicKeyData } from "@alchemy.run/gcp/IAM/internal";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as iam from "@distilled.cloud/gcp/iam_v1";
+import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
@@ -81,6 +82,28 @@ describe(
     );
   },
 );
+
+describe("certificateBody", { tags: ["unit", "provider:gcp", "provider:gcp:iam", "local"] }, () => {
+  it.effect("matches a certificate however it is encoded or wrapped", () =>
+    Effect.gen(function* () {
+      const body = yield* certificateBody(CERT_A);
+      // The same certificate as base64 of a 76-column PEM with CRLF endings.
+      const rewrapped = yield* Effect.sync(() => {
+        const body64 = CERT_A.split("\n").slice(1, -1).join("");
+        const pem = [
+          "-----BEGIN CERTIFICATE-----",
+          ...body64.match(/.{1,76}/g)!,
+          "-----END CERTIFICATE-----",
+          "",
+        ];
+        return Buffer.from(pem.join("\r\n"), "utf8").toString("base64");
+      });
+      expect(yield* certificateBody(rewrapped)).toEqual(body);
+      expect(yield* certificateBody(yield* encodePublicKeyData(CERT_A))).toEqual(body);
+      expect(yield* certificateBody(CERT_B)).not.toEqual(body);
+    }),
+  );
+});
 
 // New keys read inconsistently for a few seconds after create — as 404, or
 // as a 403 "Permission iam.serviceAccountKeys.get is required".
@@ -216,6 +239,46 @@ test.provider(
 
       yield* stack.destroy();
       expect(yield* waitUntilGone(replaced.key.name, { accountDeleted: true })).toEqual("gone");
+    }).pipe(logLevel),
+  { timeout: 180_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
+);
+
+test.provider(
+  "takes over a key with the same certificate only with adopt",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Upload the certificate outside Alchemy, to an account the stack owns.
+      const account = yield* stack.deploy(
+        Effect.gen(function* () {
+          return (yield* GCP.IAM.ServiceAccount("UploadKeyOwner", {})).email;
+        }),
+      );
+      const foreign = yield* iam
+        .uploadProjectsServiceAccountsKeys({
+          name: `projects/-/serviceAccounts/${account}`,
+          publicKeyData: yield* encodePublicKeyData(CERT_A),
+        })
+        .pipe(
+          Effect.retry({
+            while: (error) => error._tag === "NotFound",
+            schedule: Schedule.exponential("500 millis"),
+            times: 8,
+          }),
+        );
+      const foreignName = foreign.name!;
+      yield* getKey(foreignName);
+
+      const refused = yield* stack.deploy(uploadedKey(CERT_A)).pipe(Effect.flip);
+      expect(refused._tag).toEqual("OwnedBySomeoneElse");
+
+      const adopted = yield* stack.deploy(uploadedKey(CERT_A).pipe(adopt(true)));
+      expect(adopted.key.name).toEqual(foreignName);
+      expect(adopted.key.privateKey).toBeUndefined();
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(foreignName, { accountDeleted: true })).toEqual("gone");
     }).pipe(logLevel),
   { timeout: 180_000, tags: ["provider:gcp", "provider:gcp:iam", "live"] },
 );

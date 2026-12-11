@@ -191,3 +191,15 @@ export const encodePublicKeyData = (publicKeyData: string): Effect.Effect<string
     ? Effect.sync(() => Buffer.from(trimmed, "utf8").toString("base64"))
     : Effect.succeed(trimmed.replace(/\s+/g, ""));
 };
+
+/**
+ * The base64 body of a PEM or base64-encoded PEM certificate, so the same
+ * certificate compares equal however it is encoded or line-wrapped.
+ */
+export const certificateBody = (publicKeyData: string): Effect.Effect<string> =>
+  Effect.map(encodePublicKeyData(publicKeyData), (encoded) => {
+    const pem = Buffer.from(encoded, "base64").toString("utf8").trim();
+    return pem.startsWith("-----BEGIN ")
+      ? pem.replace(/-----(BEGIN|END) [^-]+-----/g, "").replace(/\s+/g, "")
+      : encoded;
+  });
