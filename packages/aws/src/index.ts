@@ -16,6 +16,7 @@ export * as ACMPCA from "./ACMPCA/index.ts";
 export * as AIOps from "./AIOps/index.ts";
 export * as AMP from "./AMP/index.ts";
 export * as Amplify from "./Amplify/index.ts";
+export * as AmplifyGen3 from "./AmplifyGen3/index.ts";
 export * as ApiGateway from "./ApiGateway/index.ts";
 export * as ApiGatewayV2 from "./ApiGatewayV2/index.ts";
 export * as AppConfig from "./AppConfig/index.ts";
