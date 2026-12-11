@@ -25,6 +25,32 @@ export class PlanetscaleConflict extends Data.TaggedError("Planetscale::Conflict
 }> {}
 
 /**
+ * Tagged error raised when `cloudflareBilling` is set but the stack can't
+ * reach Cloudflare: `@alchemy.run/cloudflare` isn't installed, or
+ * `Cloudflare.providers()` isn't in the stack.
+ */
+export class CloudflareBillingUnavailable extends Data.TaggedError(
+  "Planetscale::CloudflareBillingUnavailable",
+)<{
+  message: string;
+}> {}
+
+/**
+ * The create-database fields that bill a new database to Cloudflare, or
+ * nothing when `enabled` is false.
+ */
+export const cloudflareBillingFields = (enabled: boolean | undefined) =>
+  enabled
+    ? Effect.tryPromise({
+        try: () => import("./CloudflareBilling.ts"),
+        catch: () =>
+          new CloudflareBillingUnavailable({
+            message: "`cloudflareBilling` needs `@alchemy.run/cloudflare` installed.",
+          }),
+      }).pipe(Effect.flatMap((module) => module.signCloudflareBilling))
+    : Effect.succeed(undefined);
+
+/**
  * Tagged error raised when deleting a database that has deletion
  * protection enabled. Alchemy never turns protection off on its own:
  * set `deletionProtection: false`, deploy, then delete.
