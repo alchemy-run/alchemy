@@ -104,6 +104,9 @@ const shape = (lines: ReadonlyArray<string>, indent: string, compact: boolean): 
 /** Renders one namespace's types, collecting the named schemas it meets. */
 const makeScope = (namespace: string) => {
   const named = new Map<string, Named>();
+  // Depth inside unnamed `Suspend`s: a `thunk` may build a new AST each time,
+  // so a cycle can't be found by identity. Past two levels it is `unknown`.
+  let suspended = 0;
 
   const reference = (ast: SchemaAST.AST, kind: Kind): string | undefined => {
     const name = SchemaAST.resolveIdentifier(ast);
@@ -164,8 +167,15 @@ const makeScope = (namespace: string) => {
         return ast.enums.map(([, value]) => JSON.stringify(value)).join(" | ");
       case "TemplateLiteral":
         return "string";
-      case "Suspend":
-        return type(ast.thunk(), indent);
+      case "Suspend": {
+        if (suspended >= 2) return "unknown";
+        suspended++;
+        try {
+          return type(ast.thunk(), indent);
+        } finally {
+          suspended--;
+        }
+      }
       case "Union": {
         const members = [...new Set(ast.types.map((member) => type(member, indent)))];
         return members.length === 0 ? "never" : members.join(" | ");
@@ -404,6 +414,9 @@ const declare = (
  * In the async form a tool returns a `Promise` and its failures are
  * `@throws` tags. In the Effect form it returns an `Effect<A, E>` with its
  * failures as `E`, and requires nothing.
+ *
+ * A recursive schema with an `identifier` is declared once, by name. One
+ * without is expanded where it recurs twice, then is `unknown`.
  */
 export const renderDeclarations = (
   form: DeclarationForm,
