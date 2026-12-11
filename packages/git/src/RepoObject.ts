@@ -3297,25 +3297,43 @@ export const GitRepoLive = GitRepo.make(
             for (const row of rows) liveGens.set(row.oid, row.gen);
           }
           const gens = new Map<string, number>();
-          const genOf = (oid: string, depth: number): number => {
-            const known = gens.get(oid);
-            if (known !== undefined) return known;
-            const live = liveGens.get(oid);
-            if (live !== undefined) return live;
-            const commit = stagedByOid.get(oid);
-            // Missing parent (shallow boundary) counts as gen 0.
-            if (commit === undefined || depth > 100_000) return 0;
-            const gen =
-              commit.parents.length === 0
-                ? 1
-                : Math.max(...commit.parents.map((p) => genOf(p, depth + 1))) + 1;
-            gens.set(oid, gen);
-            return gen;
+          // A known generation, or undefined for a staged commit not yet
+          // computed. A missing parent (shallow boundary) counts as gen 0.
+          const knownGen = (oid: string): number | undefined =>
+            gens.get(oid) ?? liveGens.get(oid) ?? (stagedByOid.has(oid) ? undefined : 0);
+          // Iterative post-order walk: a recursive one overflows the stack
+          // on a long linear history (vite's 10k commits in one push).
+          const genOf = (root: string): number => {
+            const stack = [root];
+            while (stack.length > 0) {
+              const oid = stack[stack.length - 1]!;
+              if (knownGen(oid) !== undefined) {
+                stack.pop();
+                continue;
+              }
+              const commit = stagedByOid.get(oid)!;
+              let max = 0;
+              let pending = false;
+              for (const parent of commit.parents) {
+                const gen = knownGen(parent);
+                if (gen === undefined) {
+                  stack.push(parent);
+                  pending = true;
+                } else if (gen > max) {
+                  max = gen;
+                }
+              }
+              if (!pending) {
+                gens.set(oid, max + 1);
+                stack.pop();
+              }
+            }
+            return knownGen(root)!;
           };
           return staged.map((commit) => ({
             oid: commit.oid,
             tree: commit.tree,
-            gen: genOf(commit.oid, 0),
+            gen: genOf(commit.oid),
             commitTime: commit.commitTime,
             parents: commit.parents,
           }));
