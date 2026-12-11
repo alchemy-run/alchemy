@@ -430,3 +430,48 @@ describe(
     );
   },
 );
+
+describe(
+  "Planetscale branch replacement",
+  { tags: ["provider:planetscale", "provider:planetscale:postgres", "unit"] },
+  () => {
+    // A replacement deletes the old branch after creating the new one, and
+    // PlanetScale refuses to delete a protected branch. The plan must fail
+    // before anything is created, or the stack is left stuck.
+    test(
+      "refuses to replace a deletion-protected branch",
+      Effect.gen(function* () {
+        const database = databaseAttrs({});
+        const seedBranch = (deletionProtection: boolean) =>
+          seed({
+            Branch: stateRow(
+              "Branch",
+              "Planetscale.PostgresBranch",
+              { name: BRANCH_NAME, database, deletionProtection },
+              { ...branchAttrs(), deletionProtection },
+            ),
+          });
+        // Moving the branch to another parent replaces it.
+        const reparented = (deletionProtection: boolean) =>
+          Planetscale.PostgresBranch("Branch", {
+            name: BRANCH_NAME,
+            database: database as unknown as Planetscale.PostgresDatabase,
+            parentBranch: "staging",
+            deletionProtection,
+          }).pipe(makePlan);
+
+        yield* seedBranch(true);
+        const refused = yield* reparented(true).pipe(Effect.flip);
+        expect(refused._tag).toBe("Planetscale::DeletionProtected");
+        // Turning protection off in the same deploy leaves the old branch
+        // protected.
+        const stillRefused = yield* reparented(false).pipe(Effect.flip);
+        expect(stillRefused._tag).toBe("Planetscale::DeletionProtected");
+
+        yield* seedBranch(false);
+        const plan = yield* reparented(false);
+        expect(plan.resources.Branch!.action).toBe("replace");
+      }),
+    );
+  },
+);

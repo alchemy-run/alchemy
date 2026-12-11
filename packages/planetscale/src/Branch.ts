@@ -29,7 +29,12 @@ import {
   toPostgresClusterSku,
   waitForPendingPostgresChanges,
 } from "./Postgres/PostgresClusterSize.ts";
-import { deleteUnprotectedBranch, PlanetscaleConflict, waitForBranchReady } from "./Util.ts";
+import {
+  deleteUnprotectedBranch,
+  PlanetscaleConflict,
+  PlanetscaleDeletionProtected,
+  waitForBranchReady,
+} from "./Util.ts";
 
 /**
  * Props shared between {@link MySQLBranch} and {@link PostgresBranch}. The
@@ -65,10 +70,9 @@ export interface BaseBranchProps {
    * before deleting. If omitted, Alchemy leaves the branch's current
    * setting unchanged.
    *
-   * A replacement (e.g. changing `parentBranch` or `region`) creates the new
-   * branch first, so deleting the protected old one fails afterwards. The
-   * resource then manages the new branch, so turn protection off on the old
-   * one in PlanetScale directly and deploy again.
+   * A change that replaces the branch (e.g. `parentBranch` or `region`)
+   * deletes the old one, so it fails to plan while the deployed branch is
+   * protected: set this to `false` and deploy first.
    */
   deletionProtection?: boolean;
 
@@ -171,6 +175,28 @@ const resolveParent = (parent: unknown): string => {
   const ref = parent as BranchRef | undefined;
   return !ref ? "main" : typeof ref === "string" ? ref : ref.name;
 };
+
+/**
+ * Plans a branch replacement. A replacement deletes the old branch after
+ * creating the new one, and PlanetScale refuses to delete a protected
+ * branch, so that plan fails with {@link PlanetscaleDeletionProtected}
+ * before anything is created.
+ */
+const replaceBranch = (output: BaseBranchAttributes | undefined, change: string) =>
+  output?.deletionProtection
+    ? Effect.fail(
+        new PlanetscaleDeletionProtected({
+          message:
+            `Changing the ${change} of Planetscale branch "${output.name}" ` +
+            `(database "${output.database}") replaces it, which deletes the old ` +
+            "branch, but it has deletion protection enabled. Set " +
+            "`deletionProtection: false` and deploy, then make this change.",
+          organization: output.organization,
+          database: output.database,
+          branch: output.name,
+        }),
+      )
+    : Effect.succeed({ action: "replace" } as const);
 
 const createBranchName = (id: string, name: string | undefined) =>
   Effect.gen(function* () {
@@ -308,18 +334,18 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
       if (oldDbRef) {
         const oldDb = resolveDatabase(oldDbRef).name;
         if (newDb !== oldDb) {
-          return { action: "replace" } as const;
+          return yield* replaceBranch(output, "database");
         }
       }
 
       const newParent = resolveParent(news.parentBranch);
       const oldParent = output?.parentBranch ?? resolveParent(olds.parentBranch);
       if (newParent !== oldParent) {
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "parent branch");
       }
 
       if (news.region?.slug && output?.region?.slug && news.region.slug !== output.region.slug) {
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "region");
       }
 
       if (news.replicas !== undefined) {
@@ -354,7 +380,7 @@ export const makeBranchProvider = <R extends ResourceLike>(opts: {
               "Add a new forward migration instead of editing or deleting already-applied files.",
           });
         }
-        return { action: "replace" } as const;
+        return yield* replaceBranch(output, "applied migration history");
       }
       if (migrationChange.kind === "pending") {
         return { action: "update", stables } as const;
