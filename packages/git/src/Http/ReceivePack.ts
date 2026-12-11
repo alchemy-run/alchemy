@@ -109,5 +109,21 @@ export const reject = (push: Push, reason: string) =>
     })),
   });
 
+/**
+ * A push that failed after its commands were read: reported as git's own
+ * unpack failure (`unpack <reason>`, every ref `ng`), in the negotiated
+ * framing, so the client prints the reason. A bare `ERR` line inside a
+ * side-band response only reads as "protocol error: bad band".
+ */
+export const unpackFailure = (push: Push, reason: string) =>
+  response(push, {
+    unpack: reason.replace(/[\r\n\0]/g, " "),
+    results: push.updates.map((update) => ({
+      ref: update.ref,
+      ok: false,
+      reason: "unpacker error",
+    })),
+  });
+
 /** Encode malformed protocol input or a failed unpack operation. */
 export const failure = (reason: string) => reply(errPkt(reason.replace(/[\r\n\0]/g, " ")));
