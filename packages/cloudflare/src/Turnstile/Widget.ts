@@ -76,6 +76,15 @@ export type WidgetProps = {
    * @default false
    */
   offlabel?: boolean;
+  /**
+   * A version number identifying the current secret. Changing it triggers a
+   * rotation — Cloudflare issues a new secret for the same sitekey and the
+   * previous secret remains valid for two hours. Cloudflare refuses another
+   * rotation during those two hours.
+   *
+   * @default 1
+   */
+  secretVersion?: number;
 };
 
 export type WidgetAttributes = {
@@ -132,6 +141,10 @@ export type WidgetAttributes = {
    * When the widget was last modified.
    */
   modifiedOn: string;
+  /**
+   * The secret version this widget was last reconciled to.
+   */
+  secretVersion: number;
 };
 
 export type Widget = Resource<
@@ -197,6 +210,20 @@ export type WidgetLookup =
  * const secret = widget.secret; // Redacted<string>
  * ```
  *
+ * ### Rotating the Secret
+ * The sitekey stays the same and the previous secret keeps working for two
+ * hours, so verifiers that read `widget.secret` can roll over without
+ * rejecting tokens.
+ *
+ * **Example:** Increment secretVersion to rotate
+ * ```typescript
+ * const widget = yield* Cloudflare.Turnstile.Widget("signup-form", {
+ *   domains: ["example.com"],
+ *   mode: "managed",
+ *   secretVersion: 2, // was 1 — bumping rotates the secret
+ * });
+ * ```
+ *
  * ### Looking up an existing widget
  * `Widget.lookup` references a widget Alchemy doesn't manage (created in the
  * dashboard or by another stack), found by `sitekey` or `name`. It is read
@@ -240,6 +267,7 @@ export const WidgetProvider = () =>
       if ((news.region ?? "world") !== oldRegion) {
         return { action: "replace" } as const;
       }
+      // Everything else converges in place; secretVersion changes rotate.
       return undefined;
     }),
     lookup: Effect.fn(function* (props) {
@@ -248,15 +276,16 @@ export const WidgetProvider = () =>
         "sitekey" in props ? props.sitekey : (yield* findByName(accountId, props.name))?.sitekey;
       if (sitekey === undefined) return undefined;
       const observed = yield* getWidget(accountId, sitekey);
-      return observed ? toAttributes(observed, accountId) : undefined;
+      return observed ? toAttributes(observed, accountId, 1) : undefined;
     }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
+      const secretVersion = output?.secretVersion ?? 1;
 
       if (output?.sitekey) {
         const observed = yield* getWidget(acct, output.sitekey);
-        return observed ? toAttributes(observed, acct) : undefined;
+        return observed ? toAttributes(observed, acct, secretVersion) : undefined;
       }
       // Cold read — recover from lost state by matching the deterministic
       // physical name. Names are not unique on Cloudflare's side; an exact
@@ -265,13 +294,14 @@ export const WidgetProvider = () =>
       const match = yield* findByName(acct, name);
       if (match) {
         const observed = yield* getWidget(acct, match.sitekey);
-        return observed ? toAttributes(observed, acct) : undefined;
+        return observed ? toAttributes(observed, acct, secretVersion) : undefined;
       }
       return undefined;
     }),
-    reconcile: Effect.fn(function* ({ id, news, output }) {
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* createWidgetName(id, news.name);
+      const desiredVersion = news.secretVersion ?? 1;
 
       // Observe — the sitekey cached on `output` is a hint, not a
       // guarantee: a 404 falls through to "missing" and we recreate.
@@ -294,7 +324,7 @@ export const WidgetProvider = () =>
           ephemeralId: news.ephemeralId,
           offlabel: news.offlabel,
         });
-        return toAttributes(created, accountId);
+        return toAttributes(created, accountId, desiredVersion);
       }
 
       // Sync — diff observed cloud state against desired; the update API
@@ -318,16 +348,27 @@ export const WidgetProvider = () =>
         (news.ephemeralId !== undefined && observed.ephemeralId !== news.ephemeralId) ||
         (news.offlabel !== undefined && observed.offlabel !== news.offlabel);
 
-      if (!dirty) {
-        return toAttributes(observed, observed.accountId);
-      }
+      const synced = dirty
+        ? yield* turnstile.updateWidget({
+            accountId: observed.accountId,
+            sitekey: observed.sitekey,
+            ...desired,
+          })
+        : observed;
 
-      const updated = yield* turnstile.updateWidget({
-        accountId: observed.accountId,
-        sitekey: observed.sitekey,
-        ...desired,
-      });
-      return toAttributes(updated, observed.accountId);
+      // Rotate — when the declared secret version differs from the version
+      // we last reconciled, mint a new secret for the same sitekey. The
+      // previous secret stays valid for two hours.
+      const priorVersion = output?.secretVersion ?? olds?.secretVersion ?? 1;
+      const rotated =
+        desiredVersion !== priorVersion
+          ? yield* turnstile.rotateSecretWidget({
+              accountId: observed.accountId,
+              sitekey: observed.sitekey,
+              invalidateImmediately: false,
+            })
+          : synced;
+      return toAttributes(rotated, observed.accountId, desiredVersion);
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* turnstile
@@ -352,7 +393,7 @@ export const WidgetProvider = () =>
         sitekeys,
         (sitekey) =>
           getWidget(accountId, sitekey).pipe(
-            Effect.map((w) => (w ? toAttributes(w, accountId) : undefined)),
+            Effect.map((w) => (w ? toAttributes(w, accountId, 1) : undefined)),
           ),
         { concurrency: 10 },
       );
@@ -403,8 +444,10 @@ const toAttributes = (
   widget:
     | turnstile.GetWidgetResponse
     | turnstile.CreateWidgetResponse
-    | turnstile.UpdateWidgetResponse,
+    | turnstile.UpdateWidgetResponse
+    | turnstile.RotateSecretWidgetResponse,
   accountId: string,
+  secretVersion: number,
 ): WidgetAttributes => ({
   sitekey: widget.sitekey,
   secret: toRedacted(widget.secret),
@@ -420,4 +463,5 @@ const toAttributes = (
   offlabel: widget.offlabel,
   createdOn: widget.createdOn,
   modifiedOn: widget.modifiedOn,
+  secretVersion,
 });
