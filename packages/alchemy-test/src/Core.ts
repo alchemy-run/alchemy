@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { AdoptPolicy } from "alchemy/AdoptPolicy";
-import { AlchemyContext, AlchemyContextLive } from "alchemy/AlchemyContext";
+import { type AlchemyContext, alchemyContextLayer } from "alchemy/AlchemyContext";
 import { ArtifactStore, provideFreshArtifactStore } from "alchemy/Artifacts";
 import { AuthProviders } from "alchemy/Auth/AuthProvider";
 import { CredentialsStoreLive } from "alchemy/Auth/Credentials";
@@ -361,18 +361,6 @@ export const makeSidecarHandle = <ROut = any>(
   };
 };
 
-const overrideAlchemyContext = (overrides: { dev: boolean; dotAlchemy?: string }) =>
-  Layer.effect(
-    AlchemyContext,
-    AlchemyContext.pipe(
-      Effect.map((ctx) => ({
-        ...ctx,
-        dev: overrides.dev,
-        dotAlchemy: overrides.dotAlchemy ?? ctx.dotAlchemy,
-      })),
-    ),
-  );
-
 export type TestEffect<A, Req = never> = StackEffect<A, any, Req>;
 
 const testDev = Option.getOrElse(alchemyTestDevOverride(), () => false);
@@ -455,11 +443,18 @@ const platformLayer = () =>
     Layer.provide(CredentialsStoreLive, PlatformServices),
   );
 
-const alchemyLayer = Layer.mergeAll(
-  LoggingCli,
-  Interaction.layerNonInteractive(),
-  AlchemyContextLive,
-);
+/**
+ * The file's `AlchemyContext` is built for its `dotAlchemy` and `dev` from the
+ * start, not overridden later: building the default context first makes
+ * `.alchemy` under the cwd, and a layer built before an override (the state
+ * store) would keep the default directory.
+ */
+const alchemyLayer = (options: MakeOptions) =>
+  Layer.mergeAll(
+    LoggingCli,
+    Interaction.layerNonInteractive(),
+    alchemyContextLayer({ dotAlchemy: options.dotAlchemy, dev: resolveDev(options) }),
+  );
 
 /** Most lines one capture keeps; older ones are dropped first. */
 const RESOURCE_LOG_LIMIT = 5_000;
@@ -580,16 +575,13 @@ export const toEffect = <A, ROut = any>(
     );
   }).pipe(
     Effect.provideService(AdoptPolicy, options.adopt ?? false),
-    Effect.provide(
-      overrideAlchemyContext({ dev: resolveDev(options), dotAlchemy: options.dotAlchemy }),
-    ),
     // `options.state` (e.g. `Cloudflare.state()`) itself requires
     // `AuthProviders` to read credentials, so AuthProviders must be provided
     // AFTER the state layer or the state layer's requirement is never
     // satisfied — which surfaces as `Service not found: AuthProviders`.
     Effect.provide(testStateLayer(options.state ?? State.localState())),
     Effect.provideService(AuthProviders, {}),
-    Effect.provide(Layer.provideMerge(alchemyLayer, platformLayer())),
+    Effect.provide(Layer.provideMerge(alchemyLayer(options), platformLayer())),
   );
 
   return (scope === undefined ? Effect.scoped(base) : Scope.provide(base, scope)) as Effect.Effect<

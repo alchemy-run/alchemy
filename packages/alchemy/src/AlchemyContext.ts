@@ -41,17 +41,25 @@ export const dotAlchemyDirectory = Effect.serviceOption(AlchemyContext).pipe(
   ),
 );
 
-export const AlchemyContextLive = Layer.effect(
-  AlchemyContext,
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const dir = path.resolve(yield* dotAlchemyDirectory);
-    yield* fs.makeDirectory(dir, { recursive: true });
-    return {
-      dotAlchemy: dir,
-      updateStateStore: false,
-      dev: false,
-      adopt: false,
-    };
-  }),
-);
+/**
+ * The context for one runtime directory, which it makes. With `dotAlchemy`
+ * that directory is the only one touched; without it, the configured one is
+ * used (see {@link dotAlchemyDirectory}).
+ */
+export const alchemyContextLayer = (options: { dotAlchemy?: string; dev?: boolean } = {}) =>
+  Layer.effect(
+    AlchemyContext,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = path.resolve(options.dotAlchemy ?? (yield* dotAlchemyDirectory));
+      yield* fs.makeDirectory(dir, { recursive: true });
+      return {
+        dotAlchemy: dir,
+        updateStateStore: false,
+        dev: options.dev ?? false,
+        adopt: false,
+      };
+    }),
+  );
+
+export const AlchemyContextLive = alchemyContextLayer();
