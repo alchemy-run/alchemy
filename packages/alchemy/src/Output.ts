@@ -11,7 +11,7 @@ import type * as Redacted from "effect/Redacted";
 import { SingleShotGen } from "effect/Utils";
 import { ArtifactStore } from "./Artifacts.ts";
 import { getRefMetadata, isRef, type Ref } from "./Ref.ts";
-import { isResource, type Resource, type ResourceLike } from "./Resource.ts";
+import { isResource, type ResourceLike } from "./Resource.ts";
 import { RuntimeContext, sanitizeKey } from "./RuntimeContext.ts";
 import { StackContext } from "./StackContext.ts";
 import { Stage } from "./Stage.ts";
@@ -1056,14 +1056,26 @@ const alreadySeen = (value: object, seen: WeakSet<object>): boolean => {
 // functions — is a leaf. See `isPlainData` in Util/data.ts for why leaves
 // must never be walked.
 
+/** Minimum resource identity proven by the dependency walkers. */
+export interface UpstreamResource {
+  readonly Type: string;
+  readonly FQN: string;
+}
+
+const isUpstreamResource = (value: unknown): value is UpstreamResource =>
+  typeof value === "object" &&
+  value !== null &&
+  "Type" in value &&
+  "FQN" in value &&
+  typeof (value as { Type: unknown }).Type === "string" &&
+  typeof (value as { FQN: unknown }).FQN === "string";
+
 export const upstreamAny = (
   value: any,
   seen: WeakSet<object> = new WeakSet(),
-): {
-  [ID in string]: Resource;
-} => {
-  if (isResource(value)) {
-    return { [value.FQN]: value as Resource };
+): Record<string, UpstreamResource> => {
+  if (isUpstreamResource(value)) {
+    return { [value.FQN]: value };
   } else if (isExpr(value)) {
     return upstream(value, seen);
   } else if (isPlainData(value)) {
@@ -1075,14 +1087,13 @@ export const upstreamAny = (
   return {};
 };
 
-// TODO(sam): add a type
 export const upstream = <E extends Output<any, any>>(
   expr: E,
   seen: WeakSet<object> = new WeakSet(),
-): any => {
-  if (isResource(expr)) {
+): Record<string, UpstreamResource> => {
+  if (isUpstreamResource(expr)) {
     return {
-      [(expr as unknown as Resource).FQN]: expr,
+      [expr.FQN]: expr,
     };
   } else if (isResourceExpr(expr)) {
     return {
@@ -1109,30 +1120,32 @@ export const upstream = <E extends Output<any, any>>(
     }
     return Object.values(expr)
       .map((v) => upstream(v as any, seen))
-      .reduce(toObject, {});
+      .reduce<Record<string, UpstreamResource>>(toObject, {});
   }
   return {};
 };
 
-// TODO(sam): add a type
-export const resolveUpstream = <const A>(value: A, seen: WeakSet<object> = new WeakSet()): any => {
+export const resolveUpstream = <const A>(
+  value: A,
+  seen: WeakSet<object> = new WeakSet(),
+): Record<string, UpstreamResource> => {
   if (isPrimitive(value)) {
-    return {} as any;
-  } else if (isResource(value)) {
-    return { [(value as unknown as Resource).FQN]: value } as any;
+    return {};
+  } else if (isUpstreamResource(value)) {
+    return { [value.FQN]: value };
   } else if (isOutput(value)) {
-    return upstream(value, seen) as any;
+    return upstream(value, seen);
   } else if (isPlainData(value)) {
     if (alreadySeen(value, seen)) {
-      return {} as any;
+      return {};
     }
     return Object.fromEntries(
       Object.values(value)
         .map((v) => resolveUpstream(v, seen))
         .flatMap(Object.entries),
-    ) as any;
+    );
   }
-  return {} as any;
+  return {};
 };
 
 const toObject = <A, B>(acc: B, v: A) => ({
