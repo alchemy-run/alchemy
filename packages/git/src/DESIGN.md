@@ -2164,3 +2164,33 @@ bundle's R2 bytes and the increment under a new header and trailer
 through the DO, and a stale bundle no longer sends clones to the dynamic
 path. Under the A1 load (500 branches newer than the bundle) a mirror
 clone took 1.9–3.0 s.
+
+
+### §22.19 Delta-compressed bundles, built off the Durable Object
+
+Stored objects are undeltified, so a bundle cut from them was 147.5 MiB
+for history git packs into 38 MiB. The cut now writes git's pack: the DO
+plans it (closure, where each object's bytes are, the tree-entry name it
+was reached under) and posts the plan to the Worker's internal bundle
+route through the self binding; the Worker sorts by type, name and size
+(git's order), tries each tree and blob as a delta against the 10 before
+it (`DeltaEncode.ts`, git's delta format, depth ≤ 50), keeps an
+`OFS_DELTA` entry when it is smaller than the stored form and copies the
+stored bytes otherwise, and streams the pack to a multipart upload. Rows
+come over a batched RPC (`readRowZData`); packed bytes by coalesced
+ranged reads (hence `limits.subrequests`). A client must ask for
+`ofs-delta` to be served a bundle (every git client does).
+
+The self binding runs the route on the same isolate and thread as the
+DO that called it: an early version stalled the DO for 1–2 s per chunk
+and failed requests with "overloaded" while a cut ran. The builder
+yields every ~2 MiB of content and bounds its memory (8 MiB of stored
+bytes per step, a 16 MiB window, 5 MiB upload parts).
+
+| GitApprove's history (26k objects) | before | now |
+| --- | --- | --- |
+| bundle | 147.5 MiB | 35.5 MiB (18,355 deltas), built in 43–56 s |
+| mirror clone, idle (laptop, Boston) | 10.2 s | 1.7 s (GitHub: 4.3–5.8 s, 42 MiB) |
+| mirror clone right after a push | dynamic or stale | 1.8 s (splice) |
+| mirror clone under the A1 load | — | 1.9–3.0 s (splice) |
+| incremental fetch of one commit | 26 MiB | 9 KiB |

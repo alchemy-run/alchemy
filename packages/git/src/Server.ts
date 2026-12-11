@@ -41,6 +41,7 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { GitApi, InternalApi, RepoCreated } from "./Api.ts";
 import { BlobStore, type BlobStoreError } from "./BlobStore.ts";
+import { StoreError } from "./Protocol/Store.ts";
 import { Engine, EngineLive } from "./Engine.ts";
 import { gitHubCompatRoutes } from "./GitHubCompat.ts";
 import {
@@ -53,6 +54,7 @@ import {
 import { decodeDeltaBatch, encodeDeltaResults } from "./Hasher/Protocol.ts";
 import * as ReceivePackHttp from "./Http/ReceivePack.ts";
 import { bundleCovers, type BundleInfo } from "./Jobs/Bundle.ts";
+import { buildDeltaBundle, type BundlePlan } from "./Jobs/DeltaBundle.ts";
 import { Operations } from "./Operations.ts";
 import { concatBytes, makeSha1, utf8Decode } from "./Protocol/ObjectCodec.ts";
 import { packHeader } from "./Protocol/PackWriter.ts";
@@ -185,7 +187,9 @@ export const GIT_WORKER_OPTIONS = {
     flags: ["nodejs_compat"] as Array<"nodejs_compat">,
     date: "2026-03-17",
   },
-  limits: { cpuMs: 300_000 },
+  // Subrequests: the delta bundle builder (DESIGN §22.19) reads packed
+  // objects by coalesced ranges, about one read per object in the worst case.
+  limits: { cpuMs: 300_000, subrequests: 1_000_000 },
   // The push pipeline hashes each spilled part in a fresh isolate of this
   // same script through a self service binding (DESIGN §22.7, Hasher.ts).
   env: { [HASHER_BINDING]: Cloudflare.Workers.Self },
@@ -460,6 +464,8 @@ const makeCore = Effect.gen(function* () {
     if (req === undefined) return undefined;
     if (
       !req.done ||
+      // The bundle may hold OFS_DELTA entries (DESIGN §22.19).
+      !req.capabilities.has("ofs-delta") ||
       !bundleCovers(bundle, {
         wants: req.wants,
         haves: req.haves,
@@ -670,6 +676,56 @@ const makeCore = Effect.gen(function* () {
    * binary form `Hasher.ts` decodes. Internal: admin-authenticated, reached
    * through the self service binding.
    */
+  /**
+   * The delta bundle builder (DESIGN §22.19), reached only by the Repo DO
+   * through the self binding with the internal secret. The body is the
+   * DO's plan; the answer is the BundleInfo to record.
+   */
+  const buildBundleRoute = Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const presented = parseBearer(request.headers);
+    const expected = Redacted.value(yield* internalSecret);
+    if (presented === undefined || !(yield* timingSafeEqual(presented, expected))) {
+      return HttpServerResponse.text("forbidden", { status: 403 });
+    }
+    const plan = (yield* request.json) as unknown as BundlePlan;
+    const stub = repos.getByName(plan.repoId);
+    const started = Date.now();
+    const built = yield* Effect.result(
+      buildDeltaBundle(plan, {
+        blobs: workerBlobs,
+        readRows: (oids) =>
+          stub.readRowZData(oids).pipe(
+            Effect.map((framed) => {
+              const out = new Map<string, Uint8Array>();
+              const view = new DataView(framed.buffer, framed.byteOffset, framed.byteLength);
+              let at = 0;
+              for (const oid of oids) {
+                const length = view.getUint32(at);
+                at += 4;
+                if (length !== 0xffffffff) {
+                  out.set(oid, framed.subarray(at, at + length));
+                  at += length;
+                }
+              }
+              return out;
+            }),
+            Effect.mapError((error) =>
+              StoreError.make({ reason: `rows: ${"reason" in error ? String(error.reason) : String(error)}` }),
+            ),
+          ),
+      }),
+    );
+    if (Result.isFailure(built)) {
+      yield* Effect.logError(`delta bundle failed: ${built.failure.reason}`);
+      return HttpServerResponse.text(built.failure.reason, { status: 500 });
+    }
+    yield* Effect.logInfo(
+      `delta bundle ${plan.key}: ${built.success.stats.objects} objects, ${built.success.stats.deltas} deltas, ${built.success.stats.bytes} bytes in ${Date.now() - started} ms`,
+    );
+    return HttpServerResponse.jsonUnsafe(built.success.info);
+  });
+
   const hashPartRoute = Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const presented = parseBearer(request.headers);
@@ -798,6 +854,7 @@ const makeCore = Effect.gen(function* () {
     github: githubRoutes,
     internal: {
       hashPart: () => hashPartRoute.pipe(Effect.orDie),
+      buildBundle: () => buildBundleRoute.pipe(Effect.orDie),
     },
   };
 });
