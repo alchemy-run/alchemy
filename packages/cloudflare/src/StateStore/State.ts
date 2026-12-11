@@ -501,7 +501,10 @@ const deployStateStore = ({
     // Cloudflare's worker upload is eventually consistent: the edge can keep
     // serving the previous version for several seconds. Wait until `/version`
     // reports the version this CLI was built against before using it.
-    yield* waitForStateStoreVersion(url, scriptName, accountId);
+    // Resolve Access headers once for the whole wait: without a service token,
+    // each resolution runs `cloudflared access login`.
+    const transformClient = yield* accessTransform(url);
+    yield* waitForStateStoreVersion(url, scriptName, accountId, transformClient);
     const credentials =
       authToken === undefined
         ? yield* loginWithCloudflare(profileName, true, scriptName, accountId, domain)
@@ -768,7 +771,8 @@ const observeServedVersion = (accountId: string, scriptName: string, domain?: st
         Effect.catchTag("SubdomainNotFound", () => Effect.undefined),
       );
       if (url === undefined) return undefined;
-      return (yield* checkStateStoreVersion(url, scriptName, accountId)).observed;
+      const transformClient = yield* accessTransform(url);
+      return (yield* checkStateStoreVersion(url, scriptName, accountId, transformClient)).observed;
     }).pipe(Effect.mapError(existenceUnknown(scriptName)));
     return yield* refuseNewerStore(scriptName, observed);
   });
@@ -801,19 +805,18 @@ const existenceUnknown =
       cause,
     });
 
+type RequestTransform = (
+  request: HttpClientRequest.HttpClientRequest,
+) => HttpClientRequest.HttpClientRequest;
+
+/** Attaches the Cloudflare Access headers the store's host requires, if any. */
 const accessTransform = Effect.fn(function* (url: string) {
   const access = yield* Access.Access;
   const accessHeaders = yield* access.getAccessHeaders(new URL(url).host);
   return HttpClientRequest.setHeaders(accessHeaders);
 });
 
-/**
- * Check whether credentials are accepted by a Cloudflare State Store, attaching
- * any Cloudflare Access headers required for its host.
- *
- * @internal exported for unit testing.
- */
-export const checkCloudflareStateStoreAuth = Effect.fn(function* (
+const checkCloudflareStateStoreAuth = Effect.fn(function* (
   credentials: HttpStateStoreCredentials,
   options?: { readonly retry?: boolean },
 ) {
@@ -846,19 +849,20 @@ export class StateStoreVersionNotReady extends Data.TaggedError("StateStoreVersi
   }
 }
 
-const waitForStateStoreVersion = (url: string, scriptName: string, accountId: string) =>
+const waitForStateStoreVersion = (
+  url: string,
+  scriptName: string,
+  accountId: string,
+  transformClient: RequestTransform,
+) =>
   Effect.gen(function* () {
     // Right after a deploy the store may not answer yet: keep polling.
     const { matches, expected, observed } = yield* checkStateStoreVersion(
       url,
       scriptName,
       accountId,
-    ).pipe(
-      Effect.catchIf(
-        (error): error is Exclude<typeof error, Access.AccessError> => error._tag !== "AccessError",
-        () => Effect.succeed(unknownVersion),
-      ),
-    );
+      transformClient,
+    ).pipe(Effect.orElseSucceed(() => unknownVersion));
     if (!matches) {
       return yield* new StateStoreVersionNotReady({ expected, observed });
     }
@@ -892,16 +896,14 @@ const waitForStateStoreVersion = (url: string, scriptName: string, accountId: st
     }),
   );
 
-/**
- * Probe a Cloudflare State Store Worker's `/version` endpoint, attaching any
- * Cloudflare Access headers required for its host.
- *
- * @internal exported for unit testing.
- */
-export const checkStateStoreVersion = Effect.fn("state_store.check_version", {
+const checkStateStoreVersion = Effect.fn("state_store.check_version", {
   attributes: { "alchemy.state_store.op": "check_version" },
-})(function* (url: string, scriptName: string, accountId: string) {
-  const transformClient = yield* accessTransform(url);
+})(function* (
+  url: string,
+  scriptName: string,
+  accountId: string,
+  transformClient: RequestTransform,
+) {
   const client = yield* HttpApiClient.make(StateApi, {
     baseUrl: url,
     transformClient: HttpClient.mapRequest(transformClient),

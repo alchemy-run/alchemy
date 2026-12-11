@@ -2,7 +2,6 @@ import { cachedFunction } from "alchemy/Util/cached-function";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -28,11 +27,8 @@ export const AccessLive = Layer.effect(
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const domainUsesAccess = yield* cachedFunction((domain: string) =>
-      // Probe needs `redirect: "manual"`; the ambient Http1FetchHttpClient
-      // overrides FetchHttpClient.RequestInit, so HttpClient would follow the 302.
-      FetchHttpClient.Fetch.use((fetch) =>
-        Effect.tryPromise((signal) => fetch(`https://${domain}`, { redirect: "manual", signal })),
-      ).pipe(
+      // oxlint-disable-next-line effecttsgo/global-fetch-in-effect -- probe needs redirect: "manual"; the ambient Http1FetchHttpClient overrides RequestInit, so HttpClient would follow the 302
+      Effect.promise((signal) => fetch(`https://${domain}`, { redirect: "manual", signal })).pipe(
         Effect.map(
           (response) =>
             response.status === 302 &&
@@ -69,7 +65,9 @@ export const AccessLive = Layer.effect(
       );
 
     const getEnv = (name: string) =>
-      Config.String(name).pipe(Effect.catchTag("ConfigError", () => Effect.undefined));
+      Config.String(name)
+
+        .pipe(Effect.catchTag("ConfigError", () => Effect.undefined));
 
     return Access.of({
       getAccessHeaders: Effect.fn(function* (domain) {
