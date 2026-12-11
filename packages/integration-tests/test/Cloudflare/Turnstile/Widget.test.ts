@@ -130,6 +130,49 @@ test.provider(
 );
 
 test.provider(
+  "incrementing secretVersion rotates the secret in place",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const widget = yield* stack.deploy(
+        Cloudflare.Turnstile.Widget("RotateWidget", { domains: [zoneName], mode: "managed" }),
+      );
+      expect(widget.secretVersion).toEqual(1);
+
+      const rotated = yield* stack.deploy(
+        Cloudflare.Turnstile.Widget("RotateWidget", {
+          domains: [zoneName],
+          mode: "managed",
+          secretVersion: 2,
+        }),
+      );
+      // Same widget, new secret — not a replacement.
+      expect(rotated.sitekey).toEqual(widget.sitekey);
+      expect(rotated.secretVersion).toEqual(2);
+      expect(Redacted.value(rotated.secret)).not.toEqual(Redacted.value(widget.secret));
+
+      // Re-deploying the same version must NOT rotate again.
+      const stable = yield* stack.deploy(
+        Cloudflare.Turnstile.Widget("RotateWidget", {
+          domains: [zoneName],
+          mode: "managed",
+          secretVersion: 2,
+        }),
+      );
+      expect(stable.sitekey).toEqual(widget.sitekey);
+      expect(Redacted.value(stable.secret)).toEqual(Redacted.value(rotated.secret));
+
+      yield* stack.destroy();
+
+      yield* expectGone(accountId, widget.sitekey);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:turnstile", "live"] },
+);
+
+test.provider(
   "recreates after out-of-band delete",
   (stack) =>
     Effect.gen(function* () {
