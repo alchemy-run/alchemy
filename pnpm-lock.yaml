@@ -11219,6 +11219,9 @@ importers:
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
       alchemy:
         specifier: workspace:*
         version: link:../alchemy
@@ -11228,6 +11231,9 @@ importers:
       effect:
         specifier: 4.2.0
         version: 4.2.0
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
       typescript:
         specifier: 'catalog:'
         version: 7.1.0-beta
@@ -12957,6 +12963,9 @@ importers:
       convex:
         specifier: 1.49.0
         version: 1.49.0(react@19.3.1)
+      convex-test:
+        specifier: ^0.0.76
+        version: 0.0.76(convex@1.49.0(react@19.3.1))
       cross-fetch:
         specifier: 'catalog:'
         version: 4.1.0
@@ -27371,6 +27380,11 @@ packages:
   convert-to-spaces@2.0.1:
     resolution: {integrity: sha512-rcQ1bsQO9799wq24uE5AM2tAILy4gXGIK/njFWcVQkGNZ96edlpY+A7bjwvzjYvLDyzmG1MmMLZhpcsb+klNMQ==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+
+  convex-test@0.0.76:
+    resolution: {integrity: sha512-I0btEK1YAdqUMm056EEJOQk5IMmQvWlOg5jvPH7Q/yuw0M0RNQSmS+14s8VpAy5Lt3Ww9xUwt9JZtS7b6oAvPQ==}
+    peerDependencies:
+      convex: ^1.46.0
 
   convex@1.49.0:
     resolution: {integrity: sha512-mkr9oXF8/arkCI1kvYyGytWd62oVXNABh4uwLeI4UQVN6Zuudm4DlmSzNUJKF63djk6f/uUXC+6ffuVSkPLvzA==}
@@ -49561,6 +49575,10 @@ snapshots:
   convert-source-map@2.0.0: {}
 
   convert-to-spaces@2.0.1: {}
+
+  convex-test@0.0.76(convex@1.49.0(react@19.3.1)):
+    dependencies:
+      convex: 1.49.0(react@19.3.1)
 
   convex@1.49.0(react@19.3.1):
     dependencies:

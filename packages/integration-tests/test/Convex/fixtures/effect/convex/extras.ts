@@ -1,0 +1,22 @@
+import * as Convex from "@alchemy.run/convex/Server";
+import { ExtrasLive } from "../src/extras.live.ts";
+import * as Extras from "../src/extras.ts";
+
+export const addNote = Convex.serve(Extras.AddNote, ExtrasLive);
+export const searchNotes = Convex.serve(Extras.SearchNotes, ExtrasLive);
+export const nearestNote = Convex.serve(Extras.NearestNote, ExtrasLive);
+export const firstTwo = Convex.serve(Extras.FirstTwo, ExtrasLive);
+export const addAndCount = Convex.serve(Extras.AddAndCount, ExtrasLive);
+export const scheduleThenCancel = Convex.serve(Extras.ScheduleThenCancel, ExtrasLive);
+export const scheduledState = Convex.serve(Extras.ScheduledState, ExtrasLive);
+export const later = Convex.serve(Extras.Later, ExtrasLive);
+export const callPlain = Convex.serve(Extras.CallPlain, ExtrasLive);
+export const whoRuns = Convex.serve(Extras.WhoRuns, ExtrasLive);
+export const uploadUrl = Convex.serve(Extras.UploadUrl, ExtrasLive);
+export const fileInfo = Convex.serve(Extras.FileInfo, ExtrasLive);
+export const deleteFile = Convex.serve(Extras.DeleteFile, ExtrasLive);
+export const storeText = Convex.serve(Extras.StoreText, ExtrasLive);
+export const readText = Convex.serve(Extras.ReadText, ExtrasLive);
+export const sign = Convex.serve(Extras.Sign, ExtrasLive);
+export const tick = Convex.serve(Extras.Tick, ExtrasLive);
+export const tickCount = Convex.serve(Extras.TickCount, ExtrasLive);

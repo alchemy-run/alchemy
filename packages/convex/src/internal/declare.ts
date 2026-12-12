@@ -5,6 +5,7 @@ import type {
   FunctionKind,
   FunctionSpec,
   Handler,
+  MiddlewareFor,
 } from "../Function.ts";
 
 /** The factory behind `Convex.Query`, `Convex.Mutation` and `Convex.Action`. */
@@ -17,12 +18,15 @@ export const declare =
     Returns extends Codec | undefined = undefined,
     Error extends Codec | undefined = undefined,
     const Internal extends boolean = false,
+    const Middleware extends ReadonlyArray<MiddlewareFor<Kind>> = [],
   >(
     path: Path,
-    spec: FunctionSpec<Args, Returns, Error, Internal>,
+    spec: FunctionSpec<Args, Returns, Error, Internal, Middleware>,
   ) =>
     Object.assign(
-      Context.Service<Self, Handler<Kind, Args, Returns, Error>>()(`Convex.Function/${path}`),
+      Context.Service<Self, Handler<Kind, Args, Returns, Error, Middleware>>()(
+        `Convex.Function/${path}`,
+      ),
       {
         kind,
         path,
@@ -30,5 +34,6 @@ export const declare =
         returns: spec.returns as Returns,
         error: spec.error as Error,
         internal: (spec.internal ?? false) as Internal,
-      } satisfies FunctionDeclaration<Kind, Path, Args, Returns, Error, Internal>,
+        middleware: (spec.middleware ?? []) as unknown as Middleware,
+      } satisfies FunctionDeclaration<Kind, Path, Args, Returns, Error, Internal, Middleware>,
     );
