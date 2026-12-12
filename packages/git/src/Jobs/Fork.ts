@@ -9,10 +9,12 @@
  *   belong to the fork itself.
  * - `refs`, `commits`, `commit_parents` — copied verbatim.
  * - `objects` — `location='row'` rows carry their `zdata` BLOB;
- *   `location='r2'` rows are copied **by reference**: the `r2_key` column
- *   carries the parent's full key, which is immutable and shared
+ *   `location='r2'` and `location='pack'` rows are copied **by
+ *   reference**: the `r2_key` column carries the parent's full key (for a
+ *   pack row, the key of its pack), which is immutable and shared
  *   (DESIGN.md §3.2). The parent's R2 prefix is retained while the
- *   Registry reports `fork_count > 0`.
+ *   Registry reports `fork_count > 0`, and its GC deletes no R2 key then
+ *   (DESIGN §22.22).
  *
  * Every insert is `INSERT OR IGNORE` keyed on the natural primary key, so
  * the job is idempotent and alarm-re-armable: a crashed run resumes by
@@ -24,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { StoreError } from "../Protocol/Store.ts";
+import { packKeyOfRow } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { CommitParentRow, CommitRow, ObjectRow, RefRow, SqlClient } from "../Store/Sql.ts";
 
@@ -116,7 +119,10 @@ const OBJECTS_PAGE_SIZE = 8;
  * page they observe, which is the same semantics as `git clone` during a
  * push.
  */
-export const snapshotStream = (sql: SqlClient): Stream.Stream<SnapshotChunk, StoreError> => {
+export const snapshotStream = (
+  sql: SqlClient,
+  repoId: string,
+): Stream.Stream<SnapshotChunk, StoreError> => {
   const config: Stream.Stream<SnapshotChunk, StoreError> = Stream.fromEffect(
     Effect.gen(function* () {
       const rows = yield* sql.all<{ key: string; value: string }>(
@@ -158,7 +164,12 @@ export const snapshotStream = (sql: SqlClient): Stream.Stream<SnapshotChunk, Sto
           zsize: row.zsize,
           location: row.location,
           zdata: row.zdata === null ? null : Base64.encode(new Uint8Array(row.zdata)),
-          r2_key: row.r2_key,
+          // A pack row names its pack by id, which resolves under the
+          // repository's own prefix: the fork's copy names the full key.
+          r2_key:
+            row.location === "pack" && row.pack_id !== null
+              ? packKeyOfRow(repoId, { pack_id: row.pack_id, r2_key: row.r2_key })
+              : row.r2_key,
           pack_id: row.pack_id,
           pack_offset: row.pack_offset,
         })),

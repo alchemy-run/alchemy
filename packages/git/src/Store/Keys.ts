@@ -81,6 +81,16 @@ export const packKeyOf = (repoId: string, packId: string): string =>
     : packKey(repoId, packId);
 
 /**
+ * R2 key of the pack a `location='pack'` row points into. A fork's copy
+ * of its parent's row carries the parent's full key in `r2_key` (the
+ * fork has no copy of the pack); a repository's own rows leave it NULL.
+ */
+export const packKeyOfRow = (
+  repoId: string,
+  row: { readonly pack_id: string; readonly r2_key: string | null },
+): string => row.r2_key ?? packKeyOf(repoId, row.pack_id);
+
+/**
  * R2 key reserved for a future LFS object (DESIGN.md §10):
  * `{repoId}/lfs/{sha256}`.
  */

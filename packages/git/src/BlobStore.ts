@@ -93,6 +93,8 @@ export const orderedParts = (parts: ReadonlyArray<UploadedPart>): Array<Uploaded
 export interface BlobMeta {
   readonly key: string;
   readonly size: number;
+  /** When it was written (epoch ms), where the store reports it (listings). */
+  readonly uploaded?: number | undefined;
 }
 
 /** The service shape — see the module doc for semantics. */
