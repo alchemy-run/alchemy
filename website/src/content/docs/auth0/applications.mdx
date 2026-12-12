@@ -1,0 +1,132 @@
+---
+title: Applications and APIs
+description: Declare Auth0 applications (clients), APIs (resource servers) and the client grants that let a Machine to Machine application call an API, and pass their IDs to your app.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+An **application** is anything that asks Auth0 for tokens. A single-page app, a server-rendered web app or a native app sends users to Auth0 to log in and gets back an ID token and an access token. A **Machine to Machine application** has no user: a backend service trades its client ID and secret for an access token directly, with the client-credentials grant.
+
+An **API** is what an access token is for. Its **identifier** becomes the token's `audience`, so your API accepts only tokens meant for it, and its **scopes** are the permissions a token can carry. A Machine to Machine application gets tokens for an API only through a **client grant**, which names the scopes it may ask for.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme", type: "tenant", icon: "key-round", areas: ["web orders", "worker orders"], phoneAreas: ["web worker", "orders orders"], colGap: 7 },
+    { id: "web", label: "Web", type: "application · SPA", parent: "tenant", icon: "app-window" },
+    { id: "worker", label: "Worker", type: "Machine to Machine app", parent: "tenant", icon: "server", specs: [["grant", "read:orders"]] },
+    { id: "orders", label: "Orders", type: "API", parent: "tenant", tone: "accent", icon: "braces", specs: [["audience", "https://api.example.com/orders"], ["scopes", "read:orders write:orders"]] },
+  ]}
+  links={[
+    { from: "web", to: "orders", label: "user's tokens" },
+    { from: "worker", to: "orders", label: "client grant" },
+  ]}
+  caption="Web gets tokens for Orders on behalf of a logged-in user. Worker has no user: its client grant lets it ask for tokens with read:orders, and nothing else."
+/>
+
+## Declare an application
+
+`Auth0.Client` creates an application. Give a single-page app the URLs Auth0 may send users back to:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "Identity",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const web = yield* Auth0.Client("Web", {
+      appType: "spa",
+      callbacks: ["https://app.example.com/callback"],
+      allowedLogoutUrls: ["https://app.example.com"],
+      webOrigins: ["https://app.example.com"],
+    });
+    return { domain: web.domain, clientId: web.clientId };
+  }),
+);
+```
+
+`web.domain` and `web.clientId` are what an Auth0 SDK in your frontend needs. A `regular_web` or `non_interactive` application also has a `clientSecret`, kept `Redacted`, which you pass to the server that uses it.
+
+`appType` is `spa`, `regular_web`, `native` or `non_interactive`. Every setting updates in place.
+
+## Declare an API
+
+`Auth0.ResourceServer` creates an API with its scopes:
+
+```typescript title="alchemy.run.ts"
+const orders = yield* Auth0.ResourceServer("Orders", {
+  identifier: "https://api.example.com/orders",
+  scopes: [
+    { value: "read:orders", description: "Read orders" },
+    { value: "write:orders", description: "Create and change orders" },
+  ],
+});
+```
+
+Leave out `identifier` and Alchemy generates one from your app, stage and id, so each stage gets its own API. Auth0 can't change an identifier, so changing it replaces the API. Your API checks that each token's `aud` is `orders.identifier`.
+
+[`examples/auth0-protected-api`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-protected-api) is a Cloudflare Worker that checks every request's token with `Auth0.VerifyAccessToken`.
+
+`tokenLifetime` sets how long its access tokens last, in seconds, and `allowOfflineAccess` lets applications get refresh tokens for it.
+
+## Let a service call your API
+
+A Machine to Machine application with a client grant can ask for tokens for an API, with the scopes the grant lists:
+
+```typescript title="alchemy.run.ts"
+const worker = yield* Auth0.Client("Worker", {
+  appType: "non_interactive",
+  grantTypes: ["client_credentials"],
+});
+yield* Auth0.ClientGrant("WorkerReadsOrders", {
+  clientId: worker.clientId,
+  audience: orders.identifier,
+  scope: ["read:orders"],
+});
+```
+
+The service then posts its client ID and secret to `https://{tenant domain}/oauth/token` with `audience` set to the API's identifier, and gets a token carrying `read:orders`. Changing `scope` updates the grant; a new application or API replaces it.
+
+When the caller is a runtime you deploy, `Auth0.GetAccessToken` creates its application and grant for you: see [`examples/auth0-service-to-service`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-service-to-service), where one Worker calls another.
+
+## Sign with a key instead of a secret
+
+An application can prove who it is with a private key instead of its client secret (Private Key JWT), or with a client certificate (mTLS). Register the public half with `Auth0.ClientCredential`; the private key stays with your service:
+
+```typescript title="alchemy.run.ts"
+const key = yield* Auth0.ClientCredential("WorkerKey", {
+  clientId: worker.clientId,
+  credentialType: "public_key",
+  pem: publicKeyPem,
+});
+```
+
+An application holds at most two credentials, so rotating a key needs a free slot. Registering a credential doesn't switch the application to it: the application's `client_authentication_methods` setting chooses what it accepts.
+
+## Tokens for an organization's API calls
+
+A Machine to Machine application can get tokens on behalf of one of your [organizations](/auth0/organizations), so your API sees whose data the call is for. Set `organizationUsage` on the grant, then associate the grant with each organization, or set `allowAnyOrganization`:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.ClientGrant("WorkerForCustomers", {
+  clientId: worker.clientId,
+  audience: orders.identifier,
+  scope: ["read:orders"],
+  organizationUsage: "allow",
+  allowAnyOrganization: true,
+});
+```
+
+## What Alchemy owns
+
+Alchemy marks the applications it creates in their `client_metadata` (three `alchemy::` keys), so the 10 metadata keys Auth0 allows leave 7 for your own `metadata`. APIs carry no metadata, so Alchemy knows its own by the name it generated. A client grant belongs to Alchemy when its application or its API does. The application your deploy authenticates as, the tenant's "All Applications" entry and the Auth0 Management API are never changed or deleted.
+
+To reference an application or API the Stack doesn't manage, look it up. It's read on every deploy and never changed:
+
+```typescript title="alchemy.run.ts"
+const billing = Auth0.ResourceServer.lookup({ identifier: "https://billing.example.com" });
+```
+
+Every prop is in the API reference: [`Client`](/providers/auth0/reference/applications#client), [`ResourceServer`](/providers/auth0/reference/apis#resourceserver) and [`ClientGrant`](/providers/auth0/reference/applications#clientgrant).

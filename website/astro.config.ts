@@ -53,6 +53,7 @@ function providersSidebarEntry() {
       { label: "AI", link: "/ai" },
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
+      { label: "Auth0", link: "/auth0" },
       { label: "Axiom", link: "/axiom" },
       { label: "GitHub", link: "/github" },
       { label: "Stripe", link: "/stripe" },
@@ -2115,6 +2116,63 @@ export default defineConfig({
               ],
             },
             { ...providerResourcesEntry("BetterAuth"), label: "Reference" },
+          ],
+        },
+        {
+          label: "Auth0",
+          items: [
+            { label: "Overview", link: "/auth0" },
+            { label: "What is Auth0?", link: "/auth0/what-is-auth0" },
+            { label: "Setup", link: "/auth0/setup" },
+            {
+              label: "Tutorial",
+              items: [{ autogenerate: { directory: "auth0/tutorial" } }],
+            },
+            {
+              label: "Accounts & access",
+              items: [
+                { label: "Tenants and tokens", link: "/auth0/tenants-and-tokens" },
+                { label: "Bindings and scopes", link: "/auth0/bindings-and-scopes" },
+                { label: "Tenant settings", link: "/auth0/tenant-settings" },
+              ],
+            },
+            {
+              label: "Applications",
+              items: [{ label: "Applications and APIs", link: "/auth0/applications" }],
+            },
+            {
+              label: "Login",
+              items: [
+                { label: "Connections", link: "/auth0/connections" },
+                { label: "Universal Login", link: "/auth0/universal-login" },
+              ],
+            },
+            {
+              label: "Organizations & roles",
+              items: [
+                { label: "Organizations", link: "/auth0/organizations" },
+                { label: "Roles and permissions", link: "/auth0/roles-and-permissions" },
+              ],
+            },
+            {
+              label: "Compute",
+              items: [{ label: "Actions", link: "/auth0/actions" }],
+            },
+            {
+              label: "Security",
+              items: [
+                { label: "Attack protection", link: "/auth0/attack-protection" },
+                { label: "Multi-factor authentication", link: "/auth0/mfa" },
+              ],
+            },
+            {
+              label: "Events",
+              items: [
+                { label: "Event streams", link: "/auth0/event-streams" },
+                { label: "Log streams", link: "/auth0/log-streams" },
+              ],
+            },
+            providerResourcesEntry("Auth0"),
           ],
         },
         {

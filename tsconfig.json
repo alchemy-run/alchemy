@@ -48,6 +48,9 @@
       "path": "./submodules/distilled/packages/modal/tsconfig.json"
     },
     {
+      "path": "./submodules/distilled/packages/auth0/tsconfig.json"
+    },
+    {
       "path": "./submodules/distilled/packages/axiom/tsconfig.json"
     },
     {
@@ -128,6 +131,9 @@
     },
     {
       "path": "./packages/acme/tsconfig.json"
+    },
+    {
+      "path": "./packages/auth0/tsconfig.json"
     },
     {
       "path": "./packages/axiom/tsconfig.json"
@@ -705,6 +711,27 @@
     },
     {
       "path": "./examples/stripe-connect/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-action/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-action-async/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-organizations/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-event-stream/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-log-stream/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-protected-api/tsconfig.json"
+    },
+    {
+      "path": "./examples/auth0-service-to-service/tsconfig.json"
     },
     {
       "path": "./examples/hetzner-app/tsconfig.json"

@@ -1,0 +1,197 @@
+---
+title: Actions
+description: Run your own code inside Auth0's login, token and sign-up flows with Auth0 Actions, written as an Effect program or a plain async handler, with secrets, npm dependencies and Management API bindings.
+---
+
+import Timeline from "../../../components/diagrams/Timeline.astro";
+
+An **Action** is a Node function Auth0 runs at a **trigger**: a point in one of its flows, like right after a user logs in (`post-login`) or right before it issues a Machine to Machine token (`credentials-exchange`). Auth0 calls it with an `event` describing what's happening (the user, the application, the request) and an `api` to act on it: add a claim to the token, change the user's metadata, or deny the login. Several Actions can run at one trigger, one after another, in an order you set.
+
+Auth0 builds and hosts the code. An Action runs only while its flow waits for it, so it does one request's work and returns.
+
+## Write an Action as an Effect program
+
+Declare the Action as a class whose `main` is its own file. Its program returns the trigger's handler, named `onExecute` followed by the trigger in PascalCase:
+
+```typescript title="src/require-verified-email.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+
+export default class RequireVerifiedEmail extends Auth0.Action<RequireVerifiedEmail>()(
+  "RequireVerifiedEmail",
+  { main: import.meta.url, trigger: { id: "post-login", version: "v3" } },
+  Effect.gen(function* () {
+    return {
+      onExecutePostLogin: (event: Auth0.PostLoginEvent, api: Auth0.PostLoginApi) =>
+        Effect.sync(() => {
+          if (!event.user.email_verified) {
+            api.access.deny("Verify your email before logging in.");
+          }
+        }),
+    };
+  }),
+) {}
+```
+
+Then yield it in your Stack:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+import RequireVerifiedEmail from "./src/require-verified-email.ts";
+
+export default Alchemy.Stack(
+  "Identity",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    yield* RequireVerifiedEmail;
+  }),
+);
+```
+
+On deploy, Alchemy bundles the file, uploads it, waits for Auth0 to build it, deploys it, and binds it to its trigger. A handler that fails fails the flow, so the user sees an error instead of logging in.
+
+`Auth0.PostLoginEvent`/`PostLoginApi` and `Auth0.CredentialsExchangeEvent`/`CredentialsExchangeApi` type the two most common triggers. Other triggers' handlers take `unknown`.
+
+## The program runs once per instance
+
+Auth0 reuses an Action's instance for many calls. The program runs on an instance's first call, and is where bindings and other setup resolve. The handler runs on every call, in a scope that closes when the call returns.
+
+<Timeline
+  end={10}
+  lanes={[
+    { id: "i1", label: "instance 1" },
+    { id: "i2", label: "instance 2" },
+  ]}
+  bars={[
+    { lane: "i1", start: 0, end: 2, label: "program", tone: "warn" },
+    { lane: "i1", start: 2, end: 3, label: "login" },
+    { lane: "i1", start: 4, end: 5, label: "login" },
+    { lane: "i1", start: 7.5, end: 8.5, label: "login" },
+    { lane: "i2", start: 5, end: 7, label: "program", tone: "warn" },
+    { lane: "i2", start: 7, end: 8, label: "login" },
+  ]}
+  legend={[{ tone: "warn", label: "program: bindings resolve" }, { tone: "default", label: "handler: one login" }]}
+  caption="Each instance runs the program once, on its first call, then only the handler. A second instance that starts later runs the program again."
+/>
+
+## Secrets and configuration
+
+Every `env` entry becomes an **Action secret**. Read it in the handler with `Config`:
+
+```typescript title="src/greet.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+export default class Greet extends Auth0.Action<Greet>()(
+  "Greet",
+  {
+    main: import.meta.url,
+    trigger: "credentials-exchange",
+    env: { GREETING: "hello", API_KEY: Config.Redacted("API_KEY") },
+  },
+  Effect.gen(function* () {
+    return {
+      onExecuteCredentialsExchange: (
+        event: Auth0.CredentialsExchangeEvent,
+        api: Auth0.CredentialsExchangeApi,
+      ) =>
+        Effect.gen(function* () {
+          const greeting = yield* Config.String("GREETING");
+          api.accessToken.setCustomClaim(
+            "https://example.com/greeting",
+            `${greeting}, ${event.client.name}`,
+          );
+        }),
+    };
+  }),
+) {}
+```
+
+A `Redacted` or `Config.Redacted` value stays secret: Auth0 never returns a secret's value, and Alchemy keeps only a hash to notice changes. Where the value comes from at deploy (`.env`, Doppler, a per-stage source) is your Stack's choice. See [Secrets](/environments/secrets) and [Secret providers](/environments/secret-providers).
+
+## Write a plain async handler
+
+An Action doesn't have to be an Effect program. Point `main` at an ordinary file that exports the handler, and read secrets from `event.secrets`. `Auth0.InferEnv` types them from `env`:
+
+```typescript title="alchemy.run.ts"
+export const AddClaims = Auth0.Action("AddClaims", {
+  main: "./src/add-claims.ts",
+  trigger: "credentials-exchange",
+  env: { GREETING: "hello" },
+});
+export type AddClaimsEnv = Auth0.InferEnv<typeof AddClaims>;
+```
+
+```typescript title="src/add-claims.ts"
+import type { AddClaimsEnv } from "../alchemy.run.ts";
+
+export const onExecuteCredentialsExchange = async (
+  event: { secrets: AddClaimsEnv },
+  api: { accessToken: { setCustomClaim(name: string, value: unknown): void } },
+) => {
+  api.accessToken.setCustomClaim("https://example.com/greeting", event.secrets.GREETING);
+};
+```
+
+## npm dependencies
+
+List packages as `name@version`. Auth0 installs them, and their imports stay out of the bundle:
+
+```typescript title="alchemy.run.ts"
+const Enrich = Auth0.Action("Enrich", {
+  main: "./src/enrich.ts",
+  trigger: { id: "post-login", version: "v3" },
+  dependencies: ["jose@5.9.6"],
+});
+```
+
+An Effect program also gets `effect` installed, at the version installed beside `main`.
+
+## Triggers
+
+An Action runs at exactly one trigger, and changing its trigger replaces it.
+
+| Trigger | Runs |
+| --- | --- |
+| `post-login` | after a user logs in, before Auth0 issues their tokens |
+| `credentials-exchange` | before a Machine to Machine token is issued |
+| `pre-user-registration` | before a user is created in a database or passwordless connection |
+| `post-user-registration` | after a user is created |
+| `post-change-password` | after a user changes their password |
+| `send-phone-message` | when Auth0 sends a text or voice message through your own provider |
+| `custom-token-exchange` | when a [Custom Token Exchange profile](#trade-another-systems-token) validates a token |
+
+Alchemy appends an Action after the Actions already bound to its trigger, and never changes their order. `bind: false` deploys it without binding it. Destroying the Action unbinds it, then deletes it.
+
+## Call the Management API
+
+Bindings give an Action typed Management API calls, like reading a user's roles or inviting someone to an organization. The Action gets its own Machine to Machine application with only the scopes its bindings need. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Trade another system's token
+
+**Custom Token Exchange** lets an application trade a token from another system, like a legacy session, for Auth0 tokens. An Action on `custom-token-exchange` checks the incoming token, and a profile ties it to a token type:
+
+```typescript title="alchemy.run.ts"
+const validate = yield* Auth0.Action("ValidateLegacyToken", {
+  main: "./src/validate-legacy-token.ts",
+  trigger: "custom-token-exchange",
+});
+yield* Auth0.TokenExchangeProfile("LegacySession", {
+  subjectTokenType: "urn:example:legacy-session",
+  actionId: validate.actionId,
+});
+```
+
+Custom Token Exchange is an Enterprise feature.
+
+## Limits
+
+- **Code size.** Auth0 refuses Action code over 100 KB, and a deploy that doesn't fit fails with `ActionCodeTooLarge`. Bindings add Alchemy's runtime and the Management API client, so one Action holds about 5 to 10 of them.
+- **No file system.** An Action's program gets an HTTP client and secure random, not Node's file system or child processes.
+- **One request at a time.** Nothing an Action starts outlives the call. Durable work belongs in your own backend.
+- **Marketplace Actions.** Actions installed from the Auth0 Marketplace are never changed or deleted by Alchemy, and Actions it didn't create are never listed by `alchemy nuke`.
+
+Shared code, npm packages and secrets for several Actions can live in an `Auth0.ActionModule` (Early Access). Every prop is in the [API reference](/providers/auth0/reference/actions#action).

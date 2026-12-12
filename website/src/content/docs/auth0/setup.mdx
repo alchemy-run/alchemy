@@ -1,0 +1,78 @@
+---
+title: Setup
+description: Connect Alchemy to an Auth0 tenant with a Machine to Machine application's client ID and secret.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+## Prerequisites
+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
+- An Auth0 tenant. Use a dedicated tenant for development and tests, never your production tenant: the application below can change everything in the tenant it belongs to.
+
+## Install
+
+<PackageManagers add="@alchemy.run/auth0" />
+
+## Create a Machine to Machine application
+
+Alchemy calls the Auth0 Management API as a **Machine to Machine application**: an application with a client ID and secret and no user, which Auth0 lets call an API on its own behalf.
+
+1. In the [Auth0 dashboard](https://manage.auth0.com), open **Applications → Applications** and click **Create Application**.
+2. Name it (for example `alchemy`), choose **Machine to Machine Applications**, and click **Create**.
+3. When Auth0 asks which API the application may call, choose **Auth0 Management API**.
+4. Select all permissions, and click **Authorize**.
+5. Open the application's **Settings** tab and copy its **Domain**, **Client ID** and **Client Secret**.
+
+Selecting all permissions lets the Stack manage every kind of tenant resource. Grant fewer when the Stack manages fewer kinds; a missing permission fails the deploy with `403 Forbidden` and names the scope it needs.
+
+Alchemy exchanges the client ID and secret for a Management API token when it first needs one, and gets a new token before that one expires.
+
+## Store it in a profile
+
+<PackageManagers run="alchemy profile edit --add Auth0" />
+
+The prompt asks for three values:
+
+| Prompt | Value |
+| --- | --- |
+| Auth0 tenant domain | The application's **Domain**, e.g. `your-tenant.eu.auth0.com` |
+| Auth0 Machine to Machine client ID | The application's **Client ID** |
+| Auth0 Machine to Machine client secret | The application's **Client Secret** |
+
+Add `--profile <name>` to store them in another profile. To set them without prompts, pass each field with `--set`; `clientSecret=-` reads the secret from stdin, so it stays out of your shell history:
+
+<PackageManagers run="alchemy profile edit --add Auth0 --method stored --set domain=your-tenant.eu.auth0.com --set clientId=<client-id> --set clientSecret=-" />
+
+See [Profiles](/environments/profiles) for how credentials are stored and switched.
+
+## Register the provider
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "Identity",
+  {
+    providers: Auth0.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    return {};
+  }),
+);
+```
+
+## In CI
+
+With `CI=true`, Alchemy skips the profile and reads three environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `AUTH0_DOMAIN` | The tenant domain |
+| `AUTH0_CLIENT_ID` | The Machine to Machine application's client ID |
+| `AUTH0_CLIENT_SECRET` | Its client secret |
+
+When all three are set, they are used outside CI too, before any profile. See [CI](/environments/ci).

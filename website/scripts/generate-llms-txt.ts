@@ -1029,6 +1029,36 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Auth0",
+    intro:
+      "Auth0 tenants declared in a Stack through the Management API: applications, APIs, connections, Universal Login, organizations, roles, Actions (effectful and async), attack protection, MFA, tenant settings and event/log streams, plus Management API bindings for runtimes.",
+    pages: {
+      slugs: [
+        "auth0/index",
+        "auth0/what-is-auth0",
+        "auth0/setup",
+        "auth0/tutorial/part-1",
+        "auth0/tutorial/part-2",
+        "auth0/tutorial/part-3",
+        "auth0/tutorial/part-4",
+        "auth0/tutorial/part-5",
+        "auth0/tenants-and-tokens",
+        "auth0/bindings-and-scopes",
+        "auth0/tenant-settings",
+        "auth0/applications",
+        "auth0/connections",
+        "auth0/universal-login",
+        "auth0/organizations",
+        "auth0/roles-and-permissions",
+        "auth0/actions",
+        "auth0/attack-protection",
+        "auth0/mfa",
+        "auth0/event-streams",
+        "auth0/log-streams",
+      ],
+    },
+  },
+  {
     heading: "Axiom",
     intro:
       "Observability as Stack resources — datasets, monitors, notifiers. The exporter-Layer pattern is documented in Concepts → Observability.",

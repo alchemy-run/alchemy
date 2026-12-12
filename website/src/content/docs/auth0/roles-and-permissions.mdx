@@ -1,0 +1,91 @@
+---
+title: Roles and permissions
+description: Use Auth0's role-based access control — an API's scopes as permissions, roles that group them, and a permissions claim in access tokens — and assign roles from your code.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Auth0's **role-based access control** (RBAC) decides what a user may do in your API. The API's scopes are its **permissions**, like `read:orders` and `write:orders`. A **role** groups permissions under a name, like Support or Admin, and users are given roles. When the API enforces RBAC, each access token Auth0 issues for it lists the permissions the user's roles grant, and your API checks that list.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme", type: "tenant", icon: "key-round", areas: ["sam support orders", "ana admin orders"], phoneAreas: ["sam ana", "support admin", "orders orders"], colGap: 4 },
+    { id: "sam", label: "sam", type: "user", parent: "tenant", icon: "user" },
+    { id: "ana", label: "ana", type: "user", parent: "tenant", icon: "user" },
+    { id: "support", label: "Support", type: "role", parent: "tenant", icon: "user-cog", specs: [["grants", "read:orders"]] },
+    { id: "admin", label: "Admin", type: "role", parent: "tenant", icon: "user-cog", specs: [["grants", "read:orders write:orders"]] },
+    { id: "orders", label: "Orders", type: "API · enforces RBAC", parent: "tenant", tone: "accent", icon: "braces", specs: [["scopes", "read:orders write:orders"]] },
+  ]}
+  links={[
+    { from: "sam", to: "support", label: "has" },
+    { from: "ana", to: "admin", label: "has" },
+    { from: "support", to: "orders" },
+    { from: "admin", to: "orders" },
+  ]}
+  caption="Roles grant scopes of the Orders API. Sam's token for Orders lists read:orders; Ana's lists read:orders and write:orders."
+/>
+
+## Turn on RBAC for an API
+
+Set `enforcePolicies` on the API, and `tokenDialect: "access_token_authz"` to add a `permissions` claim to its access tokens:
+
+```typescript title="alchemy.run.ts"
+const orders = yield* Auth0.ResourceServer("Orders", {
+  scopes: [{ value: "read:orders" }, { value: "write:orders" }],
+  enforcePolicies: true,
+  tokenDialect: "access_token_authz",
+});
+```
+
+Without `enforcePolicies`, a token gets whatever scopes the application asks for, whatever the user's roles.
+
+## Create roles
+
+`Auth0.Role` creates a role, with the permissions it grants as scopes of an API:
+
+```typescript title="alchemy.run.ts"
+const support = yield* Auth0.Role("Support", {
+  description: "Customer support agents",
+  permissions: [{ resourceServerIdentifier: orders.identifier, permissionName: "read:orders" }],
+});
+const admin = yield* Auth0.Role("Admin", {
+  description: "Administrators",
+  permissions: [
+    { resourceServerIdentifier: orders.identifier, permissionName: "read:orders" },
+    { resourceServerIdentifier: orders.identifier, permissionName: "write:orders" },
+  ],
+});
+```
+
+A permission must be a scope the API declares. Every setting updates in place, the name included. Leave `name` out and Alchemy generates one from your app, stage and id; set it (`name: "admin"`) when users or your code look roles up by name.
+
+## Give users roles from your code
+
+Which user has which role is data your app changes, so it's done with bindings, not declared. `Auth0.AssignRoleUsers` binds to a role, here `Support`, declared in a module the Stack and the runtime both import:
+
+```typescript title="src/promote.ts"
+const assignSupport = yield* Auth0.AssignRoleUsers(Support);
+// in a handler:
+yield* assignSupport({ users: [userId] });
+```
+
+`Auth0.AssignUserRoles`, `Auth0.RemoveUserRoles`, `Auth0.ListUserRoles` and `Auth0.ListUserPermissions` cover the user's side. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Roles inside an organization
+
+In an [organization](/auth0/organizations), a member's roles belong to that organization: Sam can be an admin at Acme and have no role at Globex. Assign them with `Auth0.AssignOrganizationMemberRoles(Acme)`, and tokens issued for Acme carry only Sam's Acme roles.
+
+## Check permissions in your API
+
+Your API verifies the token's signature against the tenant's keys (`https://{tenant domain}/.well-known/jwks.json`), checks that `aud` is `orders.identifier`, and reads the `permissions` array:
+
+```json
+{
+  "iss": "https://acme.eu.auth0.com/",
+  "aud": "https://api.example.com/orders",
+  "sub": "auth0|sam",
+  "permissions": ["read:orders"]
+}
+```
+
+To reference a role the Stack doesn't manage, look it up by name: `Auth0.Role.lookup({ name: "admin" })`. Every prop is in the [API reference](/providers/auth0/reference/user-management#role).
