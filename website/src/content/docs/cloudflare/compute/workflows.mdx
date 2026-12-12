@@ -281,6 +281,28 @@ Pass `schedules: []` to remove them. Cloudflare caps the account at
 [cron](/cloudflare/messaging/cron) only when you need custom logic
 before deciding whether to create an instance.
 
+## Cap concurrent instances
+
+By default one Workflow can use the account's whole concurrency limit. Set
+`concurrency.limit` to bound how many of its instances run at once, for
+example to keep calls to a rate-limited API in check:
+
+```typescript
+export default class ProvisionTenant extends Cloudflare.Workflow<ProvisionTenant>()(
+  "ProvisionTenant",
+  { concurrency: { limit: 2 } },
+  Effect.gen(function* () {
+    return Effect.fn(function* (input: { tenantId: string }) {
+      return { provisioned: input.tenantId };
+    });
+  }),
+) {}
+```
+
+Cloudflare queues the instances above the limit and starts each as a running
+one finishes. Instances waiting in a sleep, a retry delay or `waitForEvent`
+don't count. Remove `concurrency` to lift the cap.
+
 ## Trigger from a Worker
 
 Yield the workflow class in a Worker's Construction phase to get a typed

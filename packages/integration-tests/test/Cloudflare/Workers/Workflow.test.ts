@@ -11,7 +11,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import LimitsWorkflowWorker from "./fixtures/workflow-limits/limits-worker.ts";
-import { STEP_LIMIT } from "./fixtures/workflow-limits/limits-workflow.ts";
+import { CONCURRENCY_LIMIT, STEP_LIMIT } from "./fixtures/workflow-limits/limits-workflow.ts";
 import ScheduledWorkflowWorker from "./fixtures/workflow-schedules/scheduled-worker.ts";
 import { YEARLY_CRON } from "./fixtures/workflow-schedules/scheduled-workflow.ts";
 import Stack from "./fixtures/workflow/stack.ts";
@@ -264,9 +264,10 @@ test.provider(
 );
 
 // ---------------------------------------------------------------------------
-// Per-workflow limits: deploy a workflow declared with a step limit through the
-// Effect-native form, then read it back out-of-band from the versions API (the
-// only read that surfaces `limits`) to confirm it was applied.
+// Per-workflow limits: deploy a workflow declared with a step limit and a
+// concurrency limit through the Effect-native form, then read them back
+// out-of-band from the versions API (the only read that surfaces either) to
+// confirm they were applied.
 // ---------------------------------------------------------------------------
 
 // Physical workflow names are derived from the host Worker name and class, so
@@ -286,28 +287,36 @@ const readWorkflowName = (scriptName: string) =>
       : binding.workflowName;
   });
 
-// Read the applied step limit out-of-band via the versions API, retrying until
-// it propagates (bounded, so a missing limit fails fast).
-const waitForAppliedStepLimit = (workflowName: string, expected: number) =>
+// Read the applied step and concurrency limits out-of-band via the versions
+// API, retrying until they propagate (bounded, so a missing limit fails fast).
+const waitForAppliedLimits = (
+  workflowName: string,
+  expected: { steps: number; concurrency: number },
+) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
     const versions = yield* workflows.listVersions
       .items({ accountId, workflowName })
       .pipe(Stream.runCollect);
-    return Array.from(versions)
-      .map((v) => v.limits?.steps ?? undefined)
-      .find((steps) => steps !== undefined);
+    return {
+      steps: Array.from(versions)
+        .map((v) => v.limits?.steps ?? undefined)
+        .find((steps) => steps !== undefined),
+      concurrency: Array.from(versions)
+        .map((v) => v.concurrency?.limit ?? undefined)
+        .find((limit) => limit !== undefined),
+    };
   }).pipe(
-    Effect.flatMap((steps) =>
-      steps === expected
-        ? Effect.succeed(steps)
-        : Effect.fail(new Error(`steps limit not applied yet: ${steps}`)),
+    Effect.flatMap((applied) =>
+      applied.steps === expected.steps && applied.concurrency === expected.concurrency
+        ? Effect.succeed(applied)
+        : Effect.fail(new Error(`limits not applied yet: ${JSON.stringify(applied)}`)),
     ),
     Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }),
   );
 
 test.provider(
-  "effect-native workflow applies a per-workflow step limit",
+  "effect-native workflow applies per-workflow step and concurrency limits",
   (scratch) =>
     Effect.gen(function* () {
       yield* scratch.destroy();
@@ -319,8 +328,11 @@ test.provider(
       );
 
       const workflowName = yield* readWorkflowName(deployed.worker.workerName);
-      const applied = yield* waitForAppliedStepLimit(workflowName, STEP_LIMIT);
-      expect(applied).toBe(STEP_LIMIT);
+      const applied = yield* waitForAppliedLimits(workflowName, {
+        steps: STEP_LIMIT,
+        concurrency: CONCURRENCY_LIMIT,
+      });
+      expect(applied).toEqual({ steps: STEP_LIMIT, concurrency: CONCURRENCY_LIMIT });
 
       yield* scratch.destroy();
     }).pipe(logLevel),
