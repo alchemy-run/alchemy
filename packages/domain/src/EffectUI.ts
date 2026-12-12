@@ -347,6 +347,11 @@ export interface QueryConfig<Q extends DomainQuery.Any> {
   readonly key?: ((entry: Api.EntryOf<Q>) => string) | undefined;
   /** Entries per page, capped by the query Layer's `take.max`. */
   readonly take?: number | undefined;
+  /**
+   * Save successes to `QueryPersistence.layerKvs` and restore them across reloads. Does nothing
+   * without `QueryPersistence.layerKvs`.
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for one View's stream query. */
@@ -356,6 +361,11 @@ export interface ViewConfig {
    * subscription per key stays open that long after its last component leaves.
    */
   readonly idleTimeToLive?: Duration.Input | undefined;
+  /**
+   * Save snapshots to `QueryPersistence.layerKvs` and restore them across reloads. Does nothing
+   * without `QueryPersistence.layerKvs`.
+   */
+  readonly persist?: boolean | undefined;
 }
 
 /** Options for `make`. */
@@ -366,7 +376,7 @@ export interface MakeOptions<A extends Api.Any = Api.Any> {
   readonly commands?:
     | { readonly [C in Api.CommandsOf<A> as C["tag"]]?: CommandConfig<A, C> }
     | undefined;
-  /** Per-query paging options, by query name. */
+  /** Per-query paging and persistence options, by query name. */
   readonly queries?:
     | { readonly [Q in Api.QueriesOf<A> as Q["queryName"]]?: QueryConfig<Q> }
     | undefined;
@@ -671,6 +681,7 @@ const queryService = (
     args: { input: inputOf(query.rpc) },
     error: readError(guards),
     staleTime: options.staleTime ?? 0,
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   };
   // The cast skips Effect UI's NoServices check: a success Schema that needs services to decode
   // fails only at runtime.
@@ -774,6 +785,7 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
     ),
     error: readError(guards),
     ...(config.idleTimeToLive === undefined ? {} : { idleTimeToLive: config.idleTimeToLive }),
+    ...(config.persist === undefined ? {} : { persist: config.persist }),
   } as any);
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, Api.ViewClient<View.Any>>;
