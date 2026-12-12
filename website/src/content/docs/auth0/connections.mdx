@@ -1,0 +1,136 @@
+---
+title: Connections
+description: Declare where your users come from — an Auth0 database, a social provider, a company's identity provider, or passwordless codes — and which applications offer each connection.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **connection** is a source of users. Each user belongs to one connection, and the connection decides how they prove who they are:
+
+- a **database** connection (`strategy: "auth0"`) stores users and their password hashes in Auth0;
+- a **social** connection (`google-oauth2`, `github`, `apple`, …) sends the user to that provider to log in;
+- an **enterprise** connection (`samlp`, `oidc`, `okta`, `waad` for Microsoft Entra ID, `google-apps`) sends them to a company's own identity provider;
+- a **passwordless** connection (`email`, `sms`) sends a one-time code.
+
+An application offers only the connections enabled for it, as buttons or fields on the login page.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme", type: "tenant", icon: "key-round", areas: ["users social", "users web", "users corp"], phoneAreas: ["users social", "users web", "users corp"], colGap: 2 },
+    { id: "web", label: "Web", type: "application · SPA", parent: "tenant", icon: "app-window" },
+    { id: "users", label: "Users", type: "database connection", parent: "tenant", dashed: true, icon: "database", areas: ["sam", "ana"] },
+    { id: "sam", label: "sam", type: "user", parent: "users", icon: "user" },
+    { id: "ana", label: "ana", type: "user", parent: "users", icon: "user" },
+    { id: "social", label: "GitHub", type: "social connection", parent: "tenant", icon: "brand:github" },
+    { id: "corp", label: "Globex", type: "OIDC connection", parent: "tenant", icon: "lock" },
+    { id: "idp", label: "sso.globex.com", type: "identity provider", icon: "server" },
+  ]}
+  areas={["tenant tenant idp"]}
+  colGap={4}
+  phoneAreas={["tenant", "idp"]}
+  links={[
+    { from: "web", to: "users" },
+    { from: "web", to: "social", label: "enabled" },
+    { from: "web", to: "corp" },
+    { from: "corp", to: "idp", label: "redirects" },
+  ]}
+  caption="Web offers three connections. Database users and their passwords live in Auth0; a Globex employee is sent to Globex's own identity provider, which Auth0 trusts over OpenID Connect."
+/>
+
+## A database of users
+
+`Auth0.Connection` creates a connection. Enable it for the applications that offer it:
+
+```typescript title="alchemy.run.ts"
+const web = yield* Auth0.Client("Web", {
+  appType: "spa",
+  callbacks: ["https://app.example.com/callback"],
+});
+const users = yield* Auth0.Connection("Users", {
+  strategy: "auth0",
+  displayName: "Email and password",
+  enabledClients: [web.clientId],
+});
+```
+
+`options` holds the strategy's own settings, in the Management API's field names. A password policy for a database:
+
+```typescript title="alchemy.run.ts"
+const users = yield* Auth0.Connection("Users", {
+  strategy: "auth0",
+  options: {
+    passwordPolicy: "good",
+    password_complexity_options: { min_length: 12 },
+    brute_force_protection: true,
+  },
+});
+```
+
+Alchemy manages only the `options` keys you give. Auth0 fills in defaults for the rest, and they're kept on every update.
+
+## Social login
+
+A social connection needs an OAuth app at the provider. Create one at GitHub, and give its client ID and secret to the connection:
+
+```typescript title="alchemy.run.ts"
+const github = yield* Auth0.Connection("GitHub", {
+  strategy: "github",
+  options: {
+    client_id: "Iv1.0123456789abcdef",
+    client_secret: yield* Config.String("GITHUB_CLIENT_SECRET"),
+    scope: ["read:user", "user:email"],
+  },
+  enabledClients: [web.clientId],
+});
+```
+
+## A company's own login
+
+An enterprise connection trusts a company's identity provider. Over OpenID Connect:
+
+```typescript title="alchemy.run.ts"
+const globex = yield* Auth0.Connection("Globex", {
+  strategy: "oidc",
+  displayName: "Globex SSO",
+  options: {
+    type: "back_channel",
+    discovery_url: "https://sso.globex.com/.well-known/openid-configuration",
+    client_id: "auth0-acme",
+    client_secret: yield* Config.String("GLOBEX_CLIENT_SECRET"),
+  },
+  showAsButton: true,
+});
+```
+
+A business customer's employees usually log in through their company's connection inside that customer's [organization](/auth0/organizations), where the customer's admin can also set the connection up themselves with self-service SSO.
+
+The customer's identity provider can create and deactivate users for you over SCIM: `Auth0.ConnectionScimConfiguration` turns it on for a connection, and `Auth0.ConnectionScimToken` creates the token the provider calls with. A Google Workspace connection can import its users and groups from the directory with `Auth0.ConnectionDirectoryProvisioning`.
+
+## Create users from your code
+
+Users sign up on the login page, or your code creates them. `Auth0.CreateUser` binds to a connection, and enables your runtime's application on it, since Auth0 creates a user only through an application the connection is enabled for. `Users` is the connection, declared in a module the Stack and the runtime both import:
+
+```typescript title="src/import-user.ts"
+const createUser = yield* Auth0.CreateUser(Users);
+// in a handler:
+yield* createUser({ email: "ada@example.com", password: newPassword });
+```
+
+See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## The tenant's own connections
+
+A new tenant comes with a database connection called `Username-Password-Authentication` and Google login (`google-oauth2`). Alchemy never deletes them. To enable one on something your Stack declares, look it up:
+
+```typescript title="alchemy.run.ts"
+const database = Auth0.Connection.lookup({ name: "Username-Password-Authentication" });
+const acme = yield* Auth0.Organization("Acme", {
+  enabledConnections: [{ connectionId: database.connectionId }],
+});
+```
+
+## Names and replacement
+
+Changing `name` or `strategy` replaces the connection, which deletes its users with it. Leave `name` out and Alchemy generates one from your app, stage and id. Alchemy marks its connections with three `alchemy::` keys in their `metadata`, leaving 7 of Auth0's 10 for yours.
+
+Every prop is in the [API reference](/providers/auth0/reference/authentication#connection).

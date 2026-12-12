@@ -1,0 +1,100 @@
+---
+title: Attack protection
+description: Configure Auth0's brute-force protection, suspicious IP throttling, breached password detection, bot detection and CAPTCHA from a Stack, with the values they had put back when the Stack is destroyed.
+---
+
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
+
+**Attack protection** is a set of tenant-wide defenses Auth0 runs on every login, sign-up and password reset:
+
+- **Brute-force protection** blocks an account from an IP address after too many failed logins, and can email the user.
+- **Suspicious IP throttling** slows down an IP address that tries many different accounts.
+- **Breached password detection** checks passwords against known data breaches, at login, at sign-up or both.
+- **Bot detection** scores each attempt and shows a **CAPTCHA** to those that look automated.
+
+Each one is a setting the tenant always has, on or off. In a Stack you change its values; you never create or delete it.
+
+<Boundaries
+  nodes={[
+    { id: "bot", label: "198.51.100.7", type: "5 failed logins for sam", col: 0, row: 0 },
+    { id: "sam", label: "sam", type: "right password", col: 0, row: 1 },
+    { id: "login", label: "login", type: "Universal Login", col: 1, row: 1, tone: "accent" },
+  ]}
+  zones={[{ id: "tenant", label: "acme", type: "brute-force: maxAttempts 5", nodes: ["login"], tone: "warn" }]}
+  links={[
+    { from: "sam", to: "login", label: "from home" },
+    { from: "bot", to: "tenant", kind: "blocked", label: "6th try blocked" },
+  ]}
+  caption="After five failed logins for one account from one IP address, Auth0 blocks that account from that address. Sam, logging in from anywhere else, isn't affected."
+/>
+
+## Block repeated failed logins
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.BruteForceProtection("BruteForce", {
+  enabled: true,
+  shields: ["block", "user_notification"],
+  maxAttempts: 5,
+});
+```
+
+`allowlist` takes addresses and ranges that are never blocked, like your office network or a load-testing machine:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.BruteForceProtection("BruteForce", {
+  allowlist: ["203.0.113.0/24"],
+});
+```
+
+## Throttle suspicious IP addresses
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.SuspiciousIpThrottling("Throttling", {
+  enabled: true,
+  shields: ["block", "admin_notification"],
+});
+```
+
+## Reject breached passwords
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.BreachedPasswordDetection("Breached", {
+  enabled: true,
+  shields: ["block", "user_notification"],
+  stage: { pre_user_registration: { shields: ["block"] } },
+});
+```
+
+## Challenge bots
+
+`Auth0.BotDetection` decides when Auth0 challenges an attempt, and `Auth0.Captcha` which challenge it shows:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.BotDetection("Bots", {
+  level: "high",
+  challengePasswordPolicy: "when_risky",
+});
+yield* Auth0.Captcha("Captcha", {
+  activeProviderId: "auth_challenge",
+});
+```
+
+Use `hcaptcha`, `recaptcha_v2` or another third-party provider with its site key and a secret, read with `Config.Redacted`. `monitoringModeEnabled` logs what bot detection would do without challenging anyone, to try it first.
+
+## Text message toll fraud
+
+`Auth0.PhoneProviderProtection` backs off repeated texts and calls to one phone number, which limits the cost of someone triggering MFA or passwordless codes in a loop:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.PhoneProviderProtection("TollFraud", { type: "exponential" });
+```
+
+## Rules by network
+
+Two more controls work on the network rather than on accounts. `Auth0.NetworkAcl` blocks, allows, logs or redirects requests to the tenant by IP range, country, user agent or hostname (Tenant ACL Management, an Enterprise feature). Try a rule with the `log` action first: a `block` rule can lock your own deploys out of the tenant. `Auth0.RateLimitPolicy` (Early Access) caps how many requests per second one application may send to the Authentication API.
+
+## Settings the Stack puts back
+
+The first deploy records the current value of each setting your props set. Destroying the Stack writes those values back, and a setting you remove from the props is written back on the next deploy. Settings you never set are never touched, and `alchemy nuke` never resets any of them.
+
+Two Stacks managing the same setting would each put back their own record, so manage attack protection from one Stack and one stage per tenant. See [Tenant settings](/auth0/tenant-settings).

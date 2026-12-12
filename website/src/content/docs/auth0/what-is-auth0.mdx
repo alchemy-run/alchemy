@@ -1,0 +1,139 @@
+---
+title: What is Auth0?
+description: The concepts behind Auth0 — tenants, the Management API, applications, APIs, connections, Universal Login, organizations, roles, Actions, security settings and event streams — and how @alchemy.run/auth0 models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Auth0 signs people in for you. A **tenant** holds your users and everything that decides how they log in: the **applications** that ask for a login, the **APIs** that tokens are for, the **connections** users come from, and the login pages Auth0 hosts. When someone logs in, Auth0 checks who they are, runs your **Actions**, and hands the application tokens your API can verify.
+
+Take one small app: a single-page app, Web, where people log in with an email and password or with GitHub, then call your Orders API. Web is an application in the tenant, with two connections enabled for it. Orders is an API, and its tokens carry the permissions of the user's roles. A post-login Action runs on every login to Web and adds the user's roles to the token.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme", type: "tenant · acme.eu.auth0.com", icon: "key-round", areas: ["users github", "web web", "action orders", "action support"], colGap: 4 },
+    { id: "users", label: "Users", type: "database connection", parent: "tenant", icon: "database" },
+    { id: "github", label: "GitHub", type: "social connection", parent: "tenant", icon: "brand:github" },
+    { id: "action", label: "AddRoles", type: "Action · post-login", parent: "tenant", icon: "square-function" },
+    { id: "web", label: "Web", type: "application · SPA", parent: "tenant", tone: "accent", icon: "app-window" },
+    { id: "orders", label: "Orders", type: "API · read:orders", parent: "tenant", icon: "braces" },
+    { id: "support", label: "Support", type: "role", parent: "tenant", icon: "user-cog" },
+  ]}
+  links={[
+    { from: "web", to: "users" },
+    { from: "web", to: "github", label: "logs in with" },
+    { from: "action", to: "web", label: "runs on login" },
+    { from: "web", to: "orders", label: "tokens for" },
+    { from: "support", to: "orders", label: "grants" },
+  ]}
+  caption="A tenant holds the application, the connections its users log in with, the API its tokens are for, and the role that grants that API's permissions. The Action runs inside every login to Web."
+/>
+
+## Tenants
+
+A **tenant** is one isolated Auth0 environment, with its own users, applications, APIs, connections and settings, and its own domain, like `acme.eu.auth0.com`. The region in the domain is chosen when you create the tenant. One Auth0 account holds several tenants, so give each environment its own: nothing in one tenant can see another's users.
+
+Alchemy deploys into the tenant whose domain is in your profile. See [Tenants and tokens](/auth0/tenants-and-tokens).
+
+## The Management API
+
+Everything in a tenant is configured through the **Management API**, at `https://{tenant domain}/api/v2`. A program calls it as a **Machine to Machine application**: it trades the application's client ID and secret for a token whose **scopes**, like `read:users` or `create:organizations`, say what it may do.
+
+Alchemy deploys this way, with the application in your profile. Your runtimes call the Management API the same way, through bindings, and each runtime gets an application of its own. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Applications
+
+An **application** (a *client* in the Management API) is something that asks Auth0 to log users in or to issue tokens: a single-page app, a regular web app, a native app, or a Machine to Machine application with no user at all. Its settings say where Auth0 may send users back after login and which grants it may use.
+
+```typescript title="alchemy.run.ts"
+const web = yield* Auth0.Client("Web", {
+  appType: "spa",
+  callbacks: ["https://app.example.com/callback"],
+  webOrigins: ["https://app.example.com"],
+});
+```
+
+See [Applications and APIs](/auth0/applications).
+
+## APIs
+
+An **API** (a *resource server*) is what an access token is for. Its identifier is the token's `audience`, and its **scopes** are the permissions a token can carry. A **client grant** lets a Machine to Machine application get tokens for an API with some of its scopes.
+
+```typescript title="alchemy.run.ts"
+const orders = yield* Auth0.ResourceServer("Orders", {
+  scopes: [{ value: "read:orders" }, { value: "write:orders" }],
+});
+```
+
+See [Applications and APIs](/auth0/applications).
+
+## Connections and users
+
+A **connection** is where users come from: a database of users Auth0 stores, a social provider like Google or GitHub, a company's identity provider over SAML or OpenID Connect, or a one-time code by email or text. Every user belongs to one connection, and an application offers the connections enabled for it.
+
+```typescript title="alchemy.run.ts"
+const users = yield* Auth0.Connection("Users", {
+  strategy: "auth0",
+  enabledClients: [web.clientId],
+});
+```
+
+Users themselves are created at sign-up, or by your code while it runs, not declared in a Stack. See [Connections](/auth0/connections).
+
+## Universal Login
+
+**Universal Login** is the login pages Auth0 hosts: your app redirects to the tenant's domain, or to a custom domain like `login.example.com`, and Auth0 shows the login, sign-up and password reset screens. You choose their logo, colors, text and page template, and Auth0 runs them. See [Universal Login](/auth0/universal-login).
+
+## Organizations
+
+An **organization** is one of your business customers. It has its own members, the connections they log in with (its own company login, for example), its own login page branding, and metadata your Actions read. A token issued for a member names the organization it was issued for.
+
+```typescript title="alchemy.run.ts"
+const acme = yield* Auth0.Organization("Acme", { displayName: "Acme Corp" });
+```
+
+See [Organizations](/auth0/organizations).
+
+## Roles and permissions
+
+A **role** is a named set of **permissions**, each a scope of one of your APIs. Users get roles, and when the API enforces role-based access control, their tokens list the permissions their roles grant.
+
+```typescript title="alchemy.run.ts"
+const support = yield* Auth0.Role("Support", {
+  permissions: [{ resourceServerIdentifier: orders.identifier, permissionName: "read:orders" }],
+});
+```
+
+See [Roles and permissions](/auth0/roles-and-permissions).
+
+## Actions
+
+An **Action** is Node code Auth0 runs at a **trigger** in one of its flows: after a login (`post-login`), before a Machine to Machine token is issued (`credentials-exchange`), before or after a sign-up, after a password change. It can add claims to the token, deny the login, or call your systems. Actions are Auth0's only compute, and each call lives only as long as the request that started it. See [Actions](/auth0/actions).
+
+## Security settings
+
+Some settings belong to the tenant as a whole and always exist: **attack protection** (blocking brute-force logins, throttling suspicious IP addresses, rejecting breached passwords, detecting bots), **multi-factor authentication** (which factors users may enroll and when Auth0 asks for one), and the tenant's own settings like session lifetimes. You change them; you never create or delete them. See [Attack protection](/auth0/attack-protection), [Multi-factor authentication](/auth0/mfa) and [Tenant settings](/auth0/tenant-settings).
+
+## Event and log streams
+
+An **event stream** pushes changes in the tenant, like `user.created` or `organization.member.added`, to a webhook or to AWS EventBridge as they happen. A **log stream** exports the tenant's logs (every login, failure and Management API call) to an HTTP endpoint or a log platform such as Datadog. See [Event streams](/auth0/event-streams) and [Log streams](/auth0/log-streams).
+
+## Alchemy's record in your tenant
+
+A tenant usually holds objects you made in the dashboard alongside the ones a Stack declares. Alchemy marks what it creates, in the object's metadata where Auth0 has some, and otherwise by the name it generates from your app, stage and id. `alchemy destroy` and `alchemy nuke` only ever touch marked objects, and a Stack takes over an unmarked object only when you pass `--adopt`.
+
+Settings that always exist work the other way round: the first deploy records the values the Stack changes, and destroying the Stack writes them back. See [Tenant settings](/auth0/tenant-settings).
+
+## How @alchemy.run/auth0 models these concepts
+
+Your profile's tenant domain and Machine to Machine application pick the tenant, and `Auth0.providers()` deploys into it. Applications, APIs, client grants, connections, organizations, roles, Actions, custom domains and streams are resources, created, updated and deleted with the Stack. Tenant settings, login page branding, attack protection and MFA settings are resources too, and destroying the Stack puts back what they were before. Each Management API call your runtime makes, like `Auth0.CreateUser(connection)` or `Auth0.CreateOrganizationInvitation(organization)`, is a binding: it adds the scope it needs to an application that runtime holds.
+
+Some parts of Auth0 are not resources:
+
+- **Users and their data** (users, sessions, refresh tokens, grants, devices, blocks, logs, organization members and invitations, MFA enrollments): your app creates them while it runs, so they are bindings your code calls, not resources a Stack declares.
+- **Rules and rules configs**: deprecated by Auth0 and at end of life. Use Actions.
+- **Hooks**: deprecated by Auth0, and their API is read-only.
+- **Legacy Guardian SMS and phone settings**: deprecated by Auth0. Use the tenant's phone provider and phone templates.
+- **Durable workflows**: Auth0 has nothing to run Effect workflows on. Forms and Flows are no-code, and Actions run for one request only.
+
+Next, connect a tenant in [Setup](/auth0/setup).

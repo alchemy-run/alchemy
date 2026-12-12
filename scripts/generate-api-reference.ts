@@ -59,6 +59,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/acme/src",
   },
   {
+    srcRoot: "packages/auth0/src",
+    providerPrefix: "Auth0",
+    sourceDisplayPrefix: "packages/auth0/src",
+  },
+  {
     srcRoot: "packages/axiom/src",
     providerPrefix: "Axiom",
     sourceDisplayPrefix: "packages/axiom/src",
