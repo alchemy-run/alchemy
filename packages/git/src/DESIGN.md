@@ -2183,3 +2183,23 @@ not build on it (and after REST ref writes and deletions), no sooner than
 /repos/:owner/:repo/gc`, with `graceMs`); `readGcStatus` (`GET .../gc`)
 reports the run in progress, the last one, the next, and the R2 bytes
 queued for deletion.
+
+Measured on a throwaway deployment (GitApprove's remote with this
+patch), plain git from a laptop: a repository holding a 406-commit
+first-parent history (6.1k objects kept) plus a branch of 12 MiB of
+random files and a tag; main force-pushed back to its middle and the
+branch and tag deleted. A run with no grace period deleted all 22,480
+unreachable objects (179 MB compressed) in 6.2 s, rewrote 32 packs, and
+took SQLite from 29.9 MB to 3.2 MB; an hour later R2 went from 183.5 MB
+to 67.1 MB (with the clone bundle re-cut for the remaining refs). A fresh
+mirror clone passed `git fsck --strict` with refs intact before and after
+the R2 deletions. Racing GC: 12 rounds, each a run with no grace against
+a full re-push of a just-orphaned branch and a thin push on top of its
+tip that left the tip's objects out: every full push landed, 7 thin
+pushes landed and 5 were refused with `missing necessary objects`, and
+the repository checked out clean. Under the load generator (100 agents,
+3.4 pushes/s, 10 fetchers, a merge queue, 5.7 minutes) with GC running
+back to back (7 runs of 42–57 s, each marking about 27k objects): no
+failed push or fetch, nothing lost or reordered; push p50 / p95 0.43 /
+1.34 s and fetch p50 / p95 0.15 / 0.44 s against 0.29 / 1.22 s and
+0.13 / 0.22 s for the same load without GC.
