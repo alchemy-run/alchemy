@@ -85,6 +85,12 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
   ) =>
     Effect.gen(function* () {
       const base = yield* url;
+      // A just-deployed Worker can answer its platform's 404 page for a while.
+      // Wait it out with a read, which sends nothing: retrying `/lag` would
+      // send a lane's commands twice.
+      yield* get(Samples, base, `/lagged/${lanes[0]!.id}-ready?n=0&budget=1`).pipe(
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+      );
       const sent = yield* Effect.forEach(
         lanes,
         (lane) => get(Sent, base, `/lag/${lane.id}?${lane.query}`),
