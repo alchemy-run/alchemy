@@ -106,6 +106,7 @@ export const DOCS_TABS: DocsTab[] = [
   hub("Better Auth", "better-auth", "Auth", "sessions · plugins · database layers", [
     "/providers/betterauth",
   ]),
+  hub("Auth0", "auth0", "Auth", "tenants · Management API", ["/providers/auth0"]),
   hub("Stripe", "stripe", "Payments", "products · prices · webhooks", ["/providers/stripe"]),
   hub("Polar", "polar", "Payments", "products · meters · usage billing", ["/providers/polar"]),
   hub("Axiom", "axiom", "Observability", "logs · traces · alerts", ["/providers/axiom"]),

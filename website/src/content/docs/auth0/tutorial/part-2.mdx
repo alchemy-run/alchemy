@@ -1,0 +1,188 @@
+---
+title: "Part 2: Add an Action"
+description: Write an Auth0 Action as an Effect program that looks up the caller's organization through a Management API binding and adds its ID to Machine to Machine tokens.
+sidebar:
+  order: 2
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+The worker from part 1 acts for one of your business customers. Put that customer in its tokens, so the Reports API knows whose reports to return.
+
+## Declare the customer
+
+```diff lang="typescript"
+// alchemy.run.ts
+  Effect.gen(function* () {
+    const api = yield* ReportsApi;
+
++    const acme = yield* Auth0.Organization("Acme", { displayName: "Acme Corp" });
++
+    const worker = yield* Auth0.Client("ReportsWorker", {
+```
+
+An **organization** is one business customer. Alchemy generates its `name`, in lowercase, from your app, stage and id. See [Organizations](/auth0/organizations).
+
+## Name it on the worker
+
+```diff lang="typescript"
+// alchemy.run.ts
+    const worker = yield* Auth0.Client("ReportsWorker", {
+      appType: "non_interactive",
+      grantTypes: ["client_credentials"],
++      metadata: { organization: acme.name },
+    });
+```
+
+An application's `metadata` holds your own key-value pairs. Actions read them as `event.client.metadata`.
+
+## Write the Action
+
+```typescript title="src/org-claim.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import { ReportsApi } from "./api.ts";
+
+export default class OrgClaim extends Auth0.Action<OrgClaim>()(
+  "OrgClaim",
+  Effect.gen(function* () {
+    const api = yield* ReportsApi;
+    return {
+      main: import.meta.url,
+      trigger: "credentials-exchange" as const,
+      env: { AUDIENCE: api.identifier },
+    };
+  }),
+  Effect.gen(function* () {
+    return {
+      onExecuteCredentialsExchange: (
+        event: Auth0.CredentialsExchangeEvent,
+        api: Auth0.CredentialsExchangeApi,
+      ) =>
+        Effect.gen(function* () {
+          const audience = yield* Config.String("AUDIENCE");
+          if (event.resource_server.identifier !== audience) return;
+        }),
+    };
+  }),
+) {}
+```
+
+An **Action** is code Auth0 runs inside one of its flows. This one runs at `credentials-exchange`, just before Auth0 issues a Machine to Machine token. Its program returns the handler, `onExecuteCredentialsExchange`, which runs on every token request.
+
+Every `env` entry becomes an Action secret, read with `Config`. `AUDIENCE` is the Reports API's identifier, so the props are an Effect that yields the API.
+
+Auth0 runs the Action for every Machine to Machine token the tenant issues, not only the worker's. The handler returns at once unless the token is for the Reports API.
+
+## Look up the organization
+
+```diff lang="typescript"
+// src/org-claim.ts
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import { ReportsApi } from "./api.ts";
+
++export const ORG_CLAIM = "https://example.com/org_id";
++
+export default class OrgClaim extends Auth0.Action<OrgClaim>()(
+  "OrgClaim",
+  Effect.gen(function* () {
+    const api = yield* ReportsApi;
+    return {
+      main: import.meta.url,
+      trigger: "credentials-exchange" as const,
+      env: { AUDIENCE: api.identifier },
+    };
+  }),
+  Effect.gen(function* () {
++    const getOrganizationByName = yield* Auth0.GetOrganizationByName();
+    return {
+      onExecuteCredentialsExchange: (
+        event: Auth0.CredentialsExchangeEvent,
+        api: Auth0.CredentialsExchangeApi,
+      ) =>
+        Effect.gen(function* () {
+          const audience = yield* Config.String("AUDIENCE");
+          if (event.resource_server.identifier !== audience) return;
++          const name = event.client.metadata.organization;
++          if (!name) return;
++          const organization = yield* getOrganizationByName(name);
++          api.accessToken.setCustomClaim(ORG_CLAIM, organization.id);
+        }),
+    };
+-  }),
++  }).pipe(Effect.provide(Auth0.GetOrganizationByNameHttp)),
+) {}
+```
+
+`Auth0.GetOrganizationByName()` is a **binding**: a typed Management API call your Action makes while it runs. `Auth0.GetOrganizationByNameHttp` is its client, and the program provides it once.
+
+The binding gives the Action a Machine to Machine application of its own, granted only `read:organizations` on the Management API. The token that application requests runs this Action too, and the audience check returns before it calls the binding again. See [Bindings and scopes](/auth0/bindings-and-scopes).
+
+## Add the Action to the Stack
+
+```diff lang="typescript"
+// alchemy.run.ts
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import { ReportsApi } from "./src/api.ts";
++import OrgClaim from "./src/org-claim.ts";
+
+export default Alchemy.Stack(
+  "Auth0ActionExample",
+  { providers: Auth0.providers(), state: Alchemy.localState() },
+  Effect.gen(function* () {
+    const api = yield* ReportsApi;
+
+    const acme = yield* Auth0.Organization("Acme", { displayName: "Acme Corp" });
+
+    const worker = yield* Auth0.Client("ReportsWorker", {
+      appType: "non_interactive",
+      grantTypes: ["client_credentials"],
+      metadata: { organization: acme.name },
+    });
+
+    yield* Auth0.ClientGrant("ReportsWorkerGrant", {
+      clientId: worker.clientId,
+      audience: api.identifier,
+      scope: ["read:reports"],
+    });
+
++    yield* OrgClaim;
++
+    return {
+      domain: worker.domain,
+      clientId: worker.clientId,
+      audience: api.identifier,
++      organizationId: acme.organizationId,
+    };
+  }),
+);
+```
+
+## Deploy
+
+<PackageManagers run="alchemy deploy" />
+
+Alchemy bundles the Action, waits for Auth0 to build it, deploys it and binds it to `credentials-exchange`, after any Actions already bound there. The deploy also creates the Action's own application, `OrgClaimAuth0Identity`, and its grant.
+
+## Check the token
+
+Request a token as in part 1. A new Action takes a few seconds to run on every request. Then the token's payload has your organization:
+
+```json
+{
+  "https://example.com/org_id": "org_…",
+  "aud": "https://Auth0ActionExample-ReportsApi-…",
+  "scope": "read:reports"
+}
+```
+
+`org_…` is the `organizationId` the deploy printed. A failing handler fails the token request, so an unknown organization name gets no token.
+
+:::note
+An Action can also be a plain async function with no Effect. See [Actions](/auth0/actions#write-a-plain-async-handler) and [`examples/auth0-action-async`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-action-async).
+:::

@@ -1,0 +1,199 @@
+import * as Auth0 from "@alchemy.run/auth0";
+import { expect } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as auth0 from "@distilled.cloud/auth0";
+import * as Provider from "alchemy/Provider";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import { auth0Api, auth0Applications } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
+
+const { test } = Test.make({ limit: auth0Api, providers: Auth0.providers() });
+
+const tags = ["provider:auth0", "provider:auth0:connection", "live"];
+
+const waitUntilGone = (connectionId: string) =>
+  auth0.getConnection({ id: connectionId }).pipe(
+    Effect.as("found" as const),
+    Effect.catchTag("ConnectionNotFound", () => Effect.succeed("gone" as const)),
+    Effect.repeat({
+      schedule: Schedule.spaced("2 seconds"),
+      until: (status) => status === "gone",
+      times: 10,
+    }),
+  );
+
+/** Client IDs of the applications the connection is enabled for, as Auth0 holds them. */
+const enabledClientsOf = (connectionId: string) =>
+  auth0.getConnectionClients.items({ id: connectionId, take: 50 }).pipe(
+    Stream.runCollect,
+    Effect.map((clients) => Array.from(clients, (client) => client.client_id)),
+  );
+
+/**
+ * Two single-page apps and a database connection enabled for some of them.
+ * Both apps stay deployed in every step.
+ */
+const clients = Effect.gen(function* () {
+  const webA = yield* Auth0.Client("WebA", {
+    appType: "spa",
+    callbacks: ["https://a.example.com/callback"],
+  });
+  const webB = yield* Auth0.Client("WebB", {
+    appType: "spa",
+    callbacks: ["https://b.example.com/callback"],
+  });
+  return { webA, webB };
+});
+
+const app = (
+  enabledFor: ReadonlyArray<"WebA" | "WebB">,
+  settings: Pick<Auth0.ConnectionProps, "displayName" | "options" | "metadata">,
+) =>
+  Effect.gen(function* () {
+    const { webA, webB } = yield* clients;
+    const byName = { WebA: webA, WebB: webB };
+    const connection = yield* Auth0.Connection("Users", {
+      strategy: "auth0",
+      ...settings,
+      enabledClients: enabledFor.map((name) => byName[name].clientId),
+    });
+    return { webA, webB, connection };
+  });
+
+test.provider(
+  "create, update and delete a database connection and its enabled applications",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Auth0 enables every existing connection for a newly created
+      // application (the tenant's `enable_client_connections` default), so
+      // both apps exist before the connection does.
+      yield* stack.deploy(clients);
+      const first = yield* stack.deploy(
+        app(["WebA"], {
+          displayName: "Alchemy users",
+          options: { passwordPolicy: "fair" },
+          metadata: { team: "identity", tier: "internal" },
+        }),
+      );
+      const { connection } = first;
+      expect(connection.connectionId).toMatch(/^con_/);
+      expect(connection.name).toMatch(/^[a-zA-Z0-9](-?[a-zA-Z0-9])*$/);
+      expect(connection.strategy).toEqual("auth0");
+      expect(connection.displayName).toEqual("Alchemy users");
+      expect(connection.enabledClients).toEqual([first.webA.clientId]);
+      expect(connection.metadata).toEqual({ team: "identity", tier: "internal" });
+
+      const fetched = yield* auth0.getConnection({ id: connection.connectionId });
+      expect(fetched.name).toEqual(connection.name);
+      expect(fetched.display_name).toEqual("Alchemy users");
+      expect(fetched.options?.passwordPolicy).toEqual("fair");
+      expect(fetched.metadata?.team).toEqual("identity");
+      expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.stack]).toBeDefined();
+      expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.stage]).toBeDefined();
+      expect(fetched.metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Users");
+      const enabled = yield* enabledClientsOf(connection.connectionId);
+      expect(enabled).toContain(first.webA.clientId);
+      expect(enabled).not.toContain(first.webB.clientId);
+      // Options Auth0 filled in on create, kept by the merged options update.
+      const defaultKeys = Object.keys(fetched.options ?? {}).filter(
+        (key) => key !== "passwordPolicy",
+      );
+
+      // Change the display name and the password policy, enable the second
+      // app, drop the `tier` key and add `env`.
+      const second = yield* stack.deploy(
+        app(["WebA", "WebB"], {
+          displayName: "Alchemy users, updated",
+          options: { passwordPolicy: "good", password_complexity_options: { min_length: 10 } },
+          metadata: { team: "identity", env: "test" },
+        }),
+      );
+      expect(second.connection.connectionId).toEqual(connection.connectionId);
+      expect(second.connection.enabledClients).toEqual(
+        [second.webA.clientId, second.webB.clientId].sort(),
+      );
+      expect(second.connection.metadata).toEqual({ team: "identity", env: "test" });
+
+      const refetched = yield* auth0.getConnection({ id: connection.connectionId });
+      expect(refetched.display_name).toEqual("Alchemy users, updated");
+      expect(refetched.options?.passwordPolicy).toEqual("good");
+      expect(refetched.options?.password_complexity_options).toEqual({ min_length: 10 });
+      for (const key of defaultKeys) expect(Object.keys(refetched.options ?? {})).toContain(key);
+      expect(refetched.metadata?.tier).toBeUndefined();
+      expect(refetched.metadata?.env).toEqual("test");
+      expect(refetched.metadata?.[Auth0.alchemyMetadataKeys.id]).toEqual("Users");
+      const enabledBoth = yield* enabledClientsOf(connection.connectionId);
+      expect(enabledBoth).toContain(second.webA.clientId);
+      expect(enabledBoth).toContain(second.webB.clientId);
+
+      // Disable the first app on the connection; the app itself stays.
+      const third = yield* stack.deploy(
+        app(["WebB"], {
+          displayName: "Alchemy users, updated",
+          options: { passwordPolicy: "good", password_complexity_options: { min_length: 10 } },
+          metadata: { team: "identity", env: "test" },
+        }),
+      );
+      expect(third.connection.enabledClients).toEqual([third.webB.clientId]);
+      const enabledB = yield* enabledClientsOf(connection.connectionId);
+      expect(enabledB).toContain(third.webB.clientId);
+      expect(enabledB).not.toContain(third.webA.clientId);
+
+      // `list` holds only Alchemy-marked connections: this one, never the
+      // tenant's default database or Google connections.
+      const provider = yield* Provider.findProvider(Auth0.Connection);
+      const listed = yield* provider.list();
+      expect(listed.some((c) => c.connectionId === connection.connectionId)).toBe(true);
+      expect(listed.some((c) => c.name === "Username-Password-Authentication")).toBe(false);
+      expect(listed.some((c) => c.name === "google-oauth2")).toBe(false);
+
+      // Applications created elsewhere in the run can be enabled for every
+      // connection (the tenant's `enable_client_connections` flag), so the
+      // enabled clients are not compared.
+      yield* expectFound(Auth0.Connection.lookup({ name: connection.name }), third.connection, {
+        ignore: ["enabledClients"],
+      });
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(connection.connectionId)).toEqual("gone");
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
+);
+
+test.provider(
+  "a Redacted secret in a connection's options reaches Auth0 revealed",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // A social connection with made-up credentials: nobody can log in
+      // through it, and Auth0 doesn't check them when it stores them.
+      const secret = "alchemy-test-not-a-real-secret";
+      const { connection } = yield* stack.deploy(
+        Effect.gen(function* () {
+          const connection = yield* Auth0.Connection("RedactedSecret", {
+            strategy: "google-oauth2",
+            options: {
+              client_id: "alchemy-test.apps.googleusercontent.com",
+              client_secret: Redacted.make(secret),
+            } as Auth0.ConnectionOptions,
+          });
+          return { connection };
+        }),
+      );
+
+      const observed = yield* auth0.getConnection({ id: connection.connectionId });
+      const options = observed.options as Record<string, unknown> | undefined;
+      // Never print the value: compare it.
+      expect(options?.client_secret === secret).toBe(true);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(connection.connectionId)).toEqual("gone");
+    }),
+  { tags, timeout: 120_000 },
+);

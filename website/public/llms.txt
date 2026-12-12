@@ -1316,6 +1316,32 @@ Better Auth as an Effect service on Workers and Lambda: a tutorial, sign-in prov
 - [Migrations](https://alchemy.run/better-auth/guides/migrations) — Apply Better Auth schema changes at deploy, or manage the schema yourself.
 - [Upgrading from 1.6 to 1.7.5 or newer](https://alchemy.run/better-auth/upgrades/from-1-6-to-1-7) — Upgrade Better Auth directly from 1.6, preserve existing users, and update your schema and application APIs.
 
+## Auth0
+
+Auth0 tenants declared in a Stack through the Management API: applications, APIs, connections, Universal Login, organizations, roles, Actions (effectful and async), attack protection, MFA, tenant settings and event/log streams, plus Management API bindings for runtimes.
+
+- [Auth0](https://alchemy.run/auth0) — Declare an Auth0 tenant's applications, APIs, connections, organizations, roles, Actions and security settings in a Stack, and call the Management API from your runtimes.
+- [What is Auth0?](https://alchemy.run/auth0/what-is-auth0) — The concepts behind Auth0 — tenants, the Management API, applications, APIs, connections, Universal Login, organizations, roles, Actions, security settings and event streams — and how @alchemy.run/auth0 models each of them.
+- [Setup](https://alchemy.run/auth0/setup) — Connect Alchemy to an Auth0 tenant with a Machine to Machine application's client ID and secret.
+- [Part 1: Your First Stack](https://alchemy.run/auth0/tutorial/part-1) — Declare an Auth0 API and a Machine to Machine application allowed to call it, deploy them, and request a token.
+- [Part 2: Add an Action](https://alchemy.run/auth0/tutorial/part-2) — Write an Auth0 Action as an Effect program that looks up the caller's organization through a Management API binding and adds its ID to Machine to Machine tokens.
+- [Part 3: Testing](https://alchemy.run/auth0/tutorial/part-3) — Deploy your Auth0 Stack in a test, request a real token, check the Action's claim, and tear everything down.
+- [Part 4: Stages](https://alchemy.run/auth0/tutorial/part-4) — Deploy a copy of your Auth0 Stack per developer and pull request in one development tenant, and production to a tenant of its own.
+- [Part 5: CI/CD](https://alchemy.run/auth0/tutorial/part-5) — Deploy your Auth0 Stack from GitHub Actions, with a preview stage per pull request in the development tenant and production in its own tenant.
+- [Tenants and tokens](https://alchemy.run/auth0/tenants-and-tokens) — How an Auth0 tenant keeps users and settings apart, how a Machine to Machine application in your profile decides where Alchemy deploys, and how to keep production in its own tenant.
+- [Bindings and scopes](https://alchemy.run/auth0/bindings-and-scopes) — How a runtime calls the Auth0 Management API through bindings, the Machine to Machine application and scopes each runtime gets, and the limits of Auth0's scopes and token budget.
+- [Tenant settings](https://alchemy.run/auth0/tenant-settings) — Manage an Auth0 tenant's own settings — name, support contacts, session lifetimes, login languages — and how Alchemy records and puts back every setting that always exists.
+- [Applications and APIs](https://alchemy.run/auth0/applications) — Declare Auth0 applications (clients), APIs (resource servers) and the client grants that let a Machine to Machine application call an API, and pass their IDs to your app.
+- [Connections](https://alchemy.run/auth0/connections) — Declare where your users come from — an Auth0 database, a social provider, a company's identity provider, or passwordless codes — and which applications offer each connection.
+- [Universal Login](https://alchemy.run/auth0/universal-login) — Brand and configure the login pages Auth0 hosts, serve them from your own domain, change their text and template, add a form step, and customize the emails and text messages Auth0 sends.
+- [Organizations](https://alchemy.run/auth0/organizations) — Model your business customers as Auth0 organizations, each with its own members, login connections, branding and email domains, and manage members and invitations from your code.
+- [Roles and permissions](https://alchemy.run/auth0/roles-and-permissions) — Use Auth0's role-based access control — an API's scopes as permissions, roles that group them, and a permissions claim in access tokens — and assign roles from your code.
+- [Actions](https://alchemy.run/auth0/actions) — Run your own code inside Auth0's login, token and sign-up flows with Auth0 Actions, written as an Effect program or a plain async handler, with secrets, npm dependencies and Management API bindings.
+- [Attack protection](https://alchemy.run/auth0/attack-protection) — Configure Auth0's brute-force protection, suspicious IP throttling, breached password detection, bot detection and CAPTCHA from a Stack, with the values they had put back when the Stack is destroyed.
+- [Multi-factor authentication](https://alchemy.run/auth0/mfa) — Choose which second factors Auth0 users may enroll, when Auth0 asks for one, how long a browser is remembered, and each factor's settings, from a Stack.
+- [Event streams](https://alchemy.run/auth0/event-streams) — Push changes in an Auth0 tenant — users created, organization members added — as CloudEvents to a webhook, AWS EventBridge or an Action, and inspect and redeliver events from your code.
+- [Log streams](https://alchemy.run/auth0/log-streams) — Export an Auth0 tenant's logs — logins, failures, Management API calls — as they happen to an HTTP endpoint, Datadog, Splunk, EventBridge or another log platform, filtered and with personal data masked.
+
 ## Axiom
 
 Observability as Stack resources — datasets, monitors, notifiers. The exporter-Layer pattern is documented in Concepts → Observability.
@@ -1575,4 +1601,4 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~353 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~363 KB) — only fetch it when you need to locate a specific resource's reference page.

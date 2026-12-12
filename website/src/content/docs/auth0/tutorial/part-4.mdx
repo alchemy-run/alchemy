@@ -1,0 +1,43 @@
+---
+title: "Part 4: Stages"
+description: Deploy a copy of your Auth0 Stack per developer and pull request in one development tenant, and production to a tenant of its own.
+sidebar:
+  order: 4
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+A [stage](/environments/stages) is a separate copy of your Stack. With Auth0, stages share a tenant unless you point them at another one.
+
+## Deploy a second stage
+
+<PackageManagers run="alchemy deploy --stage pr-42" />
+
+`pr-42` gets its own API, worker, organization and Action, in the same tenant as your `live_<user>` stage. Alchemy names each from your app, stage and id, so the two never collide. Each stage adds two applications to the tenant: the worker, and the Action's own.
+
+## Every stage's Action runs on every token
+
+An Action bound to `credentials-exchange` runs for every Machine to Machine token of the tenant, so both stages' `OrgClaim` Actions run on each token. Each returns at once unless the token is for its own stage's API, because `AUDIENCE` holds that stage's identifier:
+
+```typescript
+const audience = yield* Config.String("AUDIENCE");
+if (event.resource_server.identifier !== audience) return;
+```
+
+Without that check, each stage would add its claim to the other stage's tokens, and a bug in one stage's Action could fail every token the tenant issues.
+
+## Deploy production to its own tenant
+
+Give production a tenant of its own, with its own Machine to Machine application for Alchemy, and store it in its own [profile](/environments/profiles):
+
+<PackageManagers script={`{run} alchemy profile create prod
+{run} alchemy profile edit --profile prod --add Auth0
+{run} alchemy deploy --stage prod --profile prod`} />
+
+The profile decides the tenant, and the stage decides the copy. Your users, and the tokens they get, never meet a development stage's Actions. See [Tenants and tokens](/auth0/tenants-and-tokens#one-tenant-per-environment).
+
+## Remove a stage
+
+<PackageManagers run="alchemy destroy --stage pr-42" />
+
+Destroying the Action unbinds it from `credentials-exchange`, then deletes it. Actions other stages bound there keep running, in their order.

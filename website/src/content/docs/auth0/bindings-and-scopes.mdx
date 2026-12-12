@@ -1,0 +1,102 @@
+---
+title: Bindings and scopes
+description: How a runtime calls the Auth0 Management API through bindings, the Machine to Machine application and scopes each runtime gets, and the limits of Auth0's scopes and token budget.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Your code calls the Management API while it runs: to create a user at sign-up, invite someone to an organization, or read a user's roles during a login. Auth0 answers only a **Machine to Machine application** holding a token for the Management API, and the token's **scopes** say what it may do: `read:users`, `create:organization_invitations`.
+
+A **binding** gives your runtime a typed client for one Management API operation, like `Auth0.ListUserRoles()`. Each binding asks for the scopes its operation needs, and the runtime that uses it, its **host**, gets one application of its own with the union of those scopes.
+
+<Tree
+  nodes={[
+    { id: "tenant", label: "acme", type: "tenant", icon: "key-round", areas: ["action identity api"], colGap: 5 },
+    { id: "action", label: "AddRoles", type: "Action · post-login", parent: "tenant", tone: "accent", icon: "square-function", specs: [["secrets", "AUTH0_*"]] },
+    { id: "identity", label: "AddRoles identity", type: "M2M application", parent: "tenant", icon: "server", specs: [["grant", "read:users read:roles"]] },
+    { id: "api", label: "Management API", type: "/api/v2", parent: "tenant", icon: "braces" },
+  ]}
+  links={[
+    { from: "action", to: "identity", label: "runs as" },
+    { from: "identity", to: "api", label: "tokens for" },
+  ]}
+  caption="The Action's bindings add their scopes to one grant, on one application created for the Action. The Action holds that application's credentials as secrets, never the deploy's."
+/>
+
+## Call the Management API from an Action
+
+Yield the binding in the Action's program, and provide its `*Http` Layer. A post-login Action that copies the user's roles into the access token:
+
+```typescript title="src/add-roles.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+export default class AddRoles extends Auth0.Action<AddRoles>()(
+  "AddRoles",
+  { main: import.meta.url, trigger: { id: "post-login", version: "v3" } },
+  Effect.gen(function* () {
+    const listUserRoles = yield* Auth0.ListUserRoles();
+    return {
+      onExecutePostLogin: (event: Auth0.PostLoginEvent, api: Auth0.PostLoginApi) =>
+        Effect.gen(function* () {
+          const roles = yield* listUserRoles.items({ id: event.user.user_id }).pipe(Stream.runCollect);
+          api.accessToken.setCustomClaim(
+            "https://example.com/roles",
+            roles.map((role) => role.name),
+          );
+        }),
+    };
+  }).pipe(Effect.provide(Auth0.ListUserRolesHttp)),
+) {}
+```
+
+Requests take the Management API's own field names (`user_id`, `per_page`), and an operation that returns pages has `.pages` and `.items`, which read every page as the stream is consumed.
+
+## Bind to one resource, or to the tenant
+
+A binding over one object takes the resource and fills its id in every request. `Auth0.GetOrganization(Acme)` reads that organization, and `Auth0.CreateOrganizationInvitation(Acme)` invites people to it. Declare the resource in a module both the Stack and the runtime import, and yield it in the Stack as usual:
+
+```typescript title="src/acme.ts"
+import * as Auth0 from "@alchemy.run/auth0";
+
+export const Acme = Auth0.Organization("Acme", { displayName: "Acme Corp" });
+```
+
+```typescript title="src/invite.ts"
+const invite = yield* Auth0.CreateOrganizationInvitation(Acme);
+// later, in a handler:
+yield* invite({
+  inviter: { name: "Ada" },
+  invitee: { email: "grace@example.com" },
+  client_id: webClientId,
+});
+```
+
+A tenant-level binding, like `Auth0.ListUserRoles()` or `Auth0.GetUsersByEmail()`, takes no resource, and you pass the whole request.
+
+## What the host gets
+
+On deploy, the first binding on a host creates two resources for it: a Machine to Machine application named after the host (`AddRolesAuth0Identity`), and a client grant on the Management API (`AddRolesAuth0IdentityGrant`). Every binding on the host adds its scopes to that one grant, so ten bindings still make one application.
+
+The host receives the application's credentials as `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID` and `AUTH0_CLIENT_SECRET`. The secret stays `Redacted`, so it deploys as a secret: an Action secret, a Worker secret, an encrypted Lambda variable. Destroying the host deletes its application, which ends its access and leaves every other host's.
+
+## A scope covers every object of its type
+
+Auth0 scopes are per kind of object, for the whole tenant. `create:organization_invitations` lets a token invite people to every organization, not only the one you bound. The binding's client sends only the bound id, but the token itself can do more, so give a host only the bindings it uses.
+
+## One token per running instance
+
+Auth0 plans cap the Machine to Machine tokens a tenant issues each month. A host requests its token on its first Management API call, and every later call reuses it until shortly before it expires, so the count follows how many instances start, not how many calls they make.
+
+A throttled call (Auth0 limits a whole tenant's Management API calls together) is retried for a few seconds before it fails.
+
+## Bindings in an Action
+
+An Action's code is capped at 100 KB. Bindings bring Alchemy's runtime and the Management API client, about 80 KB together, and each operation adds a few more, so one Action holds about 5 to 10 bindings. Spread more over several Actions on the same trigger. A bundle that doesn't fit fails the deploy with `ActionCodeTooLarge`. See [Actions](/auth0/actions).
+
+An Action on `credentials-exchange` runs for every Machine to Machine token the tenant issues, including the token its own bindings request. Return early when `event.client.client_id` is the Action's own application (its `AUTH0_CLIENT_ID`), or the Action calls itself.
+
+## Why a key, not a federated identity
+
+Bindings authenticate with the host's own client secret. Auth0's workload identity federation, where an application trusts a host's signed identity token instead of a secret, is Early Access and refused on tenants without it, and Actions have no identity token to offer. Each host still gets its own application and secret, so revoking one host leaves the others working.

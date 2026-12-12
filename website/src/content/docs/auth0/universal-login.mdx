@@ -1,0 +1,154 @@
+---
+title: Universal Login
+description: Brand and configure the login pages Auth0 hosts, serve them from your own domain, change their text and template, add a form step, and customize the emails and text messages Auth0 sends.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+**Universal Login** is the set of pages Auth0 hosts for logging in, signing up, resetting a password and enrolling in MFA. Your app never shows a login form: it redirects the user to the tenant's domain, Auth0 runs the screens (each one a **prompt**: `login`, `signup`, `reset-password`, …), and sends the user back to your app's callback URL with the result.
+
+Because Auth0 runs the pages, you configure them rather than build them: their logo and colors, their text in each language, the HTML page around the login widget, and the domain they're served from.
+
+<Tree
+  nodes={[
+    { id: "app", label: "your app", type: "outside Auth0", icon: "app-window" },
+    { id: "tenant", label: "acme", type: "tenant", icon: "key-round", areas: ["domain", "page", "users"] },
+    { id: "domain", label: "login.example.com", type: "custom domain", parent: "tenant", icon: "link" },
+    { id: "page", label: "Universal Login", type: "login · signup · reset", parent: "tenant", tone: "accent", icon: "log-in", specs: [["branding", "logo, colors, theme"], ["text", "per prompt, per language"], ["template", "your HTML page"]] },
+    { id: "users", label: "Users", type: "database connection", parent: "tenant", icon: "database" },
+  ]}
+  areas={["app tenant"]}
+  phoneAreas={["app", "tenant"]}
+  links={[
+    { from: "app", to: "domain", label: "redirects" },
+    { from: "domain", to: "page", label: "serves" },
+    { from: "page", to: "users", label: "checks password" },
+  ]}
+  caption="Your app redirects to the login domain. Auth0 serves the login pages there, branded and worded as you configured them, checks the user against the connection, and redirects back."
+/>
+
+## Brand the pages
+
+`Auth0.Branding` sets the logo, favicon, colors and font of every Universal Login page:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.Branding("Branding", {
+  logoUrl: "https://example.com/logo.png",
+  faviconUrl: "https://example.com/favicon.ico",
+  colors: { primary: "#0059D6", pageBackground: "#F5F5F5" },
+});
+```
+
+For full control over borders, fonts per element and the widget's layout, use `Auth0.BrandingTheme`. A tenant has one theme, and one set of branding, so declare each in one Stack only.
+
+## Choose how users log in
+
+`Auth0.Prompt` sets the login experience. Identifier-first login asks for the email on a screen of its own, before the password, and passkeys on the device can replace the password:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.Prompt("Login", {
+  identifierFirst: true,
+  webauthnPlatformFirstFactor: true,
+});
+```
+
+## Change the text
+
+`Auth0.PromptCustomText` sets the text of one prompt's screens in one language:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.PromptCustomText("LoginText", {
+  prompt: "login",
+  language: "en",
+  text: {
+    login: {
+      title: "Welcome to Acme",
+      description: "Log in to continue to ${clientName}",
+    },
+  },
+});
+```
+
+Declare one per prompt and language. The languages a login page offers are a [tenant setting](/auth0/tenant-settings) (`enabledLocales`).
+
+## Serve the pages from your own domain
+
+By default the pages live at the tenant's domain, like `acme.eu.auth0.com`. `Auth0.CustomDomain` serves them, and the Authentication API, from your own host name:
+
+```typescript title="alchemy.run.ts"
+const login = yield* Auth0.CustomDomain("Login", {
+  domain: "login.example.com",
+});
+```
+
+Auth0 verifies the domain through DNS: create the records in `login.verificationRecords`, with a DNS resource in the same Stack if your zone is managed by Alchemy, and Auth0 issues the certificate once they resolve. Set `waitForVerification: true` on a later deploy to wait until the domain is ready. Custom domains need a verified credit card on the Auth0 account.
+
+`Auth0.DefaultCustomDomain` makes a verified custom domain the one Auth0 uses in its emails and links.
+
+## Your own page template
+
+With a custom domain, you can write the HTML page every prompt renders in, in Liquid, with your own header and footer around the login widget:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.UniversalLoginTemplate("LoginPage", {
+  customDomain: login.domain,
+  template: `<!DOCTYPE html>
+<html lang="{{locale}}">
+  <head>{%- auth0:head -%}</head>
+  <body class="_widget-auto-layout">
+    <header>Acme</header>
+    {%- auth0:widget -%}
+  </body>
+</html>`,
+});
+```
+
+`Auth0.PromptPartial` inserts HTML at fixed points of one prompt, like a terms notice under the sign-up form, and `Auth0.PromptRendering` replaces a screen with your own code. Both need a custom domain too.
+
+## Add a step with a Form
+
+A **Form** is an extra step in the login flow, like asking for a user's company on their first login. Its nodes show fields, branch, or run a **Flow**, a no-code sequence of actions such as storing a value or calling an HTTP endpoint. An Action sends the user to the form with `api.prompt.render(formId)`.
+
+```typescript title="alchemy.run.ts"
+const form = yield* Auth0.Form("Profile", {
+  start: { next_node: "company_step" },
+  nodes: [
+    {
+      id: "company_step",
+      type: "STEP",
+      config: {
+        components: [
+          { id: "company", category: "FIELD", type: "TEXT", label: "Company", required: true },
+        ],
+        next_node: "$ending",
+      },
+    },
+  ],
+  ending: { resume_flow: true },
+});
+```
+
+The nodes are the same JSON the dashboard's Forms editor exports, so you can design a form there and copy it into the Stack. A Flow that calls a third party reads its credentials from an `Auth0.FlowVaultConnection`.
+
+## Emails and text messages
+
+Auth0 sends emails (verification, welcome, password reset) and text messages (MFA and verification codes). `Auth0.EmailProvider` sends them through your own email service, and `Auth0.EmailTemplate` changes one email:
+
+```typescript title="alchemy.run.ts"
+yield* Auth0.EmailProvider("Email", {
+  name: "sendgrid",
+  defaultFromAddress: "no-reply@example.com",
+  credentials: { apiKey: yield* Config.Redacted("SENDGRID_API_KEY") },
+});
+yield* Auth0.EmailTemplate("Welcome", {
+  template: "welcome_email",
+  subject: "Welcome to Acme",
+  body: "<p>Hi {{ user.name }}, welcome to Acme!</p>",
+});
+```
+
+`Auth0.PhoneProvider` and `Auth0.PhoneTemplate` do the same for text and voice messages, through Twilio or your own provider.
+
+## These settings belong to the tenant
+
+Branding, prompts, text, templates and the email and phone providers exist once per tenant. Alchemy records each value your Stack changes on its first deploy, and destroying the Stack writes it back. A theme or provider the Stack created is deleted instead. See [Tenant settings](/auth0/tenant-settings).

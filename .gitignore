@@ -109,6 +109,7 @@ build:*
 !packages/railway/src/globals.d.ts
 !packages/azure/src/globals.d.ts
 !packages/daytona/src/globals.d.ts
+!packages/auth0/src/globals.d.ts
 
 # pkg pack output (CI artifact hand-off)
 .pkg
