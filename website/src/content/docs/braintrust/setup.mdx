@@ -36,23 +36,30 @@ In CI (`CI=true`), profiles are bypassed. Set `BRAINTRUST_API_KEY`; `BRAINTRUST_
 
 ## Scope runtime access
 
-By default, every Worker or Lambda using a Braintrust binding receives the **full privileges of the deployment key** as `BRAINTRUST_API_KEY`. Even a host using only `Logs.Insert` can use that key for other operations. A service token inherits the permissions of its service account.
+Bindings require a runtime credential. The deployment key alone cannot authorize a Worker or Lambda. Configure all bindings on a host together because they share one key.
 
-Create a separate service account for each host, grant only the required project permissions and supply its token during deployment. Apply the credentials around the binding layer so provisioning keeps its own credentials.
+### Managed service token
+
+Create a dedicated service account and grant only the project permissions the host needs. Deploy with an owner service token that can mint tokens. Alchemy creates one `Braintrust.ServiceToken` per host and revokes it on destroy. Tokens inherit the service account's permissions. Alchemy leaves the account and its ACLs under your control.
 
 ```typescript
 import * as Config from "effect/Config";
 import * as Layer from "effect/Layer";
 
 // In the stack, before declaring the host
-const apiKey = yield* Config.Redacted("BRAINTRUST_LOG_WRITER_TOKEN");
+const serviceAccountId = yield* Config.String("BRAINTRUST_SERVICE_ACCOUNT_ID");
 const logWriter = Braintrust.Logs.InsertHttp.pipe(
-  Layer.provide(Braintrust.fromApiKey({ apiKey })),
+  Layer.provide(Braintrust.runtimeCredentials({ serviceAccountId })),
 );
-// Apply to your Worker initialization effect with Effect.provide(logWriter).
 ```
 
-For regional deployments, also pass `apiBaseUrl` to `fromApiKey`. Use HTTPS except for local loopback development.
+Provide `logWriter` to the host initialization effect with `Effect.provide(logWriter)`. For multiple organizations pass `orgName` alongside `serviceAccountId`.
+
+### Existing scoped key
+
+If the deployer cannot mint tokens, set `BRAINTRUST_RUNTIME_API_KEY` to a separate scoped credential during deployment. All hosts using this fallback share that key. To isolate hosts, supply each one's redacted key through `Braintrust.runtimeCredentials({ apiKey })` instead. You manage rotation and revocation for these keys.
+
+When migrating from `Braintrust.fromApiKey` on a binding layer, switch to `Braintrust.runtimeCredentials`. The former still configures provisioning. For regional deployments configure the deployment profile or set `BRAINTRUST_API_URL`. Use HTTPS except for local loopback development.
 
 See [Profiles](/environments/profiles) for how credentials are stored and switched.
 

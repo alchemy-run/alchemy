@@ -11,19 +11,23 @@
  */
 import {
   Credentials,
-  CredentialsFromEnv,
   validateCredentials,
   DEFAULT_API_BASE_URL,
 } from "@distilled.cloud/braintrust/Credentials";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
+import * as Binding from "alchemy/Binding";
+import * as Namespace from "alchemy/Namespace";
 import * as Output from "alchemy/Output";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import { ServiceToken } from "./ServiceToken.ts";
 
 const output = <A>(value: A) => Output.asOutput(value) as Output.Output<A, never>;
 
@@ -34,32 +38,81 @@ export interface BraintrustAuth {
   ) => Effect.Effect<A, E, RuntimeContext>;
 }
 
-const deployCredentials = Effect.gen(function* () {
-  const ambient = yield* Effect.serviceOption(Credentials);
-  const resolve = Option.isSome(ambient)
-    ? ambient.value
-    : yield* Credentials.pipe(Effect.provide(CredentialsFromEnv));
-  return yield* resolve.pipe(Effect.flatMap(validateCredentials));
-});
+type RuntimeAuth =
+  | {
+      readonly serviceAccountId: string;
+      readonly orgName?: string;
+      readonly apiKey?: never;
+      readonly apiBaseUrl?: never;
+    }
+  | {
+      readonly apiKey: Redacted.Redacted<string>;
+      readonly apiBaseUrl?: string;
+      readonly serviceAccountId?: never;
+    };
+
+class HostCredentials extends Context.Service<HostCredentials, RuntimeAuth>()(
+  "Braintrust/HostCredentials",
+) {}
 
 /**
- * Binds Braintrust credentials (`BRAINTRUST_API_KEY` and `BRAINTRUST_API_URL`)
- * onto the current host at deploy time and returns an `authorize` helper that
- * provides `@distilled.cloud/braintrust/Credentials` + `FetchHttpClient` at
- * runtime. By default the host receives the deploy key's full privileges.
- * A binding limits the client API only. Provide a separate scoped service
- * account key via `fromApiKey` around host initialization for least privilege.
- * The deployment key may lack permission to mint tokens, and a new token
- * for the same account would inherit that account's permissions.
+ * Supply one credential policy to all bindings on a host. A service account
+ * must already have the required project permissions. Its token is created
+ * and deleted with the host. A supplied key remains externally managed.
+ */
+export const runtimeCredentials = (config: RuntimeAuth) => Layer.succeed(HostCredentials, config);
+
+/**
+ * Never send the deploy credential to the host. Without an explicit policy,
+ * require a separate BRAINTRUST_RUNTIME_API_KEY at deployment. Braintrust
+ * scopes permissions on the service account, not the individual token.
  */
 export const bindBraintrust = Effect.gen(function* () {
   let apiKey: Output.Output<Redacted.Redacted<string>, never> = output(Redacted.make(""));
   let apiBaseUrl = DEFAULT_API_BASE_URL;
 
   if (!globalThis.__ALCHEMY_RUNTIME__) {
-    const config = yield* deployCredentials.pipe(orDieCredentialsUnavailable("Braintrust"));
-    apiKey = output(config.apiKey);
-    apiBaseUrl = config.apiBaseUrl;
+    const policy = yield* Effect.serviceOption(HostCredentials);
+    const config: RuntimeAuth = Option.isSome(policy)
+      ? policy.value
+      : {
+          apiKey: yield* Config.Redacted("BRAINTRUST_RUNTIME_API_KEY").pipe(
+            orDieCredentialsUnavailable("Braintrust"),
+          ),
+        };
+    const deployment = yield* Effect.serviceOption(Credentials);
+    apiBaseUrl =
+      config.apiBaseUrl ??
+      (Option.isSome(deployment)
+        ? (yield* deployment.value).apiBaseUrl
+        : yield* Config.String("BRAINTRUST_API_URL").pipe(
+            Config.withDefault(DEFAULT_API_BASE_URL),
+            orDieCredentialsUnavailable("Braintrust"),
+          ));
+    if (config.apiKey !== undefined) {
+      const validated = yield* validateCredentials({ apiKey: config.apiKey, apiBaseUrl }).pipe(
+        orDieCredentialsUnavailable("Braintrust"),
+      );
+      apiKey = output(validated.apiKey);
+      apiBaseUrl = validated.apiBaseUrl;
+    } else {
+      const host = yield* Binding.Host;
+      if (!host || !config.serviceAccountId.trim()) {
+        return yield* Effect.die(
+          new Error("Braintrust managed credentials require a host and a service account ID"),
+        );
+      }
+      const makeToken = yield* ServiceToken;
+      const token = yield* Namespace.push(
+        host.LogicalId,
+        makeToken("BraintrustHostToken", {
+          name: host.LogicalId,
+          service_account_id: config.serviceAccountId,
+          org_name: config.orgName,
+        }),
+      );
+      apiKey = token.key as Output.Output<Redacted.Redacted<string>, never>;
+    }
   }
 
   const boundKey = yield* Output.named(apiKey, "BRAINTRUST_API_KEY").asEffect();

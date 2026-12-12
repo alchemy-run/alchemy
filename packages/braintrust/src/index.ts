@@ -1,6 +1,7 @@
 export * from "./Acl.ts";
 export * from "./AiSecret.ts";
 export * from "./AuthProvider.ts";
+export { runtimeCredentials } from "./BraintrustBindings.ts";
 export * as BraintrustBindings from "./BraintrustBindings.ts";
 export * from "./Credentials.ts";
 export * as CrossObject from "./CrossObject/index.ts";
