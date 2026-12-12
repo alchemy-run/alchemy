@@ -55,6 +55,8 @@ const logWriter = Braintrust.Logs.InsertHttp.pipe(
 
 Provide `logWriter` to the host initialization effect with `Effect.provide(logWriter)`. For multiple organizations pass `orgName` alongside `serviceAccountId`.
 
+If the owner token expires, pass `expiresInSeconds` alongside `serviceAccountId`. Choose a lifetime shorter than the owner token’s remaining lifetime. For example, use `expiresInSeconds: 600` for a short test. Braintrust rejects a child token that outlives its parent. Alchemy does not automatically renew expiring tokens.
+
 ### Existing scoped key
 
 If the deployer cannot mint tokens, set `BRAINTRUST_RUNTIME_API_KEY` to a separate scoped credential during deployment. All hosts using this fallback share that key. To isolate hosts, supply each one's redacted key through `Braintrust.runtimeCredentials({ apiKey })` instead. You manage rotation and revocation for these keys.

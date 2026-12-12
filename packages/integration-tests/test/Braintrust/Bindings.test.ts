@@ -7,6 +7,7 @@ import * as Experiments from "@distilled.cloud/braintrust/experiments";
 import * as Functions from "@distilled.cloud/braintrust/functions";
 import * as Logs from "@distilled.cloud/braintrust/logs";
 import * as Projects from "@distilled.cloud/braintrust/projects";
+import * as ServiceTokens from "@distilled.cloud/braintrust/service_tokens";
 import * as Workers from "@distilled.cloud/cloudflare/workers";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -70,6 +71,19 @@ test.provider(
       yield* stack.destroy();
       yield* Effect.gen(function* () {
         const deployed = yield* stack.deploy(fixture);
+        // GET by ID returns an ambiguous 400 after deletion. Verify the same
+        // filtered list before and after destroy without swallowing BadRequest.
+        const findFunction = () => Functions.getFunction({ ids: deployed.fn.id });
+        expect((yield* findFunction()).objects.map((fn) => fn.id)).toEqual([deployed.fn.id]);
+        const accountId = process.env.BRAINTRUST_TEST_SERVICE_ACCOUNT_ID;
+        const hostTokens = () =>
+          ServiceTokens.getServiceToken({ service_token_name: "BraintrustBindingWorker" }).pipe(
+            Effect.map(({ objects }) =>
+              objects.filter((t) => t.service_account_id === accountId).map((t) => t.id),
+            ),
+          );
+        const minted = accountId ? yield* hostTokens() : [];
+        if (accountId) expect(minted).toHaveLength(1);
         const base = deployed.worker.url!;
         const call = <A>(path: string) => request<A>(base, deployed.token, path);
         const ready = yield* call<{ ready: boolean }>("/ready").pipe(
@@ -102,6 +116,7 @@ test.provider(
         expect(yield* call("/dataset/summarize")).toMatchObject({ dataset_name: "Worker dataset" });
 
         const redeployed = yield* stack.deploy(fixture);
+        if (accountId) expect(yield* hostTokens()).toEqual(minted);
         expect(redeployed.worker.workerName).toBe(deployed.worker.workerName);
         expect(redeployed.dataset.id).toBe(deployed.dataset.id);
         expect(yield* call("/ready")).toEqual({ ready: true });
@@ -183,12 +198,8 @@ test.provider(
             Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
-        expect(
-          yield* Functions.getFunctionByFunctionId({ function_id: deployed.fn.id }).pipe(
-            Effect.as(false),
-            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
-          ),
-        ).toBe(true);
+        expect((yield* findFunction()).objects).toHaveLength(0);
+        if (accountId) expect(yield* hostTokens()).toHaveLength(0);
         expect(
           yield* Projects.getProjectByProjectId({ project_id: deployed.project.id }).pipe(
             Effect.as(false),

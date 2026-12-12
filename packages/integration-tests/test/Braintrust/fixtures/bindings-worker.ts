@@ -58,7 +58,7 @@ export const Fn = Effect.gen(function* () {
   });
 });
 
-const bindings = Layer.mergeAll(
+const capabilities = Layer.mergeAll(
   Braintrust.Datasets.InsertHttp,
   Braintrust.Datasets.FetchHttp,
   Braintrust.Datasets.FeedbackHttp,
@@ -80,6 +80,18 @@ const bindings = Layer.mergeAll(
   Braintrust.Proxy.EmbeddingsHttp,
   Braintrust.Proxy.AutoHttp,
 );
+
+// Only deployment needs the account ID. The Worker reads the minted key.
+const accountId = globalThis.__ALCHEMY_RUNTIME__
+  ? undefined
+  : process.env.BRAINTRUST_TEST_SERVICE_ACCOUNT_ID;
+const bindings = accountId
+  ? capabilities.pipe(
+      Layer.provide(
+        Braintrust.runtimeCredentials({ serviceAccountId: accountId, expiresInSeconds: 600 }),
+      ),
+    )
+  : capabilities;
 
 /** All calls run inside a real Worker; only the ephemeral access token leaves the stack. */
 export default class BraintrustBindingWorker extends Cloudflare.Worker<BraintrustBindingWorker>()(

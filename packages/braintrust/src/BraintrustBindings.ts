@@ -42,6 +42,7 @@ type RuntimeAuth =
   | {
       readonly serviceAccountId: string;
       readonly orgName?: string;
+      readonly expiresInSeconds?: number;
       readonly apiKey?: never;
       readonly apiBaseUrl?: never;
     }
@@ -109,6 +110,7 @@ export const bindBraintrust = Effect.gen(function* () {
           name: host.LogicalId,
           service_account_id: config.serviceAccountId,
           org_name: config.orgName,
+          expires_in_seconds: config.expiresInSeconds,
         }),
       );
       apiKey = token.key as Output.Output<Redacted.Redacted<string>, never>;
