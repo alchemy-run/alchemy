@@ -115,6 +115,9 @@ export const DOCS_TABS: DocsTab[] = [
   ]),
 
   hub("Docker", "docker", "Containers", "images · containers · networks", ["/providers/docker"]),
+  hub("Quadlet", "quadlet", "Containers", "containers · pods · networks · systemd", [
+    "/providers/quadlet",
+  ]),
   hub("Kubernetes", "kubernetes", "Containers", "deployments · jobs · manifests · helm", [
     "/providers/kubernetes",
   ]),

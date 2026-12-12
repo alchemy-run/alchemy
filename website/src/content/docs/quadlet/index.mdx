@@ -1,0 +1,66 @@
+---
+title: Quadlet
+description: Quadlet runs Podman containers as systemd services, described in small unit files, on Linux machines you manage, as root or as an ordinary user.
+---
+
+import HubMap from "../../../components/HubMap.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Quadlet runs Podman containers as systemd services. You describe a container, pod, network or volume in a small unit file, and Podman's systemd generator turns it into a service that systemd starts at boot, restarts when it fails and orders after what it needs. The machines are your own Linux servers or laptop, and the services run as root or as an ordinary user, with no daemon and no orchestrator in between.
+
+**New to Quadlet?** Start with [What is Quadlet?](/quadlet/what-is-quadlet).
+
+## A quick example
+
+Run Postgres with its data on a volume and its password in a Podman secret:
+
+```typescript title="alchemy.run.ts"
+import * as Alchemy from "alchemy";
+import * as Quadlet from "@alchemy.run/quadlet";
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Quadlet.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const data = yield* Quadlet.Volume("Data");
+    const password = yield* Quadlet.Secret("DbPassword", {
+      value: yield* Config.Redacted("POSTGRES_PASSWORD"),
+    });
+
+    yield* Quadlet.Container("Postgres", {
+      image: "docker.io/library/postgres:17",
+      volumes: [{ source: data, target: "/var/lib/postgresql/data" }],
+      secrets: [{ secret: password, type: "env", target: "POSTGRES_PASSWORD" }],
+      restart: "always",
+    });
+  }),
+);
+```
+
+Put the same Stack on another machine by naming it with `host`:
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  host: "ssh://deploy@example.com",
+});
+```
+
+Deploy, and Alchemy writes the unit files, reloads systemd and starts the services:
+
+<PackageManagers run="alchemy deploy" />
+
+## Where to start
+
+**Want to build?** Install the provider in [Setup](/quadlet/setup), then read [Containers](/quadlet/containers).
+
+**Looking for something specific?** Every section of these docs is listed below, and every resource is in the generated [API reference](/providers).
+
+## The docs
+
+<HubMap />

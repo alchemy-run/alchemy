@@ -1,0 +1,56 @@
+---
+title: Kubernetes YAML
+description: Play a Kubernetes manifest with Podman and keep it running under systemd with Quadlet.Kube.
+---
+
+Podman can run a Kubernetes manifest without a cluster: `podman kube play` creates the pods and containers it describes. `Quadlet.Kube` writes a `.kube` file that becomes `<name>.service`, which plays the manifest on start and runs `podman kube down` on stop.
+
+```typescript title="alchemy.run.ts"
+const web = yield* Quadlet.Kube("Web", {
+  yaml: {
+    apiVersion: "v1",
+    kind: "Pod",
+    metadata: { name: "web" },
+    spec: {
+      containers: [
+        {
+          name: "nginx",
+          image: "docker.io/library/nginx:1.27",
+          ports: [{ containerPort: 80, hostPort: 8080 }],
+        },
+      ],
+    },
+  },
+});
+```
+
+`yaml` is an object, written as JSON, which YAML reads, or the text of a manifest.
+
+## Copied to the machine
+
+Alchemy copies the manifest to the machine beside the unit, so the service reads exactly what the Stack declares. Changing the manifest rewrites the unit and restarts it: the old pod is removed and the new one played. The pods and containers a play creates are named by the manifest, not by Quadlet.
+
+## ConfigMaps
+
+`configMaps` takes manifests that the play reads as ConfigMaps. They are copied the same way.
+
+```typescript
+yield* Quadlet.Kube("Web", {
+  yaml: webYaml,
+  configMaps: [{ apiVersion: "v1", kind: "ConfigMap", metadata: { name: "web" }, data: { mode: "prod" } }],
+  ports: [{ external: 8080, internal: 80 }],
+});
+```
+
+## Exit codes and shutdown
+
+`exitCodePropagation` decides how the service's exit code follows the containers: `all`, `any` or `none`. `kubeDownForce: true` removes the volumes the play created when it stops.
+
+```typescript
+yield* Quadlet.Kube("Job", {
+  yaml: jobYaml,
+  exitCodePropagation: "any",
+});
+```
+
+Pods need a working network on the machine. On a machine without the `veth` kernel module, set `hostNetwork` in the manifest's pod spec.

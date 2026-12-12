@@ -1,0 +1,58 @@
+---
+title: Registries & credentials
+description: Pull and build from private registries without a password in a unit file, with an auth file Alchemy writes at 0600.
+---
+
+A registry that needs a login is reached with an **auth file**: a JSON file Podman reads, holding one base64 `user:password` per registry. Quadlet passes it to Podman with `AuthFile=`.
+
+`Quadlet.Image`, `Quadlet.Build` and a `Quadlet.Container` that builds its own image take an `auth` prop. Alchemy writes the file to the machine with `0600` permissions and points the unit at it, so the password is never in a unit file, in `systemctl show`, or in state.
+
+```typescript title="alchemy.run.ts"
+const image = yield* Quadlet.Image("Api", {
+  image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+  auth: {
+    registry: "ghcr.io",
+    username: "deploy",
+    password: yield* Config.Redacted("GITHUB_TOKEN"),
+  },
+});
+
+yield* Quadlet.Container("Api", { image });
+```
+
+`password` is `Redacted`, so read it with `Config.Redacted` and never write it into the code. A change to the credentials rewrites the file and runs the unit again.
+
+## A file you already have
+
+`authFile` names an auth file that already exists on the machine, for credentials set up by `podman login`:
+
+```typescript
+yield* Quadlet.Image("Api", {
+  image: "ghcr.io/acme/api:1",
+  authFile: "/run/user/1000/containers/auth.json",
+});
+```
+
+## A certificate directory
+
+`certDir` names a directory of `*.crt`, `*.cert` and `*.key` files for a registry with its own certificate authority, and `tlsVerify: false` skips verification for a registry that has none:
+
+```typescript
+yield* Quadlet.Image("Internal", {
+  image: "registry.internal:5000/acme/api:1",
+  certDir: "/etc/containers/certs.d/registry.internal:5000",
+});
+```
+
+## Why there is no `creds`
+
+Quadlet also has a `Creds=` key that takes `user:password` as text. Alchemy does not type it, because the value would be written to the unit file, where every local user can read it. If you still need it, set it through the `image` section, knowing what that does:
+
+```typescript
+yield* Quadlet.Image("Api", {
+  image: "ghcr.io/acme/api:1",
+  options: { Creds: ["deploy:token"] },
+});
+```
+
+See [Pull images](/quadlet/images) and [Build images](/quadlet/build-images).

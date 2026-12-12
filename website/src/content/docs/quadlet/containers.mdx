@@ -1,0 +1,110 @@
+---
+title: Containers
+description: Declare a Podman container as a systemd service with Quadlet.Container, and configure its image, command, environment, ports, volumes and health.
+---
+
+`Quadlet.Container` writes a `.container` file. Quadlet turns it into `<name>.service`, which runs `podman run` when it starts and stops the container when it stops. The container is named `systemd-<name>`.
+
+```typescript title="alchemy.run.ts"
+const web = yield* Quadlet.Container("Web", {
+  name: "web",
+  image: "docker.io/library/nginx:1",
+  ports: [{ external: 8080, internal: 80 }],
+  restart: "always",
+});
+```
+
+`name` is optional. Leave it out and Alchemy generates one from the stack, stage and logical id, lowercase and at most 63 characters, which stays the same across deploys. Set it when something outside the stack refers to the file by name.
+
+## Command and environment
+
+`exec` replaces the image's `CMD`, and `entrypoint` its `ENTRYPOINT`. An array is quoted for you.
+
+```typescript
+yield* Quadlet.Container("Worker", {
+  image: "docker.io/library/alpine:3",
+  entrypoint: ["/bin/sh", "-c"],
+  exec: ["echo $GREETING && sleep 300"],
+  environment: { GREETING: "hello world" },
+  environmentFiles: ["/etc/worker.env"],
+  workdir: "/srv",
+  user: "1000",
+});
+```
+
+Values systemd would split or expand, such as `$HOME` and `%`, are written literally.
+
+`environment` is written to the unit file, and shows in `systemctl show`. A credential goes in a [secret](/quadlet/secrets).
+
+## Ports, volumes and networks
+
+```typescript
+yield* Quadlet.Container("Postgres", {
+  image: "docker.io/library/postgres:17",
+  ports: [{ external: 15432, internal: 5432, hostIp: "127.0.0.1" }],
+  volumes: [
+    { source: data, target: "/var/lib/postgresql/data" },
+    { source: "/etc/ssl/postgres", target: "/certs", readOnly: true },
+  ],
+  networks: [{ network: backend, aliases: ["db"] }],
+  tmpfs: [{ path: "/scratch", size: "16m" }],
+});
+```
+
+A `source` that is a `Quadlet.Volume` is a named volume, and one that is a path is a bind mount. Passing the resources, not their names, orders the units: the container starts after the network and the volume it uses. See [Networks](/quadlet/networks) and [Volumes](/quadlet/volumes).
+
+## Health checks
+
+```typescript
+yield* Quadlet.Container("Api", {
+  image: "ghcr.io/acme/api@sha256:0123456789abcdef",
+  healthCheck: {
+    command: ["curl", "-f", "http://localhost:3000/health"],
+    interval: "30s",
+    retries: 3,
+    onFailure: "restart",
+  },
+});
+```
+
+`onFailure` is `none`, `kill`, `restart` or `stop`. `startup` adds a probe that must pass before the regular one begins. `notify: "healthy"` holds the unit in `activating` until the container is healthy, so the units that start after it wait too. Set `service: { TimeoutStartSec: "60" }` with it: a probe that never passes would otherwise block the start for the default 900 seconds.
+
+## Stop and restart
+
+```typescript
+yield* Quadlet.Container("Worker", {
+  image: "ghcr.io/acme/worker@sha256:0123456789abcdef",
+  stopSignal: "SIGINT",
+  stopTimeout: 30,
+  restart: "on-failure",
+});
+```
+
+A process that is PID 1 ignores `SIGTERM` unless it handles it. Podman then waits `stopTimeout` seconds and kills it, and systemd reports the unit `failed`. Handle the signal, or set `runInit: true` so a small init forwards it.
+
+`running: false` writes the file and leaves the service stopped.
+
+## Logs and limits
+
+```typescript
+yield* Quadlet.Container("Worker", {
+  image: "ghcr.io/acme/worker@sha256:0123456789abcdef",
+  memory: "512m",
+  pidsLimit: 256,
+  shmSize: "128m",
+  ulimits: { nofile: "4096:8192" },
+  sysctls: { "net.core.somaxconn": "1024" },
+  logDriver: "journald",
+  logOptions: { tag: "worker" },
+});
+```
+
+Read the logs with `journalctl --user -u <unit>`, or `podman logs`.
+
+## Update a container
+
+Change a prop and deploy. The file is rewritten and the unit restarts. Props that did not change leave the container alone, and a deploy that changes nothing plans nothing. Restart also follows an image unit's change, a rebuilt image and a rotated secret.
+
+`Quadlet.Container.lookup({ name })` references a container the stack does not manage, read-only.
+
+See [Limits & security](/quadlet/limits-and-security), [Boot & ordering](/quadlet/boot-and-ordering) and [Raw keys](/quadlet/raw-keys).

@@ -1,0 +1,88 @@
+---
+title: Build images
+description: Build an image on the machine that runs it, from a Dockerfile or a bundled Effect program, and restart the container when the build changes.
+---
+
+A `.container` file cannot build anything, so a build is a unit of its own. `Quadlet.Build` writes a `.build` file that becomes `<name>-build.service`, a oneshot that runs `podman build` on the machine that runs the containers. Nothing is pushed to a registry.
+
+```typescript title="alchemy.run.ts"
+const build = yield* Quadlet.Build("Api", { context: "./api" });
+
+yield* Quadlet.Container("Api", { image: build });
+```
+
+`context` and `dockerfile` work as on `Docker.Image`. `context` is a directory relative to where the deploy runs, and defaults to `.`. `dockerfile` is a path relative to the same place, or inline content built in an empty context. Alchemy copies the context to the machine, honoring `.dockerignore`, so the build reads exactly what the Stack declares.
+
+Pass the resource as the container's `image`. A change to any file the build reads rebuilds the image, and the container that runs it restarts.
+
+## Build arguments and targets
+
+```typescript
+const build = yield* Quadlet.Build("Api", {
+  context: "./api",
+  dockerfile: "./docker/Dockerfile.prod",
+  buildArgs: { NODE_ENV: "production" },
+  target: "runtime",
+  arch: "arm64",
+});
+```
+
+A build argument is part of the image's hash, so changing one rebuilds it.
+
+## An inline Dockerfile
+
+```typescript
+const tools = yield* Quadlet.Build("Tools", {
+  dockerfile: { content: "FROM docker.io/library/alpine:3\nRUN apk add --no-cache curl\n" },
+});
+```
+
+## Base images that need a login
+
+```typescript
+const build = yield* Quadlet.Build("Api", {
+  context: "./api",
+  auth: { registry: "ghcr.io", username: "deploy", password: yield* Config.Redacted("GITHUB_TOKEN") },
+});
+```
+
+See [Registries & credentials](/quadlet/registries).
+
+## Let the container own its build
+
+A container can take `context` and `dockerfile` itself, as `Docker.Container` does. Alchemy then writes a `.build` file beside the container, `<name>-container.build`, and points the container at it. The image stays in Podman's store when the container is destroyed.
+
+```typescript
+yield* Quadlet.Container("Api", {
+  context: "./api",
+  build: { args: { NODE_ENV: "production" }, target: "runtime" },
+});
+```
+
+Exactly one image source is allowed: `image`, `context` and `dockerfile`, `main`, or `rootfs`. Setting two fails the plan with `QuadletImageSourceError`.
+
+## Bundle a program
+
+`main` bundles an Effect program into an image. Alchemy bundles the entry, wraps it in a Dockerfile and builds that on the machine. The program rebuilds, and the container restarts, when the bundle changes.
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Worker", {
+  main: import.meta.url,
+  runtime: "node24",
+  port: 3000,
+  ports: [{ external: 3000, internal: 3000 }],
+});
+```
+
+A string `image` beside `main` is the base the program runs on, and `context` and `dockerfile` build that base from your own Dockerfile.
+
+## Run a directory
+
+`rootfs` runs a directory on the machine as the container's root filesystem, with no image at all. It is the same `podman run --rootfs` syntax, including overlay mounts.
+
+```typescript
+yield* Quadlet.Container("Rescue", {
+  rootfs: "/srv/rootfs/alpine",
+  exec: ["sleep", "infinity"],
+});
+```

@@ -1,0 +1,86 @@
+---
+title: What is Quadlet?
+description: The concepts behind Podman Quadlet — unit files, the systemd generator, system and user services, and Podman objects — and how @alchemy.run/quadlet models each of them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Podman runs containers without a daemon: each container is an ordinary process of the user who started it. **systemd** is the Linux service manager that starts those processes at boot, restarts them and orders them. **Quadlet** joins the two. You write a short **unit file** that says what the container is, and Podman's **generator** turns it into a systemd service. The container then lives and dies with the service, and `systemctl` and `journalctl` are how you operate it.
+
+Take one small app: a `web` container that talks to Postgres on a network, with its data on a volume. Each is one file in the Quadlet directory. When systemd reloads, the generator reads the files and creates one service per file. Each service runs `podman` to create the object the file describes.
+
+<Tree
+  areas={["files systemd"]}
+  phoneAreas={["files", "systemd"]}
+  colGap={3.5}
+  nodes={[
+    {
+      id: "files", label: "~/.config/containers/systemd", type: "Quadlet directory", icon: "folder",
+      areas: ["webFile", "pgFile", "netFile", "volFile"],
+    },
+    { id: "webFile", label: "web.container", type: "unit file", parent: "files", icon: "file-text" },
+    { id: "pgFile", label: "postgres.container", type: "unit file", parent: "files", icon: "file-text" },
+    { id: "netFile", label: "backend.network", type: "unit file", parent: "files", icon: "file-text" },
+    { id: "volFile", label: "data.volume", type: "unit file", parent: "files", icon: "file-text" },
+    {
+      id: "systemd", label: "systemd --user", type: "user manager", icon: "cog", colGap: 3,
+      areas: ["web pg", "net vol"],
+      phoneAreas: ["web pg", "net vol"],
+    },
+    { id: "web", label: "web.service", type: "service", parent: "systemd", icon: "server" },
+    { id: "pg", label: "postgres.service", type: "service", parent: "systemd", icon: "brand:postgresql" },
+    { id: "net", label: "backend-network.service", type: "service", parent: "systemd", icon: "network" },
+    { id: "vol", label: "data-volume.service", type: "service", parent: "systemd", icon: "hard-drive" },
+  ]}
+  links={[
+    { from: "webFile", to: "web", label: "generates" },
+    { from: "pgFile", to: "pg", label: "generates" },
+    { from: "netFile", to: "net", label: "generates" },
+    { from: "volFile", to: "vol", label: "generates" },
+  ]}
+  caption="Each file becomes one generated service. The services are transient: they exist only while the file does, which is why a unit's boot behavior is written in the file and not enabled with systemctl."
+/>
+
+## Unit files and the generator
+
+A **Quadlet file** is an ini file whose extension names what it describes: `.container`, `.pod`, `.network`, `.volume`, `.image`, `.build`, `.kube` and `.artifact`. Its first section is named after the kind (`[Container]`), and holds the keys Podman understands, such as `Image=` and `PublishPort=`. `[Unit]`, `[Service]` and `[Install]` sections pass through to systemd.
+
+The **generator** runs every time systemd reloads. It never writes to disk: the services it creates are transient, so `systemctl enable` does not apply to them. A unit starts at boot when its file has an `[Install]` section.
+
+See [Containers](/quadlet/containers) and [Boot & ordering](/quadlet/boot-and-ordering).
+
+## System and user services
+
+Quadlet reads two directories. Files in `/etc/containers/systemd` become **system** services, run by the root systemd manager. Files in `~/.config/containers/systemd` become **user** services, run by that user's own manager, with that user's rootless Podman and storage.
+
+A user manager starts when the user's first session begins and stops with the last one, unless the user **lingers**.
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  scope: "user",
+  linger: true,
+});
+```
+
+See [Hosts & SSH](/quadlet/hosts).
+
+## Podman objects
+
+A **container**, **pod**, **network**, **volume**, **image** and **build** are Podman objects, and Quadlet names each after its file with a `systemd-` prefix: `web.container` runs the container `systemd-web`. A **pod** groups containers that share a network namespace. A **network** lets containers find each other by name. A **volume** keeps data outside any container. A **secret** is a value Podman stores and hands to a container at start.
+
+A `.kube` file runs a Kubernetes manifest with `podman kube play`, and an `.artifact` file pulls an OCI artifact that is not an image.
+
+See [Pods](/quadlet/pods), [Networks](/quadlet/networks), [Volumes](/quadlet/volumes) and [Secrets](/quadlet/secrets).
+
+## Images
+
+A container runs an **image**, a layered filesystem plus a command. Podman pulls it from a **registry** the first time it is needed, and keeps it in the user's local storage. A `.image` file pulls one ahead of time, and a `.build` file builds one from a Dockerfile on the host.
+
+See [Pull images](/quadlet/images) and [Build images](/quadlet/build-images).
+
+## How @alchemy.run/quadlet models these concepts
+
+Each file kind is a resource: `Quadlet.Container`, `Pod`, `Network`, `Volume`, `Image`, `Build`, `Kube` and `Artifact`. `Quadlet.Secret` is a Podman secret and has no file. Alchemy writes the file, reloads systemd, starts the service and removes both when the resource goes away. A prop named `host` picks the machine and `scope` picks the manager. There is no account to sign in to: a deploy needs only the access to the machine that `systemctl` and `podman` already require.
+
+Next, [Setup](/quadlet/setup).

@@ -1,0 +1,56 @@
+---
+title: Networks
+description: Create a Podman network with its own subnets and DNS using Quadlet.Network, and join containers to it.
+---
+
+A Podman **network** connects containers so they find each other by name. `Quadlet.Network` writes a `.network` file that becomes `<name>-network.service`. A container joins it with `networks`, which also orders the container after the network.
+
+```typescript title="alchemy.run.ts"
+const backend = yield* Quadlet.Network("Backend", {
+  name: "backend",
+  subnets: [{ subnet: "10.89.0.0/24", gateway: "10.89.0.1" }],
+});
+
+yield* Quadlet.Container("Postgres", {
+  name: "postgres",
+  image: "docker.io/library/postgres:17",
+  networks: [{ network: backend, aliases: ["db"] }],
+});
+```
+
+A container on the network reaches Postgres at `postgres` or `db`.
+
+## Subnets
+
+`subnets` lists the address ranges. Podman reads the repeated `Subnet`, `Gateway` and `IPRange` lines by position, so a gateway set on the second subnet only would attach to the first. Set `gateway`, and `ipRange`, on every subnet or on none. A gap fails the plan with `QuadletPropsError`.
+
+```typescript
+yield* Quadlet.Network("Private", {
+  internal: true,
+  ipv6: true,
+  subnets: [{ subnet: "10.89.1.0/24" }, { subnet: "fd00:89::/64" }],
+  dns: ["10.89.1.2"],
+  labels: { tier: "private" },
+});
+```
+
+`internal: true` cuts the network off from the outside: containers on it reach each other and nothing beyond. `disableDns` turns off name resolution between them, and `driver` is `bridge`, `macvlan` or `ipvlan`.
+
+## A static address
+
+A container pins its address on the network with `ip`, from one of the network's subnets:
+
+```typescript
+yield* Quadlet.Container("Postgres", {
+  image: "docker.io/library/postgres:17",
+  networks: [{ network: backend, ip: "10.89.0.10" }],
+});
+```
+
+## Changing a network
+
+Quadlet creates the network with `--ignore`, so a changed option, a label included, cannot reach the network that exists. Alchemy replaces the network instead: it removes the old one and creates the new one. Podman refuses to remove a network while a container uses it, so stop or move its containers first.
+
+A network needs the `veth` kernel module on the machine for rootless use.
+
+See [Containers](/quadlet/containers).

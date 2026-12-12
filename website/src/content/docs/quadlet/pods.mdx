@@ -1,0 +1,55 @@
+---
+title: Pods
+description: Group containers that share one network namespace with Quadlet.Pod, and publish their ports once, on the pod.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+A **pod** is a group of containers that share a network namespace, so they reach each other on `localhost` and share one set of published ports. `Quadlet.Pod` writes a `.pod` file that becomes `<name>-pod.service`, and a container joins it with `pod`.
+
+```typescript title="alchemy.run.ts"
+const pod = yield* Quadlet.Pod("App", {
+  ports: [{ external: 8080, internal: 80 }],
+});
+
+yield* Quadlet.Container("Web", { image: "docker.io/library/nginx:1", pod });
+yield* Quadlet.Container("Cache", { image: "docker.io/library/redis:7", pod });
+```
+
+<Tree
+  areas={["pod"]}
+  nodes={[
+    { id: "pod", label: "app", type: "pod · one network namespace", icon: "boxes", areas: ["web cache"], colGap: 3.5 },
+    { id: "web", label: "web", type: "container · :80", parent: "pod", icon: "server" },
+    { id: "cache", label: "cache", type: "container · :6379", parent: "pod", icon: "database" },
+  ]}
+  links={[{ from: "web", to: "cache", label: "localhost:6379" }]}
+  caption="Both containers sit in the pod's namespace. web reaches cache on localhost, and the pod, not a container, publishes port 8080."
+/>
+
+Pass the resource, not its name: each container starts after the pod, and the pod starts them with it.
+
+## Publish ports on the pod
+
+A published port belongs to the pod. Put `ports` on the pod, not on its containers: a container that sets `ports` while it is in a pod fails to start.
+
+## The pod's name is its hostname
+
+The pod's Podman name, `systemd-<name>`, is also its hostname, and Linux limits a hostname to 64 characters. Alchemy caps a generated pod name at 56 characters. An explicit `name` that is longer fails with `QuadletPodNameError`: shorten it, or set `hostname`.
+
+## Pod settings
+
+A pod takes the settings a container does for networking: `networks`, `volumes`, `dns`, `dnsSearch`, `dnsOptions`, `addHosts`, `hostname`, `userns` and `labels`. `exitPolicy` says what happens when a container exits, `stop` or `continue`, and `shmSize` and `stopTimeout` set the pod's limits.
+
+```typescript
+yield* Quadlet.Pod("App", {
+  ports: [{ external: 8080, internal: 80 }],
+  networks: [backend],
+  exitPolicy: "stop",
+  hostname: "app",
+});
+```
+
+A container leaves the pod's start order with `startWithPod: false`, and starts on its own.
+
+See [Networks](/quadlet/networks).

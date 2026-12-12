@@ -1,0 +1,65 @@
+---
+title: Raw keys
+description: Set any Quadlet key the typed props do not cover, check a file with Podman's own generator, and adopt files that already exist.
+---
+
+The typed props cover the keys most units need. Podman's [reference for Quadlet files](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) lists more, and every one stays reachable through a **raw section**: a record of keys written into the file as they are.
+
+Each resource has one raw section for its own part of the file, and every unit takes `unit` for `[Unit]` and `service` for `[Service]`.
+
+| Resource | Section prop |
+| --- | --- |
+| `Container`, `Pod`, `Volume`, `Network`, `Kube` | `container`, `pod`, `volume`, `network`, `kube` |
+| `Build` | `build` |
+| `Image`, `Artifact` | `options` |
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  container: { PodmanArgs: "--cpus=2", Timezone: "local" },
+  service: { TimeoutStartSec: "300" },
+  unit: { After: "network-online.target" },
+});
+```
+
+A value is a string, or an array of strings for a key that may repeat, such as `Environment` and `PublishPort`.
+
+## A raw key wins
+
+A key set in a raw section replaces the typed key of the same name, whole. Typed `environment` sets `Environment=` and a raw `Environment` replaces every typed entry, not just one:
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  environment: { A: "1", B: "2" },
+  container: { Environment: ["ONLY=raw"] },
+});
+```
+
+The container gets `ONLY=raw` and nothing else. Use it to override one typed key, not to add to it.
+
+## Check a file with Podman's generator
+
+Only Podman checks a raw key, when systemd loads the file. A misspelled key makes the generator drop the unit, and Alchemy reports that systemd did not generate it. Check a file yourself with the generator's dry run, which prints the units and the `podman` commands it would make, and fails on a key it does not know:
+
+```sh
+QUADLET_UNIT_DIRS=./units /usr/lib/systemd/system-generators/podman-system-generator --user --dryrun
+```
+
+## Keys that are not typed
+
+`Creds=` takes a password as text and would put it in a file every local user can read, so it has no typed prop. Use `auth` for [registry credentials](/quadlet/registries). Template units (`name@.container`) and drop-in directories (`name.container.d`) are not managed by Alchemy.
+
+## Adopt a file that exists
+
+Alchemy writes a header of `# alchemy::` comments into every file it owns. A file without it belongs to someone else, and Alchemy refuses to overwrite it unless adoption is on. A file you edited by hand is rewritten on the next deploy.
+
+```sh
+alchemy deploy --adopt
+```
+
+`lookup` reads a file without owning it, for a unit another tool manages:
+
+```typescript
+const legacy = Quadlet.Container.lookup({ name: "legacy-web" });
+```

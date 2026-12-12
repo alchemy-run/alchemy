@@ -186,6 +186,11 @@ const sourceRoots: SourceRoot[] = [
     providerPrefix: "Docker",
     sourceDisplayPrefix: "packages/docker/src",
   },
+  {
+    srcRoot: "packages/quadlet/src",
+    providerPrefix: "Quadlet",
+    sourceDisplayPrefix: "packages/quadlet/src",
+  },
   { srcRoot: "packages/sql/src", providerPrefix: "SQL", sourceDisplayPrefix: "packages/sql/src" },
   {
     srcRoot: "packages/rivet/src",

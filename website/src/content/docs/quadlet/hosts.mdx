@@ -1,0 +1,88 @@
+---
+title: Hosts & SSH
+description: Run Quadlet units on the machine that deploys, or on another machine over SSH, as system or user services.
+---
+
+import Boundaries from "../../../components/diagrams/Boundaries.astro";
+
+Every Quadlet resource takes a `host`. Leave it out and the unit runs on the machine that runs the deploy. Name another machine and Alchemy writes the file there, and runs `systemctl` and `podman` there, over the system `ssh`.
+
+```typescript title="alchemy.run.ts"
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  host: "ssh://deploy@example.com",
+});
+```
+
+`host` is connection metadata only. Authentication comes from your SSH agent and `~/.ssh/config`: there is no key or password prop, so nothing secret is written to state. One SSH connection per host serves every resource, and closes when the deploy ends.
+
+## Pin the host key
+
+Without `knownHosts`, `ssh` uses your own `known_hosts` and trusts a new machine on first use. The object form pins the key, and sets the port, the user, or an `ssh_config` file:
+
+```typescript
+host: {
+  address: "example.com",
+  user: "deploy",
+  port: 2222,
+  knownHosts: "[example.com]:2222 ssh-ed25519 AAAA...",
+  configFile: "./ssh_config",
+}
+```
+
+Changing the host, `name`, `scope` or `directory` of a resource replaces it.
+
+## System and user units
+
+`scope` picks the systemd manager. `system` is the default: the file goes in `/etc/containers/systemd` and the container runs as root, so the deploy must connect as root: Alchemy runs the commands as the connecting user and does not use `sudo`. `user` puts the file in the connecting user's `~/.config/containers/systemd` and runs `systemctl --user`, with that user's rootless Podman.
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  scope: "user",
+  host: "ssh://deploy@example.com",
+});
+```
+
+`directory` writes the file somewhere else, for a machine whose Quadlet files live in another path.
+
+## Lingering
+
+A user's systemd manager stops when their last session ends. For a deploy that session is the SSH connection, so a `user` unit on another machine would stop as soon as the deploy finished, and would not start at boot either. Alchemy refuses to deploy one unless the user **lingers**.
+
+<Boundaries
+  nodes={[
+    { id: "deploy", label: "alchemy deploy", type: "your machine", col: 0 },
+    { id: "ssh", label: "ssh session", type: "deploy@example.com", col: 1 },
+    { id: "unit", label: "web.service", type: "user unit", col: 2, tone: "accent" },
+  ]}
+  zones={[{ id: "manager", label: "systemd --user", type: "ends with the last session unless lingering", nodes: ["unit"], tone: "warn" }]}
+  links={[
+    { from: "deploy", to: "ssh", label: "connects" },
+    { from: "ssh", to: "unit", label: "starts" },
+  ]}
+  caption="The user manager lives as long as someone is logged in. The deploy's own SSH session is that someone until it closes, which is why a user unit needs lingering to outlive the deploy."
+/>
+
+Set `linger: true` and Alchemy runs `loginctl enable-linger` for the user.
+
+```typescript
+yield* Quadlet.Container("Web", {
+  image: "docker.io/library/nginx:1",
+  scope: "user",
+  linger: true,
+  host: "ssh://deploy@example.com",
+});
+```
+
+Alchemy does not undo lingering when the resource is destroyed, because other units of the same user share it. You can also run `loginctl enable-linger <user>` yourself. On the machine that runs the deploy, a user who does not linger gets a warning instead of a failure.
+
+## Look up what is already there
+
+`lookup` reads a file the stack does not manage, without writing anything:
+
+```typescript
+const legacy = Quadlet.Container.lookup({ name: "legacy-web", host: "ssh://deploy@example.com" });
+```
+
+The same works on `Pod`, `Network`, `Volume`, `Image`, `Build`, `Kube`, `Artifact` and `Secret`.
