@@ -789,6 +789,7 @@ const SECTIONS: Section[] = [
         "ai/sandboxes",
         "ai/hosting",
         "ai/cloudflare",
+        "ai/aws",
         "ai/rivet",
         "ai/effect-cluster",
         "ai/in-memory",

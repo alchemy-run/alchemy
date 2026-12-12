@@ -182,6 +182,27 @@ export class ObjectHost extends Context.Service<
       options?: DeclareOptions,
     ) => Effect.Effect<Namespace>;
     /**
+     * Set where the objects run in another resource than the one declaring
+     * them: a pool of runners behind a caller. Absent where the declaring
+     * resource runs its own objects.
+     */
+    readonly elsewhere?: {
+      /**
+       * That resource's services, at deploy and on the resource itself. A
+       * Layer built for the objects is built with them, so what it binds
+       * and reads lands on the resource that runs it. `undefined` in a
+       * caller once deployed: it holds none of that, and does not build
+       * the Layer.
+       */
+      readonly services: Context.Context<never> | undefined;
+      /**
+       * The names of what a Layer built for the objects provides. A deploy
+       * records them where its callers read them back, since a caller does
+       * not build the Layer to find out.
+       */
+      readonly provides: (built: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>;
+    };
+    /**
      * A class by name, which code that does not declare it (another isolate
      * of the same deploy) can still reach. Absent where every runtime
      * declares what it calls.

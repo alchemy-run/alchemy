@@ -5,8 +5,10 @@
  * @module
  */
 import type { HttpEffect } from "alchemy/Http";
+import * as Output from "alchemy/Output";
 import { decodeRpcArgs, encodeRpcArgs } from "alchemy/Rpc";
 import { entrypointLayer, entrypointTag } from "alchemy/Runtime/Bootstrap";
+import { CurrentRuntimeContext, RuntimeContext } from "alchemy/RuntimeContext";
 import { makeInputGate } from "alchemy/Workers/InputGate";
 import {
   ATTACHMENT_HEADER,
@@ -66,6 +68,7 @@ import {
 } from "./Host.ts";
 import { LiveFrame, liveSocket } from "./internal/LiveSocket.ts";
 import { migrate, objectStorage, type Swept } from "./internal/ObjectStorage.ts";
+import { PoolHost } from "./internal/PoolHostService.ts";
 import type { PoolLayer } from "./Pool.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -785,6 +788,16 @@ export const layerObjectHost = <PoolReq>(
         });
       });
 
+      // The entity's own services, once its Construction has run, and the
+      // pool it runs on.
+      let constructed: Context.Context<never> | undefined;
+      let pool: PoolHost["Service"] | undefined;
+      /** What a Layer built for the objects is built with: the entity's, and the platform's. */
+      const hostServices = Effect.gen(function* () {
+        if (constructed === undefined) return undefined;
+        const platform = pool?.services === undefined ? Context.empty() : yield* pool.services;
+        return Context.merge(platform, constructed) as Context.Context<never>;
+      });
       const Objects = (Entity as any)()(
         objects,
         {
@@ -795,7 +808,20 @@ export const layerObjectHost = <PoolReq>(
           // storage consistent.
           concurrency: "unbounded",
         },
-        Effect.succeed(instance).pipe(Effect.provide(options.pool)),
+        Effect.gen(function* () {
+          // What a Layer built for the objects binds and reads lands here,
+          // on the entity the runners hold, not on whichever host calls it.
+          const context = yield* Effect.context<never>();
+          const runtime = Context.getOption(context, RuntimeContext);
+          const self = Context.getOption(context, entrypointTag);
+          let services = Context.empty() as Context.Context<never>;
+          if (Option.isSome(runtime))
+            services = Context.add(services, RuntimeContext, runtime.value);
+          if (Option.isSome(self)) services = Context.add(services, entrypointTag, self.value);
+          constructed = services;
+          pool = Option.getOrUndefined(yield* Effect.serviceOption(PoolHost));
+          return instance;
+        }).pipe(Effect.provide(options.pool)),
       );
 
       const runner = yield* Effect.serviceOption(RunnerHost);
@@ -848,6 +874,11 @@ export const layerObjectHost = <PoolReq>(
                 return self(cls);
               }),
             lookup: self,
+            // A runner: the entity's own services, and what it builds is what it hosts.
+            elsewhere: {
+              services: yield* hostServices,
+              provides: (built) => Effect.succeed(built),
+            },
           },
           {
             joined: Deferred.await(joined),
@@ -860,6 +891,34 @@ export const layerObjectHost = <PoolReq>(
 
       // A caller: deploy the entity, and reach it through the gateway.
       const self = remote((yield* Objects) as EntityNamespace<ObjectRpcs>);
-      return provide({ declare: (cls) => Effect.succeed(self(cls)), lookup: self }, undefined);
+      const deployed = globalThis.__ALCHEMY_RUNTIME__ ? undefined : yield* hostServices;
+      // What the entity's Layers provide, kept in this caller's environment.
+      const caller = yield* CurrentRuntimeContext;
+      const key = `CLUSTER_OBJECTS_${name.replaceAll(/[^A-Za-z0-9]/g, "_")}`;
+      const recorded = new Set<string>();
+      return provide(
+        {
+          declare: (cls) => Effect.succeed(self(cls)),
+          lookup: self,
+          elsewhere: globalThis.__ALCHEMY_RUNTIME__
+            ? {
+                services: undefined,
+                provides: () =>
+                  Effect.map(caller?.get<string>(key) ?? Effect.succeed(undefined), (names) =>
+                    (names ?? "").split(",").filter((each) => each !== ""),
+                  ),
+              }
+            : {
+                services: deployed,
+                provides: (built) =>
+                  Effect.gen(function* () {
+                    for (const each of built) recorded.add(each);
+                    yield* caller?.set(key, Output.literal([...recorded].join(","))) ?? Effect.void;
+                    return built;
+                  }),
+              },
+        },
+        undefined,
+      );
     }),
   ) as Layer.Layer<ObjectHost | ClusterObjects, never, PoolReq | Providers>;

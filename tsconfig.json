@@ -347,6 +347,9 @@
       "path": "./examples/aws-bedrock-ai/tsconfig.json"
     },
     {
+      "path": "./examples/aws-claude-agents/tsconfig.json"
+    },
+    {
       "path": "./examples/aws-lambda-httpapi/tsconfig.json"
     },
     {
