@@ -165,7 +165,7 @@ A policy, a saga step or a projection opens a value the same way: each resolves 
 
 ## Choose where the keys are kept
 
-The Vault keeps one key per subject in a `Domain.KeyStore`. Deleting a subject's key from it is the shred.
+The Vault keeps one key per subject in a `Domain.KeyStore`. Destroying a subject's key in it is the shred.
 
 The bank keeps each key on the model's own host. `Domain.HostKeyStore` gives every subject an object of its own: a Durable Object on Cloudflare, an actor on Rivet, an entity on Effect Cluster.
 
@@ -372,7 +372,7 @@ export const Sealing = Domain.VaultLive.pipe(
 
 A process now calls KMS once per intermediate key it meets, not once per subject. What is stored for a subject carries its wrapped intermediate key, so another process opens it with one call and keeps the result too. `DomainGCP.KmsKeyWrap` takes the same option.
 
-Shredding is unchanged. Each subject still has a key and a row of its own, the row is read on every seal and open, and deleting it takes effect at once in every process.
+Shredding is unchanged. Each subject still has a key and a row of its own, the row is read on every seal and open, and destroying the key takes effect at once in every process.
 
 The saving is paid for in three places.
 
@@ -411,7 +411,9 @@ Any store pairs with any wrap. A model on Effect Cluster can keep its keys in Po
 
 ## Write your own store
 
-A store is three methods. `create` is called for a subject with no key. Two commands can get there at once, so it keeps the first key stored and returns that one to both.
+A store is four methods. `create` is called for a subject with no key. Two commands can get there at once, so it keeps the first key stored and returns that one to both.
+
+`destroy` puts `Domain.DestroyedKey` where the key was. `create` treats it like any stored key and never replaces it, so no key is made for a shredded subject again. `delete` removes whatever is stored, for a subject that may come back.
 
 ```typescript title="src/MapKeyStore.ts"
 import * as Domain from "@alchemy.run/domain";
@@ -431,6 +433,7 @@ export const MapKeyStore = Layer.sync(Domain.KeyStore, () => {
         keys.set(subject, key);
         return key;
       }),
+    destroy: (subject) => Effect.sync(() => void keys.set(subject, Domain.DestroyedKey)),
     delete: (subject) => Effect.sync(() => void keys.delete(subject)),
   };
 });
@@ -438,11 +441,41 @@ export const MapKeyStore = Layer.sync(Domain.KeyStore, () => {
 
 ## Know what a restore brings back
 
-A shred deletes the key from the store. A copy of the store from before the shred still has it.
+A shred destroys the key in the store. A copy of the store from before the shred still has it.
 
 D1 Time Travel and a Durable Object's point-in-time recovery reach 30 days back. DynamoDB and Firestore keep nothing unless you turn on point-in-time recovery or backups, so leave them off for the key store. In Postgres, the keys' database needs backups you can expire.
 
 A wrap narrows this to the root key. A restored row is the key encrypted under the root key, so it opens only while that root key exists.
+
+## Restore a key store without undoing a shred
+
+A shredded subject's row stays in the store, holding `destroyed` in place of the key. Restore lost keys by adding the backup's rows that the live store lacks, and never by overwriting a row.
+
+```sql title="restore-keys.sql"
+-- vault_keys_backup holds the backup's rows, loaded beside the live table.
+INSERT INTO vault_keys (subject, key)
+SELECT subject, key FROM vault_keys_backup WHERE true
+ON CONFLICT (subject) DO NOTHING;
+```
+
+The shredded subjects keep their rows, so their keys stay out. SQLite, and so D1, needs the `WHERE true` to read `ON CONFLICT` after a `SELECT`.
+
+## Shred again after a rewind
+
+A store rewound as a whole, such as with D1 Time Travel, loses the shreds made since the backup. Keep a list of the subjects you erase somewhere the key store's backups don't reach, and shred each of them again.
+
+```typescript title="src/shredAgain.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+
+/** After the key store is rewound: destroy the keys of every subject erased so far. */
+export const shredAgain = Effect.fn(function* (erased: ReadonlyArray<string>) {
+  const vault = yield* Domain.Vault;
+  yield* Effect.forEach(erased, (subject) => vault.shred(subject), { discard: true });
+});
+```
+
+`vault.shred` can be repeated, so the list may hold subjects whose shred survived.
 
 ## Shred the key
 
@@ -477,6 +510,29 @@ The step runs after the one that reads which accounts the customer has, and befo
 ```
 
 No event changes and no view folds again. The address is still in `AddressSet`, in the state of `ContactDetails`, and in every backup of them, and none of those copies opens.
+
+## Refuse what arrives after the shred
+
+A shredded subject stays shredded. A `SetAddress` that arrives after the erasure, such as a retry, fails with `SubjectShredded` before it is stored, and no new key is made.
+
+The store keeps the subject's id for as long as it keeps that record, so use an id that says nothing about the person.
+
+## Let a subject come back
+
+Some subjects return under the same id, such as a tenant that is offboarded and signs up again. Shred those with `reuse`.
+
+```typescript title="src/offboard.ts"
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+
+/** Forget a tenant's data, and let the tenant start again under the same id. */
+export const offboard = Effect.fn(function* (tenantId: string) {
+  const vault = yield* Domain.Vault;
+  yield* vault.shred(tenantId, { reuse: true });
+});
+```
+
+The key and any record of an earlier shred are removed, and the next seal makes a new key. What was sealed before stays unreadable, and a command that arrives late is stored and opens.
 
 ## Test it
 
@@ -544,11 +600,9 @@ The model can't read a sealed value, so nothing in it can depend on one. An id, 
 
 A handler that opens a value and writes it somewhere holds a plain copy: a projection's table, an email, a log line. Shredding the key does not reach those, and they are yours to remove.
 
-A subject sealed for again after its key is shredded gets a new key. What was sealed before stays unreadable, and the new value is stored. Shred after the last command that could write for the subject, or shred again.
-
 ## Shred, rewrite, or both
 
-Shred when copies leave the model, or when the record must never change. It costs one delete however much history there is.
+Shred when copies leave the model, or when the record must never change. It costs one write however much history there is.
 
 [Rewrite](/domain/erasing-personal-data) when the model's rules need the value, or it is already recorded in plain text.
 

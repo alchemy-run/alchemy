@@ -3,7 +3,7 @@ import { QueryDatabase } from "@alchemy.run/cloudflare/D1/QueryDatabase";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { KeyStore } from "../KeyStore.ts";
+import { DestroyedKey, KeyStore } from "../KeyStore.ts";
 import { VaultError } from "../VaultError.ts";
 
 /** Options for {@link D1KeyStore}. */
@@ -16,7 +16,8 @@ export interface D1KeyStoreOptions {
 }
 
 /**
- * A Vault's keys in a D1 database, one row per subject. Give the keys a
+ * A Vault's keys in a D1 database, one row per subject. A shredded
+ * subject's row stays, holding no key. Give the keys a
  * database of their own: D1 Time Travel restores a database up to 30 days
  * back, deleted keys included, so wrap them with `SecretKeyWrap` and rotate
  * its root key to put older copies out of reach.
@@ -103,6 +104,19 @@ export const D1KeyStore = <E = never, R = never>(
             Effect.mapError(failed(subject)),
             Effect.andThen(get(subject)),
             Effect.map(Option.getOrElse(() => key)),
+          ),
+        destroy: (subject) =>
+          ready(subject).pipe(
+            Effect.andThen(
+              db
+                .prepare(
+                  `INSERT INTO ${table} (subject, key) VALUES (?, ?) ON CONFLICT (subject) DO UPDATE SET key = excluded.key`,
+                )
+                .bind(subject, DestroyedKey)
+                .run(),
+            ),
+            Effect.asVoid,
+            Effect.mapError(failed(subject)),
           ),
         delete: (subject) =>
           ready(subject).pipe(
