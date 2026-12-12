@@ -55,6 +55,7 @@ import * as BedrockDataAutomation from "./BedrockDataAutomation/index.ts";
 import * as Budgets from "./Budgets/index.ts";
 import * as Chatbot from "./Chatbot/index.ts";
 import * as CloudControl from "./CloudControl/index.ts";
+import * as CloudExtensions from "./CloudExtensions/index.ts";
 import * as CloudFormation from "./CloudFormation/index.ts";
 import * as CloudFront from "./CloudFront/index.ts";
 import * as CloudHSMV2 from "./CloudHSMV2/index.ts";
@@ -407,6 +408,8 @@ export const providers = () =>
         Chatbot.MicrosoftTeamsChannelConfiguration,
         Chatbot.SlackChannelConfiguration,
         CloudControl.Resource,
+        CloudExtensions.Profile,
+        CloudExtensions.ProfileEntry,
         CloudFormation.Stack,
         CloudFront.CachePolicy,
         CloudFront.Distribution,
@@ -1188,6 +1191,8 @@ export const providers = () =>
           flociDual(Batch.JobDefinition, () => Batch.JobDefinitionProvider()),
           flociDual(Batch.JobQueue, () => Batch.JobQueueProvider()),
           flociDual(CloudControl.Resource, () => CloudControl.CloudControlResourceProvider()),
+          flociDual(CloudExtensions.Profile, () => CloudExtensions.ProfileProvider()),
+          flociDual(CloudExtensions.ProfileEntry, () => CloudExtensions.ProfileEntryProvider()),
           flociDual(CloudFormation.Stack, () => CloudFormation.StackProvider()),
           flociDual(CloudFront.CachePolicy, () => CloudFront.CachePolicyProvider()),
           flociDual(CloudFront.Distribution, () => CloudFront.DistributionProvider()),

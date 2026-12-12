@@ -62,6 +62,7 @@
     "./Budgets": "./src/Budgets/index.ts",
     "./Chatbot": "./src/Chatbot/index.ts",
     "./CloudControl": "./src/CloudControl/index.ts",
+    "./CloudExtensions": "./src/CloudExtensions/index.ts",
     "./CloudFormation": "./src/CloudFormation/index.ts",
     "./CloudFront": "./src/CloudFront/index.ts",
     "./CloudHSMV2": "./src/CloudHSMV2/index.ts",
@@ -423,6 +424,11 @@
         "types": "./lib/CloudControl/index.d.ts",
         "bun": "./src/CloudControl/index.ts",
         "default": "./lib/CloudControl/index.js"
+      },
+      "./CloudExtensions": {
+        "types": "./lib/CloudExtensions/index.d.ts",
+        "bun": "./src/CloudExtensions/index.ts",
+        "default": "./lib/CloudExtensions/index.js"
       },
       "./CloudFormation": {
         "types": "./lib/CloudFormation/index.d.ts",
