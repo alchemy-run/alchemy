@@ -18,6 +18,7 @@ export AWS_REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-us-east-1}}"
 export AWS_DEFAULT_REGION="$AWS_REGION"
 
 export AXIOM_TOKEN=alchemy-fake-local-axiom-token
+export BRAINTRUST_API_KEY=alchemy-fake-local-braintrust-key
 export AXIOM_API_KEY="$AXIOM_TOKEN"
 export AXIOM_ORG_ID=alchemy-local
 

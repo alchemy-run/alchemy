@@ -589,14 +589,6 @@ export const Platform = <
       static readonly Platform = Context.Service<Platform, Platform>(`Platform<${type}<${id}>>`);
       static of = (shape: any) => shape;
       static make = (props: Props, impl: Impl) => {
-        // What this runtime's processes and tools reach, recorded while its
-        // Layers build (CapabilityGraph.ts). Every Layer built through this
-        // memo map, `Effect.provide` inside the program included, gets a
-        // frame; every service the program looks up and every binding it
-        // binds lands on the frame current at that moment.
-        // A deployed runtime records nothing: the bundler folds the flag, and
-        // the recorder is left out of the bundle.
-        const recorder = globalThis.__ALCHEMY_RUNTIME__ ? undefined : makeRecorder();
         // build the Layer once for the root Self
         const SelfLayer = Layer.effect(
           Self,
@@ -619,6 +611,11 @@ export const Platform = <
               Effect.context<never>(),
             ]),
             Effect.fn(function* ([props, runtimeContext, outerServices]) {
+              // A declaration can be shared by concurrent stacks. Each build
+              // needs its own graph and layer cache so host-bound clients
+              // initialize and register their outputs on the current host.
+              // The bundler removes the recorder from deployed runtimes.
+              const recorder = globalThis.__ALCHEMY_RUNTIME__ ? undefined : makeRecorder();
               // Where sandbox gateway Layers record what they decide about
               // this host (see `Gateway/Host.ts`).
               const gatewayHost = yield* Gateway.makeHost(runtimeContext, hooks.sandbox);

@@ -1,0 +1,127 @@
+{
+  "name": "@alchemy.run/braintrust",
+  "version": "2.0.0-beta.88",
+  "description": "Braintrust projects, datasets, experiments, prompts, functions, and AI observability bindings for Alchemy.",
+  "keywords": [
+    "ai",
+    "alchemy",
+    "braintrust",
+    "effect",
+    "evals",
+    "infrastructure-as-code",
+    "observability"
+  ],
+  "homepage": "https://alchemy.run",
+  "bugs": {
+    "url": "https://github.com/alchemy-run/alchemy/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Sam Goodwin <sam@alchemy.run>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alchemy-run/alchemy.git",
+    "directory": "packages/braintrust"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./CrossObject": "./src/CrossObject/index.ts",
+    "./Datasets": "./src/Datasets/index.ts",
+    "./Evals": "./src/Evals/index.ts",
+    "./Experiments": "./src/Experiments/index.ts",
+    "./Functions": "./src/Functions/index.ts",
+    "./Logs": "./src/Logs/index.ts",
+    "./Proxy": "./src/Proxy/index.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./lib/index.d.ts",
+        "bun": "./src/index.ts",
+        "worker": "./src/index.ts",
+        "default": "./lib/index.js"
+      },
+      "./CrossObject": {
+        "types": "./lib/CrossObject/index.d.ts",
+        "bun": "./src/CrossObject/index.ts",
+        "worker": "./src/CrossObject/index.ts",
+        "default": "./lib/CrossObject/index.js"
+      },
+      "./Datasets": {
+        "types": "./lib/Datasets/index.d.ts",
+        "bun": "./src/Datasets/index.ts",
+        "worker": "./src/Datasets/index.ts",
+        "default": "./lib/Datasets/index.js"
+      },
+      "./Evals": {
+        "types": "./lib/Evals/index.d.ts",
+        "bun": "./src/Evals/index.ts",
+        "worker": "./src/Evals/index.ts",
+        "default": "./lib/Evals/index.js"
+      },
+      "./Experiments": {
+        "types": "./lib/Experiments/index.d.ts",
+        "bun": "./src/Experiments/index.ts",
+        "worker": "./src/Experiments/index.ts",
+        "default": "./lib/Experiments/index.js"
+      },
+      "./Functions": {
+        "types": "./lib/Functions/index.d.ts",
+        "bun": "./src/Functions/index.ts",
+        "worker": "./src/Functions/index.ts",
+        "default": "./lib/Functions/index.js"
+      },
+      "./Logs": {
+        "types": "./lib/Logs/index.d.ts",
+        "bun": "./src/Logs/index.ts",
+        "worker": "./src/Logs/index.ts",
+        "default": "./lib/Logs/index.js"
+      },
+      "./Proxy": {
+        "types": "./lib/Proxy/index.d.ts",
+        "bun": "./src/Proxy/index.ts",
+        "worker": "./src/Proxy/index.ts",
+        "default": "./lib/Proxy/index.js"
+      },
+      "./internal": null,
+      "./*": {
+        "types": "./lib/*.d.ts",
+        "bun": "./src/*.ts",
+        "worker": "./src/*.ts",
+        "default": "./lib/*.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"{.}...\" run build:package",
+    "build:package": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@distilled.cloud/braintrust": "workspace:*",
+    "@distilled.cloud/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "alchemy": "workspace:*",
+    "effect": "catalog:",
+    "typescript": "catalog:"
+  },
+  "peerDependencies": {
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "alchemy": {
+    "contributes": [
+      "@alchemy.run/braintrust/Contributions"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "example-braintrust",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
+    "test": "bun test test/integ.test.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/braintrust": "workspace:*",
+    "@distilled.cloud/braintrust": "workspace:*",
+    "alchemy": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@alchemy.run/test": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

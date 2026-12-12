@@ -1,0 +1,71 @@
+---
+title: Setup
+description: Connect alchemy to Braintrust — account, API keys, and profiles.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Sign up at [braintrust.dev](https://www.braintrust.dev) and create an API key under **Settings → API keys** (`https://www.braintrust.dev/app/settings/api-keys`). Install `@alchemy.run/braintrust`:
+
+<PackageManagers add="@alchemy.run/braintrust" />
+
+Register the provider in your stack:
+
+```typescript
+// alchemy.run.ts
+import * as Braintrust from "@alchemy.run/braintrust";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyApp",
+  {
+    providers: Braintrust.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const project = yield* Braintrust.Project("AppProject", { name: "my-ai-app" });
+    return { projectId: project.id };
+  }),
+);
+```
+
+Run `alchemy profile edit --add Braintrust` and enter your API key (plus optional API base URL for EU Cloud `https://api-eu.braintrust.dev` or BYOC). Credentials are stored under `~/.alchemy/credentials/<profile>/`. If your key belongs to multiple organizations, pass `org_name` on org-scoped resources.
+
+In CI (`CI=true`), profiles are bypassed. Set `BRAINTRUST_API_KEY`; `BRAINTRUST_API_URL` is optional.
+
+## Scope runtime access
+
+Bindings require a runtime credential. The deployment key alone cannot authorize a Worker or Lambda. Configure all bindings on a host together because they share one key.
+
+### Managed service token
+
+Create a dedicated service account and grant only the project permissions the host needs. Deploy with an owner service token that can mint tokens. Alchemy creates one `Braintrust.ServiceToken` per host and revokes it on destroy. Tokens inherit the service account's permissions. Alchemy leaves the account and its ACLs under your control.
+
+```typescript
+import * as Config from "effect/Config";
+import * as Layer from "effect/Layer";
+
+// In the stack, before declaring the host
+const serviceAccountId = yield* Config.String("BRAINTRUST_SERVICE_ACCOUNT_ID");
+const logWriter = Braintrust.Logs.InsertHttp.pipe(
+  Layer.provide(Braintrust.runtimeCredentials({ serviceAccountId })),
+);
+```
+
+Provide `logWriter` to the host initialization effect with `Effect.provide(logWriter)`. For multiple organizations pass `orgName` alongside `serviceAccountId`.
+
+If the owner token expires, pass `expiresInSeconds` alongside `serviceAccountId`. Choose a lifetime shorter than the owner token’s remaining lifetime. For example, use `expiresInSeconds: 600` for a short test. Braintrust rejects a child token that outlives its parent. Alchemy does not automatically renew expiring tokens.
+
+### Existing scoped key
+
+If the deployer cannot mint tokens, set `BRAINTRUST_RUNTIME_API_KEY` to a separate scoped credential during deployment. All hosts using this fallback share that key. To isolate hosts, supply each one's redacted key through `Braintrust.runtimeCredentials({ apiKey })` instead. You manage rotation and revocation for these keys.
+
+When migrating from `Braintrust.fromApiKey` on a binding layer, switch to `Braintrust.runtimeCredentials`. The former still configures provisioning. For regional deployments configure the deployment profile or set `BRAINTRUST_API_URL`. Use HTTPS except for local loopback development.
+
+See [Profiles](/environments/profiles) for how credentials are stored and switched.
+
+## Next steps
+
+- [What is Braintrust?](/braintrust/what-is-braintrust) — core concepts and data planes.
+- [Braintrust overview](/braintrust) — resources and runtime bindings.

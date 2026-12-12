@@ -1046,6 +1046,14 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "Braintrust",
+    intro:
+      "AI observability, evaluations, datasets, prompts, functions, and access control as Stack resources and runtime bindings.",
+    pages: {
+      slugs: ["braintrust/index", "braintrust/what-is-braintrust", "braintrust/setup"],
+    },
+  },
+  {
     heading: "GitHub",
     intro:
       "Repos, secrets, variables, and repository event sources as Stack resources; the CI/CD guides live under Guides and each cloud's tutorial part 5.",
