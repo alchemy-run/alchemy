@@ -539,7 +539,7 @@ The sequence above shows the answer it needed: `Review asks Risk.score → { ris
 
 A model that is right when every event is handled once, in the order you wrote the policies, can be wrong on a real platform. Verification runs every sequence both ways.
 
-Each event is delivered to each policy twice. The commands a policy sends get ids from the event, so an instance that took one does nothing the second time. What can change is an external system's answer, and a command that was refused the first time and is decided again.
+Each event is delivered to each policy twice. The commands a policy sends get ids from the event, so an instance answers each one the way it did the first time. What can change is an external system's answer, and a decision that was refused the first time and is made again.
 
 Reactions that wait at the same time run in no set order. After each command, each reaction that could write the same aggregate as another is also tried behind the others.
 

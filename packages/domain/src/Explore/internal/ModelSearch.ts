@@ -504,7 +504,7 @@ interface Scope {
   /** The saga step, by name. */
   readonly step?: string;
   ordinal: number;
-  /** A command it sent was refused: run again, the command is decided again. */
+  /** A decision it sent was refused: run again, the decision is made again. */
   refused: boolean;
 }
 
@@ -2244,11 +2244,10 @@ export const search = Effect.fn(function* (
                 to.cls,
                 pin(to.command, `${sequence.trail.length + 1}.command`),
               );
-        // The kernel keeps what a command gave only once the command is taken: one it
-        // refused is decided again, on the state the instance has by then.
-        if (slot !== undefined && !before && applied._tag !== "Rejected")
+        // The kernel keeps what a command gave, taken or refused: sent again, it gets
+        // the same answer, though the instance may take it by then.
+        if (slot !== undefined && !before)
           sequence.receipts.set(slot, { instance: index, applied });
-        if (scope && applied._tag === "Rejected") scope.refused = true;
         if (applied._tag === "Rejected")
           return yield* new Value.Rejected({ rejection: applied.rejection });
         return Value.obj({
@@ -2558,7 +2557,7 @@ export const search = Effect.fn(function* (
                   result,
                   // Run again, it sends the same commands under the same ids, and each
                   // instance that took one does nothing more. An external system that
-                  // answers something else, or a command refused the first time, changes that.
+                  // answers something else, or a decision refused the first time, changes that.
                   differs: sequence.calls.length > asked || scope.refused,
                 };
               }),
@@ -2850,7 +2849,7 @@ export const search = Effect.fn(function* (
         // Delivery is at least once: the event comes again, after what else was waiting.
         // A handler sends the same commands again, under the same ids, and every instance
         // that took one does nothing more. Two things can change that: an external system
-        // that answers something else, and a command refused the first time.
+        // that answers something else, and a decision refused the first time.
         if (
           options.faults.redeliver &&
           !trigger.again &&

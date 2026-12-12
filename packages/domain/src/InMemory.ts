@@ -39,6 +39,8 @@ import {
   type StoredViewInput,
   revisionKey,
   reusedBy,
+  executed,
+  storedRejection,
   sendResultOf,
   stampRevisions,
   storedDecisionReceipt,
@@ -897,7 +899,14 @@ export const make = (
                 trace: meta.trace,
                 link: meta.link,
               });
-              if (result._tag === "Rejected") return result satisfies SendResult;
+              if (result._tag === "Rejected") {
+                // A resend answers it too, though the state may accept it by then.
+                current.receipts.set(
+                  meta.commandId,
+                  storedRejection(result.rejection, meta.fingerprint),
+                );
+                return result satisfies SendResult;
+              }
               if (current.version === 0) yield* register({ source: kit.name, id });
               const live = yield* Backfill.routeCommit(
                 sourceRole(id),
@@ -1202,7 +1211,7 @@ export const make = (
                     const current = instance(id);
                     const armed = current.scheduled.get(name);
                     if (!armed) return Effect.fail(new NotScheduled(fields));
-                    if (current.receipts.has(armed.commandId))
+                    if (executed(current.receipts.get(armed.commandId)))
                       return Effect.fail(new AlreadyExecuted(fields));
                     if (armed.cancelled) return Effect.fail(new AlreadyCancelled(fields));
                     timers.delete(`${modelName}/${kit.name}/${id}/${name}`);

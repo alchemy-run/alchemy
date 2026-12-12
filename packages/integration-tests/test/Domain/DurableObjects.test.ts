@@ -336,6 +336,44 @@ const cancelledAgain = (name: string) =>
     return yield* Effect.flip(ledgers.unschedule("main", name));
   });
 
+// ---------------------------------------------------------------- a purse that refuses to overdraw
+
+class Deposited extends Domain.Event("Deposited", { amount: Schema.Number }) {}
+class Withdrawn extends Domain.Event("Withdrawn", { amount: Schema.Number }) {}
+class Short extends Domain.Rejection("Short", { balance: Schema.Number }) {}
+class Deposit extends Domain.Command("Deposit", {
+  input: { id: Schema.String, amount: Schema.Number },
+  events: [Deposited],
+}) {}
+class Withdraw extends Domain.Command("Withdraw", {
+  input: { id: Schema.String, amount: Schema.Number },
+  events: [Withdrawn],
+  rejects: [Short],
+}) {}
+class Purse extends Domain.Aggregate("Purse", {
+  id: Schema.String,
+  state: Schema.Struct({ balance: Schema.Number }),
+  initial: { balance: 0 },
+  commands: [Deposit, Withdraw],
+  keyOf: (command) => command.id,
+  decide: {
+    Deposit: (_, { amount }) => [new Deposited({ amount })],
+    Withdraw: ({ balance }, { amount }) =>
+      balance < amount ? new Short({ balance }) : [new Withdrawn({ amount })],
+  },
+  evolve: {
+    Deposited: ({ balance }, e) => ({ balance: balance + e.amount }),
+    Withdrawn: ({ balance }, e) => ({ balance: balance - e.amount }),
+  },
+}) {}
+class Purses extends Domain.Model("Purses", { aggregates: [Purse] }) {}
+
+const pursesOn = (disk: Disk) =>
+  Purses.layer(Layer.empty).pipe(
+    Layer.provideMerge(DurableObjects.makePlatform(simHost({ rowsRead: 0 }, { disk }).host)),
+    Layer.provideMerge(SecureRandom.layerWebCrypto),
+  );
+
 describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
   it.live(
     "a receipt stored in its earlier form answers a resend, and refuses another input",
@@ -978,6 +1016,38 @@ describe("Domain on Durable Objects", { tags: ["unit"] }, () => {
         expect(ledgerRows(disk)).toEqual(["receipt:c-1"]);
         expect(yield* cancelledAgain("ran")).toMatchObject({ _tag: "AlreadyExecuted" });
       }).pipe(Effect.scoped, Effect.provide(retainedOn(disk)), atTime(now));
+    },
+    { timeout: 60_000 },
+  );
+
+  it.live(
+    "a rejected command sent again answers its rejection until its receipt is pruned",
+    () => {
+      const disk: Disk = { objects: new Map() };
+      const now = { millis: T0 };
+      return Effect.gen(function* () {
+        const purses = yield* Purse;
+        const withdraw = new Withdraw({ id: "a", amount: 5 });
+        const short = yield* purses.send(withdraw, { commandId: "w1" }).pipe(Effect.flip);
+        expect(short).toMatchObject({ _tag: "Short", balance: 0 });
+        yield* purses.send(new Deposit({ id: "a", amount: 8 }));
+
+        // The purse could pay now, and the resend still gets the first answer.
+        const again = yield* purses.send(withdraw, { commandId: "w1" }).pipe(Effect.flip);
+        expect(again).toMatchObject({ _tag: "Short", balance: 0 });
+        expect((yield* purses.get(Purse.ref("a"))).balance).toBe(8);
+        // Another command under its id is refused, as with an accepted one.
+        const reused = yield* purses
+          .send(new Withdraw({ id: "a", amount: 1 }), { commandId: "w1" })
+          .pipe(Effect.flip);
+        expect(reused).toMatchObject({ _tag: "CommandIdReused" });
+
+        // Thirty days on, a commit prunes it, and the command is decided again.
+        now.millis = T0 + 30 * DAY + 1;
+        yield* purses.send(new Deposit({ id: "a", amount: 0 }));
+        expect((yield* purses.send(withdraw, { commandId: "w1" })).version).toBe(3);
+        expect((yield* purses.get(Purse.ref("a"))).balance).toBe(3);
+      }).pipe(Effect.scoped, Effect.provide(pursesOn(disk)), atTime(now));
     },
     { timeout: 60_000 },
   );
