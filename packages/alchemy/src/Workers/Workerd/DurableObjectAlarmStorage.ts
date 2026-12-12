@@ -12,8 +12,39 @@ export class UnsupportedAlarmSchemaVersion extends Data.TaggedError(
   readonly supportedVersion: number;
 }> {}
 
+/**
+ * Storages whose tables were seen at the current schema, with the recurrence
+ * column: every schedule and alarm checks, so each storage looks once.
+ * Cached only once seen, as `withRecurrence` is: a transaction that creates
+ * the tables can roll them back. `deleteAll` drops the tables, and forgets
+ * the storage (see {@link forgetAlarmTables}).
+ */
+const ready = new WeakSet<cf.DurableObjectStorage>();
+
+/** The storage's tables are gone (`deleteAll`): the next schedule creates them again. */
+export const forgetAlarmTables = (storage: cf.DurableObjectStorage) => {
+  ready.delete(storage);
+  withRecurrence.delete(storage);
+  withoutLegacyEvents.delete(storage);
+  jobsDueAt.delete(storage);
+};
+
+/**
+ * Storages whose `scheduleEvent` table read as empty. Every alarm checks it,
+ * so each storage looks once, until `scheduleEvent` writes a row (see
+ * {@link mayHaveLegacyEvents}).
+ */
+export const withoutLegacyEvents = new WeakSet<cf.DurableObjectStorage>();
+
+/** `scheduleEvent` wrote a row: the next alarm looks again. */
+export const mayHaveLegacyEvents = (storage: cf.DurableObjectStorage) => {
+  withoutLegacyEvents.delete(storage);
+  jobsDueAt.delete(storage);
+};
+
 export const ensureAlarmTables = (storage: cf.DurableObjectStorage) =>
   Effect.sync(() => {
+    if (ready.has(storage)) return;
     const hasVersion =
       storage.sql
         .exec<{ name: string }>(
@@ -25,7 +56,11 @@ export const ensureAlarmTables = (storage: cf.DurableObjectStorage) =>
           .exec<{ version: number }>("SELECT version FROM alchemy_alarm_schema WHERE id = 1")
           .one().version
       : 0;
-    if (version === SCHEMA_VERSION) return ensureRecurrenceColumn(storage);
+    if (version === SCHEMA_VERSION) {
+      ensureRecurrenceColumn(storage);
+      if (withRecurrence.has(storage)) ready.add(storage);
+      return;
+    }
     if (version !== 0 && version !== 1) {
       throw new UnsupportedAlarmSchemaVersion({
         version,
@@ -96,12 +131,28 @@ const ensureRecurrenceColumn = (storage: cf.DurableObjectStorage) => {
   else storage.sql.exec("ALTER TABLE alchemy_alarm_callbacks ADD COLUMN recurrence TEXT");
 };
 
+/**
+ * Storages woken (a `Wake`) since their alarm last ran its wakes. The wake
+ * armed the native alarm for now; re-arming for the earliest job must not
+ * put it off, so a storage here is due now. Held in memory: a wake whose
+ * instance dies keeps the native alarm it set, which nothing re-armed later.
+ */
+export const pendingWakes = new WeakSet<cf.DurableObjectStorage>();
+
+/**
+ * When a storage's earliest job or `scheduleEvent` row is due (`null`: none),
+ * as an alarm pass found it once it committed. Every write of a job re-arms,
+ * and every re-arm forgets it, so until then a pass of wakes alone needn't
+ * look for due jobs, and re-arms for this time with no query.
+ */
+export const jobsDueAt = new WeakMap<cf.DurableObjectStorage, number | null>();
+
 // Both schedulers share the Durable Object's single native alarm. Inside a
 // transaction, workerd defers the native wake to commit and rolls it back
 // with the transaction.
 export const reconcileDurableObjectAlarm = (storage: cf.DurableObjectStorage) =>
   Effect.gen(function* () {
-    const next = yield* Effect.sync(
+    const scheduled = yield* Effect.sync(
       () =>
         storage.sql
           .exec<{ run_at: number | null }>(`
@@ -114,8 +165,12 @@ export const reconcileDurableObjectAlarm = (storage: cf.DurableObjectStorage) =>
           .one().run_at,
     );
     const now = yield* Clock.currentTimeMillis;
+    // Maybe inside a transaction that rolls back: the pass sets it once committed.
+    jobsDueAt.delete(storage);
+    const next = pendingWakes.has(storage) ? Math.min(scheduled ?? now, now) : scheduled;
     // A continuation must use a new timestamp, not the alarm currently being acknowledged.
     yield* Effect.promise(() =>
       next === null ? storage.deleteAlarm() : storage.setAlarm(Math.max(next, now + 1)),
     );
+    return scheduled;
   });

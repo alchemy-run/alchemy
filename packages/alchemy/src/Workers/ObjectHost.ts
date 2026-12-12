@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -133,6 +134,37 @@ export const instanceWorkLeases: WorkLeases["Service"] = {
     };
   },
 };
+
+/**
+ * Leases held in the instance's memory that keep a piece of work to one run
+ * at a time, for a host whose storage refuses what an out-of-date copy of the
+ * instance writes (a Durable Object), where calls and the alarm may each
+ * start one. A lease another run holds ends after `ms`, so a run that hangs
+ * doesn't hold it for good; one whose instance dies leaves nothing behind.
+ */
+export const exclusiveWorkLeases = (ms: number): WorkLeases["Service"] => ({
+  lease: () => {
+    let until = 0;
+    return {
+      acquire: Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          if (until > now) return until;
+          until = now + ms;
+          return undefined;
+        }),
+      ),
+      renew: Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          until = now + ms;
+        }),
+      ),
+      release: Effect.sync(() => {
+        until = 0;
+      }),
+      held: Effect.map(Clock.currentTimeMillis, (now) => until > now),
+    };
+  },
+});
 
 /** One object: every method is a call that returns an Effect. */
 export interface Stub {

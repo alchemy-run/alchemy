@@ -51,6 +51,7 @@ import {
   type Revised,
   type StoredEvent,
   type StreamEntry,
+  type StreamHandled,
   type StreamMeta,
   type StreamStore,
   type StreamWrite,
@@ -804,20 +805,35 @@ const holdAppends = () => {
       else writes.push(write);
     },
   });
-  const flush = Effect.suspend(() => {
-    const writes = [...held].flatMap(([store, byKey]) =>
-      [...byKey].map(([key, list]) => ({ store, key, list })),
-    );
-    held.clear();
-    // A key's writes go in order, a call at a time.
-    return Effect.forEach(
-      writes,
-      ({ store, key, list }) =>
-        Effect.forEach(byBytes(list), (part) => store.append(key, part), { discard: true }),
-      { concurrency: 6, discard: true },
-    );
-  });
-  return { service, flush };
+  /**
+   * Write what is held. `handled`, for a key, is recorded with that key's last
+   * append, as `advance` would; the keys it was recorded for are returned.
+   */
+  const flushWith = (handledFor?: (store: StreamStore, key: string) => StreamHandled | undefined) =>
+    Effect.suspend(() => {
+      const writes = [...held].flatMap(([store, byKey]) =>
+        [...byKey].map(([key, list]) => ({ store, key, list })),
+      );
+      held.clear();
+      const recorded = new Set<StreamStore>();
+      // A key's writes go in order, a call at a time.
+      return Effect.forEach(
+        writes,
+        ({ store, key, list }) => {
+          const parts = byBytes(list);
+          const handled = handledFor?.(store, key);
+          if (handled !== undefined) recorded.add(store);
+          return Effect.forEach(
+            parts,
+            (part, index) =>
+              store.append(key, part, index === parts.length - 1 ? handled : undefined),
+            { discard: true },
+          );
+        },
+        { concurrency: 6, discard: true },
+      ).pipe(Effect.as(recorded as ReadonlySet<StreamStore>));
+    });
+  return { service, flush: Effect.asVoid(flushWith()), flushWith };
 };
 
 /** The most one flushed call carries, as JSON, unless one write alone is more. */
@@ -1238,9 +1254,9 @@ const build = <A, E, R>(
                 // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the platform runs handlers inside its runtime, which provides RuntimeContext
                 yield* rewrite(inputs as ReadonlyArray<never>) as Effect.Effect<void>;
               }
-              yield* appends.flush;
-              // What this run handled, so stream reads `atLeast` a receipt see it.
-              if (writes.length === 0) return;
+              // What this run handled, so stream reads `atLeast` a receipt see it:
+              // recorded with the run's append to its own key, or on its own.
+              if (writes.length === 0) return yield* appends.flush;
               const checkpoints: Record<string, number> = {};
               const roots: Record<string, number> = {};
               for (const { delivery } of batch) {
@@ -1252,9 +1268,14 @@ const build = <A, E, R>(
                 roots[root.source] = Math.max(roots[root.source] ?? 0, root.seq);
               }
               const handled = { generation, checkpoints, roots };
-              yield* Effect.forEach(writes, (store) => store.advance(key, handled), {
-                discard: true,
-              });
+              const recorded = yield* appends.flushWith((store, appended) =>
+                appended === key && writes.includes(store) ? handled : undefined,
+              );
+              yield* Effect.forEach(
+                writes.filter((store) => !recorded.has(store)),
+                (store) => store.advance(key, handled),
+                { discard: true },
+              );
             }).pipe(observeProjection(projection.projectionName, key, batch)),
         }),
       );

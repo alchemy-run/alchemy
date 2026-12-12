@@ -213,11 +213,35 @@ export type CallbackFactory = <Payload, R>(
  * `Cloudflare.DurableObjectCallbacks` keeps them in a Durable Object's
  * storage and fires them from its alarm.
  */
+/**
+ * A handler the runtime runs soon after {@link Wake.wake}, at least once.
+ * It carries nothing and keeps no status: the handler finds its work in its
+ * own storage, so a wake it finds nothing for is harmless.
+ */
+export interface Wake {
+  /**
+   * Run the handler soon. Inside a storage transaction, the wake commits or
+   * rolls back with it.
+   */
+  readonly wake: Effect.Effect<void, CallbackError, RuntimeContext>;
+}
+
+/** Registers a {@link Wake}. */
+export type WakeFactory = <R>(
+  name: string,
+  handler: Effect.Effect<unknown, never, R>,
+) => Effect.Effect<Wake, never, Exclude<R, Scope.Scope>>;
+
 export class Callbacks extends Context.Service<
   Callbacks,
   {
     /** Register a callback with this implementation. */
     readonly make: CallbackFactory;
+    /**
+     * Register a {@link Wake}, where the implementation has a cheaper way to
+     * run a handler soon than a scheduled job (a Durable Object's alarm).
+     */
+    readonly makeWake?: WakeFactory;
   }
 >()("alchemy/Callbacks") {}
 
@@ -323,6 +347,21 @@ export class Callbacks extends Context.Service<
  * with pending jobs from earlier deployments; their TypeScript types are not
  * decoded at runtime.
  */
+/**
+ * Register a {@link Wake} with the provided {@link Callbacks}, or
+ * `undefined` where it has none: schedule a callback's job instead.
+ *
+ * @internal
+ */
+export const makeWake = <R>(
+  name: string,
+  handler: Effect.Effect<unknown, never, R>,
+): Effect.Effect<Wake | undefined, never, Callbacks | Exclude<R, Scope.Scope>> =>
+  Effect.gen(function* () {
+    const callbacks = yield* Callbacks;
+    return callbacks.makeWake === undefined ? undefined : yield* callbacks.makeWake(name, handler);
+  });
+
 export const makeCallback = <Payload, R>(
   name: string,
   handler: (payload: Payload) => Effect.Effect<unknown, never, R>,

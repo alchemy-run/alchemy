@@ -192,6 +192,37 @@ describe.concurrent.each([
     );
 
     test(
+      "a wake runs at once though jobs scheduled after it are due later",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/wake`;
+        yield* json<BatchResult>(`${base}/wake-before-later-jobs`, "POST");
+        // Within the poll's 20 seconds, not when the minute-out job is due.
+        const woken = yield* poll<Snapshot>(`${base}/snapshot`, (snapshot) =>
+          deliveries(snapshot).includes("wake:woken"),
+        );
+        expect(deliveries(woken)).toEqual(["wake:woken"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
+      "a job scheduled after the object empties its storage is stored and delivered",
+      Effect.gen(function* () {
+        const { url } = yield* stack;
+        const base = `${url}/delete-all`;
+        const result = yield* json<BatchResult>(`${base}/schedule-after-delete-all`, "POST");
+        // Only the job scheduled after the reset: the first went with the storage.
+        expect(result.snapshot.pendingJobs.map(({ callback, id }) => `${callback}:${id}`)).toEqual([
+          "archive:after-reset",
+        ]);
+        const delivered = yield* poll<Snapshot>(`${base}/snapshot`, drained(1));
+        expect(deliveries(delivered)).toEqual(["archive:after-reset"]);
+      }),
+      { tags: [...(dev ? ["local"] : ["live"])], timeout: 90_000 },
+    );
+
+    test(
       "repeated cancellation clears the native alarm",
       Effect.gen(function* () {
         const { url } = yield* stack;
