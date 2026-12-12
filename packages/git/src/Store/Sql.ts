@@ -110,6 +110,23 @@ export const REPO_DDL: ReadonlyArray<string> = [
   merge_commit TEXT
 ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS idx_pulls_state ON pulls(state, number)`,
+  // Garbage collection (Jobs/Gc.ts, DESIGN §22.22). The mark set and the
+  // walk's frontier live here, not in the isolate's heap, so a repository
+  // of any size marks in bounded memory; both are emptied when a run ends.
+  `CREATE TABLE IF NOT EXISTS gc_mark (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_queue (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  // Everything reachable from recent unreachable objects (candidates not
+  // yet due): kept by this run, but not reachable, so candidates in it
+  // keep their first-seen times.
+  `CREATE TABLE IF NOT EXISTS gc_keep (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  // Objects a mark found unreachable, with when one first did. Deleted
+  // only once unreachable for the grace period; a push that relies on one
+  // removes it ("freshening").
+  `CREATE TABLE IF NOT EXISTS gc_candidates (
+  oid        TEXT PRIMARY KEY,
+  first_seen INTEGER NOT NULL
+) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_candidates_seen ON gc_candidates(first_seen)`,
 ];
 
 /**

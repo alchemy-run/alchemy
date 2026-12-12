@@ -1,5 +1,5 @@
 /**
- * The `repos` group: repo CRUD, fork, import, and compaction
+ * The `repos` group: repo CRUD, fork, import, compaction and garbage collection
  * (DESIGN.md §5). Every route is an Effect `HttpApiEndpoint`. Who may
  * call it is decided by the middleware applied to its route layer.
  */
@@ -8,6 +8,7 @@ import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
 import * as HttpApiSchema from "effect/http-api/HttpApiSchema";
 import * as Schema from "effect/Schema";
 import {
+  GcStatus,
   ImportFailed,
   OwnerName,
   Paginated,
@@ -137,7 +138,40 @@ export const CompactRepo = HttpApiEndpoint.post("compact", "/repos/:owner/:repo/
   error: [RepoNotFound],
 });
 
+/**
+ * Starts a garbage-collection run now (`Maintain`, DESIGN §22.22) unless
+ * one is running: objects no ref reaches, unreachable for at least
+ * `graceMs` (default 14 days), are deleted, and packs are rewritten
+ * without them. Returns where GC stands; poll `GET .../gc`.
+ */
+export const StartGc = HttpApiEndpoint.post("gc", "/repos/:owner/:repo/gc", {
+  params: RepoPath,
+  payload: Schema.Struct({
+    graceMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+  success: GcStatus,
+  error: [RepoNotFound],
+});
+
+/** Where garbage collection stands: the run in progress, the last one, the next. */
+export const GetGc = HttpApiEndpoint.get("gcStatus", "/repos/:owner/:repo/gc", {
+  params: RepoPath,
+  success: GcStatus,
+  error: [RepoNotFound],
+});
+
 /** The `repos` group, mounted at `/api/v1`. */
 export class Repos extends HttpApiGroup.make("repos")
-  .add(CreateRepo, GetRepo, UpdateRepo, ListRepos, DeleteRepo, ForkRepo, ImportRepo, CompactRepo)
+  .add(
+    CreateRepo,
+    GetRepo,
+    UpdateRepo,
+    ListRepos,
+    DeleteRepo,
+    ForkRepo,
+    ImportRepo,
+    CompactRepo,
+    StartGc,
+    GetGc,
+  )
   .prefix("/api/v1") {}

@@ -327,8 +327,10 @@ export const runGeometricMergeJob = (options: {
     const maxInput = options.maxInputBytes ?? MAX_MERGE_INPUT_BYTES;
 
     const rows = yield* options.sql.all<{ pack_id: string; n: number }>(
+      // Own packs only: a fork's copied rows name their parent's packs
+      // (`r2_key`), which this repository must not rewrite.
       `SELECT pack_id, COUNT(*) AS n FROM objects
-        WHERE location = 'pack' AND pack_id IS NOT NULL
+        WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL
         GROUP BY pack_id`,
     );
     if (rows.length < 2) return noMerge;
@@ -398,7 +400,7 @@ export const runGeometricMergeJob = (options: {
           pack_offset: number;
         }>(
           `SELECT oid, type, size, zsize, pack_offset FROM objects
-             WHERE location = 'pack' AND pack_id = ? ORDER BY pack_offset`,
+             WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL ORDER BY pack_offset`,
           source.id,
         );
         const pieces: Array<Uint8Array> = [];
@@ -472,7 +474,7 @@ export const runGeometricMergeJob = (options: {
           raw.exec(
             `UPDATE objects
                 SET pack_id = ?, pack_offset = pack_offset + ?
-              WHERE location = 'pack' AND pack_id = ?`,
+              WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
             packId,
             delta,
             id,

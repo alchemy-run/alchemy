@@ -775,7 +775,7 @@ Every cut, its consequence, and the seam that makes it additive (seams marked **
 | `packfile-uris` | — | Natural once compacted packs exist: presigned R2 URLs for whole packs. |
 | push-cert, push-options | Not advertised ⇒ clients don't send them | Add protocol parsing and expose decoded data to application handlers. |
 | Force-push / branch protection | Any write token can force-push | Policy table consulted inside the existing CAS `transactionSync` — pure addition. |
-| Object-level GC | Unreachable objects persist (storage is the cheap resource) | Reachability sweep in the GC alarm; fork-aware deletion needs the refcount ledger below. |
+| ~~Object-level GC~~ | Built (§22.22): reachability GC in the alarm, a grace period, packs rewritten without dead entries | R2 bytes of a repository with forks wait for its forks to go: the refcount ledger below would free them precisely. |
 | Shared-pack refcount ledger | Fork-retention rule is coarse (`fork_count > 0` retains the whole prefix forever) | Registry-maintained per-key refcounts on fork/delete → precise shared-object GC. |
 | Dumb HTTP | None (modern git never falls back when smart content-types are correct) | Never. |
 | SHA-256 repos | `object-format=sha1` advertised; mismatch rejected with `ERR` | ▲ `Oid` is branded; widen schema + dual hashing. |
@@ -2096,3 +2096,143 @@ The next lever for it is more than four hashers per push: a loaded
 hasher can hold a loader binding of its own and fan a chunk out a
 second time, or a push can split its chunks across the loader and a
 Lambda. Neither is built here.
+
+### §22.22 Garbage collection of unreachable objects
+
+Nothing deleted an object once it was stored: removing history (deleting
+a branch, force-pushing over one) left every object it reached in SQLite
+rows, oversize R2 objects and pack entries, forever. `Jobs/Gc.ts` is a
+reachability GC in the repository's alarm, in phases that each run in
+bounded slices (at most 64 batches or 5 s per alarm, with a `setTimeout`
+yield between batches so pushes and fetches interleave):
+
+1. **Mark** from every ref (reserved ones such as `refs/pull/*` are refs
+   like any other) and every merged pull's merge commit. The walk's
+   frontier (`gc_queue`) and the mark (`gc_mark`) are SQLite tables, not
+   heap: a batch pops 256 oids, reads commit edges from `commits` /
+   `commit_parents` and inflates trees and tags (at most 4 MiB a batch),
+   so a repository of any size marks in a bounded heap.
+2. **Candidates**: every live object not marked goes into
+   `gc_candidates` with the time a mark first found it unreachable (an
+   existing candidate keeps its time).
+3. **Protect**: walks from every candidate not yet due into `gc_keep`
+   (the same bounded walk): what a recent unreachable object reaches is
+   kept as long as it is, whatever its own first-seen time, as `git gc`
+   keeps recent objects' closures. A candidate taken off the list by a
+   push, or one a REST write made reachable between runs, comes back with
+   a new first-seen time while what it reaches keeps an older one; without
+   this, a later run deleted the closure under a kept object.
+4. **Barrier**: waits until no push that started before the candidate
+   list was complete is still staging (pushes older than 30 minutes are
+   treated as crashed; the staging GC reaps them).
+5. **Sweep**: deletes, 256 at a time, candidates first seen unreachable
+   at least the grace period ago (default 14 days, as `git gc` prunes),
+   before the oldest push still staging started, and still unmarked and
+   not kept — the row, and for a commit its graph rows. Oversize R2
+   objects of the repository's own prefix are queued for deletion.
+6. **Repack**: every pack whose live entries leave at least 1 MiB and
+   10% dead is rewritten with only the entries rows point at: ranged
+   reads of the old pack, 8 MiB at a time, streamed into the new one with
+   a fresh header and trailer, rows repointed a page per transaction. Wire
+   packs (§22.5) shed the push's trees, commits and deltas this way too.
+   Rows are repointed from offsets recomputed page by page (no per-row
+   list in memory), after checking the rows are still the ones written.
+7. **Reconcile**: lists `packs/`, `incoming/` and `objects/` under the
+   prefix and queues blobs no row references and older than a day (a
+   crash between a pack's write and its row flip, an aborted push's
+   spill). Never `lfs/` or `bundles/`.
+8. **Finish**: candidates found reachable again are dropped, the mark
+   tables are emptied, and the next run is scheduled: a follow-up when
+   the oldest candidate not yet due becomes due (6 hours out when only
+   kept due ones remain), else a week out.
+   A run that deleted anything re-cuts the clone bundle if it covers refs
+   that are gone.
+
+R2 keys queued by a run are deleted an hour later (in-flight fetches and
+bundle builds planned spans in them), only after re-checking that no row
+references them again, and only while the repository has no forks.
+The packs a compaction merge replaces go through the same queue (they
+were deleted a minute later whatever forks still read them). An
+oversize object's key is its oid's, so a push can write a key GC queued
+when it deleted an earlier copy: the write and its row are fenced
+against the delete in the isolate (the delete skips a key being
+written; the write waits out a delete in flight).
+
+**The grace period is "unreachable at two marks this far apart"**, not
+object age: rows carry no arrival time, and a candidate's first-seen time
+is a stronger rule anyway (an old object that became unreachable an hour
+ago is kept for the full period).
+
+**Races.** Every sweep batch is one synchronous transaction that first
+re-marks from every ref tip and merge commit not yet marked
+(`catchUpSync`), so a ref moved by a push, a REST write or a merge since
+the mark — including onto old, unreachable history — has its closure
+marked before anything is deleted; the two cannot interleave. When the
+catch-up meets a tree it cannot read synchronously (an oversize tree in
+R2) or passes 4,000 objects, it queues the rest and the job marks
+asynchronously before sweeping again. An object the mark must read
+asynchronously leaves `gc_queue` only once it is marked, so a failed
+read or a restart cannot drop what it reaches from the mark. A push relies on existing objects
+in two ways: its pack carries an object the repository already has (the
+staged insert is ignored), or its trees and commits point at objects it
+did not send. Both paths remove the object from `gc_candidates` in the
+same transaction that relies on it (git's "freshening"): staging a batch,
+the large-object probe, and the connectivity check. A sweep batch that ran
+first deleted the object, so the staged insert writes it again or the
+connectivity check reports it missing (the client is told `missing
+necessary objects` and resends it); one that runs after leaves it alone,
+and the freshened object is queued so the run marks what it reaches
+before deleting more. Once a sweep has started (`gc_sweep_cutoff` in
+`config`), a due candidate may be partly deleted: the connectivity check
+reports it missing and `updateRef` refuses it, rather than make it
+reachable without its closure. The ref transaction re-checks the push's
+referenced objects when a sweep deleted anything since its connectivity
+check, and `updateRef` checks its target inside its transaction. A push
+can also have deduplicated against an object before the object (again)
+became a candidate, with nothing taking it off the list later: the sweep
+deletes only candidates first seen before the oldest push still staging
+started (a crashed push holds this until the staging GC reaps it, a
+day), and the barrier waits for recent pushes so their tips are caught
+up in the same run.
+
+**Forks** copy their parent's rows. An oversize object's row already
+named the parent's key; a pack row named its pack by id, which resolved
+under the fork's own prefix, so reads of a fork's packed blobs failed. The
+snapshot now gives a fork's pack rows the parent's full pack key in
+`r2_key` (`packKeyOfRow`), compaction merges skip those rows, and GC
+rewrites only the repository's own packs. While any fork row names a
+repository (`fork_of`, until the fork's purge finishes), its GC deletes
+rows but no R2 key: the keys stay queued until it has none. A fork made
+before this fix is repaired once, in its next compaction or GC alarm:
+each pack id its rows name without a key, that its own prefix lacks and
+its parent's holds, gets the parent's key (`backfillForkPackKeys`). Forks
+of forks are not counted by the root: a grandchild's rows name the
+root's keys, and once the middle fork is purged nothing pins them.
+
+**Triggers.** A weekly run per repository (armed by its first push), a
+run an hour after a push deletes a ref or moves one to a commit that does
+not build on it (and after REST ref writes and deletions), no sooner than
+6 hours after the previous run, and `startGc` (REST `POST
+/repos/:owner/:repo/gc`, with `graceMs`); `readGcStatus` (`GET .../gc`)
+reports the run in progress, the last one, the next, and the R2 bytes
+queued for deletion.
+
+Measured on a throwaway deployment (GitApprove's remote with this
+patch), plain git from a laptop: a repository holding a 406-commit
+first-parent history (6.1k objects kept) plus a branch of 12 MiB of
+random files and a tag; main force-pushed back to its middle and the
+branch and tag deleted. A run with no grace period deleted all 22,480
+unreachable objects (179 MB compressed) in 6.2 s, rewrote 32 packs, and
+took SQLite from 29.9 MB to 3.2 MB; an hour later R2 went from 183.5 MB
+to 67.1 MB (with the clone bundle re-cut for the remaining refs). A fresh
+mirror clone passed `git fsck --strict` with refs intact before and after
+the R2 deletions. Racing GC: 12 rounds, each a run with no grace against
+a full re-push of a just-orphaned branch and a thin push on top of its
+tip that left the tip's objects out: every full push landed, 7 thin
+pushes landed and 5 were refused with `missing necessary objects`, and
+the repository checked out clean. Under the load generator (100 agents,
+3.4 pushes/s, 10 fetchers, a merge queue, 5.7 minutes) with GC running
+back to back (7 runs of 42–57 s, each marking about 27k objects): no
+failed push or fetch, nothing lost or reordered; push p50 / p95 0.43 /
+1.34 s and fetch p50 / p95 0.15 / 0.44 s against 0.29 / 1.22 s and
+0.13 / 0.22 s for the same load without GC.

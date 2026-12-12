@@ -63,9 +63,31 @@ import {
 import type { BlobMultipart, UploadedPart } from "./BlobStore.ts";
 import { BlobStore, type BlobStoreShape } from "./BlobStore.ts";
 import { type HasherShape, type HashPartResult } from "./Hasher/Hasher.ts";
-import { bundleCovers, runBundleJob, type BundleInfo } from "./Jobs/Bundle.ts";
+import { bundleCovers, hashRefs, runBundleJob, type BundleInfo } from "./Jobs/Bundle.ts";
 import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compact.ts";
-import { runForkJob, snapshotStream, type SnapshotChunk } from "./Jobs/Fork.ts";
+import {
+  backfillForkPackKeys,
+  runForkJob,
+  snapshotStream,
+  type SnapshotChunk,
+} from "./Jobs/Fork.ts";
+import {
+  beginGcRun,
+  flushPendingDeletes,
+  pendingPackDeletes,
+  GC_AFTER_ORPHAN_DELAY_MS,
+  GC_DEFAULT_GRACE_MS,
+  GC_DELETE_DELAY_MS,
+  GC_INTERVAL_MS,
+  GC_MIN_SPACING_MS,
+  GC_SLICE_MS,
+  stepGc,
+  type GcJobOptions,
+  type GcRunState,
+  type GcRunSummary,
+  type GcStats,
+  type PendingDelete,
+} from "./Jobs/Gc.ts";
 import { runImport, type ImportSource } from "./Jobs/Import.ts";
 import { runPurgeJob } from "./Jobs/Purge.ts";
 import { applyDelta } from "./Protocol/Delta.ts";
@@ -126,6 +148,8 @@ import {
   type ObjectStore,
   type StagedObject,
   LIVE_OBJECTS,
+  doomedSync,
+  freshenSync,
 } from "./Store/ObjectStore.ts";
 import { blobRandomAccess } from "./Store/PackSource.ts";
 import {
@@ -407,6 +431,39 @@ export interface ObjectStatsData {
 }
 
 /** Patch accepted by {@link GitRepoShape.updateRepoMeta}. */
+/** `startGc` input (DESIGN §22.22). */
+export interface StartGcInput {
+  /**
+   * How long an object must have been unreachable before it is deleted
+   * (default {@link GC_DEFAULT_GRACE_MS}). A run deletes only objects an
+   * earlier run already found unreachable at least this long ago; with 0
+   * it deletes everything unreachable now.
+   */
+  readonly graceMs?: number | undefined;
+}
+
+/** A garbage-collection run in progress. */
+export interface GcRunData {
+  readonly runId: string;
+  readonly reason: string;
+  readonly phase: string;
+  readonly startedAt: number;
+  readonly graceMs: number;
+  readonly stats: GcStats;
+}
+
+/** Where a repository's garbage collection stands (`readGcStatus`, `startGc`). */
+export interface GcStatusData {
+  readonly running: GcRunData | null;
+  readonly last: GcRunSummary | null;
+  /** The next run (scheduled, a follow-up, or one a ref deletion asked for). */
+  readonly next: { readonly at: number; readonly graceMs: number; readonly reason: string } | null;
+  /** R2 bytes freed but not yet deleted (in-flight reads, or the repository has forks). */
+  readonly pendingDelete: { readonly keys: number; readonly bytes: number };
+  /** The last time queued R2 keys were deleted, and how many. */
+  readonly lastFlush: { readonly at: number; readonly keys: number; readonly bytes: number } | null;
+}
+
 export interface RepoMetaPatch {
   readonly description?: string | null | undefined;
   /** Must resolve to an existing branch. */
@@ -681,6 +738,15 @@ export interface GitRepoShape {
    * automatically by the post-push size check.
    */
   readonly startCompact: () => Effect.Effect<void, RepoAuthError, RuntimeContext>;
+  /**
+   * Starts a garbage-collection run now (DESIGN §22.22), unless one is
+   * running; answers where GC stands. The run proceeds in the alarm.
+   */
+  readonly startGc: (
+    input?: StartGcInput,
+  ) => Effect.Effect<GcStatusData, RepoAuthError, RuntimeContext>;
+  /** Where garbage collection stands: the run in progress, the last one, the next. */
+  readonly readGcStatus: () => Effect.Effect<GcStatusData, RepoAuthError, RuntimeContext>;
   readonly startPurge: () => Effect.Effect<void, RepoAuthError, RuntimeContext>;
   readonly getRepoMeta: () => Effect.Effect<RepoMetaData, RepoAuthError, RuntimeContext>;
   /** Repo metadata for the Worker's own bookkeeping. */
@@ -3123,6 +3189,14 @@ export const GitRepoLive = GitRepo.make(
          * flip and the staged-object promotion. MUST be fully synchronous.
          */
         readonly onCommitted?: ((raw: cf.SqlStorage) => void) | undefined;
+        /**
+         * Objects the caller checked exist, and the GC sweep count when it
+         * did: if a sweep deleted objects since, they are checked again
+         * inside this transaction (DESIGN §22.22).
+         */
+        readonly recheck?:
+          | { readonly oids: ReadonlyArray<string>; readonly sweeps: number }
+          | undefined;
       }): Effect.Effect<Array<RefResult>, StoreError, RuntimeContext> =>
         sql
           .transactionSync((raw) => {
@@ -3138,6 +3212,27 @@ export const GitRepoLive = GitRepo.make(
                   ref: command.ref,
                   ok: false,
                   reason: "push is no longer active",
+                }));
+            }
+            if (options.recheck !== undefined && options.recheck.sweeps !== gcSweeps) {
+              const oids = options.recheck.oids;
+              let found = 0;
+              for (let at = 0; at < oids.length; at += 99) {
+                const part = oids.slice(at, at + 99);
+                found += raw
+                  .exec<{ n: number }>(
+                    `SELECT COUNT(*) AS n FROM objects WHERE oid IN (${part.map(() => "?").join(", ")})
+                       AND (${LIVE_OBJECTS} OR staged_push = ?)`,
+                    ...part,
+                    options.pushId ?? null,
+                  )
+                  .toArray()[0]!.n;
+              }
+              if (found < oids.length)
+                return options.commands.map((command) => ({
+                  ref: command.ref,
+                  ok: false,
+                  reason: "missing necessary objects",
                 }));
             }
             const currentOf = (name: string): string => {
@@ -3797,16 +3892,17 @@ export const GitRepoLive = GitRepo.make(
        */
       const runCompactAlarm = Effect.gen(function* () {
         const meta = yield* requireMeta;
-        // Grace-delete packs a PREVIOUS merge unreferenced: only after
-        // a minute, so any read planned before that row flip has long
-        // finished its ranged reads (DESIGN.md §21).
+        yield* backfillForkPackKeysOnce(meta.repoId).pipe(Effect.ignore);
+        // Packs a merge unreferenced are deleted by GC's queue (a minute
+        // later, so any read planned before the row flip has finished its
+        // ranged reads, DESIGN.md §21), which re-checks that no row uses
+        // them and keeps them while the repository has forks: a fork's rows
+        // name its parent's packs (DESIGN §22.22). A list an older version
+        // left in `packs_pending_delete` moves there too.
         const pendingRaw = yield* getConfig("packs_pending_delete");
-        const pending =
-          pendingRaw === undefined || pendingRaw === ""
-            ? undefined
-            : (JSON.parse(pendingRaw) as { keys: Array<string>; at: number });
-        if (pending !== undefined && (yield* Clock.currentTimeMillis) - pending.at > 60_000) {
-          yield* blobs.delete(pending.keys).pipe(Effect.ignore);
+        if (pendingRaw !== undefined && pendingRaw !== "") {
+          const legacy = JSON.parse(pendingRaw) as { keys: Array<string>; at: number };
+          yield* queueGcDeletes(meta.repoId, legacy.keys, legacy.at + 60_000);
           yield* setConfig("packs_pending_delete", "");
         }
         const outcome = yield* runCompactJob({
@@ -3822,16 +3918,10 @@ export const GitRepoLive = GitRepo.make(
           blobs,
         });
         if (merge.pendingDelete.length > 0) {
-          const carried =
-            pending !== undefined && !((yield* Clock.currentTimeMillis) - pending.at > 60_000)
-              ? pending.keys
-              : [];
-          yield* setConfig(
-            "packs_pending_delete",
-            JSON.stringify({
-              keys: [...carried, ...merge.pendingDelete],
-              at: yield* Clock.currentTimeMillis,
-            }),
+          yield* queueGcDeletes(
+            meta.repoId,
+            merge.pendingDelete,
+            (yield* Clock.currentTimeMillis) + 60_000,
           );
         }
         if (outcome.more || merge.more) {
@@ -3840,6 +3930,287 @@ export const GitRepoLive = GitRepo.make(
         }
         yield* sql.run(`DELETE FROM jobs WHERE kind = 'compact'`);
       });
+
+      // ── garbage collection (Jobs/Gc.ts, DESIGN §22.22) ───────────────────
+      /**
+       * Sweep batches that deleted objects since this isolate started. A
+       * push compares it across its connectivity check and its ref
+       * transaction, and re-checks its objects inside the transaction when
+       * it moved.
+       */
+      let gcSweeps = 0;
+      type GcNext = { at: number; graceMs: number; reason: string };
+      const readJson = <A>(key: string) =>
+        getConfig(key).pipe(
+          Effect.map((value) =>
+            value === undefined || value === "" ? undefined : (JSON.parse(value) as A),
+          ),
+        );
+      const readGcPending = readJson<Array<PendingDelete>>("gc_pending_delete").pipe(
+        Effect.map((pending) => pending ?? []),
+      );
+      const gcOptions = (repoId: string): GcJobOptions => ({
+        repoId,
+        sql,
+        blobs,
+        forkCount: registry.bumpForkCount(repoId, 0).pipe(
+          Effect.mapError((error) => StoreError.make({ reason: String(error) })),
+          Effect.provide(RuntimeContext.phantom),
+        ),
+        readContent: (oid) => storeFor(repoId).readContent(oid as Oid),
+        stagingSince: () =>
+          sql
+            .first<{ at: number | null }>(
+              // A push staging for longer than this has crashed (its rows
+              // are reaped by the staging GC); the barrier does not wait.
+              `SELECT MIN(started_at) AS at FROM pushes WHERE state = 'staging' AND started_at > ?`,
+              Date.now() - 30 * 60 * 1000,
+            )
+            .pipe(Effect.map((row) => row?.at ?? undefined)),
+        databaseSize: () => sql.raw.databaseSize,
+        onDeleted: () => {
+          gcSweeps++;
+        },
+        now: () => Date.now(),
+      });
+      /** Arms the GC job for `due` (keeps an earlier one). */
+      const armGcJob = (due: number) =>
+        Effect.gen(function* () {
+          const job = yield* sql.first<{ detail: string | null }>(
+            `SELECT detail FROM jobs WHERE kind = 'prune'`,
+          );
+          const current = job?.detail == null ? Infinity : Number(job.detail);
+          if (current <= due && job !== undefined) {
+            yield* armAlarmAt(current);
+            return;
+          }
+          yield* upsertJob("prune", String(due));
+          yield* armAlarmAt(due);
+        });
+      /**
+       * Queues R2 pack keys for GC's delayed, re-checked deletion
+       * ({@link flushPendingDeletes}): not before `after`, not while a row
+       * names the pack, not while the repository has forks.
+       */
+      const queueGcDeletes = (repoId: string, keys: ReadonlyArray<string>, after: number) =>
+        Effect.gen(function* () {
+          const pending = yield* readGcPending;
+          const queued = new Set(pending.map((entry) => entry.key));
+          const sized: Array<{ key: string; size: number }> = [];
+          for (const key of keys) {
+            if (queued.has(key)) continue;
+            queued.add(key);
+            const head = yield* blobs.head(key).pipe(Effect.option);
+            sized.push({
+              key,
+              size: head._tag === "Some" && head.value !== null ? head.value.size : 0,
+            });
+          }
+          pending.push(...pendingPackDeletes(repoId, sized, after));
+          yield* setConfig("gc_pending_delete", JSON.stringify(pending));
+          yield* armGcJob(after);
+        });
+      /** {@link backfillForkPackKeys}, once per repository. */
+      const backfillForkPackKeysOnce = (repoId: string) =>
+        Effect.gen(function* () {
+          if ((yield* getConfig("fork_pack_keys")) === "1") return;
+          const parent = yield* getConfig("fork_of");
+          if (parent !== undefined && parent !== "") {
+            yield* backfillForkPackKeys({ sql, blobs, repoId, parentRepoId: parent });
+          }
+          yield* setConfig("fork_pack_keys", "1");
+        });
+      /** Sets when the next full run is due (an earlier one already set wins). */
+      const requestGcAt = (next: GcNext, options?: { readonly replace?: boolean }) =>
+        Effect.gen(function* () {
+          const current = yield* readJson<GcNext>("gc_next");
+          if (options?.replace !== true && current !== undefined && current.at <= next.at) {
+            yield* armGcJob(current.at);
+            return;
+          }
+          yield* setConfig("gc_next", JSON.stringify(next));
+          yield* armGcJob(next.at);
+        });
+      /** Every repository is collected at least every {@link GC_INTERVAL_MS}. */
+      let gcScheduled = false;
+      const ensureGcScheduled = Effect.gen(function* () {
+        if (gcScheduled) return;
+        if ((yield* readJson<GcNext>("gc_next")) === undefined) {
+          yield* requestGcAt({
+            at: Date.now() + GC_INTERVAL_MS,
+            graceMs: GC_DEFAULT_GRACE_MS,
+            reason: "scheduled",
+          });
+        }
+        gcScheduled = true;
+      });
+      /**
+       * A ref was deleted or moved to a commit that does not descend from
+       * it: history may have been orphaned. Brings the next run forward
+       * (an hour out, and no sooner than {@link GC_MIN_SPACING_MS} after the
+       * last one).
+       */
+      const requestGcSoon = Effect.gen(function* () {
+        const last = yield* readJson<GcRunSummary>("gc_last");
+        const at = Math.max(
+          Date.now() + GC_AFTER_ORPHAN_DELAY_MS,
+          (last?.finishedAt ?? 0) + GC_MIN_SPACING_MS,
+        );
+        yield* requestGcAt({ at, graceMs: GC_DEFAULT_GRACE_MS, reason: "refs removed" });
+      });
+      const gcStatus = Effect.gen(function* () {
+        const state = yield* readJson<GcRunState>("gc_state");
+        const pending = yield* readGcPending;
+        return {
+          running:
+            state === undefined
+              ? null
+              : {
+                  runId: state.runId,
+                  reason: state.reason,
+                  phase: state.phase,
+                  startedAt: state.startedAt,
+                  graceMs: state.graceMs,
+                  stats: state.stats,
+                },
+          last: (yield* readJson<GcRunSummary>("gc_last")) ?? null,
+          next: (yield* readJson<GcNext>("gc_next")) ?? null,
+          pendingDelete: {
+            keys: pending.length,
+            bytes: pending.reduce((sum, entry) => sum + entry.size, 0),
+          },
+          lastFlush:
+            (yield* readJson<{ at: number; keys: number; bytes: number }>("gc_flushed")) ?? null,
+        } satisfies GcStatusData;
+      });
+      /**
+       * The GC alarm job: deletes queued R2 keys that are due, then
+       * advances the run in progress (or starts the next one when due) for
+       * up to {@link GC_SLICE_MS}, then re-arms itself.
+       */
+      const runPruneAlarm = (job: JobRow) =>
+        Effect.gen(function* () {
+          const now = Date.now();
+          const due = job.detail === null ? 0 : Number(job.detail);
+          if (due > now) {
+            yield* armAlarmAt(due);
+            return;
+          }
+          const meta = yield* requireMeta;
+          if (meta.status !== "ready") {
+            yield* upsertJob("prune", String(now + GC_DELETE_DELAY_MS));
+            yield* armAlarmAt(now + GC_DELETE_DELAY_MS);
+            return;
+          }
+          yield* backfillForkPackKeysOnce(meta.repoId).pipe(Effect.ignore);
+          const options = gcOptions(meta.repoId);
+          const flushed = yield* flushPendingDeletes(options, yield* readGcPending);
+          const pending = flushed.kept;
+          if (flushed.deleted > 0) {
+            yield* setConfig(
+              "gc_flushed",
+              JSON.stringify({ at: now, keys: flushed.deleted, bytes: flushed.bytes }),
+            );
+          }
+          let state = yield* readJson<GcRunState>("gc_state");
+          const next = yield* readJson<GcNext>("gc_next");
+          if (state === undefined && next !== undefined && next.at <= now) {
+            state = yield* beginGcRun(options, {
+              runId: yield* ulid(),
+              reason: next.reason,
+              graceMs: next.graceMs,
+            });
+            yield* setConfig("gc_next", "");
+          }
+          let delay: number | undefined;
+          if (state !== undefined) {
+            const outcome = yield* stepGc(options, state, pending, Date.now() + GC_SLICE_MS);
+            if (outcome._tag === "continue") {
+              yield* setConfig("gc_state", JSON.stringify(state));
+              delay = outcome.delayMs;
+            } else {
+              yield* finishGcRun(state);
+            }
+          }
+          yield* setConfig(
+            "gc_pending_delete",
+            pending.length === 0 ? "" : JSON.stringify(pending),
+          );
+          // Due again: the next slice, the next queued delete (retried an
+          // hour later while forks hold it), or the next run.
+          const after = yield* readJson<GcNext>("gc_next");
+          const candidates = [
+            delay === undefined ? Infinity : Date.now() + delay,
+            ...pending.map((entry) =>
+              Math.max(entry.after, Date.now() + (entry.after <= now ? GC_DELETE_DELAY_MS : 0)),
+            ),
+            after?.at ?? Infinity,
+          ];
+          const nextDue = Math.min(...candidates);
+          if (nextDue === Infinity) {
+            yield* sql.run(`DELETE FROM jobs WHERE kind = 'prune'`);
+            return;
+          }
+          yield* upsertJob("prune", String(nextDue));
+          yield* armAlarmAt(nextDue);
+        });
+      /** Records a finished run and schedules the next one. */
+      const finishGcRun = (state: GcRunState) =>
+        Effect.gen(function* () {
+          const now = Date.now();
+          // Objects still unreachable but not yet past the grace period: the
+          // run that can delete them is due when the oldest of them is. Due
+          // ones this run kept (reached from recent ones, or newer than a
+          // push still staging) are tried again no sooner than the minimum
+          // spacing, not in a loop.
+          const cutoff = state.cutoff ?? now - state.graceMs;
+          const left = yield* sql.first<{ recent: number | null; due: number }>(
+            `SELECT MIN(CASE WHEN first_seen > ? THEN first_seen END) AS recent,
+                    COUNT(CASE WHEN first_seen <= ? THEN 1 END) AS due
+               FROM gc_candidates`,
+            cutoff,
+            cutoff,
+          );
+          const followUp = Math.min(
+            left?.recent == null ? Infinity : left.recent + state.graceMs,
+            (left?.due ?? 0) > 0 ? now + GC_MIN_SPACING_MS : Infinity,
+          );
+          const next: GcNext =
+            followUp < now + GC_INTERVAL_MS
+              ? {
+                  at: Math.max(followUp, now + 60_000),
+                  graceMs: state.graceMs,
+                  reason: "follow-up",
+                }
+              : { at: now + GC_INTERVAL_MS, graceMs: GC_DEFAULT_GRACE_MS, reason: "scheduled" };
+          yield* requestGcAt(next, { replace: true });
+          const summary: GcRunSummary = {
+            runId: state.runId,
+            reason: state.reason,
+            startedAt: state.startedAt,
+            finishedAt: now,
+            graceMs: state.graceMs,
+            stats: state.stats,
+            nextAt: next.at,
+          };
+          yield* setConfig("gc_last", JSON.stringify(summary));
+          yield* setConfig("gc_state", "");
+          yield* Effect.logInfo(
+            `gc ${state.runId} (${state.reason}): deleted ${state.stats.deletedObjects} objects (${state.stats.deletedBytes} bytes), rewrote ${state.stats.packsRewritten} packs, ${state.stats.r2BytesFreed} R2 bytes freed, ${state.stats.deferred} deferred; database ${state.stats.databaseBytesBefore} -> ${state.stats.databaseBytesAfter} bytes`,
+          );
+          // A clone bundle cut before refs were removed still carries what
+          // they reached: cut one for the current refs.
+          const bundle = yield* readBundle;
+          if (state.stats.deletedObjects > 0 && bundle !== undefined) {
+            const refs = yield* sql.all<RefRow>(`SELECT name, oid FROM refs ORDER BY name`);
+            if (
+              hashRefs(refs.map((ref) => ({ name: ref.name, oid: ref.oid }))) !== bundle.refsHash
+            ) {
+              yield* upsertJob("bundle", String(now + 5_000));
+              yield* armAlarmAt(now + 5_000);
+            }
+          }
+        });
 
       /** The repo's current clone bundle, if one has been cut. */
       /**
@@ -4159,6 +4530,20 @@ export const GitRepoLive = GitRepo.make(
           yield* armAlarmAt(yield* Clock.currentTimeMillis);
         }),
 
+        startGc: Effect.fn(function* (input?: StartGcInput) {
+          yield* requireMeta;
+          const graceMs = Math.max(0, Math.floor(input?.graceMs ?? GC_DEFAULT_GRACE_MS));
+          if ((yield* readJson<GcRunState>("gc_state")) === undefined) {
+            yield* requestGcAt({ at: Date.now(), graceMs, reason: "requested" }, { replace: true });
+          }
+          return yield* gcStatus;
+        }),
+
+        readGcStatus: Effect.fn(function* () {
+          yield* requireMeta;
+          return yield* gcStatus;
+        }),
+
         startPurge: Effect.fn(function* () {
           const meta = yield* requireMeta;
           yield* setConfig("status", "deleting");
@@ -4252,30 +4637,47 @@ export const GitRepoLive = GitRepo.make(
           if (!exists) {
             return yield* ObjectNotFound.make({ oid: input.newOid });
           }
-          yield* sql.transactionSync<void, RefConflict>((raw, rollback) => {
-            const rows = raw
-              .exec<RefRow>(`SELECT name, oid FROM refs WHERE name = ?`, input.name)
-              .toArray();
-            const current = rows.length > 0 ? rows[0]!.oid : null;
-            if (input.expectedOid !== undefined) {
-              const expected = input.expectedOid; // string | null
-              if (current !== expected) {
-                rollback(
-                  RefConflict.make({
-                    ref: input.name,
-                    currentOid: current === null ? null : asOid(current),
-                  }),
-                );
+          const replaced = yield* sql.transactionSync<string | null, RefConflict | ObjectNotFound>(
+            (raw, rollback) => {
+              // Again inside the transaction: a GC sweep may have deleted the
+              // object since the check above, or be deleting what it reaches
+              // (DESIGN §22.22). Otherwise it, and its closure, is kept.
+              if (
+                raw
+                  .exec(`SELECT 1 FROM objects WHERE oid = ? AND ${LIVE_OBJECTS}`, input.newOid)
+                  .toArray().length === 0 ||
+                doomedSync(raw, [input.newOid]).size > 0
+              )
+                rollback(ObjectNotFound.make({ oid: input.newOid }));
+              freshenSync(raw, [input.newOid]);
+              const rows = raw
+                .exec<RefRow>(`SELECT name, oid FROM refs WHERE name = ?`, input.name)
+                .toArray();
+              const current = rows.length > 0 ? rows[0]!.oid : null;
+              if (input.expectedOid !== undefined) {
+                const expected = input.expectedOid; // string | null
+                if (current !== expected) {
+                  rollback(
+                    RefConflict.make({
+                      ref: input.name,
+                      currentOid: current === null ? null : asOid(current),
+                    }),
+                  );
+                }
               }
-            }
-            raw.exec(
-              `INSERT INTO refs (name, oid) VALUES (?, ?)
+              raw.exec(
+                `INSERT INTO refs (name, oid) VALUES (?, ?)
                ON CONFLICT (name) DO UPDATE SET oid = excluded.oid`,
-              input.name,
-              input.newOid,
-            );
-          });
+                input.name,
+                input.newOid,
+              );
+              return current;
+            },
+          );
           yield* writeHeadSnapshot;
+          if (replaced !== null && replaced !== input.newOid) {
+            yield* state.waitUntil(requestGcSoon.pipe(Effect.ignore));
+          }
           return { name: input.name, oid: input.newOid } satisfies RefData;
         }),
 
@@ -4303,6 +4705,7 @@ export const GitRepoLive = GitRepo.make(
             raw.exec(`DELETE FROM refs WHERE name = ?`, input.name);
           });
           yield* writeHeadSnapshot;
+          yield* state.waitUntil(requestGcSoon.pipe(Effect.ignore));
         }),
 
         beginPush: Effect.fn(function* (_input: BeginPushInput) {
@@ -4401,6 +4804,7 @@ export const GitRepoLive = GitRepo.make(
             if (cmd.newOid !== ZERO_OID) referenced.add(cmd.newOid);
           }
           const connectivityStarted = yield* Effect.sync(() => performance.now());
+          const sweeps = gcSweeps;
           const missing = yield* objects.missingObjects(Array.from(referenced), input.pushId);
           const connectivityMs = yield* since(connectivityStarted);
           if (missing.length > 0) {
@@ -4417,7 +4821,19 @@ export const GitRepoLive = GitRepo.make(
             pushId: input.pushId,
             deferFlip: true,
             graph,
+            recheck: { oids: Array.from(referenced), sweeps },
           });
+          // A deleted ref, or one moved to a commit that does not build on
+          // it, may have orphaned history: collect it soon (DESIGN §22.22).
+          const parents = new Set<string>(input.referencedParents);
+          for (const commit of input.commits)
+            for (const parent of commit.parents) parents.add(parent);
+          const orphaning = input.commands.some(
+            (cmd) =>
+              cmd.oldOid !== ZERO_OID &&
+              (cmd.newOid === ZERO_OID || !parents.has(cmd.oldOid)) &&
+              results.some((result) => result.ref === cmd.ref && result.ok),
+          );
           const finalizeMs = yield* since(finalizeStarted);
           // The per-row flip, off the response path (DESIGN §22.14).
           yield* state.waitUntil(flipPush(input.pushId).pipe(Effect.ignore));
@@ -4447,6 +4863,7 @@ export const GitRepoLive = GitRepo.make(
           yield* state.waitUntil(
             upsertJob("gc", null).pipe(
               Effect.flatMap(() => armAlarmAt(Date.now() + STAGING_TTL_MS)),
+              Effect.flatMap(() => (orphaning ? requestGcSoon : ensureGcScheduled)),
               Effect.flatMap(() => shouldCompact(sql)),
               Effect.flatMap((due) =>
                 due
@@ -5287,7 +5704,17 @@ export const GitRepoLive = GitRepo.make(
           } satisfies MergePullResult;
         }),
 
-        snapshotRows: () => snapshotStream(sql),
+        snapshotRows: () =>
+          Stream.unwrap(
+            requireMeta.pipe(
+              Effect.map((meta) => snapshotStream(sql, meta.repoId)),
+              Effect.mapError((error) =>
+                error._tag === "StoreError"
+                  ? error
+                  : StoreError.make({ reason: "repository not found" }),
+              ),
+            ),
+          ),
 
         fetch: Effect.gen(function* () {
           const request = yield* HttpServerRequest.HttpServerRequest;
@@ -5363,6 +5790,9 @@ export const GitRepoLive = GitRepo.make(
                     return false;
                   case "compact":
                     yield* runCompactAlarm;
+                    return false;
+                  case "prune":
+                    yield* runPruneAlarm(job);
                     return false;
                   case "bundle":
                     yield* runBundleAlarm;

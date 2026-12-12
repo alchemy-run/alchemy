@@ -333,6 +333,11 @@ const make = Effect.gen(function* () {
       import: (payload: Parameters<typeof operations.repos.import>[0]["payload"]) =>
         operations.repos.import({ payload }),
       compact: (repo: RepoMetaData) => operations.repos.compact({ params: path(repo) }),
+      /** Starts a garbage-collection run (DESIGN §22.22) unless one is running. */
+      gc: (repo: RepoMetaData, input?: { readonly graceMs?: number | undefined }) =>
+        repos.getByName(repo.repoId).startGc(input),
+      /** Where garbage collection stands for one repository. */
+      gcStatus: (repo: RepoMetaData) => repos.getByName(repo.repoId).readGcStatus(),
     },
     refs: {
       list: (repo: RepoMetaData) => repos.getByName(repo.repoId).listRefs(),
