@@ -3,11 +3,9 @@ import type { PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass, taggedFunction } from "alchemy/Util/effect";
 import {
-  wrapWorkflowInstance,
-  type WorkflowBatchDeleteResult,
+  workflowInstances,
   type WorkflowEvent,
   type WorkflowHandle as SharedWorkflowHandle,
-  type WorkflowInstanceCreateOptions,
   type WorkflowStep,
 } from "alchemy/Workers/Workerd/Workflow";
 import * as Context from "effect/Context";
@@ -21,9 +19,18 @@ export {
   task,
   waitForEvent,
   WorkflowEvent,
+  WorkflowCreationRateLimited,
+  WorkflowInstanceAlreadyExists,
+  WorkflowInstanceCannotResume,
+  WorkflowInstanceCannotTerminate,
+  WorkflowInstanceFinished,
+  WorkflowInstanceNotFound,
   WorkflowStep,
   WorkflowStepContext,
   type WorkflowBackoff,
+  type WorkflowBatchCreateError,
+  type WorkflowBatchCreateOptions,
+  type WorkflowBatchCreateResult,
   type WorkflowBatchDeleteResult,
   type WorkflowInstance,
   type WorkflowInstanceCreateOptions,
@@ -183,7 +190,13 @@ export interface WorkflowClass extends Effect.Effect<WorkflowHandle, never, Work
  *         const instance = yield* orders.create({ params: { orderId: "o-1" } });
  *         const { status } = yield* instance.status();
  *         return yield* HttpServerResponse.json({ id: instance.id, status });
- *       }),
+ *       }).pipe(
+ *         // The handle's expected failures are typed; answer them over HTTP.
+ *         Effect.catchTags({
+ *           WorkflowInstanceNotFound: () => HttpServerResponse.json({}, { status: 404 }),
+ *           WorkflowCreationRateLimited: () => HttpServerResponse.json({}, { status: 429 }),
+ *         }),
+ *       ),
  *     };
  *   }).pipe(Effect.provide(Default)),
  * ) {}
@@ -267,25 +280,7 @@ export const Workflow: WorkflowClass = taggedFunction(WorkflowScope, ((
         Type: TypeId,
         name,
         workflowName,
-        create: (options?: WorkflowInstanceCreateOptions<any>) =>
-          Effect.tryPromise(() => binding.create(options)).pipe(
-            Effect.map(wrapWorkflowInstance),
-            Effect.orDie,
-          ),
-        createBatch: (batch: WorkflowInstanceCreateOptions<any>[]) =>
-          Effect.tryPromise(() => binding.createBatch(batch) as Promise<any[]>).pipe(
-            Effect.map((instances: any[]) => instances.map(wrapWorkflowInstance)),
-            Effect.orDie,
-          ),
-        deleteBatch: (instanceIds) =>
-          Effect.tryPromise(
-            () => binding.deleteBatch(instanceIds) as Promise<WorkflowBatchDeleteResult>,
-          ).pipe(Effect.orDie),
-        get: (instanceId: string) =>
-          Effect.tryPromise(() => binding.get(instanceId)).pipe(
-            Effect.map(wrapWorkflowInstance),
-            Effect.orDie,
-          ),
+        ...workflowInstances(binding),
       };
 
       const fn = yield* impl.pipe(Effect.provideService(WorkflowScope, self as any));

@@ -150,6 +150,62 @@ test(
   },
 );
 
+/**
+ * Ask the fixture's `/workflow/outcomes/:id` route to collide an id, read a
+ * missing instance and start a batch with one id already in use. A fresh id
+ * per attempt, so a retry never trips over an earlier attempt's instance.
+ */
+const readOutcomes = (url: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const id = `outcomes-${yield* Effect.sync(() => crypto.randomUUID().slice(0, 8))}`;
+    const res = yield* client.get(`${url}/workflow/outcomes/${id}`);
+    if (res.status !== 200) {
+      return yield* Effect.fail(new Error(`Worker not ready: ${res.status}`));
+    }
+    return { id, body: yield* res.json };
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 15 }));
+
+const expectedOutcomes = (id: string) => ({
+  again: "WorkflowInstanceAlreadyExists",
+  missing: "WorkflowInstanceNotFound",
+  created: [`${id}-batch`],
+  errors: [{ index: 0, code: 10405 }],
+  terminateAgain: "WorkflowInstanceCannotTerminate",
+  // Cloudflare's reads lag a delete: the deleted instance can still answer.
+  afterDelete: expect.any(String),
+});
+
+/** Start 300 instances at once through `/workflow/burst/:id`. */
+const burst = (url: string) =>
+  Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const id = `burst-${yield* Effect.sync(() => crypto.randomUUID().slice(0, 8))}`;
+    const res = yield* client.get(`${url}/workflow/burst/${id}`);
+    expect(res.status).toBe(200);
+    return ((yield* res.json) as { outcomes: string[] }).outcomes;
+  });
+
+test(
+  "a workflow handle reports its expected failures as typed errors, not defects",
+  Effect.gen(function* () {
+    const { url } = yield* stack;
+    const { id, body } = yield* readOutcomes(url);
+    expect(body).toEqual(expectedOutcomes(id));
+    // Above 100 starts a second per Workflow, Cloudflare refuses some.
+    expect(yield* burst(url)).toContain("WorkflowCreationRateLimited");
+  }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:workflow",
+      "live",
+    ],
+    timeout: 120_000,
+  },
+);
+
 test(
   "workflow can wait for and receive external events",
   Effect.gen(function* () {

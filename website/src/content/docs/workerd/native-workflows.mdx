@@ -50,15 +50,26 @@ export default class Api extends Workerd.Worker<Api>()(
 
     return {
       fetch: Effect.gen(function* () {
-        const instance = yield* orders.create({ id: "o-1", params: { orderId: "o-1" } });
+        const instance = yield* orders
+          .create({ id: "o-1", params: { orderId: "o-1" } })
+          .pipe(Effect.catchTag("WorkflowInstanceAlreadyExists", () => orders.get("o-1")));
         return yield* HttpServerResponse.json({ id: instance.id });
-      }),
+      }).pipe(
+        Effect.catchTags({
+          WorkflowInstanceNotFound: () => HttpServerResponse.json({}, { status: 404 }),
+          WorkflowCreationRateLimited: () => HttpServerResponse.json({}, { status: 429 }),
+        }),
+      ),
     };
   }).pipe(Effect.provide(Default)),
 ) {}
 ```
 
-An `id` you choose makes the start idempotent: the same id is the same instance.
+An `id` you choose names one instance: starting it again fails with
+`WorkflowInstanceAlreadyExists`, which this route answers with the instance
+already running. The handle's other expected failures are typed too:
+`get` and the instance's calls fail with `WorkflowInstanceNotFound` for an id
+no instance has, which the route answers with a 404.
 
 ## Read an instance
 
