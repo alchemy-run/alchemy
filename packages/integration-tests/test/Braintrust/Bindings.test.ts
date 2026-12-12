@@ -172,7 +172,7 @@ test.provider(
         expect(
           yield* Datasets.getDatasetByDatasetId({ dataset_id: deployed.dataset.id }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
         expect(
@@ -180,19 +180,19 @@ test.provider(
             experiment_id: deployed.experiment.id,
           }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
         expect(
           yield* Functions.getFunctionByFunctionId({ function_id: deployed.fn.id }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
         expect(
           yield* Projects.getProjectByProjectId({ project_id: deployed.project.id }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
         expect(

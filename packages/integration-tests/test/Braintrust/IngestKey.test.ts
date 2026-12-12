@@ -2,7 +2,9 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 test.provider(
   "create and delete a Braintrust IngestKey",

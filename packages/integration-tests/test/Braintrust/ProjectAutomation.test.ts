@@ -2,7 +2,9 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as ProjectAutomations from "@distilled.cloud/braintrust/project_automations";
 import * as Effect from "effect/Effect";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 const PAID = process.env.BRAINTRUST_TEST_PAID === "1";
 

@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as DatasetSnapshots from "@distilled.cloud/braintrust/dataset_snapshots";
 import * as Datasets from "@distilled.cloud/braintrust/datasets";
 import * as Effect from "effect/Effect";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 const PAID = process.env.BRAINTRUST_TEST_PAID === "1";
 

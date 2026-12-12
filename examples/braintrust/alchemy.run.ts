@@ -10,7 +10,7 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const project = yield* Braintrust.Project("SupportProject", {
-      name: "alchemy-support-agent",
+      name: `alchemy-support-agent-${yield* Alchemy.Stage}`,
       description: "Production support agent traces, datasets, and prompts",
     });
 

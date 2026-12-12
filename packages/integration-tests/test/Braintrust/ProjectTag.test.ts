@@ -2,7 +2,9 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as ProjectTags from "@distilled.cloud/braintrust/project_tags";
 import * as Effect from "effect/Effect";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 test.provider(
   "create, update, and delete a Braintrust ProjectTag",

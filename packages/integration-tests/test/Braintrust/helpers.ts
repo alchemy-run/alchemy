@@ -3,7 +3,9 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 
-export const { test } = Test.make({ providers: Braintrust.providers() });
+// Test.make owns a scope that the runner closes after each file.
+export const makeTest = (): ReturnType<typeof Test.make>["test"] =>
+  Test.make({ providers: Braintrust.providers() }).test;
 
 export const logLevel = Effect.provideService(
   MinimumLogLevel,

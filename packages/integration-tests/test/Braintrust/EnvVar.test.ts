@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as EnvVars from "@distilled.cloud/braintrust/env_vars";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 test.provider(
   "create, update, and delete a Braintrust EnvVar",

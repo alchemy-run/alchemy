@@ -5,10 +5,15 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
+
+export class ProjectGroupNotFound extends Data.TaggedError("ProjectGroupNotFound")<{
+  readonly message: string;
+}> {}
 
 export interface ProjectProps {
   /** Name of the project. */
@@ -159,37 +164,34 @@ export const ProjectProvider = () =>
 
           if (observed !== undefined && olds?.project_group_name !== news.project_group_name) {
             const orgName = news.org_name ?? olds?.org_name ?? undefined;
-            if (olds?.project_group_name) {
-              const oldGroup = yield* listGroups({
-                project_group_name: olds.project_group_name,
+            const findGroup = (name: string) =>
+              listGroups({
+                project_group_name: name,
                 org_name: orgName,
                 limit: 10,
-              }).pipe(
-                Effect.map((res) => res.objects.find((g) => g.name === olds.project_group_name)),
-                catchNotFound,
-              );
-              if (oldGroup) {
+              }).pipe(Effect.map((res) => res.objects.find((g) => g.name === name)));
+            const newGroup = news.project_group_name
+              ? yield* findGroup(news.project_group_name)
+              : undefined;
+            if (news.project_group_name && !newGroup) {
+              return yield* new ProjectGroupNotFound({
+                message: `Braintrust project group '${news.project_group_name}' was not found`,
+              });
+            }
+            if (olds?.project_group_name) {
+              const oldGroup = yield* findGroup(olds.project_group_name);
+              if (oldGroup?.member_projects.includes(current.id)) {
                 yield* updateGroup({
                   project_group_id: oldGroup.id,
                   remove_member_projects: [current.id],
                 });
               }
             }
-            if (news.project_group_name) {
-              const newGroup = yield* listGroups({
-                project_group_name: news.project_group_name,
-                org_name: orgName,
-                limit: 10,
-              }).pipe(
-                Effect.map((res) => res.objects.find((g) => g.name === news.project_group_name)),
-                catchNotFound,
-              );
-              if (newGroup) {
-                yield* updateGroup({
-                  project_group_id: newGroup.id,
-                  add_member_projects: [current.id],
-                });
-              }
+            if (newGroup && !newGroup.member_projects.includes(current.id)) {
+              yield* updateGroup({
+                project_group_id: newGroup.id,
+                add_member_projects: [current.id],
+              });
             }
           }
 

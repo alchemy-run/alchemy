@@ -4,11 +4,15 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
-export type AiSecretProps = AiSecrets.CreateAiSecretRequest;
+export interface AiSecretProps extends Omit<AiSecrets.CreateAiSecretRequest, "secret"> {
+  /** Redact the upstream credential before passing it to the stack. Omit to keep the current value. */
+  readonly secret?: Redacted.Redacted<string> | null;
+}
 export type AiSecretAttrs = AiSecrets.AISecret;
 
 export type AiSecret = Resource<

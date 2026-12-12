@@ -29,6 +29,9 @@ export type IngestKey = Resource<
  *
  * Ingest keys are immutable; changing `project_id` or `name` replaces the key.
  *
+ * Braintrust returns the key only once. If creation succeeds but the stack
+ * cannot save state, revoke the orphaned credential before redeploying.
+ *
  * @see https://www.braintrust.dev/docs/api-reference/ingest-keys/create-ingest-key
  *
  * ### Creating an IngestKey

@@ -3,7 +3,9 @@ import { expect } from "@alchemy.run/test";
 import * as AiSecrets from "@distilled.cloud/braintrust/ai_secrets";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 test.provider(
   "create, update, and delete a Braintrust AiSecret",

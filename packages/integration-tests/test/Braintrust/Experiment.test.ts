@@ -2,7 +2,9 @@ import * as Braintrust from "@alchemy.run/braintrust";
 import { expect } from "@alchemy.run/test";
 import * as Experiments from "@distilled.cloud/braintrust/experiments";
 import * as Effect from "effect/Effect";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 test.provider(
   "create, update, and delete a Braintrust Experiment",
@@ -49,7 +51,7 @@ test.provider(
 
       const gone = yield* Experiments.getExperimentByExperimentId({
         experiment_id: created.id,
-      }).pipe(Effect.catchTag("ResourceNotFound", () => Effect.undefined));
+      }).pipe(Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.undefined));
       expect(gone).toBeUndefined();
     }).pipe(logLevel),
   {

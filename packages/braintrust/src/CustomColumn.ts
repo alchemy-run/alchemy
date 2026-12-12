@@ -7,7 +7,15 @@ import * as Effect from "effect/Effect";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
 
-export type CustomColumnProps = CustomColumns.PostCustomColumnRequest;
+export interface CustomColumnProps extends Omit<
+  CustomColumns.PostCustomColumnRequest,
+  "variant" | "object_type"
+> {
+  /** Object that scopes the column. */
+  readonly object_type: CustomColumns.CustomColumn["object_type"];
+  /** Table variant to display this column on. */
+  readonly variant?: CustomColumns.CustomColumnVariant;
+}
 export type CustomColumnAttrs = CustomColumns.CustomColumn;
 
 export type CustomColumn = Resource<
@@ -54,10 +62,10 @@ export const CustomColumnProvider = () =>
 
       const findById = (
         id: string,
-        object_type: CustomColumns.GetCustomColumnRequestObjectType,
+        object_type: CustomColumns.GetCustomColumnRequest["object_type"],
         object_id: string,
         subtype?: CustomColumns.GetCustomColumnRequestSubtype,
-        variant?: unknown,
+        variant?: CustomColumns.CustomColumnVariant,
       ) =>
         list({ object_type, object_id, subtype, variant }).pipe(
           Effect.map((res) => res.objects.find((c) => c.id === id)),
@@ -81,17 +89,17 @@ export const CustomColumnProvider = () =>
           if (output?.id) {
             return yield* findById(
               output.id,
-              output.object_type as CustomColumns.GetCustomColumnRequestObjectType,
+              output.object_type,
               output.object_id,
-              output.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+              output.subtype,
               output.variant,
             );
           }
           if (olds?.name && olds.object_type && olds.object_id) {
             const existing = yield* list({
-              object_type: olds.object_type as CustomColumns.GetCustomColumnRequestObjectType,
+              object_type: olds.object_type,
               object_id: olds.object_id,
-              subtype: olds.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+              subtype: olds.subtype,
               variant: olds.variant,
             }).pipe(
               Effect.map((res) => res.objects.find((c) => c.name === olds.name)),
@@ -107,9 +115,9 @@ export const CustomColumnProvider = () =>
           const observed = output?.id
             ? yield* findById(
                 output.id,
-                news.object_type as CustomColumns.GetCustomColumnRequestObjectType,
+                news.object_type,
                 news.object_id,
-                news.subtype as CustomColumns.GetCustomColumnRequestSubtype,
+                news.subtype,
                 news.variant,
               )
             : undefined;

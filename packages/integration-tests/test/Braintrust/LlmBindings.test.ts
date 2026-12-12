@@ -134,13 +134,13 @@ test.provider.skipIf(!process.env.BRAINTRUST_TEST_UPSTREAM_KEY)(
             experiment_id: removedExperimentId,
           }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
         expect(
           yield* AiSecrets.getAiSecretByAiSecretId({ ai_secret_id: deployed.secret.id }).pipe(
             Effect.as(false),
-            Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+            Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
           ),
         ).toBe(true);
       }).pipe(
@@ -150,10 +150,14 @@ test.provider.skipIf(!process.env.BRAINTRUST_TEST_UPSTREAM_KEY)(
               const remaining = yield* Experiments.getExperiment({
                 project_id: projectId,
                 experiment_name: "Worker evaluation",
-              }).pipe(Effect.catchTag("ResourceNotFound", () => Effect.succeed({ objects: [] })));
+              }).pipe(
+                Effect.catchTag(["ResourceInaccessible", "NotFound"], () =>
+                  Effect.succeed({ objects: [] }),
+                ),
+              );
               for (const experiment of remaining.objects) {
                 yield* Experiments.deleteExperiment({ experiment_id: experiment.id }).pipe(
-                  Effect.catchTag("ResourceNotFound", () => Effect.void),
+                  Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.void),
                 );
               }
             }
@@ -249,7 +253,7 @@ const proxyModelTest = <A>(
           expect(
             yield* AiSecrets.getAiSecretByAiSecretId({ ai_secret_id: deployed.secret.id }).pipe(
               Effect.as(false),
-              Effect.catchTag("ResourceNotFound", () => Effect.succeed(true)),
+              Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.succeed(true)),
             ),
           ).toBe(true);
           expect(

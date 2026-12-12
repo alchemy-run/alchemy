@@ -3,11 +3,16 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { catchNotFound, ignoreNotFound } from "./internal.ts";
 import type { Providers } from "./Providers.ts";
+
+export class AclPaginationError extends Data.TaggedError("AclPaginationError")<{
+  readonly message: string;
+}> {}
 
 export type AclProps = Acls.CreateAclRequest;
 export type AclAttrs = Acls.Acl;
@@ -67,12 +72,17 @@ export const AclProvider = () =>
           Effect.gen(function* () {
             const all: AclAttrs[] = [];
             let starting_after: string | undefined = undefined;
-            for (let page = 0; page < 100; page++) {
+            const cursors = new Set<string>();
+            while (true) {
               const items: readonly AclAttrs[] = yield* listOrg({ starting_after });
               if (items.length === 0) break;
               all.push(...items);
               const next: string | undefined = items[items.length - 1]?.id;
-              if (!next || next === starting_after) break;
+              if (!next || cursors.has(next))
+                return yield* new AclPaginationError({
+                  message: "Braintrust ACL pagination did not advance",
+                });
+              cursors.add(next);
               starting_after = next;
             }
             return all;

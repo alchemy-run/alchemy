@@ -6,7 +6,9 @@ import * as ServiceTokens from "@distilled.cloud/braintrust/service_tokens";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import { logLevel, test, testName } from "./helpers.ts";
+import { logLevel, makeTest, testName } from "./helpers.ts";
+
+const test = makeTest();
 
 const SERVICE_ACCOUNT_ID = process.env.BRAINTRUST_TEST_SERVICE_ACCOUNT_ID;
 
@@ -40,10 +42,7 @@ test.provider.skipIf(!!SERVICE_ACCOUNT_ID)(
         if (Result.isSuccess(result)) unexpectedTokenId = result.success.id;
         expect(Result.isFailure(result)).toBe(true);
         if (Result.isFailure(result)) {
-          expect(result.failure._tag).toBe("Forbidden");
-          expect(result.failure.message).toContain(
-            "Cannot create a service token. Use the Braintrust UI or a service token instead.",
-          );
+          expect(result.failure._tag).toBe("ServiceTokenRequiresServiceToken");
         }
       }).pipe(
         Effect.ensuring(
@@ -77,7 +76,7 @@ test.provider.skipIf(!SERVICE_ACCOUNT_ID)(
       const name = testName("svc-token", stack.stage);
       const get = (id: string) =>
         ServiceTokens.getServiceTokenByServiceTokenId({ service_token_id: id }).pipe(
-          Effect.catchTag("ResourceNotFound", () => Effect.undefined),
+          Effect.catchTag(["ResourceInaccessible", "NotFound"], () => Effect.undefined),
         );
       const deploy = (name: string) =>
         stack.deploy(

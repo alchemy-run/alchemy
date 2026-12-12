@@ -106,7 +106,7 @@ export const ProjectAutomationProvider = () =>
             project_automation_id: observed.id,
             name: news.name,
             description: news.description,
-            config: news.config as ProjectAutomations.UpdateProjectAutomationRequestConfig,
+            config: news.config,
           });
         }),
         delete: Effect.fn(function* ({ output }) {

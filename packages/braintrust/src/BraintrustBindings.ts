@@ -12,6 +12,7 @@
 import {
   Credentials,
   CredentialsFromEnv,
+  validateCredentials,
   DEFAULT_API_BASE_URL,
 } from "@distilled.cloud/braintrust/Credentials";
 import { orDieCredentialsUnavailable } from "alchemy/Auth/Resolve";
@@ -38,14 +39,18 @@ const deployCredentials = Effect.gen(function* () {
   const resolve = Option.isSome(ambient)
     ? ambient.value
     : yield* Credentials.pipe(Effect.provide(CredentialsFromEnv));
-  return yield* resolve;
+  return yield* resolve.pipe(Effect.flatMap(validateCredentials));
 });
 
 /**
  * Binds Braintrust credentials (`BRAINTRUST_API_KEY` and `BRAINTRUST_API_URL`)
  * onto the current host at deploy time and returns an `authorize` helper that
  * provides `@distilled.cloud/braintrust/Credentials` + `FetchHttpClient` at
- * runtime.
+ * runtime. By default the host receives the deploy key's full privileges.
+ * A binding limits the client API only. Provide a separate scoped service
+ * account key via `fromApiKey` around host initialization for least privilege.
+ * The deployment key may lack permission to mint tokens, and a new token
+ * for the same account would inherit that account's permissions.
  */
 export const bindBraintrust = Effect.gen(function* () {
   let apiKey: Output.Output<Redacted.Redacted<string>, never> = output(Redacted.make(""));
@@ -63,10 +68,10 @@ export const bindBraintrust = Effect.gen(function* () {
   const credentials = Effect.gen(function* () {
     const resolvedBaseUrl = yield* boundBaseUrl;
     const rawKey = yield* boundKey;
-    return {
-      apiKey: Redacted.isRedacted(rawKey) ? rawKey : Redacted.make(String(rawKey)),
+    return yield* validateCredentials({
+      apiKey: Redacted.isRedacted(rawKey) ? rawKey : Redacted.make(rawKey ?? ""),
       apiBaseUrl: resolvedBaseUrl || DEFAULT_API_BASE_URL,
-    };
+    }).pipe(Effect.orDie);
   });
 
   const services = Layer.mergeAll(Layer.succeed(Credentials, credentials), FetchHttpClient.layer);

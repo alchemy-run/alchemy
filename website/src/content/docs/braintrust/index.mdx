@@ -58,6 +58,22 @@ export default Alchemy.Stack(
 );
 ```
 
+## Send a trace from a Worker
+
+Use a [scoped credential](/braintrust/setup#scope-runtime-access) for the Worker. During initialization, bind the project once. Call the resulting function in the request handler after classifying a ticket. This example logs the outcome without storing ticket text.
+
+```typescript
+// Inside the Worker initialization effect, with the project from the stack
+const log = yield* Braintrust.Logs.Insert(project);
+
+// Inside the request handler
+yield* log({
+  events: [{ input: { channel: "email" }, output: { category: "billing" } }],
+});
+```
+
+Supply the HTTP implementation to the initialization effect with `Effect.provide(logWriter)` using the layer from [Setup](/braintrust/setup#scope-runtime-access). The host receives one Braintrust credential shared by its bindings.
+
 ## Out of scope
 
 - **Organizations & Users** (`organizations`, `users`) — pre-existing account root and read-only identity lookups with no create/delete lifecycle.

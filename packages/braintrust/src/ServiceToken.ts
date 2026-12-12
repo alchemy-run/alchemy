@@ -30,10 +30,14 @@ export type ServiceToken = Resource<
  *
  * Service tokens are immutable; changing any property replaces the token.
  *
+ * Braintrust returns the key only once. If creation succeeds but the stack
+ * cannot save state, revoke the orphaned credential before redeploying.
+ *
  * @see https://www.braintrust.dev/docs/api-reference/service-tokens/create-service-token
  *
  * ### Creating a ServiceToken
  * ```typescript
+ * const serviceAccountId = yield* Config.String("BRAINTRUST_SERVICE_ACCOUNT_ID");
  * const token = yield* Braintrust.ServiceToken("WorkerToken", {
  *   name: "eval-worker-token",
  *   service_account_id: serviceAccountId,

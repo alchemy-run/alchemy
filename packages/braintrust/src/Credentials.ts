@@ -1,4 +1,4 @@
-import { Credentials } from "@distilled.cloud/braintrust/Credentials";
+import { Credentials, validateCredentials } from "@distilled.cloud/braintrust/Credentials";
 import { lazyCredentials } from "alchemy/Auth/Resolve";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,10 +22,12 @@ export {
 export const fromAuthProvider = () =>
   Layer.effect(
     Credentials,
-    lazyCredentials<BraintrustResolvedCredentials>()(BRAINTRUST_AUTH_PROVIDER_NAME, (creds) => ({
-      apiKey: creds.apiKey,
-      apiBaseUrl: creds.apiBaseUrl,
-    })).pipe(Effect.map(Effect.orDie)),
+    lazyCredentials<BraintrustResolvedCredentials>()(
+      BRAINTRUST_AUTH_PROVIDER_NAME,
+      (creds) => creds,
+    ).pipe(
+      Effect.map((resolve) => resolve.pipe(Effect.flatMap(validateCredentials), Effect.orDie)),
+    ),
   );
 
 /**
