@@ -49,7 +49,7 @@ export default Alchemy.Stack(
 
 `web.domain` and `web.clientId` are what an Auth0 SDK in your frontend needs. A `regular_web` or `non_interactive` application also has a `clientSecret`, kept `Redacted`, which you pass to the server that uses it.
 
-`appType` is `spa`, `regular_web`, `native` or `non_interactive`. Every setting updates in place.
+`appType` is `spa`, `regular_web`, `native`, `non_interactive`, or `resource_server` for an API's own application (below). Every setting updates in place except `resourceServerIdentifier`.
 
 ## Declare an API
 
@@ -90,6 +90,20 @@ yield* Auth0.ClientGrant("WorkerReadsOrders", {
 The service then posts its client ID and secret to `https://{tenant domain}/oauth/token` with `audience` set to the API's identifier, and gets a token carrying `read:orders`. Changing `scope` updates the grant; a new application or API replaces it.
 
 When the caller is a runtime you deploy, `Auth0.GetAccessToken` creates its application and grant for you: see [`examples/auth0-service-to-service`](https://github.com/alchemy-run/alchemy/tree/main/examples/auth0-service-to-service), where one Worker calls another.
+
+## Let your API call another API for its user
+
+An API that calls another API on behalf of the user who called it uses its own application: a `resource_server` client tied to the API by `resourceServerIdentifier`. `tokenExchange` lets that application exchange the user's access token for a token for the other API, keeping the user's identity (On-Behalf-Of token exchange):
+
+```typescript title="alchemy.run.ts"
+const ordersClient = yield* Auth0.Client("OrdersClient", {
+  appType: "resource_server",
+  resourceServerIdentifier: orders.identifier,
+  tokenExchange: { allow_any_profile_of_type: ["on_behalf_of_token_exchange"] },
+});
+```
+
+Changing `resourceServerIdentifier` replaces the application. Removing `tokenExchange` turns the exchange off. Auth0 refuses `grantTypes` on a `resource_server` application, so leave them out.
 
 ## Sign with a key instead of a secret
 

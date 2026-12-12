@@ -129,3 +129,50 @@ test.provider(
     }),
   { tags, exclusive: auth0Applications, timeout: 120_000 },
 );
+
+test.provider(
+  "an API's client turns On-Behalf-Of token exchange on and off",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployApiClient = (tokenExchange?: Auth0.ClientProps["tokenExchange"]) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const api = yield* Auth0.ResourceServer("OboApi", {
+              scopes: [{ value: "read:orders", description: "Read orders" }],
+            });
+            // A `resource_server` client takes no grant types.
+            const client = yield* Auth0.Client("OboApiClient", {
+              appType: "resource_server",
+              resourceServerIdentifier: api.identifier,
+              ...(tokenExchange !== undefined ? { tokenExchange } : {}),
+            });
+            return { api, client };
+          }),
+        );
+
+      const { api, client } = yield* deployApiClient({
+        allow_any_profile_of_type: ["on_behalf_of_token_exchange"],
+      });
+      expect(client.appType).toEqual("resource_server");
+      expect(client.tokenExchange?.allow_any_profile_of_type).toEqual([
+        "on_behalf_of_token_exchange",
+      ]);
+      const fetched = yield* auth0.getClient({ id: client.clientId });
+      expect(fetched.resource_server_identifier).toEqual(api.identifier);
+      expect(fetched.token_exchange?.allow_any_profile_of_type).toEqual([
+        "on_behalf_of_token_exchange",
+      ]);
+
+      // Removing the prop turns token exchange off, on the same application.
+      const { client: updated } = yield* deployApiClient();
+      expect(updated.clientId).toEqual(client.clientId);
+      const turnedOff = yield* auth0.getClient({ id: client.clientId });
+      expect(turnedOff.token_exchange?.allow_any_profile_of_type ?? []).toEqual([]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(client.clientId)).toEqual("gone");
+    }),
+  { tags, exclusive: auth0Applications, timeout: 120_000 },
+);

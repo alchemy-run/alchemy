@@ -35,8 +35,10 @@ export interface ClientProps {
   /** Free-text description (max 140 characters). */
   description?: string;
   /**
-   * Kind of application: `spa`, `regular_web`, `native` or `non_interactive`
-   * (Machine to Machine).
+   * Kind of application: `spa`, `regular_web`, `native`, `non_interactive`
+   * (Machine to Machine), or `resource_server` (the client of an API, with
+   * `resourceServerIdentifier`). Auth0 refuses `grantTypes` on a
+   * `resource_server` client.
    */
   appType?: ClientAppType;
   /** URLs Auth0 may redirect to after login. */
@@ -97,6 +99,14 @@ export interface ClientProps {
    * replaces the application.
    */
   resourceServerIdentifier?: string;
+  /**
+   * Token exchanges the application may perform, e.g.
+   * `{ allow_any_profile_of_type: ["on_behalf_of_token_exchange"] }` for the
+   * client of an API (`appType: "resource_server"`) that acts for its user:
+   * it exchanges the user's access token for a token for another API.
+   * Removing the prop turns token exchange off.
+   */
+  tokenExchange?: auth0.ClientTokenExchangeConfiguration;
 }
 
 export interface ClientAttributes {
@@ -117,6 +127,8 @@ export interface ClientAttributes {
   callbacks: string[];
   /** Your own metadata, without Alchemy's markers. */
   metadata: Record<string, string>;
+  /** Token exchanges the application may perform. */
+  tokenExchange: auth0.ClientTokenExchangeConfiguration | undefined;
   /** Tenant domain, for SDK configuration (`https://<domain>`). */
   domain: string;
 }
@@ -198,6 +210,23 @@ export type Client = Resource<
  * });
  * ```
  *
+ * ### An API that calls another API for its user
+ * The client of an API (`appType: "resource_server"`) can exchange the
+ * access token a user sent it for a token for another API, keeping the
+ * user's identity (On-Behalf-Of token exchange). It takes no `grantTypes`.
+ *
+ * **Example:** On-Behalf-Of token exchange
+ * ```typescript
+ * const orders = yield* Auth0.ResourceServer("Orders", {
+ *   scopes: [{ value: "read:orders" }],
+ * });
+ * const ordersClient = yield* Auth0.Client("OrdersClient", {
+ *   appType: "resource_server",
+ *   resourceServerIdentifier: orders.identifier,
+ *   tokenExchange: { allow_any_profile_of_type: ["on_behalf_of_token_exchange"] },
+ * });
+ * ```
+ *
  * ### Metadata
  * **Example:** Metadata an Action reads
  * ```typescript
@@ -251,6 +280,7 @@ type ClientSettings = Partial<
     | "mobile"
     | "native_social_login"
     | "addons"
+    | "token_exchange"
   >
 >;
 
@@ -264,6 +294,7 @@ const toAttrs = (client: ObservedClient, domain: string): ClientAttributes => ({
   grantTypes: [...(client.grant_types ?? [])],
   callbacks: [...(client.callbacks ?? [])],
   metadata: userMetadata(client.client_metadata),
+  tokenExchange: client.token_exchange,
   domain,
 });
 
@@ -293,12 +324,14 @@ const desiredSettings = (news: ClientProps, name: string): ClientSettings => {
   set("mobile", news.mobile);
   set("native_social_login", news.nativeSocialLogin);
   set("addons", news.addons);
+  set("token_exchange", news.tokenExchange);
   return settings;
 };
 
 /**
- * Lists a prop used to manage and no longer sets: they are cleared, so
- * removing `callbacks` from the props removes the callbacks.
+ * Settings a prop used to manage and no longer sets are cleared: removing
+ * `callbacks` from the props removes the callbacks, and removing
+ * `tokenExchange` turns token exchange off.
  */
 const clearedSettings = (news: ClientProps, olds: ClientProps | undefined): ClientSettings => {
   const cleared: ClientSettings = {};
@@ -312,6 +345,9 @@ const clearedSettings = (news: ClientProps, olds: ClientProps | undefined): Clie
   ] as const;
   for (const [prop, field] of lists) {
     if (olds[prop] !== undefined && news[prop] === undefined) cleared[field] = [];
+  }
+  if (olds.tokenExchange !== undefined && news.tokenExchange === undefined) {
+    cleared.token_exchange = { allow_any_profile_of_type: [] };
   }
   return cleared;
 };
