@@ -72,6 +72,8 @@ export const checkHttpStateStoreAuth = (
             (!error.response ||
               // worker can 404 for a bit on first deploy
               error.response.status === 404 ||
+              // Cloudflare's edge can answer 409 without invoking the worker
+              error.response.status === 409 ||
               error.response.status >= 500)),
         // Bounded: a store that 404s/500s forever is a hard failure, not
         // something to spin on until the process is killed. The store retries
@@ -228,6 +230,13 @@ export const makeHttpStateStore = ({ url, authToken, transformClient, id }: Http
  * - 408 (request timeout) and 429 (rate limit)
  * - 404, which is normal in the seconds after a worker is first
  *   deployed and the route hasn't propagated yet
+ * - 409, which Cloudflare's edge can answer without invoking the store
+ *   Worker. Seen on the first plan after `alchemy state bootstrap` adopted
+ *   a store: the Worker logged every request of the plan's read burst as
+ *   200, and the client still got one 409. The store's own 409 refuses
+ *   only reads and writes of the legacy bootstrap stack, which this client
+ *   never makes. A retried write is safe: every write is an idempotent PUT
+ *   or DELETE.
  * - every 5xx
  *
  * Anything else (400/401/403/etc.) is a real client-side problem and
@@ -239,7 +248,7 @@ const isTransient = (e: any): boolean => {
   if (e?._tag !== "HttpClientError") return false;
   const status: number | undefined = e.response?.status;
   if (status == null) return true;
-  if (status === 404 || status === 408 || status === 429) return true;
+  if (status === 404 || status === 408 || status === 409 || status === 429) return true;
   return status >= 500 && status < 600;
 };
 
