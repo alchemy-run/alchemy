@@ -10,15 +10,18 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { BlobStoreError, type BlobStoreShape } from "../src/BlobStore.ts";
 import { runCompactJob } from "../src/Jobs/Compact.ts";
-import { snapshotStream } from "../src/Jobs/Fork.ts";
+import { backfillForkPackKeys, snapshotStream } from "../src/Jobs/Fork.ts";
 import {
   beginGcRun,
   flushPendingDeletes,
+  GC_SWEEP_CUTOFF_KEY,
+  pendingPackDeletes,
   stepGc,
   type GcJobOptions,
   type GcRunState,
   type PendingDelete,
 } from "../src/Jobs/Gc.ts";
+import { StoreError } from "../src/Protocol/Store.ts";
 import { makeObjectStore } from "../src/Store/ObjectStore.ts";
 import { initRepoSchema, makeSqlClient, type SqlClient } from "../src/Store/Sql.ts";
 
@@ -563,6 +566,268 @@ describe.skipIf(!gitAvailable)("garbage collection", () => {
         const content = await run(forkStore.readContent(row.oid as never));
         expect(Buffer.from(content).equals(Buffer.from(byOid.get(row.oid)!))).toBe(true);
       }
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("keeps what an oversize tree reaches in the mark when reading it fails", async () => {
+    const s = await setup();
+    try {
+      git(s.repo, "branch", "-q", "-D", "feature");
+      git(s.repo, "tag", "-d", "v-feature");
+      const tips = await run(setRefs(s.sql, s.repo));
+      // main's root tree, held in R2 like an oversize tree: the mark reads it asynchronously.
+      const tree = git(s.repo, "rev-parse", "main^{tree}");
+      const zdata = new Uint8Array(deflateSync(s.all.find((o) => o.oid === tree)!.content));
+      await run(s.blobs.blobs.put(`repo1/objects/${tree}`, zdata));
+      await run(
+        s.sql.run(
+          `UPDATE objects SET location = 'r2', zdata = NULL, r2_key = ? WHERE oid = ?`,
+          `repo1/objects/${tree}`,
+          tree,
+        ),
+      );
+      let failures = 0;
+      const options: GcJobOptions = {
+        ...s.options,
+        readContent: (oid) =>
+          oid === tree && failures++ === 0
+            ? Effect.fail(StoreError.make({ reason: "R2 unavailable" }))
+            : s.options.readContent(oid),
+      };
+      // The alarm saves the state only after a step that succeeded.
+      let saved = JSON.stringify(
+        await run(beginGcRun(options, { runId: "r", reason: "t", graceMs: 0 })),
+      );
+      for (let i = 0; i < 10_000; i++) {
+        const state = JSON.parse(saved) as GcRunState;
+        const exit = await Effect.runPromiseExit(stepGc(options, state, [], s.clock.now + 1));
+        if (exit._tag === "Failure") continue;
+        saved = JSON.stringify(state);
+        if (exit.value._tag === "finished") break;
+      }
+      await s.assertIntact(tips);
+      expect(failures).toBeGreaterThanOrEqual(2);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("keeps an object a long push deduplicated against before it became a candidate", async () => {
+    const s = await setup();
+    try {
+      git(s.repo, "branch", "-q", "-D", "feature");
+      git(s.repo, "tag", "-d", "v-feature");
+      const keep = reachable(s.repo, await run(setRefs(s.sql, s.repo)));
+      const reused = s.all.find(
+        (o) => !keep.has(o.oid) && o.type === 3 && o.content.length < 50_000,
+      )!;
+      // A push older than the barrier's 30 minutes (so the barrier does not wait for it)
+      // stages a pack carrying an object the repository already has: the row is reused.
+      await run(
+        s.sql.run(
+          `INSERT INTO pushes (push_id, started_at, state) VALUES ('slow', ?, 'staging')`,
+          s.clock.now,
+        ),
+      );
+      await run(
+        s.store.insertStagedBatch("slow", [
+          {
+            oid: reused.oid as never,
+            type: 3 as never,
+            size: reused.content.length,
+            zdata: new Uint8Array(deflateSync(reused.content)),
+          },
+        ]),
+      );
+      await gcRun(s, HOUR);
+      s.clock.now += 2 * HOUR;
+      await gcRun(s, HOUR);
+      expect((await s.presentOids()).has(reused.oid)).toBe(true);
+      // Once the push is gone, the next run deletes it.
+      await run(s.sql.run(`DELETE FROM pushes WHERE push_id = 'slow'`));
+      await gcRun(s, HOUR);
+      expect((await s.presentOids()).has(reused.oid)).toBe(false);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("keeps what a recent unreachable object reaches, whatever its own first-seen time", async () => {
+    const s = await setup();
+    try {
+      const featureTip = git(s.repo, "rev-parse", "feature");
+      git(s.repo, "branch", "-q", "-D", "feature");
+      git(s.repo, "tag", "-d", "v-feature");
+      await run(setRefs(s.sql, s.repo));
+      await gcRun(s, HOUR);
+      // A push points at the old tip between runs: the tip leaves the candidate list, the
+      // objects under it do not.
+      expect(await run(s.store.missingObjects([featureTip as never], "p"))).toEqual([]);
+      s.clock.now += 2 * HOUR;
+      const second = await gcRun(s, HOUR);
+      expect(second.stats.deletedObjects).toBeGreaterThan(0);
+      await s.assertIntact([featureTip]);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("reports a due candidate missing to a push while a sweep may be deleting its closure", async () => {
+    const s = await setup();
+    try {
+      const featureTip = git(s.repo, "rev-parse", "feature");
+      git(s.repo, "branch", "-q", "-D", "feature");
+      git(s.repo, "tag", "-d", "v-feature");
+      await run(setRefs(s.sql, s.repo));
+      await gcRun(s, HOUR);
+      s.clock.now += 2 * HOUR;
+      await run(
+        s.sql.run(
+          `INSERT INTO config (key, value) VALUES (?, ?)`,
+          GC_SWEEP_CUTOFF_KEY,
+          String(s.clock.now - HOUR),
+        ),
+      );
+      expect(await run(s.store.missingObjects([featureTip as never], "p"))).toEqual([featureTip]);
+      await run(s.sql.run(`DELETE FROM config WHERE key = ?`, GC_SWEEP_CUTOFF_KEY));
+      expect(await run(s.store.missingObjects([featureTip as never], "p"))).toEqual([]);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("fences a push writing an oversize object's key again against its queued delete", async () => {
+    const s = await setup();
+    try {
+      const content = randomBytes(1_500_000);
+      const oid = execFileSync("git", ["hash-object", "--stdin"], { input: content })
+        .toString()
+        .trim();
+      const zdata = new Uint8Array(deflateSync(content));
+      const key = `repo1/objects/${oid}`;
+      // An earlier copy GC deleted: its row is gone, its key queued and due.
+      await run(s.blobs.blobs.put(key, zdata));
+      const pending: Array<PendingDelete> = [
+        { key, after: s.clock.now - 1, size: zdata.length, ref: { kind: "object", oid } },
+      ];
+      let release!: () => void;
+      let started!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const putStarted = new Promise<void>((resolve) => (started = resolve));
+      const gated: BlobStoreShape = {
+        ...s.blobs.blobs,
+        put: (k, input, options) =>
+          Effect.gen(function* () {
+            yield* s.blobs.blobs.put(k, input, options);
+            started();
+            yield* Effect.promise(() => gate);
+          }),
+      };
+      const store = makeObjectStore({ sql: s.sql, blobs: gated, repoId: "repo1" });
+      const staging = run(
+        store.insertStagedBatch("p", [
+          { oid: oid as never, type: 3 as never, size: content.length, zdata },
+        ]),
+      );
+      await putStarted;
+      const flushed = await run(flushPendingDeletes(s.options, pending));
+      expect(flushed.deleted).toBe(0);
+      expect(flushed.kept.length).toBe(1);
+      release();
+      await staging;
+      expect(s.blobs.store.has(key)).toBe(true);
+      // At the next flush the row protects it.
+      expect((await run(flushPendingDeletes(s.options, flushed.kept))).deleted).toBe(0);
+      expect(s.blobs.store.has(key)).toBe(true);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("deletes packs a merge unreferenced through the queue: never under rows or forks", async () => {
+    const s = await setup();
+    try {
+      const [pack] = await run(
+        s.sql.all<{ pack_id: string }>(
+          `SELECT DISTINCT pack_id FROM objects WHERE location = 'pack' LIMIT 1`,
+        ),
+      );
+      const key = `repo1/packs/pack-${pack!.pack_id}.pack`;
+      const pending = pendingPackDeletes("repo1", [{ key, size: 1 }], s.clock.now - 1);
+      expect(pending[0]!.ref).toEqual({ kind: "pack", packId: pack!.pack_id });
+      expect(
+        pendingPackDeletes("repo1", [{ key: "repo1/incoming/01XYZ.pack", size: 1 }], 0)[0]!.ref,
+      ).toEqual({ kind: "pack", packId: "wire-01XYZ" });
+      let flushed = await run(flushPendingDeletes(s.options, pending));
+      expect(flushed.deleted).toBe(0);
+      expect(s.blobs.store.has(key)).toBe(true);
+      // The merge's row flip.
+      await run(
+        s.sql.run(`UPDATE objects SET pack_id = 'merged' WHERE pack_id = ?`, pack!.pack_id),
+      );
+      s.control.forks = 1;
+      flushed = await run(flushPendingDeletes(s.options, pending));
+      expect(flushed.deleted).toBe(0);
+      s.control.forks = 0;
+      flushed = await run(flushPendingDeletes(s.options, flushed.kept));
+      expect(flushed.deleted).toBe(1);
+      expect(s.blobs.store.has(key)).toBe(false);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  it("repairs a fork made before fork pack rows named their parent's pack", async () => {
+    const s = await setup("parent1");
+    try {
+      const packRows = await run(
+        s.sql.all<{
+          oid: string;
+          type: number;
+          size: number;
+          zsize: number;
+          pack_id: string;
+          pack_offset: number;
+        }>(`SELECT * FROM objects WHERE location = 'pack'`),
+      );
+      expect(packRows.length).toBeGreaterThan(0);
+      const fork = makeSql();
+      await run(initRepoSchema(fork));
+      // What the snapshot copied before the fix: the pack id, no key.
+      for (const row of packRows)
+        await run(
+          fork.run(
+            `INSERT INTO objects (oid, type, size, zsize, location, pack_id, pack_offset)
+             VALUES (?, ?, ?, ?, 'pack', ?, ?)`,
+            row.oid,
+            row.type,
+            row.size,
+            row.zsize,
+            row.pack_id,
+            row.pack_offset,
+          ),
+        );
+      const forkStore = makeObjectStore({ sql: fork, blobs: s.blobs.blobs, repoId: "fork1" });
+      const broken = await Effect.runPromiseExit(forkStore.readContent(packRows[0]!.oid as never));
+      expect(broken._tag).toBe("Failure");
+      const repair = () =>
+        run(
+          backfillForkPackKeys({
+            sql: fork,
+            blobs: s.blobs.blobs,
+            repoId: "fork1",
+            parentRepoId: "parent1",
+          }),
+        );
+      expect((await repair()).length).toBe(new Set(packRows.map((row) => row.pack_id)).size);
+      const byOid = new Map(s.all.map((object) => [object.oid, object.content]));
+      for (const row of packRows) {
+        const content = await run(forkStore.readContent(row.oid as never));
+        expect(Buffer.from(content).equals(Buffer.from(byOid.get(row.oid)!))).toBe(true);
+      }
+      expect(await repair()).toEqual([]);
     } finally {
       s.cleanup();
     }

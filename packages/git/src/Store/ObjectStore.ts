@@ -163,9 +163,91 @@ export const freshenSync = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): vo
   if (raw.exec(`SELECT 1 FROM gc_candidates LIMIT 1`).toArray().length === 0) return;
   for (let at = 0; at < oids.length; at += 100) {
     const part = oids.slice(at, at + 100);
-    raw.exec(`DELETE FROM gc_candidates WHERE oid IN (${part.map(() => "?").join(", ")})`, ...part);
+    const list = part.map(() => "?").join(", ");
+    // Its closure is kept too: a run in progress marks it before it
+    // deletes anything else (a run that starts later clears the queue and
+    // keeps the closure of every recent candidate).
+    raw.exec(
+      `INSERT OR IGNORE INTO gc_queue (oid) SELECT oid FROM gc_candidates WHERE oid IN (${list})`,
+      ...part,
+    );
+    raw.exec(`DELETE FROM gc_candidates WHERE oid IN (${list})`, ...part);
   }
 };
+
+/**
+ * Oids of `oids` that a GC sweep in progress may have partly deleted: due
+ * candidates (first seen unreachable at or before the sweep's cutoff) that
+ * nothing marked or kept. Some of what they reach may be gone already, so
+ * a caller that would make one reachable without its closure (a ref write,
+ * a push's connectivity check) treats it as missing. Empty when no sweep
+ * is running.
+ */
+export const doomedSync = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): Set<string> => {
+  const doomed = new Set<string>();
+  if (oids.length === 0) return doomed;
+  const cutoff = raw
+    .exec<{ value: string }>(`SELECT value FROM config WHERE key = 'gc_sweep_cutoff'`)
+    .toArray()[0]?.value;
+  if (cutoff === undefined) return doomed;
+  for (let at = 0; at < oids.length; at += 99) {
+    const part = oids.slice(at, at + 99);
+    for (const row of raw
+      .exec<{ oid: string }>(
+        `SELECT c.oid FROM gc_candidates c
+          WHERE c.oid IN (${part.map(() => "?").join(", ")}) AND c.first_seen <= ?
+            AND NOT EXISTS (SELECT 1 FROM gc_mark m WHERE m.oid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM gc_keep k WHERE k.oid = c.oid)`,
+        ...part,
+        Number(cutoff),
+      )
+      .toArray())
+      doomed.add(row.oid);
+  }
+  return doomed;
+};
+
+/**
+ * R2 keys being written by this isolate (oversize objects: their key is
+ * the oid's, so a push can write one that GC queued for deletion) and keys
+ * GC is deleting. A writer waits out a delete of its key, and a deleter
+ * skips a key being written; together with the row check before a delete
+ * (Jobs/Gc.ts `flushPendingDeletes`) and the row insert after a write,
+ * neither can undo the other. Module state: every write and delete of a
+ * repository's keys runs in its Durable Object's isolate.
+ */
+const keysWriting = new Map<string, number>();
+const keysDeleting = new Set<string>();
+
+/** Claims `keys` for deletion, minus any being written; release with {@link releaseKeysForDelete}. */
+export const claimKeysForDelete = (keys: ReadonlyArray<string>): Array<string> => {
+  const claimed = keys.filter((key) => !keysWriting.has(key) && !keysDeleting.has(key));
+  for (const key of claimed) keysDeleting.add(key);
+  return claimed;
+};
+
+export const releaseKeysForDelete = (keys: ReadonlyArray<string>): void => {
+  for (const key of keys) keysDeleting.delete(key);
+};
+
+/** Runs `effect` (an R2 write of `key` and the row that references it) with the key claimed for writing. */
+const withKeyWrite = <A, E, R>(
+  key: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    while (keysDeleting.has(key)) yield* Effect.sleep(10);
+    keysWriting.set(key, (keysWriting.get(key) ?? 0) + 1);
+    return yield* effect.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          const n = (keysWriting.get(key) ?? 1) - 1;
+          if (n === 0) keysWriting.delete(key);
+          else keysWriting.set(key, n);
+        }),
+      ),
+    );
+  });
 
 export interface StagedObject {
   readonly oid: Oid;
@@ -553,17 +635,25 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
     if (object.zdata.byteLength > R2_OFFLOAD_THRESHOLD) {
       // R2 write FIRST, then the metadata row — a crash between the two
       // leaves only a harmless content-addressed R2 orphan.
+      // The key is the oid's: GC may have queued it for deletion when it
+      // deleted an earlier copy, so the write and its row are fenced
+      // against that delete ({@link withKeyWrite}).
       const key = objectKey(repoId, object.oid);
-      yield* runBlob(blobs.put(key, object.zdata), `blob put ${key}`);
-      yield* sql.run(
-        `INSERT OR IGNORE INTO objects (oid, type, size, zsize, location, zdata, r2_key, staged_push)
-           VALUES (?, ?, ?, ?, 'r2', NULL, ?, ?)`,
-        object.oid,
-        object.type,
-        object.size,
-        object.zdata.byteLength,
+      yield* withKeyWrite(
         key,
-        pushId,
+        Effect.gen(function* () {
+          yield* runBlob(blobs.put(key, object.zdata), `blob put ${key}`);
+          yield* sql.run(
+            `INSERT OR IGNORE INTO objects (oid, type, size, zsize, location, zdata, r2_key, staged_push)
+               VALUES (?, ?, ?, ?, 'r2', NULL, ?, ?)`,
+            object.oid,
+            object.type,
+            object.size,
+            object.zdata.byteLength,
+            key,
+            pushId,
+          );
+        }),
       );
     } else {
       yield* sql.run(
@@ -1001,12 +1091,15 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
         }
         // One transaction with the freshening: a GC sweep either deleted an
         // object first (it is reported missing) or keeps it for this push
-        // (Jobs/Gc.ts).
+        // (Jobs/Gc.ts). One the sweep in progress may have partly deleted
+        // (its closure) is reported missing too, and the client resends it.
         const present = yield* sql.transactionSync((raw) => {
-          freshenSync(raw, unique);
+          const doomed = doomedSync(raw, unique);
+          const usable = doomed.size === 0 ? unique : unique.filter((oid) => !doomed.has(oid));
+          freshenSync(raw, usable);
           const found = new Set<string>();
-          for (let at = 0; at < unique.length; at += 99) {
-            const part = unique.slice(at, at + 99);
+          for (let at = 0; at < usable.length; at += 99) {
+            const part = usable.slice(at, at + 99);
             for (const row of raw
               .exec<{ oid: string }>(
                 `SELECT oid FROM objects WHERE oid IN (${part.map(() => "?").join(", ")}) AND (${LIVE_OBJECTS} OR staged_push = ?)`,

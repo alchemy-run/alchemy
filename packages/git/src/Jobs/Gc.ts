@@ -21,16 +21,21 @@ import * as Stream from "effect/Stream";
  * 2. **candidates** — every live object not marked is recorded in
  *    `gc_candidates` with the time it was first seen unreachable. An object
  *    already a candidate keeps its time; a marked one is dropped.
- * 3. **barrier** — waits for every push that started before the candidate
+ * 3. **protect** — walks from every candidate not yet due (first seen
+ *    unreachable less than the grace period ago) into `gc_keep`: what a
+ *    recent object reaches is kept as long as it is, whatever its own
+ *    first-seen time (git keeps recent objects' closures the same way).
+ * 4. **barrier** — waits for every push that started before the candidate
  *    list was complete to commit or abort (see "races" below).
- * 4. **sweep** — deletes, in synchronous batches, candidates first seen
- *    unreachable at least the grace period ago and still not marked.
- * 5. **repack** — rewrites each pack that the sweep left with dead bytes,
+ * 5. **sweep** — deletes, in synchronous batches, candidates first seen
+ *    unreachable at least the grace period ago (and before the oldest push
+ *    still staging started), still not marked and not kept.
+ * 6. **repack** — rewrites each pack that the sweep left with dead bytes,
  *    streaming only the live entries into a new pack; the old one is
  *    deleted later.
- * 6. **reconcile** — lists the repository's R2 prefixes and queues blobs no
+ * 7. **reconcile** — lists the repository's R2 prefixes and queues blobs no
  *    row references (left by a crash or an aborted push) for deletion.
- * 7. **finish** — clears the mark tables and records what was freed.
+ * 8. **finish** — clears the mark tables and records what was freed.
  *
  * **The grace period.** An object is deleted only when two marks at least
  * the grace period apart (14 days by default, like `git gc`'s prune expiry)
@@ -55,15 +60,23 @@ import * as Stream from "effect/Stream";
  *   ({@link freshenSync}: staging a batch, and the connectivity check). A
  *   candidate that was deleted first is simply missing, and the push is
  *   refused with git's `missing necessary objects` (the client retries
- *   with the object); a push that relied on it first keeps it out of this
- *   run's sweep.
- * - *A push started before the candidate list was complete* could have
- *   freshened an object before it became a candidate; the barrier waits for
- *   such pushes to finish, and their tips are then caught up by the sweep.
+ *   with the object); a push that relied on it first keeps it, and
+ *   everything it reaches, out of this run's sweep (the freshened object is
+ *   queued for marking). One the sweep in progress may already have partly
+ *   deleted ({@link GC_SWEEP_CUTOFF_KEY}) is reported missing instead, and
+ *   a REST ref write refuses it.
+ * - *A push started before an object (again) became a candidate* could
+ *   have deduplicated against it with nothing taking it off the list later:
+ *   only candidates first seen before the oldest push still staging started
+ *   are deleted (a crashed push holds that until the staging GC reaps it),
+ *   and the barrier waits for such pushes so the sweep can catch up their
+ *   tips.
  * - *A fetch or bundle cut planned before an object was deleted* still
  *   reads from R2: pack and oversize-object bytes are deleted
  *   {@link GC_DELETE_DELAY_MS} after the rows that referenced them, and
- *   only after re-checking that no row references them again.
+ *   only after re-checking that no row references them again. A push that
+ *   writes an oversize object's key again (it is the oid's) is fenced
+ *   against that delete in the isolate.
  * - *Forks* copy their parent's rows, and the copies point at the parent's
  *   R2 bytes. While a repository has forks, the R2 keys its GC frees stay
  *   queued (rows are still deleted: the fork has its own copies), and are
@@ -85,11 +98,12 @@ import {
   incomingPrefix,
   objectsPrefix,
   packKey,
+  packIdOfKey,
   packKeyOf,
   packsPrefix,
   WIRE_PACK_PREFIX,
 } from "../Store/Keys.ts";
-import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
+import { claimKeysForDelete, LIVE_OBJECTS, releaseKeysForDelete } from "../Store/ObjectStore.ts";
 import type { SqlClient } from "../Store/Sql.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -135,7 +149,22 @@ export const GC_REWRITE_PAGE = 2_000;
 // State
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type GcPhase = "mark" | "candidates" | "barrier" | "sweep" | "repack" | "reconcile";
+export type GcPhase =
+  | "mark"
+  | "candidates"
+  | "protect"
+  | "barrier"
+  | "sweep"
+  | "repack"
+  | "reconcile";
+
+/**
+ * `config` key holding the cutoff of the sweep in progress (absent when no
+ * sweep is running): a candidate first seen unreachable at or before it may
+ * already be partly deleted. Read synchronously by {@link freshenSync}'s
+ * callers, which must not make such an object reachable again.
+ */
+export const GC_SWEEP_CUTOFF_KEY = "gc_sweep_cutoff";
 
 /** What a run has done so far (and, once finished, in total). */
 export interface GcStats {
@@ -171,6 +200,12 @@ export interface GcRunState {
   phase: GcPhase;
   /** Set when the candidate list was complete (the barrier's horizon). */
   candidatesAt?: number;
+  /**
+   * Candidates first seen unreachable at or before this time are due (set
+   * when the protect phase starts: `now - graceMs`). Later ones, and
+   * everything they reach, are kept this run.
+   */
+  cutoff?: number;
   /** Keyset cursor of the candidate scan. */
   cursor?: string;
   /** Packs to consider for rewriting, and how far the repack has got. */
@@ -321,15 +356,26 @@ const unmarkedRoots = (raw: cf.SqlStorage): Array<string> =>
     .toArray()
     .map((row) => row.oid);
 
-/** Oids of `oids` already marked. */
-const markedAmong = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): Set<string> => {
+/**
+ * Oids of `oids` already marked (`gc_mark`), or, with `keep`, marked or
+ * kept (`gc_keep`, the closure of recent unreachable objects).
+ */
+const markedAmong = (
+  raw: cf.SqlStorage,
+  oids: ReadonlyArray<string>,
+  keep = false,
+): Set<string> => {
   const marked = new Set<string>();
-  for (let at = 0; at < oids.length; at += 100) {
-    const part = oids.slice(at, at + 100);
+  for (let at = 0; at < oids.length; at += 49) {
+    const part = oids.slice(at, at + 49);
+    const list = part.map(() => "?").join(", ");
     for (const row of raw
       .exec<{ oid: string }>(
-        `SELECT oid FROM gc_mark WHERE oid IN (${part.map(() => "?").join(", ")})`,
+        keep
+          ? `SELECT oid FROM gc_mark WHERE oid IN (${list}) UNION SELECT oid FROM gc_keep WHERE oid IN (${list})`
+          : `SELECT oid FROM gc_mark WHERE oid IN (${list})`,
         ...part,
+        ...(keep ? part : []),
       )
       .toArray())
       marked.add(row.oid);
@@ -339,7 +385,7 @@ const markedAmong = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): Set<strin
 
 const insertMany = (
   raw: cf.SqlStorage,
-  table: "gc_mark" | "gc_queue",
+  table: "gc_mark" | "gc_keep" | "gc_queue",
   oids: ReadonlyArray<string>,
 ) => {
   for (let at = 0; at < oids.length; at += 100) {
@@ -457,7 +503,9 @@ export const beginGcRun = (
 ): Effect.Effect<GcRunState, StoreError> =>
   options.sql.transactionSync((raw) => {
     raw.exec(`DELETE FROM gc_mark`);
+    raw.exec(`DELETE FROM gc_keep`);
     raw.exec(`DELETE FROM gc_queue`);
+    raw.exec(`DELETE FROM config WHERE key = ?`, GC_SWEEP_CUTOFF_KEY);
     raw.exec(
       `INSERT OR IGNORE INTO gc_queue (oid)
            SELECT oid FROM refs
@@ -473,41 +521,56 @@ export const beginGcRun = (
     } satisfies GcRunState;
   });
 
-/** Pops and marks one batch of the queue. Returns false when the queue is empty. */
+/**
+ * Pops and marks one batch of the queue. Returns false when the queue is
+ * empty. In the protect phase the walk records into `gc_keep` instead of
+ * `gc_mark`: the closure of recent unreachable objects, kept this run but
+ * not reachable (so their candidates keep their first-seen times).
+ */
 const markBatch = (options: GcJobOptions, state: GcRunState): Effect.Effect<boolean, StoreError> =>
   Effect.gen(function* () {
     const { sql } = options;
+    const keep = state.phase === "protect";
+    const target = keep ? "gc_keep" : "gc_mark";
     const step = yield* sql.transactionSync((raw) => {
       const popped = raw
         .exec<{ oid: string }>(`SELECT oid FROM gc_queue LIMIT ?`, GC_MARK_BATCH)
         .toArray()
         .map((row) => row.oid);
       if (popped.length === 0) return { empty: true as const, async: [] as Array<MarkRow> };
-      for (let at = 0; at < popped.length; at += 100) {
-        const part = popped.slice(at, at + 100);
-        raw.exec(`DELETE FROM gc_queue WHERE oid IN (${part.map(() => "?").join(", ")})`, ...part);
-      }
-      const already = markedAmong(raw, popped);
+      const already = markedAmong(raw, popped, keep);
       const todo = popped.filter((oid) => !already.has(oid));
       const children: Array<string> = [];
       const done: Array<string> = [];
       const async: Array<MarkRow> = [];
+      const stay = new Set<string>();
       let inflated = 0;
       for (const row of readMarkRows(raw, todo)) {
         if (inflated > GC_MARK_BATCH_BYTES && row.type !== BLOB && row.zdata !== null) {
-          // Over the batch's byte budget: back on the queue for the next batch.
-          raw.exec(`INSERT OR IGNORE INTO gc_queue (oid) VALUES (?)`, row.oid);
+          // Over the batch's byte budget: stays queued for the next batch.
+          stay.add(row.oid);
           continue;
         }
         if (row.zdata !== null) inflated += row.zsize;
         if (childrenSync(raw, row, children)) done.push(row.oid);
-        else async.push(row);
+        else {
+          // Read below. It leaves the queue only once it is marked, so a
+          // failed read or a restart cannot drop it, and the closure under
+          // it, from the walk.
+          async.push(row);
+          stay.add(row.oid);
+        }
       }
-      insertMany(raw, "gc_mark", done);
-      state.stats.marked += done.length;
+      const finished = popped.filter((oid) => !stay.has(oid));
+      for (let at = 0; at < finished.length; at += 100) {
+        const part = finished.slice(at, at + 100);
+        raw.exec(`DELETE FROM gc_queue WHERE oid IN (${part.map(() => "?").join(", ")})`, ...part);
+      }
+      insertMany(raw, target, done);
+      if (!keep) state.stats.marked += done.length;
       if (children.length > 0) {
         const unique = Array.from(new Set(children));
-        const marked = markedAmong(raw, unique);
+        const marked = markedAmong(raw, unique, keep);
         insertMany(
           raw,
           "gc_queue",
@@ -526,10 +589,16 @@ const markBatch = (options: GcJobOptions, state: GcRunState): Effect.Effect<bool
         catch: (error) => StoreError.make({ reason: `gc: ${row.oid}: ${String(error)}` }),
       });
       yield* sql.transactionSync((raw) => {
-        insertMany(raw, "gc_mark", [row.oid]);
-        insertMany(raw, "gc_queue", children);
+        insertMany(raw, target, [row.oid]);
+        raw.exec(`DELETE FROM gc_queue WHERE oid = ?`, row.oid);
+        const marked = markedAmong(raw, children, keep);
+        insertMany(
+          raw,
+          "gc_queue",
+          children.filter((oid) => !marked.has(oid)),
+        );
       });
-      state.stats.marked += 1;
+      if (!keep) state.stats.marked += 1;
     }
     return true;
   });
@@ -602,15 +671,36 @@ const sweepBatch = (
     state.stats.marked += caught.marked;
     if (!caught.complete) return "mark" as const;
     const now = options.now();
-    const cutoff = now - state.graceMs;
+    const cutoff = state.cutoff ?? now - state.graceMs;
+    // From here until the run finishes, a candidate at or before the cutoff
+    // may be partly deleted: callers of `freshenSync` must not make one
+    // reachable again (ObjectStore.ts `doomedSync`).
+    raw.exec(
+      `INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)`,
+      GC_SWEEP_CUTOFF_KEY,
+      String(cutoff),
+    );
+    // A push still staging may have deduplicated against an object before
+    // it (again) became a candidate, without a later freshening to take it
+    // back off the list: only candidates first seen before the oldest such
+    // push started are due. A crashed push holds this until the staging GC
+    // reaps it.
+    const staging = raw
+      .exec<{ at: number | null }>(
+        `SELECT MIN(started_at) AS at FROM pushes WHERE state = 'staging'`,
+      )
+      .toArray()[0]?.at;
     const victims = raw
       .exec<Victim>(
         `SELECT o.oid, o.type, o.location, o.zsize, o.r2_key, o.pack_id
            FROM gc_candidates c JOIN objects o ON o.oid = c.oid
-          WHERE c.first_seen <= ? AND ${LIVE_OBJECTS.replaceAll("staged_push", "o.staged_push")}
+          WHERE c.first_seen <= ? AND c.first_seen < ?
+            AND ${LIVE_OBJECTS.replaceAll("staged_push", "o.staged_push")}
             AND NOT EXISTS (SELECT 1 FROM gc_mark m WHERE m.oid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM gc_keep k WHERE k.oid = c.oid)
           LIMIT ?`,
         cutoff,
+        staging ?? Number.MAX_SAFE_INTEGER,
         GC_SWEEP_BATCH,
       )
       .toArray();
@@ -720,7 +810,6 @@ const rewritePack = (
 
     // Stream: header, then each live entry (fresh typeSize header + its
     // compressed span, read by coalesced ranged GETs), then the trailer.
-    const placements: Array<{ oid: string; offset: number }> = [];
     const hash = makeSha1();
     const header = new Uint8Array(12);
     header.set([0x50, 0x41, 0x43, 0x4b], 0);
@@ -775,7 +864,6 @@ const rewritePack = (
         for (const row of inWindow) {
           const head = encodeTypeSize(row.type as PackEntryType, row.size);
           out.push(emit(head));
-          placements.push({ oid: row.oid, offset: written });
           out.push(
             emit(bytes.subarray(row.pack_offset - start, row.pack_offset - start + row.zsize)),
           );
@@ -799,19 +887,56 @@ const rewritePack = (
       });
     }
     // Repoint the rows, a page per transaction (both packs exist meanwhile).
-    for (let at = 0; at < placements.length; at += GC_REWRITE_PAGE) {
-      const part = placements.slice(at, at + GC_REWRITE_PAGE);
+    // Each row's new offset follows from the rows before it, so no list of
+    // placements is held: the pages are read again in the order written,
+    // after checking that they are still exactly the rows written.
+    const check = makeSha1();
+    check.update(new TextEncoder().encode(`gc\0${packId}\0`));
+    let seen = -1;
+    for (;;) {
+      const page = yield* sql.all<{ oid: string; pack_offset: number }>(
+        `SELECT oid, pack_offset FROM objects
+          WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL AND pack_offset > ?
+          ORDER BY pack_offset LIMIT ?`,
+        packId,
+        seen,
+        GC_REWRITE_PAGE,
+      );
+      if (page.length === 0) break;
+      for (const row of page) check.update(new TextEncoder().encode(row.oid));
+      seen = page[page.length - 1]!.pack_offset;
+    }
+    if (bytesToHex(check.digest()) !== newId) {
+      return yield* StoreError.make({
+        reason: `gc: the rows of ${oldKey} changed while it was rewritten`,
+      });
+    }
+    let offset = 12;
+    let moved = -1;
+    for (;;) {
+      const page = yield* sql.all<PackRow>(
+        `SELECT oid, type, size, zsize, pack_offset FROM objects
+          WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL AND pack_offset > ?
+          ORDER BY pack_offset LIMIT ?`,
+        packId,
+        moved,
+        GC_REWRITE_PAGE,
+      );
+      if (page.length === 0) break;
       yield* sql.transactionSync((raw) => {
-        for (const { oid, offset } of part) {
+        for (const row of page) {
+          offset += encodeTypeSize(row.type as PackEntryType, row.size).length;
           raw.exec(
             `UPDATE objects SET pack_id = ?, pack_offset = ? WHERE oid = ? AND pack_id = ? AND location = 'pack'`,
             newId,
             offset,
-            oid,
+            row.oid,
             packId,
           );
+          offset += row.zsize;
         }
       });
+      moved = page[page.length - 1]!.pack_offset;
       yield* yieldToRequests;
     }
     pending.push({
@@ -916,40 +1041,82 @@ export const flushPendingDeletes = (
     if ((yield* options.forkCount) > 0) return { kept: [...pending], deleted: 0, bytes: 0 };
     const packIds = due.flatMap((entry) => (entry.ref.kind === "pack" ? [entry.ref.packId] : []));
     const oids = due.flatMap((entry) => (entry.ref.kind === "object" ? [entry.ref.oid] : []));
-    const stillPacks = new Set<string>();
-    for (let at = 0; at < packIds.length; at += 100) {
-      const part = packIds.slice(at, at + 100);
-      for (const row of yield* options.sql.all<{ pack_id: string }>(
-        `SELECT DISTINCT pack_id FROM objects WHERE pack_id IN (${part.map(() => "?").join(", ")})`,
-        ...part,
-      ))
-        stillPacks.add(row.pack_id);
-    }
-    const stillObjects = new Set<string>();
-    for (let at = 0; at < oids.length; at += 100) {
-      const part = oids.slice(at, at + 100);
-      for (const row of yield* options.sql.all<{ oid: string }>(
-        `SELECT oid FROM objects WHERE oid IN (${part.map(() => "?").join(", ")})`,
-        ...part,
-      ))
-        stillObjects.add(row.oid);
-    }
-    const deletable = due.filter((entry) =>
-      entry.ref.kind === "pack"
-        ? !stillPacks.has(entry.ref.packId)
-        : entry.ref.kind === "object"
-          ? !stillObjects.has(entry.ref.oid)
-          : true,
-    );
-    for (let at = 0; at < deletable.length; at += 1000) {
-      yield* runR2("gc delete")(
-        options.blobs.delete(deletable.slice(at, at + 1000).map((entry) => entry.key)),
+    // The row check and the claim are one synchronous step: a push that
+    // writes one of these keys again (an oversize object's key is its oid's)
+    // either inserted its row first (the key is kept) or waits for the
+    // delete to finish before it writes (ObjectStore.ts `withKeyWrite`).
+    const claimed = yield* options.sql.transactionSync((raw) => {
+      const stillPacks = new Set<string>();
+      for (let at = 0; at < packIds.length; at += 100) {
+        const part = packIds.slice(at, at + 100);
+        for (const row of raw
+          .exec<{ pack_id: string }>(
+            `SELECT DISTINCT pack_id FROM objects WHERE pack_id IN (${part.map(() => "?").join(", ")})`,
+            ...part,
+          )
+          .toArray())
+          stillPacks.add(row.pack_id);
+      }
+      const stillObjects = new Set<string>();
+      for (let at = 0; at < oids.length; at += 100) {
+        const part = oids.slice(at, at + 100);
+        for (const row of raw
+          .exec<{ oid: string }>(
+            `SELECT oid FROM objects WHERE oid IN (${part.map(() => "?").join(", ")})`,
+            ...part,
+          )
+          .toArray())
+          stillObjects.add(row.oid);
+      }
+      const unreferenced = due.filter((entry) =>
+        entry.ref.kind === "pack"
+          ? !stillPacks.has(entry.ref.packId)
+          : entry.ref.kind === "object"
+            ? !stillObjects.has(entry.ref.oid)
+            : true,
       );
-    }
+      const keys = new Set(claimKeysForDelete(unreferenced.map((entry) => entry.key)));
+      return {
+        deletable: unreferenced.filter((entry) => keys.has(entry.key)),
+        // Being written right now: decided again at the next flush.
+        busy: unreferenced.filter((entry) => !keys.has(entry.key)),
+      };
+    });
+    const { deletable } = claimed;
+    yield* Effect.gen(function* () {
+      for (let at = 0; at < deletable.length; at += 1000) {
+        yield* runR2("gc delete")(
+          options.blobs.delete(deletable.slice(at, at + 1000).map((entry) => entry.key)),
+        );
+      }
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => releaseKeysForDelete(deletable.map((entry) => entry.key)))),
+    );
     return {
-      kept,
+      kept: [...kept, ...claimed.busy],
       deleted: deletable.length,
       bytes: deletable.reduce((sum, entry) => sum + entry.size, 0),
+    };
+  });
+
+/**
+ * Queue entries for pack keys another job unreferenced (a geometric
+ * merge's inputs): deleted by {@link flushPendingDeletes} like GC's own, so
+ * only once no row names the pack and the repository has no forks (a
+ * fork's rows name its parent's packs by key).
+ */
+export const pendingPackDeletes = (
+  repoId: string,
+  keys: ReadonlyArray<{ readonly key: string; readonly size: number }>,
+  after: number,
+): Array<PendingDelete> =>
+  keys.map(({ key, size }) => {
+    const packId = packIdOfKey(repoId, key);
+    return {
+      key,
+      after,
+      size,
+      ref: packId === undefined ? { kind: "orphan" as const } : { kind: "pack" as const, packId },
     };
   });
 
@@ -988,10 +1155,29 @@ export const stepGc = (
         case "candidates": {
           const more = yield* candidateBatch(options, state);
           if (!more) {
-            state.phase = "barrier";
             state.candidatesAt = options.now();
             state.cursor = undefined;
+            // Recent unreachable objects keep everything they reach (git's
+            // "recent objects" rule): a candidate taken off the list by a
+            // push, or one a REST write made reachable between runs, gets a
+            // new first-seen time while what it points at keeps an older
+            // one, and must not lose its closure before it is due itself.
+            const cutoff = state.candidatesAt - state.graceMs;
+            state.cutoff = cutoff;
+            yield* options.sql.transactionSync((raw) => {
+              raw.exec(
+                `INSERT OR IGNORE INTO gc_queue (oid)
+                   SELECT oid FROM gc_candidates WHERE first_seen > ?`,
+                cutoff,
+              );
+            });
+            state.phase = "protect";
           }
+          break;
+        }
+        case "protect": {
+          const more = yield* markBatch(options, state);
+          if (!more) state.phase = "barrier";
           break;
         }
         case "barrier": {
@@ -1040,7 +1226,9 @@ export const stepGc = (
               `DELETE FROM gc_candidates WHERE EXISTS (SELECT 1 FROM gc_mark m WHERE m.oid = gc_candidates.oid)`,
             );
             raw.exec(`DELETE FROM gc_mark`);
+            raw.exec(`DELETE FROM gc_keep`);
             raw.exec(`DELETE FROM gc_queue`);
+            raw.exec(`DELETE FROM config WHERE key = ?`, GC_SWEEP_CUTOFF_KEY);
             return (
               raw.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM gc_candidates`).toArray()[0]?.n ??
               0

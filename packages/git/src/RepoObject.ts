@@ -65,10 +65,16 @@ import { BlobStore, type BlobStoreShape } from "./BlobStore.ts";
 import { type HasherShape, type HashPartResult } from "./Hasher/Hasher.ts";
 import { bundleCovers, hashRefs, runBundleJob, type BundleInfo } from "./Jobs/Bundle.ts";
 import { runCompactJob, runGeometricMergeJob, shouldCompact } from "./Jobs/Compact.ts";
-import { runForkJob, snapshotStream, type SnapshotChunk } from "./Jobs/Fork.ts";
+import {
+  backfillForkPackKeys,
+  runForkJob,
+  snapshotStream,
+  type SnapshotChunk,
+} from "./Jobs/Fork.ts";
 import {
   beginGcRun,
   flushPendingDeletes,
+  pendingPackDeletes,
   GC_AFTER_ORPHAN_DELAY_MS,
   GC_DEFAULT_GRACE_MS,
   GC_DELETE_DELAY_MS,
@@ -142,6 +148,8 @@ import {
   type ObjectStore,
   type StagedObject,
   LIVE_OBJECTS,
+  doomedSync,
+  freshenSync,
 } from "./Store/ObjectStore.ts";
 import { blobRandomAccess } from "./Store/PackSource.ts";
 import {
@@ -3884,16 +3892,17 @@ export const GitRepoLive = GitRepo.make(
        */
       const runCompactAlarm = Effect.gen(function* () {
         const meta = yield* requireMeta;
-        // Grace-delete packs a PREVIOUS merge unreferenced: only after
-        // a minute, so any read planned before that row flip has long
-        // finished its ranged reads (DESIGN.md §21).
+        yield* backfillForkPackKeysOnce(meta.repoId).pipe(Effect.ignore);
+        // Packs a merge unreferenced are deleted by GC's queue (a minute
+        // later, so any read planned before the row flip has finished its
+        // ranged reads, DESIGN.md §21), which re-checks that no row uses
+        // them and keeps them while the repository has forks: a fork's rows
+        // name its parent's packs (DESIGN §22.22). A list an older version
+        // left in `packs_pending_delete` moves there too.
         const pendingRaw = yield* getConfig("packs_pending_delete");
-        const pending =
-          pendingRaw === undefined || pendingRaw === ""
-            ? undefined
-            : (JSON.parse(pendingRaw) as { keys: Array<string>; at: number });
-        if (pending !== undefined && (yield* Clock.currentTimeMillis) - pending.at > 60_000) {
-          yield* blobs.delete(pending.keys).pipe(Effect.ignore);
+        if (pendingRaw !== undefined && pendingRaw !== "") {
+          const legacy = JSON.parse(pendingRaw) as { keys: Array<string>; at: number };
+          yield* queueGcDeletes(meta.repoId, legacy.keys, legacy.at + 60_000);
           yield* setConfig("packs_pending_delete", "");
         }
         const outcome = yield* runCompactJob({
@@ -3909,16 +3918,10 @@ export const GitRepoLive = GitRepo.make(
           blobs,
         });
         if (merge.pendingDelete.length > 0) {
-          const carried =
-            pending !== undefined && !((yield* Clock.currentTimeMillis) - pending.at > 60_000)
-              ? pending.keys
-              : [];
-          yield* setConfig(
-            "packs_pending_delete",
-            JSON.stringify({
-              keys: [...carried, ...merge.pendingDelete],
-              at: yield* Clock.currentTimeMillis,
-            }),
+          yield* queueGcDeletes(
+            meta.repoId,
+            merge.pendingDelete,
+            (yield* Clock.currentTimeMillis) + 60_000,
           );
         }
         if (outcome.more || merge.more) {
@@ -3983,6 +3986,39 @@ export const GitRepoLive = GitRepo.make(
           }
           yield* upsertJob("prune", String(due));
           yield* armAlarmAt(due);
+        });
+      /**
+       * Queues R2 pack keys for GC's delayed, re-checked deletion
+       * ({@link flushPendingDeletes}): not before `after`, not while a row
+       * names the pack, not while the repository has forks.
+       */
+      const queueGcDeletes = (repoId: string, keys: ReadonlyArray<string>, after: number) =>
+        Effect.gen(function* () {
+          const pending = yield* readGcPending;
+          const queued = new Set(pending.map((entry) => entry.key));
+          const sized: Array<{ key: string; size: number }> = [];
+          for (const key of keys) {
+            if (queued.has(key)) continue;
+            queued.add(key);
+            const head = yield* blobs.head(key).pipe(Effect.option);
+            sized.push({
+              key,
+              size: head._tag === "Some" && head.value !== null ? head.value.size : 0,
+            });
+          }
+          pending.push(...pendingPackDeletes(repoId, sized, after));
+          yield* setConfig("gc_pending_delete", JSON.stringify(pending));
+          yield* armGcJob(after);
+        });
+      /** {@link backfillForkPackKeys}, once per repository. */
+      const backfillForkPackKeysOnce = (repoId: string) =>
+        Effect.gen(function* () {
+          if ((yield* getConfig("fork_pack_keys")) === "1") return;
+          const parent = yield* getConfig("fork_of");
+          if (parent !== undefined && parent !== "") {
+            yield* backfillForkPackKeys({ sql, blobs, repoId, parentRepoId: parent });
+          }
+          yield* setConfig("fork_pack_keys", "1");
         });
       /** Sets when the next full run is due (an earlier one already set wins). */
       const requestGcAt = (next: GcNext, options?: { readonly replace?: boolean }) =>
@@ -4066,6 +4102,7 @@ export const GitRepoLive = GitRepo.make(
             yield* armAlarmAt(now + GC_DELETE_DELAY_MS);
             return;
           }
+          yield* backfillForkPackKeysOnce(meta.repoId).pipe(Effect.ignore);
           const options = gcOptions(meta.repoId);
           const flushed = yield* flushPendingDeletes(options, yield* readGcPending);
           const pending = flushed.kept;
@@ -4122,16 +4159,24 @@ export const GitRepoLive = GitRepo.make(
         Effect.gen(function* () {
           const now = Date.now();
           // Objects still unreachable but not yet past the grace period: the
-          // run that can delete them is due when the oldest of them is.
-          const oldest = yield* sql.first<{ at: number | null }>(
-            `SELECT MIN(first_seen) AS at FROM gc_candidates`,
+          // run that can delete them is due when the oldest of them is. Due
+          // ones this run kept (reached from recent ones, or newer than a
+          // push still staging) are tried again no sooner than the minimum
+          // spacing, not in a loop.
+          const cutoff = state.cutoff ?? now - state.graceMs;
+          const left = yield* sql.first<{ recent: number | null; due: number }>(
+            `SELECT MIN(CASE WHEN first_seen > ? THEN first_seen END) AS recent,
+                    COUNT(CASE WHEN first_seen <= ? THEN 1 END) AS due
+               FROM gc_candidates`,
+            cutoff,
+            cutoff,
           );
-          const followUp =
-            oldest?.at == null || state.stats.deferred === 0
-              ? undefined
-              : oldest.at + state.graceMs;
+          const followUp = Math.min(
+            left?.recent == null ? Infinity : left.recent + state.graceMs,
+            (left?.due ?? 0) > 0 ? now + GC_MIN_SPACING_MS : Infinity,
+          );
           const next: GcNext =
-            followUp !== undefined && followUp < now + GC_INTERVAL_MS
+            followUp < now + GC_INTERVAL_MS
               ? {
                   at: Math.max(followUp, now + 60_000),
                   graceMs: state.graceMs,
@@ -4595,13 +4640,16 @@ export const GitRepoLive = GitRepo.make(
           const replaced = yield* sql.transactionSync<string | null, RefConflict | ObjectNotFound>(
             (raw, rollback) => {
               // Again inside the transaction: a GC sweep may have deleted the
-              // object since the check above (DESIGN §22.22).
+              // object since the check above, or be deleting what it reaches
+              // (DESIGN §22.22). Otherwise it, and its closure, is kept.
               if (
                 raw
                   .exec(`SELECT 1 FROM objects WHERE oid = ? AND ${LIVE_OBJECTS}`, input.newOid)
-                  .toArray().length === 0
+                  .toArray().length === 0 ||
+                doomedSync(raw, [input.newOid]).size > 0
               )
                 rollback(ObjectNotFound.make({ oid: input.newOid }));
+              freshenSync(raw, [input.newOid]);
               const rows = raw
                 .exec<RefRow>(`SELECT name, oid FROM refs WHERE name = ?`, input.name)
                 .toArray();

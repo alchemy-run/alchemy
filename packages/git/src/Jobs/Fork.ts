@@ -20,13 +20,15 @@
  * the job is idempotent and alarm-re-armable: a crashed run resumes by
  * re-streaming from the start and skipping already-copied rows.
  */
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { Base64 } from "effect/encoding";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import type { BlobStoreShape } from "../BlobStore.ts";
 import { StoreError } from "../Protocol/Store.ts";
-import { packKeyOfRow } from "../Store/Keys.ts";
+import { packKeyOf, packKeyOfRow } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { CommitParentRow, CommitRow, ObjectRow, RefRow, SqlClient } from "../Store/Sql.ts";
 
@@ -336,3 +338,47 @@ export const runForkJob = (options: ForkJobOptions): Effect.Effect<number, Store
       (count, chunk) => applySnapshotChunk(options.sql, chunk).pipe(Effect.as(count + 1)),
     ),
   );
+
+/**
+ * Repairs a fork made before fork pack rows carried their parent's pack
+ * key (DESIGN §22.22): its copied pack rows name a parent's pack by id
+ * only, which resolves under the fork's own prefix, where no such pack is,
+ * so its packed objects could not be read and its compaction failed. Each
+ * pack id its rows use with no `r2_key` that the fork's prefix does not
+ * hold and the parent's does gets the parent's full key. Idempotent.
+ * Returns the pack ids repaired.
+ */
+export const backfillForkPackKeys = (options: {
+  readonly sql: SqlClient;
+  readonly blobs: BlobStoreShape;
+  readonly repoId: string;
+  readonly parentRepoId: string;
+}): Effect.Effect<Array<string>, StoreError> =>
+  Effect.gen(function* () {
+    const { sql, blobs, repoId, parentRepoId } = options;
+    const head = (key: string) =>
+      blobs.head(key).pipe(
+        Effect.mapError((error) =>
+          StoreError.make({ reason: `fork repair head ${key}: ${error.reason}` }),
+        ),
+        Effect.provide(RuntimeContext.phantom),
+      );
+    const ids = yield* sql.all<{ pack_id: string }>(
+      `SELECT DISTINCT pack_id FROM objects
+        WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL`,
+    );
+    const repaired: Array<string> = [];
+    for (const { pack_id } of ids) {
+      if ((yield* head(packKeyOf(repoId, pack_id))) !== null) continue;
+      const parentKey = packKeyOf(parentRepoId, pack_id);
+      if ((yield* head(parentKey)) === null) continue;
+      yield* sql.run(
+        `UPDATE objects SET r2_key = ?
+          WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
+        parentKey,
+        pack_id,
+      );
+      repaired.push(pack_id);
+    }
+    return repaired;
+  });

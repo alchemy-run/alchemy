@@ -81,6 +81,19 @@ export const packKeyOf = (repoId: string, packId: string): string =>
     : packKey(repoId, packId);
 
 /**
+ * The pack id a pack key of `repoId` names (inverse of {@link packKeyOf}),
+ * or `undefined` for any other key.
+ */
+export const packIdOfKey = (repoId: string, key: string): string | undefined => {
+  const packs = /^pack-([0-9a-f]+)\.pack$/.exec(key.slice(packsPrefix(repoId).length));
+  if (key.startsWith(packsPrefix(repoId)) && packs !== null) return packs[1]!;
+  const incoming = /^([^/]+)\.pack$/.exec(key.slice(incomingPrefix(repoId).length));
+  if (key.startsWith(incomingPrefix(repoId)) && incoming !== null)
+    return `${WIRE_PACK_PREFIX}${incoming[1]!}`;
+  return undefined;
+};
+
+/**
  * R2 key of the pack a `location='pack'` row points into. A fork's copy
  * of its parent's row carries the parent's full key in `r2_key` (the
  * fork has no copy of the pack); a repository's own rows leave it NULL.
