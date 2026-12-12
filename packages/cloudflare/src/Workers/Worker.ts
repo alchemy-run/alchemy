@@ -1614,7 +1614,8 @@ export type Worker<Bindings = any> = Resource<
     previewSlug?: string | undefined;
     /**
      * Same-Worker Durable Object class names hosted on the last Preview
-     * deploy — the baseline for the next Preview's class migrations.
+     * deploy. A class missing from the next deploy is sent as a `deleted`
+     * tombstone.
      */
     previewDoClasses?: string[] | undefined;
     /**
