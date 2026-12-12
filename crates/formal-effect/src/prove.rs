@@ -1798,6 +1798,100 @@ impl<'m> Run<'m> {
     }
 
     fn expr(&mut self, expr: &Expr, scope: &Scope) -> P<S> {
+        let made = self.expr_of(expr, scope);
+        if matches!(made, Err(No::Unproved)) {
+            let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            // The innermost is the first to say so.
+            if stopped.is_none() {
+                *stopped = Some(self.worded(expr));
+            }
+        }
+        made
+    }
+
+    /// A few words for a piece of code, as whoever wrote it would know it.
+    fn worded(&self, expr: &Expr) -> String {
+        let names = &self.program.names;
+        let named = |expr: &Expr| match expr {
+            Expr::Var(name, _) => names.text(*name).to_string(),
+            Expr::Member(of, key) => match &**of {
+                Expr::Var(name, _) => format!("{}.{}", names.text(*name), names.text(*key)),
+                _ => format!(".{}", names.text(*key)),
+            },
+            _ => "a function".to_string(),
+        };
+        // The line of the first thing in it that has one.
+        fn line_of(expr: &Expr) -> Option<u32> {
+            match expr {
+                Expr::Var(_, line) | Expr::Call(_, _, line) | Expr::Unread(line, _) => Some(*line),
+                Expr::Member(of, _) | Expr::Spread(of) | Expr::Not(of) | Expr::Neg(of) | Expr::Yield(of) => {
+                    line_of(of)
+                }
+                Expr::Index(a, b)
+                | Expr::Binary(_, a, b)
+                | Expr::And(a, b)
+                | Expr::Or(a, b)
+                | Expr::Coalesce(a, b) => line_of(a).or_else(|| line_of(b)),
+                Expr::Cond(a, b, c) => line_of(a).or_else(|| line_of(b)).or_else(|| line_of(c)),
+                Expr::Template(_, parts) | Expr::New(_, parts) => parts.iter().find_map(line_of),
+                Expr::Array(items) => items.iter().find_map(|item| match item {
+                    Item::One(expr) | Item::Spread(expr) => line_of(expr),
+                }),
+                Expr::Object(fields) => fields.iter().find_map(|field| match field {
+                    Field::One(_, expr) | Field::Spread(expr) => line_of(expr),
+                    Field::Computed(key, expr) => line_of(key).or_else(|| line_of(expr)),
+                }),
+                Expr::Lit(_) | Expr::Function(_) => None,
+            }
+        }
+        let what = self.worded_of(expr, &named);
+        match (expr, line_of(expr)) {
+            (Expr::Call(..) | Expr::Var(..) | Expr::Unread(..), _) | (_, None) => what,
+            (_, Some(line)) => format!("line {line}, {what}"),
+        }
+    }
+
+    fn worded_of(&self, expr: &Expr, named: &dyn Fn(&Expr) -> String) -> String {
+        let names = &self.program.names;
+        match expr {
+            Expr::Call(callee, _, line) => format!("line {line}, `{}(…)`", named(callee)),
+            Expr::Var(name, line) => format!("line {line}, `{}`", names.text(*name)),
+            Expr::Unread(line, what) => format!("line {line}, {what}"),
+            Expr::Member(..) => format!("`{}`", named(expr)),
+            Expr::Binary(op, ..) => format!(
+                "`{}`",
+                match op {
+                    Binary::Eq => "===",
+                    Binary::Ne => "!==",
+                    Binary::Lt => "<",
+                    Binary::Le => "<=",
+                    Binary::Gt => ">",
+                    Binary::Ge => ">=",
+                    Binary::Add => "+",
+                    Binary::Sub => "-",
+                    Binary::Mul => "*",
+                    Binary::Div => "/",
+                    Binary::Rem => "%",
+                }
+            ),
+            Expr::Index(..) => "a value read by its place, `list[i]`".to_string(),
+            Expr::Template(..) => "a text written with `${…}`".to_string(),
+            Expr::Array(_) => "a list written out".to_string(),
+            Expr::Object(_) => "an object written out".to_string(),
+            Expr::New(class, _) => format!("`new {}(…)`", names.text(*class)),
+            Expr::Cond(..) => "`a ? b : c`".to_string(),
+            Expr::And(..) => "`&&`".to_string(),
+            Expr::Or(..) => "`||`".to_string(),
+            Expr::Coalesce(..) => "`??`".to_string(),
+            Expr::Spread(_) => "`...list`".to_string(),
+            Expr::Not(_) => "`!`".to_string(),
+            Expr::Neg(_) => "`-`".to_string(),
+            Expr::Yield(_) => "a `yield*`".to_string(),
+            Expr::Lit(_) | Expr::Function(_) => "a value".to_string(),
+        }
+    }
+
+    fn expr_of(&mut self, expr: &Expr, scope: &Scope) -> P<S> {
         match expr {
             Expr::Lit(value) => Ok(S::Val(value.clone())),
             Expr::Var(name, _) => match scope.get(*name) {
@@ -6901,14 +6995,31 @@ fn kept_each(
 /// was recorded before, is taken as one thing that is the same before the step and after,
 /// so a rule that adds up or counts is kept where what the step adds comes to the same on
 /// both sides. The rules assumed are the ones that are all kept together.
+/// What is said of a rule of the model where a step is not run on names for values.
+fn unstepped(step: &str) -> String {
+    format!("the proof is not followed through {step}{}", stopped())
+}
+
 fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str) -> Vec<usize> {
     let program = &model.program;
+    // Why none of the rules still tried is proved: said of each.
+    let none = |rules: &[usize], said: String| {
+        for at in rules {
+            why(Whom::Rule(*at), Reason::Said(said.clone()));
+        }
+        Vec::new()
+    };
+    let every: Vec<usize> = (0..model.rules.len()).collect();
     // A rewrite that is not read could leave anything.
     if !model.unread_rewrites.is_empty()
         || model.compactions.iter().any(|(_, rollup)| rollup.is_none())
         || model.aggregates.iter().any(|aggregate| !aggregate.closed)
     {
-        return Vec::new();
+        return none(
+            &every,
+            "a rewrite or a compaction of the model is not read, so no proof speaks for what it leaves"
+                .to_string(),
+        );
     }
     // What each rewrite can change of a state: one that is not followed could change anything.
     let mut touched: Vec<Vec<Sym>> = Vec::with_capacity(model.rewrites.len());
@@ -6916,13 +7027,19 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         let Some(aggregate) = model.aggregates.iter().find(|one| one.name == rewrite.of) else {
             return Vec::new();
         };
+        let unfollowed = || {
+            format!(
+                "the proof does not follow the rewrite {}",
+                program.names.text(rewrite.name)
+            )
+        };
         if rewrite.delete {
             touched.push(Vec::new());
             continue;
         }
         match changed(model, aggregate, rewrite, solver) {
             Ok(fields) => touched.push(fields),
-            Err(_) => return Vec::new(),
+            Err(_) => return none(&every, unfollowed()),
         }
     }
     let empty = {
@@ -6947,7 +7064,16 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         Value::Obj(Arc::new(Obj { class: None, fields }))
     };
     let mut rules: Vec<usize> = (0..model.rules.len())
-        .filter(|at| matches!(program.call(&model.rules[*at].1, vec![empty.clone()], 0, &mut None), Ok(held) if held.truthy()))
+        .filter(|at| {
+            let held = matches!(program.call(&model.rules[*at].1, vec![empty.clone()], 0, &mut None), Ok(held) if held.truthy());
+            if !held {
+                why(
+                    Whom::Rule(*at),
+                    Reason::Said("it does not hold of a model nothing has recorded in".to_string()),
+                );
+            }
+            held
+        })
         .collect();
     let given = Given {
         provable: provable.to_vec(),
@@ -6973,6 +7099,10 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                             model.rules[*at].0,
                             program.names.text(command.class)
                         ));
+                        why(
+                            Whom::Rule(*at),
+                            Reason::Said(unstepped(program.names.text(command.class))),
+                        );
                     }
                     ran
                 })
@@ -6980,10 +7110,17 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         }) && model.decisions.iter().all(|decision| {
             (0..1u32 << decision.reads.len()).all(|existed| {
                 let mut queries = Vec::new();
-                ways(model, &given, &mut queries, |run, queries| {
+                let ran = ways(model, &given, &mut queries, |run, queries| {
                     run.stepped_by(decision, existed, &[*at], queries)
                 })
-                .is_ok()
+                .is_ok();
+                if !ran {
+                    why(
+                        Whom::Rule(*at),
+                        Reason::Said(unstepped(program.names.text(decision.name))),
+                    );
+                }
+                ran
             })
         })
     });
@@ -6995,15 +7132,19 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
         for aggregate in &model.aggregates {
             for command in &aggregate.commands {
                 for existed in [true, false] {
+                    let asked = queries.len();
                     let ran = ways(model, &given, &mut queries, |run, queries| {
                         run.stepped(aggregate, command, existed, &rules, queries)
                     });
+                    for query in &mut queries[asked..] {
+                        query.by = Some(command.class);
+                    }
                     if ran.is_err() {
                         note(&format!(
                             "{} is not run for the model's rules",
                             program.names.text(command.class)
                         ));
-                        return Vec::new();
+                        return none(&rules, unstepped(program.names.text(command.class)));
                     }
                 }
             }
@@ -7013,6 +7154,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
             let Some(aggregate) = model.aggregates.iter().find(|one| one.name == rewrite.of) else {
                 continue;
             };
+            let asked = queries.len();
             let ran = ways(model, &given, &mut queries, |run, queries| {
                 run.stepped_over(
                     aggregate,
@@ -7022,12 +7164,15 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     queries,
                 )
             });
+            for query in &mut queries[asked..] {
+                query.by = Some(rewrite.name);
+            }
             if ran.is_err() {
                 note(&format!(
                     "{} is not run for the model's rules",
                     program.names.text(rewrite.name)
                 ));
-                return Vec::new();
+                return none(&rules, unstepped(program.names.text(rewrite.name)));
             }
         }
         for (of, rollup) in &model.compactions {
@@ -7040,20 +7185,30 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                 run.stepped_over(aggregate, None, Some(rollup), &rules, queries)
             });
             if ran.is_err() {
-                return Vec::new();
+                return none(
+                    &rules,
+                    format!(
+                        "the proof does not follow the compaction of {}",
+                        program.names.text(*of)
+                    ),
+                );
             }
         }
         for decision in &model.decisions {
             for existed in 0..1u32 << decision.reads.len() {
+                let asked = queries.len();
                 let ran = ways(model, &given, &mut queries, |run, queries| {
                     run.stepped_by(decision, existed, &rules, queries)
                 });
+                for query in &mut queries[asked..] {
+                    query.by = Some(decision.name);
+                }
                 if ran.is_err() {
                     note(&format!(
                         "{} is not run for the model's rules",
                         program.names.text(decision.name)
                     ));
-                    return Vec::new();
+                    return none(&rules, unstepped(program.names.text(decision.name)));
                 }
             }
         }
@@ -7066,7 +7221,7 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     );
                 }
             }
-            return Vec::new();
+            return none(&rules, "the solver gave no answer: is z3 installed?".to_string());
         };
         let kept = |at: usize| {
             queries
@@ -7085,6 +7240,14 @@ fn kept_whole(model: &Model, provable: &[bool], assumed: &[usize], solver: &str)
                     "{}: not kept by a step:\n{}",
                     model.rules[*at].0, query.text
                 ));
+                why(
+                    Whom::Rule(*at),
+                    Reason::Open {
+                        by: query.by,
+                        text: query.text.clone(),
+                        schema: false,
+                    },
+                );
             }
         }
         rules.retain(|at| kept(whole_of(*at)));
@@ -7740,6 +7903,10 @@ fn ways(
     queries: &mut Vec<Query>,
     mut way: impl FnMut(&mut Run, &mut Vec<Query>) -> P<()>,
 ) -> P<()> {
+    STOPPED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
     // Once for each pair of instances a relation is asked of: the first time asks the rest too.
     let mut focus = 0;
     loop {
@@ -7863,6 +8030,22 @@ fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usi
     Ok(queries)
 }
 
+/// The code a run on names for values last stopped at: the innermost that was not followed.
+static STOPPED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What a run stopped at, said after what it was a run of: `: line 4, …`, or that it has
+/// something only a search runs where the place is not known.
+fn stopped() -> String {
+    match STOPPED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
+    {
+        Some(at) => format!(": {at} is something only a search runs"),
+        None => ": it has something only a search runs".to_string(),
+    }
+}
+
 /// The command `questions` last stopped at: the one a proof does not follow.
 static UNRUN: std::sync::Mutex<Option<Sym>> = std::sync::Mutex::new(None);
 
@@ -7872,6 +8055,10 @@ static UNRUN: std::sync::Mutex<Option<Sym>> = std::sync::Mutex::new(None);
 enum Whom {
     Check(usize),
     Aggregate(usize),
+    /// One of the model's own rules, by its place among them.
+    Rule(usize),
+    /// One of the model's relations, by its place among them.
+    Relation(usize),
 }
 
 /// Why a proof was not had.
@@ -7910,6 +8097,12 @@ fn open(model: &Model, query: &Query) {
         why(Whom::Check(query.check), reason(false));
     } else if usize::MAX - query.check < model.aggregates.len() {
         why(Whom::Aggregate(usize::MAX - query.check), reason(true));
+    } else if query
+        .check
+        .checked_sub(relation_of(0))
+        .is_some_and(|at| at < model.relations.len())
+    {
+        why(Whom::Relation(query.check - relation_of(0)), reason(false));
     }
 }
 
@@ -8003,7 +8196,6 @@ fn example(question: &str, model: &str) -> (Vec<String>, Vec<String>) {
 /// did not say a rule is kept, it is asked for a state and a command that would break it:
 /// a state the rules proved allow, which need not be one that is ever reached.
 pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>> {
-    let names = &model.program.names;
     let all = WHY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -8022,6 +8214,49 @@ pub fn unproved(model: &Model, solver: &str, of: &[usize]) -> Vec<Option<String>
                 .map(|(_, reason)| reason)
         })
         .collect();
+    reported(model, solver, found)
+}
+
+/// Why each of the model's own rules, and then each of its relations, is not proved, where
+/// a reason was found: `rules` and `relations` are the ones left `checked`, by their place.
+pub fn unproved_whole(
+    model: &Model,
+    solver: &str,
+    rules: &[usize],
+    relations: &[usize],
+) -> (Vec<Option<String>>, Vec<Option<String>>) {
+    let all = WHY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let of = |whom: Whom| {
+        all.iter()
+            .find(|(known, _)| *known == whom)
+            .map(|(_, reason)| reason)
+    };
+    let mut found: Vec<Option<&Reason>> = (0..model.rules.len())
+        .map(|at| rules.contains(&at).then(|| of(Whom::Rule(at))).flatten())
+        .collect();
+    found.extend((0..model.relations.len()).map(|at| {
+        if !relations.contains(&at) {
+            return None;
+        }
+        // What stops every proof of an aggregate it is over stops this one too.
+        of(Whom::Relation(at)).or_else(|| {
+            model.relations[at].over.iter().find_map(|(_, over)| {
+                let place = model.aggregates.iter().position(|one| one.name == *over)?;
+                of(Whom::Aggregate(place))
+            })
+        })
+    }));
+    let mut all = reported(model, solver, found);
+    let related = all.split_off(model.rules.len());
+    (all, related)
+}
+
+/// Each reason as it is reported: one the solver left open is asked for an example.
+fn reported(model: &Model, solver: &str, found: Vec<Option<&Reason>>) -> Vec<Option<String>> {
+    let names = &model.program.names;
     let texts: Vec<&str> = found
         .iter()
         .filter_map(|reason| match reason {
@@ -8129,9 +8364,23 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         return Ok(asked);
     }
     let mut queries = Vec::new();
-    ways(model, &Given::default(), &mut queries, |run, queries| {
+    let ran = ways(model, &Given::default(), &mut queries, |run, queries| {
         run.decided(decision, &asked, None, queries)
-    })?;
+    });
+    if ran.is_err() {
+        let stopped_at = stopped();
+        for at in &asked {
+            why(
+                Whom::Check(*at),
+                Reason::Said(format!(
+                    "the proof is not followed through {}{}",
+                    model.program.names.text(decision.name),
+                    stopped_at
+                )),
+            );
+        }
+    }
+    ran?;
     let answered = answers(solver, &queries).ok_or(No::Unproved)?;
     for (query, no) in queries.iter_mut().zip(&answered) {
         if !*no {
@@ -8394,6 +8643,24 @@ fn schema_of(model: &Model, aggregate: Sym) -> usize {
             .unwrap_or(0)
 }
 
+/// The first field of a state that a proof does not read, by its path.
+fn unread(ty: &Type) -> Option<String> {
+    match ty {
+        Type::Any => Some(String::new()),
+        Type::Struct { fields, .. } => fields.iter().find_map(|(key, ty)| {
+            unread(ty).map(|rest| {
+                if rest.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{key}.{rest}")
+                }
+            })
+        }),
+        Type::Union { of } => of.iter().find_map(unread),
+        _ => None,
+    }
+}
+
 /// The rules aggregates declare of their states and their changes that are proved, each by
 /// its place among the model's.
 ///
@@ -8445,23 +8712,71 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     let mut provable: Vec<bool> = model
         .aggregates
         .iter()
-        .map(|aggregate| {
-            aggregate.closed
-                && aggregate.state.as_ref().is_some_and(|state| {
-                    matches!(blank.fits(&S::Val(aggregate.initial.clone()), state), Ok(Some(goals)) if goals.is_empty())
-                })
+        .enumerate()
+        .map(|(at, aggregate)| {
+            let name = program.names.text(aggregate.name);
+            let stops = match &aggregate.state {
+                _ if !aggregate.closed => Some(format!(
+                    "something the proof is not told of can record on {name}"
+                )),
+                None => Some(format!("{name} declares no schema for its state")),
+                Some(state) => match blank.fits(&S::Val(aggregate.initial.clone()), state) {
+                    Ok(Some(goals)) if goals.is_empty() => None,
+                    Ok(_) => Some(format!(
+                        "where an instance of {name} starts is not a state its schema allows"
+                    )),
+                    Err(_) => Some(match unread(state) {
+                        Some(field) => format!(
+                            "the state of {name} has a field the proof does not read: {field} is a list, or of some other kind only a search runs"
+                        ),
+                        None => format!(
+                            "where an instance of {name} starts holds a number only a search runs: NaN or an infinity"
+                        ),
+                    }),
+                },
+            };
+            match stops {
+                Some(stops) => {
+                    why(Whom::Aggregate(at), Reason::Said(stops));
+                    false
+                }
+                None => true,
+            }
         })
         .collect();
     let place = |name: Sym| model.aggregates.iter().position(|one| one.name == name);
     let mut assumed: Vec<usize> = (0..model.checks.len())
         .filter(|at| {
             let check = &model.checks[*at];
-            let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else { return false };
-            !check.transition
-                && matches!(
-                    program.call(&check.rule, vec![model.aggregates[aggregate].initial.clone()], 0, &mut None),
-                    Ok(held) if held.truthy()
-                )
+            let Some(aggregate) = place(check.of).filter(|at| provable[*at]) else {
+                return false;
+            };
+            if check.transition {
+                return false;
+            }
+            let held = program.call(
+                &check.rule,
+                vec![model.aggregates[aggregate].initial.clone()],
+                0,
+                &mut None,
+            );
+            match held {
+                Ok(held) if held.truthy() => true,
+                Ok(_) => {
+                    why(
+                        Whom::Check(*at),
+                        Reason::Said("it does not hold of where an instance starts".to_string()),
+                    );
+                    false
+                }
+                Err(_) => {
+                    why(
+                        Whom::Check(*at),
+                        Reason::Said("the rule has something only a search runs".to_string()),
+                    );
+                    false
+                }
+            }
         })
         .collect();
     // A helper is tried only where it runs: one the engine does not run on names for values
@@ -8553,10 +8868,26 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
     let mut related: Vec<usize> = (0..model.relations.len())
         .filter(|at| {
             let over = &model.relations[*at].over;
-            over.len() == 2
-                && over
-                    .iter()
-                    .all(|(_, of)| place(*of).is_some_and(|at| provable[at]))
+            if over.len() != 2 {
+                why(
+                    Whom::Relation(*at),
+                    Reason::Said("a proof of a relation is had only of one over two instances".to_string()),
+                );
+                return false;
+            }
+            over.iter().all(|(_, of)| {
+                let held = place(*of).is_some_and(|at| provable[at]);
+                if !held {
+                    why(
+                        Whom::Relation(*at),
+                        Reason::Said(format!(
+                            "nothing is proved of {}, which it is over",
+                            model.program.names.text(*of)
+                        )),
+                    );
+                }
+                held
+            })
         })
         .collect();
     loop {
@@ -8578,6 +8909,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         "{} is not run where an instance is new",
                         model.relations[at].name
                     ));
+                    why(
+                        Whom::Relation(at),
+                        Reason::Said(format!(
+                            "the proof is not followed through the relation{}",
+                            stopped()
+                        )),
+                    );
                     related.retain(|one| *one != at);
                     changed = true;
                 }
@@ -8607,8 +8945,9 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                         Whom::Aggregate(at),
                         Reason::Said(match unrun {
                             Some(command) => format!(
-                                "the proof does not follow {}: its handler has something only a search runs",
-                                model.program.names.text(command)
+                                "the proof is not followed through {}{}",
+                                model.program.names.text(command),
+                                stopped()
                             ),
                             None => format!(
                                 "the proof does not follow a command of {}",
@@ -8638,6 +8977,13 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             match ran {
                 Ok(()) => queries.extend(more),
                 Err(_) => {
+                    why(
+                        Whom::Aggregate(*at),
+                        Reason::Said(format!(
+                            "the proof does not follow a rewrite of {}",
+                            model.program.names.text(aggregate.name)
+                        )),
+                    );
                     provable[*at] = false;
                     changed = true;
                 }
@@ -8694,12 +9040,14 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 // A writer that is not run could leave anything.
                 Err(_) => {
                     note(&format!("{} is not run", model.program.names.text(decision.name)));
+                    let stopped_at = stopped();
                     for at in reads {
                         why(
                             Whom::Aggregate(at),
                             Reason::Said(format!(
-                                "the proof does not follow {}, which records on it",
-                                model.program.names.text(decision.name)
+                                "the proof is not followed through {}, which records on it{}",
+                                model.program.names.text(decision.name),
+                                stopped_at
                             )),
                         );
                         changed |= provable[at];

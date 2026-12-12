@@ -41,6 +41,8 @@ interface Judged {
   readonly model: string;
   readonly notRun?: string;
   readonly wrong: ReadonlyArray<string>;
+  /** The rules left checked that do not say why they are not proved. */
+  readonly silent?: ReadonlyArray<string>;
   readonly judged: number;
   /** The sequences the engine reported that the real model was sent, and how each ended. */
   readonly replayed: ReadonlyArray<string>;
@@ -185,12 +187,19 @@ it.effect(
               `${id} ${rule.name}: ${ended._tag === wanted ? "confirmed" : ended._tag === "NotReplayed" ? `not replayed, ${ended.why}` : `the engine says ${rule.standing} and the real model ${ended._tag} by ${(rule.trace ?? []).map((step) => step.trim()).join(" ; ")}`}`,
             );
           }
-          out.push({ model: id, wrong, judged: real.judged.size, replayed });
+          const silent = report.rules
+            .filter((rule) => rule.standing === "checked" && rule.unproved === undefined)
+            .map((rule) => `${id} ${rule.name}`);
+          out.push({ model: id, wrong, silent, judged: real.judged.size, replayed });
         }
       }
       expect(
         out.flatMap((one) => one.wrong),
         "the engine says one thing and a real run another",
+      ).toEqual([]);
+      expect(
+        out.flatMap((one) => one.silent ?? []),
+        "a rule is left checked and does not say why it is not proved",
       ).toEqual([]);
       expect(
         Object.fromEntries(out.flatMap((one) => (one.notRun ? [[one.model, one.notRun]] : []))),

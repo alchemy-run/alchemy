@@ -55,7 +55,8 @@ it.effect(
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
-        unproved: "the proof does not follow NameTag: its handler has something only a search runs",
+        unproved:
+          "the proof is not followed through NameTag: line 43, `.length` is something only a search runs",
       });
 
       // With no proofs asked for, nothing is said of why there is none.
@@ -74,7 +75,7 @@ it.effect(
       expect(rendered).toContain(
         "      Step is not shown to keep it\n      from a state with at = 3",
       );
-      expect(rendered).toContain("      the proof does not follow NameTag");
+      expect(rendered).toContain("      the proof is not followed through NameTag");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
@@ -193,4 +194,44 @@ it.effect(
       fs.rmSync(cache, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
+);
+
+it.effect(
+  "a rule of the model, and one of an aggregate no proof reads, say why too",
+  () =>
+    Effect.gen(function* () {
+      const shop = yield* Effect.promise(() => import("./fixtures/Shop.model.ts"));
+      const report = yield* Native.check(shop.Shop, {
+        source: new URL("./fixtures/Shop.model.ts", import.meta.url),
+        apis: [shop.ShopApi],
+        proofs: true,
+        depth: 1,
+      });
+      const why = Object.fromEntries(
+        report.rules.map((rule) => [rule.name, rule.unproved?.split("\n")]),
+      );
+      // A rule of the model whose code a proof does not follow names the line and the code.
+      expect(why.SpendIsTheTotal).toEqual([
+        "the proof is not followed through Place: line 131, `.some(…)` is something only a search runs",
+      ]);
+      // One a step is not shown to keep names the command, and what it was sent.
+      expect(why.NoOrderIsBig).toEqual([
+        "Place is not shown to keep it",
+        `from a command with id = "", total = ${shop.BIG}`,
+        "the rules proved allow that state: it need not be one that is reached",
+      ]);
+
+      // An aggregate whose state a proof does not read names the field.
+      const language = yield* Effect.promise(() => import("./fixtures/Language.model.ts"));
+      const read = yield* Native.check(language.Language, {
+        source: new URL("./fixtures/Language.model.ts", import.meta.url),
+        apis: [language.LanguageApi],
+        proofs: true,
+        depth: 1,
+      });
+      expect(read.rules.find((rule) => rule.name === "Page.AnEmptyTextIsFalse")?.unproved).toBe(
+        "the state of Page has a field the proof does not read: list is a list, or of some other kind only a search runs",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
 );

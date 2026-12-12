@@ -202,7 +202,7 @@ fn main() {
         }
     }
     // Why each rule an aggregate or a decision declares is left `checked`.
-    if let Some(solver) = solver_of {
+    if let Some(solver) = &solver_of {
         let place = |at: usize| match model.checks[at].lifted {
             Some(of) => of,
             None => first + at,
@@ -216,11 +216,38 @@ fn main() {
                         .is_some_and(|rule| rule.standing == "checked" && rule.unproved.is_none())
             })
             .collect();
-        for (at, why) in prove::unproved(&model, &solver, &open).into_iter().enumerate() {
+        for (at, why) in prove::unproved(&model, solver, &open).into_iter().enumerate() {
             if let (Some(why), Some(rule)) = (why, report.rules.get_mut(place(at))) {
                 if rule.unproved.is_none() {
                     rule.unproved = Some(why);
                 }
+            }
+        }
+    }
+    // And why each of the model's own rules, and each relation, is.
+    if let Some(solver) = solver_of {
+        let checked = |report: &model::Report, at: usize| {
+            report
+                .rules
+                .get(at)
+                .is_some_and(|rule| rule.standing == "checked" && rule.unproved.is_none())
+        };
+        let rules: Vec<usize> = (0..model.rules.len())
+            .filter(|at| checked(&report, *at))
+            .collect();
+        let relations: Vec<usize> = (0..model.relations.len())
+            .filter(|at| checked(&report, before + *at))
+            .collect();
+        let (of_rules, of_relations) = prove::unproved_whole(&model, &solver, &rules, &relations);
+        let placed = of_rules.into_iter().enumerate().chain(
+            of_relations
+                .into_iter()
+                .enumerate()
+                .map(|(at, why)| (before + at, why)),
+        );
+        for (at, why) in placed {
+            if let (Some(why), Some(rule)) = (why, report.rules.get_mut(at)) {
+                rule.unproved = Some(why);
             }
         }
     }
