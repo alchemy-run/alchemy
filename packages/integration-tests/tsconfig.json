@@ -116,6 +116,7 @@
     { "path": "../git/tsconfig.json" },
     { "path": "../acme/tsconfig.json" },
     { "path": "../drizzle/tsconfig.json" },
+    { "path": "../anthropic/tsconfig.json" },
     { "path": "../axiom/tsconfig.json" },
     { "path": "../convex/tsconfig.json" },
     { "path": "../rivet/tsconfig.json" },

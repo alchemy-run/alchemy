@@ -96,6 +96,7 @@ build:*
 !packages/kubernetes/src/globals.d.ts
 !packages/fly/src/globals.d.ts
 !packages/e2b/src/globals.d.ts
+!packages/anthropic/src/globals.d.ts
 !packages/modal/src/globals.d.ts
 !packages/github/src/globals.d.ts
 !packages/stripe/src/globals.d.ts

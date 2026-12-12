@@ -46,6 +46,7 @@ function providersSidebarEntry() {
       { label: "Turso", link: "/turso" },
       { label: "Convex", link: "/convex" },
       { label: "E2B", link: "/e2b" },
+      { label: "Anthropic", link: "/anthropic" },
       { label: "Daytona", link: "/daytona" },
       { label: "Modal", link: "/modal" },
       { label: "Archil", link: "/archil" },
@@ -1618,6 +1619,14 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Daytona"),
+          ],
+        },
+        {
+          label: "Anthropic",
+          items: [
+            { label: "Overview", link: "/anthropic" },
+            { label: "Setup", link: "/anthropic/setup" },
+            providerResourcesEntry("Anthropic"),
           ],
         },
         {

@@ -1,0 +1,107 @@
+---
+title: Anthropic
+description: Claude Managed Agents as resources — agents, environments, vaults, memory stores, skills and scheduled deployments, with bindings to start sessions from your own code.
+---
+
+Claude Managed Agents runs Claude as an autonomous agent on Anthropic's infrastructure. You define an agent once, and each run of it is a session in its own container, with tools, credentials and memory you choose.
+
+Alchemy declares the parts that stay the same between runs, and gives your Workers and Functions a binding to start the runs.
+
+## A quick example
+
+An Agent is a model, a system prompt and tools. Every change stores a new version:
+
+```typescript
+const agent = yield* Anthropic.Agent("Coder", {
+  model: "claude-opus-5-5",
+  system: "You are a helpful coding assistant. Write clean, well-documented code.",
+  tools: [{ type: "agent_toolset_20260401" }],
+});
+```
+
+An Environment is the container sessions run in: its packages, and what it may reach:
+
+```typescript
+const environment = yield* Anthropic.Environment("Sandbox", {
+  packages: { pip: ["pandas"] },
+  networking: { type: "limited", allowedHosts: ["api.github.com"], allowPackageManagers: true },
+});
+```
+
+A Vault holds the credentials a session uses. The agent's code never sees a secret; the platform attaches it to requests as they leave the container:
+
+```typescript
+const vault = yield* Anthropic.Vault("Team", {});
+yield* Anthropic.VaultCredential("GitHub", {
+  vault: vault.vaultId,
+  auth: {
+    type: "environment_variable",
+    secretName: "GITHUB_TOKEN",
+    secretValue: Config.Redacted("GITHUB_TOKEN"),
+    networking: { type: "limited", allowedHosts: ["api.github.com"] },
+  },
+});
+```
+
+A MemoryStore is what an agent remembers from one session to the next, and a Skill is a folder of instructions it loads when a task calls for it:
+
+```typescript
+const store = yield* Anthropic.MemoryStore("Preferences", {
+  description: "Per-user preferences and project context.",
+});
+const reports = yield* Anthropic.Skill("Reports", { dir: "./skills/quarterly-report" });
+```
+
+A Deployment binds an agent to all of it and runs it on a schedule:
+
+```typescript
+yield* Anthropic.Deployment("DailyReport", {
+  agent: { id: agent.agentId, version: agent.version },
+  environment: environment.environmentId,
+  vaults: [vault.vaultId],
+  resources: [{ type: "memory_store", memoryStoreId: store.memoryStoreId }],
+  initialEvents: [
+    { type: "user.message", content: [{ type: "text", text: "Write the daily report." }] },
+  ],
+  schedule: { expression: "0 9 * * 1-5", timezone: "America/Los_Angeles" },
+});
+```
+
+## Starting sessions from your code
+
+`Anthropic.CreateSession` gives a Worker or Function a client for sessions of one agent in one environment:
+
+```typescript
+const sessions = yield* Anthropic.CreateSession(Coder, Sandbox);
+// in fetch:
+const session = yield* sessions.create({
+  initial_events: [
+    { type: "user.message", content: [{ type: "text", text: "Fix the flaky test." }] },
+  ],
+});
+```
+
+`Anthropic.ReadMemoryStore`, `WriteMemoryStore` and `ReadWriteMemoryStore` read and write a store's documents by path, and `Anthropic.CreateMessage` calls the Messages API directly.
+
+The host calls the API with the stack's own API key, bound into it as a secret. Claude API keys have no scopes and the API cannot create one, so there is no narrower credential to hand a host.
+
+## Where to start
+
+Connect a workspace in [Setup](/anthropic/setup). Every resource and binding is in the generated [API reference](/providers).
+
+## Out of scope
+
+Not yet built, because each needs an Admin API key that the test organization doesn't have:
+
+- Workspaces and workspace members
+- Service accounts, federation issuers and federation rules
+- RBAC groups and group members
+- External keys, compliance settings, spend limits and rate limits
+- Organization webhooks, telemetry destinations and Claude Tag targets
+
+Not yet built for other reasons:
+
+- Tunnels and tunnel certificates: the API rejects a workspace API key for them with `authentication_error`.
+- Files, message batches, user profiles and dreams.
+
+Never managed as resources, because they are records of what happened, not configuration: sessions and their events, deployment runs, analytics and usage reports, and compliance review cases.
