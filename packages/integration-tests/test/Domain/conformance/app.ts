@@ -35,7 +35,7 @@
  *   shape (`latency-model.ts`); `{ version }`. `/count/:key?shape=` answers how many events
  *   the shape's target has for the key, the least where there are several: see `throughput.ts`
  * - `/lag/:id?n=&rate=` sends `n` `TickLagged` to an instance, `rate` a second, from inside
- *   the front; `/lag/:id?mode=burst&n=` imports `n` at once; `{ sendMs }`.
+ *   the front; `/lag/:id?mode=burst&n=&version=` imports `n` at once onto an instance at `version`; `{ sendMs }`.
  *   `/lagged/:id?n=&budget=` waits until `LagMeter` has timed `n` of them, and answers
  *   `{ samples }`: the milliseconds from each commit to the meter. See `lag.ts`
  */
@@ -222,7 +222,11 @@ export const app = Effect.gen(function* () {
             .import(
               Lagged.ref(id),
               Array.from({ length: n }, () => new LaggedTicked({})),
-              { commandId: `lag:${id}`, expectedVersion: 0 },
+              {
+                commandId: `lag:${id}`,
+                // Past the instance's warm-up event.
+                expectedVersion: Number(url.searchParams.get("version") ?? "0"),
+              },
             )
             .pipe(Effect.orDie);
         } else {

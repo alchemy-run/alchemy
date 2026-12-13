@@ -14,6 +14,10 @@
  *   `DOMAIN_LAG_BURSTS` (default `1000`): the last waits for every batch
  *   before it.
  *
+ * Every instance first commits one event and waits for it, so a cell measures
+ * instances that are already running. Those first events' lag is the cold
+ * start, and is reported apart as `cold` (p50 and max).
+ *
  * Each cell prints a `BENCH` line of JSON, and fails if an event never
  * reaches the meter or its p99 is over the platform's `ceiling`.
  */
@@ -91,20 +95,25 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
       yield* get(Samples, base, `/lagged/${lanes[0]!.id}-ready?n=0&budget=1`).pipe(
         Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
       );
+      const lagged = (lane: (typeof lanes)[number], n: number) =>
+        get(Samples, base, `/lagged/${lane.id}?n=${n}&budget=${BUDGET_SECONDS}`).pipe(
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
+        );
+      // Start every instance, and its projection's, with one event.
+      yield* Effect.forEach(lanes, (lane) => get(Sent, base, `/lag/${lane.id}?n=1&rate=1`), {
+        concurrency: "unbounded",
+      });
+      const cold = yield* Effect.forEach(lanes, (lane) => lagged(lane, 1), { concurrency: 8 });
       const sent = yield* Effect.forEach(
         lanes,
         (lane) => get(Sent, base, `/lag/${lane.id}?${lane.query}`),
         { concurrency: "unbounded" },
       );
-      const read = yield* Effect.forEach(
-        lanes,
-        (lane) =>
-          get(Samples, base, `/lagged/${lane.id}?n=${lane.n}&budget=${BUDGET_SECONDS}`).pipe(
-            Effect.retry({ schedule: Schedule.spaced("1 second"), times: 3 }),
-          ),
-        { concurrency: 8 },
-      );
-      const samples = read.flatMap((lane) => lane.samples);
+      const read = yield* Effect.forEach(lanes, (lane) => lagged(lane, lane.n + 1), {
+        concurrency: 8,
+      });
+      const samples = read.flatMap((lane) => lane.samples.slice(1));
+      const starts = summarize(cold.flatMap((lane) => lane.samples.slice(0, 1)));
       const events = lanes.reduce((sum, lane) => sum + lane.n, 0);
       const sendMs = Math.max(...sent.map((lane) => lane.sendMs));
       const row = {
@@ -114,6 +123,7 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
         instances: lanes.length,
         rate: Math.round((events / sendMs) * 1000),
         ...summarize(samples),
+        cold: { p50: starts.p50, max: starts.max },
       };
       console.log(`BENCH ${JSON.stringify(row)}`);
       expect(samples.length).toBe(events);
@@ -148,7 +158,7 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
       Effect.gen(function* () {
         const runId = crypto.randomUUID().slice(0, 8);
         yield* run("burst", `burst ${n}`, [
-          { id: `${runId}-burst`, query: `mode=burst&n=${n}`, n },
+          { id: `${runId}-burst`, query: `mode=burst&n=${n}&version=1`, n },
         ]);
       }),
       { timeout: (BUDGET_SECONDS + 60) * 1000 },
