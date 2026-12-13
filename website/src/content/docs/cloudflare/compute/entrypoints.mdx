@@ -186,7 +186,7 @@ export default Api.make(
 
 ### With props
 
-A call can arrive with **props**: values the caller attaches to a client,
+A call can arrive with **props**: values fixed when a binding or loopback stub is created,
 separate from the arguments of any one method. A client made for one tenant
 keeps acting for that tenant, whoever it is handed to.
 
@@ -222,35 +222,33 @@ export const GatewayLive = Gateway.make(
 );
 ```
 
-Binding an entrypoint that declares props now returns a function instead of
-a client. Call it with the props to get a client that carries them. Props
-are checked against the class, and there is no client to call without them.
+Props are checked against the class, and there is no client to call without them.
 A call whose props don't match the schema fails with
 `WorkerEntrypointPropsError`.
 
 ### Props set once or per request
 
-Make a client once, when the Worker starts, to use the same props on every
-call.
+For another Worker, set props when declaring the service binding. Give each
+binding a unique environment name. Every call uses the deployed props.
 
 ```typescript
-const gateway = yield* Gateway.from(Api);
-const acme = gateway({ tenant: "acme" });
+const acme = yield* Gateway.from(Api, { name: "ACME", props: { tenant: "acme" } });
 
 yield* acme.greet("sam");
 ```
 
-Or make one per request.
+Only the Worker that exports `Gateway` can mint loopback clients with
+per-request props. Derive the tenant from an authenticated identity.
 
 ```typescript
-const request = yield* HttpServerRequest;
-const tenant = request.headers["x-tenant"] ?? "guest";
+const gateway = yield* Gateway;
+const { tenant } = yield* authenticatedUser;
 
 yield* gateway({ tenant }).greet("sam");
 ```
 
-Making a client is cheap: nothing connects until a method runs. Both work the
-same way with `yield* Gateway` in the Worker that exports it.
+For per-request data from another Worker, use an explicit RPC argument and
+validate it in the handler. A props schema checks shape, not authorization.
 
 ### From a container's egress
 
