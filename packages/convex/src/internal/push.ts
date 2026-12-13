@@ -1,6 +1,7 @@
 import * as Retry from "@distilled.cloud/convex/Retry";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
 import { redactText } from "alchemy/Util/Redaction";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -29,7 +30,7 @@ export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
 
 /** Documents in the deployment do not match the pushed schema. Nothing was committed. */
 export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFailed")<{
-  /** What the deployment answered, with every secret removed. */
+  /** The backend may quote a private document, so omit its raw diagnostic. */
   readonly message: string;
   /** The table with the document that does not match, when the deployment names one. */
   readonly tableName: string | undefined;
@@ -47,8 +48,6 @@ export class PushOutcomeUnknown extends Data.TaggedError("PushOutcomeUnknown")<{
   readonly message: string;
   readonly url: string;
 }> {}
-
-const MIN_SECRET_LENGTH = 8;
 
 /** Answers of `finishPush` that say the deployment committed nothing. */
 const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
@@ -100,7 +99,7 @@ export const pushBody = (
 /**
  * Bundles the app in `rootDir` and pushes it to `target`. `undo` runs when
  * the push fails and the deployment still runs the earlier code. It does not
- * run when the commit was sent and its outcome is unknown.
+ * run after a race or an uncertain commit. Either can leave another version live.
  */
 export const pushCode = <R, E2 = never, R2 = never>(input: {
   readonly rootDir: string;
@@ -117,7 +116,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
   const adminKey = input.target.kind === "cloud" ? input.target.deployKey : input.target.adminKey;
   const key = Redacted.value(adminKey);
   const secrets = [key, key.slice(key.indexOf("|") + 1), ...input.secrets].filter(
-    (secret) => secret.length >= MIN_SECRET_LENGTH,
+    (secret) => secret.length > 0,
   );
   const redact = (text: string) => redactText(text, secrets, "[REDACTED]");
   // The answer of startPush holds every variable of the deployment, so an
@@ -135,7 +134,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
   const concurrent = (answer: string) =>
     new ConcurrentPush({
       message: redact(
-        `Another push or a change of a variable ran on ${url} at the same time (${answer}). Nothing was committed. Deploy again.`,
+        `Another push or a change of a variable ran on ${url} at the same time (${answer}). This push did not commit. Environment variables were left in place to avoid overwriting another writer. Check them before deploying again.`,
       ),
     });
 
@@ -193,7 +192,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
         tableName: schema.tableName ?? undefined,
         componentPath: schema.componentPath,
         message: redact(
-          `The documents on ${url} do not match the new schema. ${schema.error}\nChange the schema or the documents, then deploy again.`,
+          `The documents${schema.tableName ? ` in table ${schema.tableName}` : ""} on ${url} do not match the new schema.\nChange the schema or the documents, then deploy again.`,
         ),
       });
     }
@@ -226,13 +225,21 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
                 ),
               }),
       ),
-      Effect.tapError((error) => (error._tag === "PushOutcomeUnknown" ? Effect.void : input.undo)),
+      Effect.tapError((error) => (error._tag === "CodePushFailed" ? input.undo : Effect.void)),
     );
 
   // The commit is not interrupted, so its outcome always decides the undo.
   return Effect.uninterruptibleMask((restore) =>
     restore(prepare).pipe(
-      Effect.onError(() => input.undo),
+      // Convex has no conditional environment write. Restoring a snapshot after
+      // a race could overwrite a newer value or recreate a deleted variable.
+      Effect.onError((cause) =>
+        cause.reasons.some(
+          (reason) => Cause.isFailReason(reason) && reason.error instanceof ConcurrentPush,
+        )
+          ? Effect.void
+          : input.undo,
+      ),
       Effect.flatMap(commit),
       Effect.asVoid,
     ),

@@ -79,7 +79,25 @@ export const Module =
         if (definition === undefined || !ConvexFunctionDefinitions.isDefinition(definition)) {
           throw new Error(`The Confect group in ${main} has no function "${name}".`);
         }
-        return RegisteredConvexFunction.register(definition);
+        // The Layer is finalized independently of the spec. Verify the
+        // registered handler, including handlers supplied directly by Convex.
+        const declared = spec.functions[name];
+        if (declared === undefined || Object.keys(definitions).length !== exports.length) {
+          throw new Error(`The functions of the Confect Layer in ${main} differ from its spec.`);
+        }
+        const handler = RegisteredConvexFunction.register(definition);
+        const visibility = "isPublic" in handler ? "public" : "internal";
+        const kind =
+          "isQuery" in handler ? "query" : "isMutation" in handler ? "mutation" : "action";
+        if (
+          visibility !== declared.functionVisibility ||
+          kind !== declared.runtimeAndFunctionType.functionType
+        ) {
+          throw new Error(
+            `The Confect Layer in ${main} registers "${name}" as ${visibility} ${kind}, but its spec declares ${declared.functionVisibility} ${declared.runtimeAndFunctionType.functionType}.`,
+          );
+        }
+        return handler;
       };
     };
   };

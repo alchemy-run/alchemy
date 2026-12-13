@@ -8,6 +8,7 @@ import {
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { folderPushRequest, writeGeneratedApp } from "@alchemy.run/convex/internal/layers/folder";
+import { moduleInputs } from "@alchemy.run/convex/internal/layers/memo";
 import {
   type AppInput,
   type AppSpec,
@@ -518,6 +519,27 @@ const EXPORTED_SCHEMA = {
 
 layer(PlatformServices)("convex push request from module classes", (it) => {
   it.effect(
+    "a sibling source edit changes the push inputs and moving the checkout does not",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const inputs = Effect.fn(function* (body: string) {
+          const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+          const root = path.join(dir, "app");
+          const main = path.join(dir, "http.ts");
+          yield* fs.makeDirectory(root);
+          yield* fs.writeFileString(main, body);
+          return yield* moduleInputs(root, { modules: [], http: { name: "Routes", main } });
+        });
+        const first = yield* inputs("before");
+        expect(yield* inputs("before")).toEqual(first);
+        expect(yield* inputs("after")).not.toEqual(first);
+      }),
+    local,
+  );
+
+  it.effect(
     "modules of two runtimes get a bundle of their own file, and the schema and the jobs are written from data (rolldown and folder)",
     () =>
       Effect.gen(function* () {
@@ -782,6 +804,9 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         // A name that Convex keeps for a file of its own.
         expect(yield* refused({ modules: { crons: MessagesModule } })).toContain(
           '"crons" cannot be the name of a Convex module',
+        );
+        expect(yield* refused({ modules: { "notes/schema": MessagesModule } })).toContain(
+          '"notes/schema" cannot be the name of a Convex module',
         );
         // A Layer that implements a path of another module.
         expect(

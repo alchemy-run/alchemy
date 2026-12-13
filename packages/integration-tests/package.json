@@ -54,6 +54,8 @@
     "@cloudflare/puppeteer": "catalog:",
     "@cloudflare/vite-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
+    "@confect/core": "11.1.0",
+    "@confect/server": "11.1.0",
     "@distilled.cloud/acme": "workspace:*",
     "@distilled.cloud/archil": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",

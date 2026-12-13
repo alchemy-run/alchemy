@@ -17,6 +17,7 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -39,6 +40,7 @@ import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
 import { folderPushRequest } from "./internal/layers/folder.ts";
+import { moduleInputs } from "./internal/layers/memo.ts";
 import {
   type AppSpec,
   type BundlerOptions,
@@ -126,7 +128,8 @@ export type FunctionsProps = FunctionsTarget & {
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Which files decide whether to push again. By default every file not
-   * ignored by git in `rootDir`, plus the nearest lockfile.
+   * ignored by git in `rootDir`, plus the nearest lockfile. Module classes outside
+   * that folder are tracked too. Include their other dependencies in `memo.include`.
    * @default true
    */
   memo?: MemoOptions | boolean;
@@ -228,8 +231,8 @@ export type Functions = Resource<
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
  * may read them. A name you remove is deleted after the push succeeds, so one
- * deploy can stop reading a variable and drop it. If the push fails, the
- * variables go back to their earlier values.
+ * deploy can stop reading a variable and drop it. If Convex refuses the push, Alchemy restores the
+ * previous values unless another writer raced the push.
  *
  * **Example:** Pass a secret
  * ```typescript
@@ -244,8 +247,9 @@ export type Functions = Resource<
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
  * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
- * match the new schema, or `ConcurrentPush` when another push ran at the
- * same time, leaves the earlier code running and puts the variables back.
+ * match the new schema, leaves the earlier code running and puts the variables back.
+ * On `ConcurrentPush`, another writer may have changed the variables.
+ * Alchemy leaves them in place. Check them before deploying again.
  * If that last request gets no clear answer, the deploy fails with
  * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
  * they are. Deploy again.
@@ -788,11 +792,6 @@ const plain = (env: FunctionsProps["env"]) =>
     ]),
   );
 
-const secretsOf = (env: FunctionsProps["env"]) =>
-  Object.values(env ?? {}).flatMap((value) =>
-    Redacted.isRedacted(value) ? [Redacted.value(value)] : [],
-  );
-
 const urlOf = (props: FunctionsProps) =>
   props.deployment !== undefined ? props.deployment.url : props.backend.url;
 
@@ -805,6 +804,7 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           cwd: props.rootDir,
           memo: typeof props.memo === "object" ? props.memo : {},
         });
+  const app = props.app === undefined ? undefined : yield* moduleInputs(props.rootDir, props.app);
   return yield* Effect.sync(() =>
     createHash("sha256")
       .update(
@@ -814,7 +814,7 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           revision: props.backend?.dataRevision,
           env: envHash(plain(props.env), Redacted.value(salt)),
           // Absent for a hand-written folder, whose files are hashed above.
-          app: props.app,
+          app,
           via: props.via,
         }),
       )
@@ -960,7 +960,7 @@ export const FunctionsProvider = () =>
                     : yield* rolldownPushRequest(generated);
                 }),
                 target,
-                secrets: secretsOf(news.env),
+                secrets: collectRedactedSecrets(news.env),
                 skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
                 allowUnstagingSchema: news.allowUnstagingSchema ?? false,
                 // Keep the deployment in step with state: the push error is
