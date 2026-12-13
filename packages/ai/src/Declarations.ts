@@ -415,8 +415,9 @@ const declare = (
  * `@throws` tags. In the Effect form it returns an `Effect<A, E>` with its
  * failures as `E`, and requires nothing.
  *
- * A recursive schema with an `identifier` is declared once, by name. One
- * without is expanded where it recurs twice, then is `unknown`.
+ * Give a recursive schema an `identifier` to declare it once and refer to
+ * it by name. Otherwise, each path expands two nested `Schema.suspend`
+ * calls and renders the next as `unknown`.
  */
 export const renderDeclarations = (
   form: DeclarationForm,
