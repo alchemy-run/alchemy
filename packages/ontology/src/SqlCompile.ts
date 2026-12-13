@@ -919,7 +919,8 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
       case "HasValue": {
         // Found by the value, which the column or pair table is indexed by.
         const row = alias(context, "p");
-        const value = literalOf(context, expression.value, typeOf(rangeOf(expression.property)));
+        const range = rangeOf(expression.property);
+        const value = literalOf(context, expression.value, typeOf(range));
         return `SELECT DISTINCT ${row}.subject AS id FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.value = ${value}`;
       }
       case "SomeValuesFrom":

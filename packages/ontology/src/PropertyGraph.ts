@@ -173,7 +173,8 @@ export const Store = <Name extends string>(
 
       return ofTerms({
         assert: Effect.fn(function* (given, subject, value) {
-          const property = yield* kept(said(given));
+          const listed = said(given);
+          const property = yield* kept(listed);
           const edge = named(property.name);
           const parameters = {
             subject: yield* checked(`a subject of ${property.name}`, subject),
@@ -200,7 +201,8 @@ export const Store = <Name extends string>(
           }
         }),
         retract: Effect.fn(function* (given, subject, value) {
-          const property = yield* kept(said(given));
+          const listed = said(given);
+          const property = yield* kept(listed);
           const edge = named(property.name);
           const parameters = {
             subject: yield* checked(`a subject of ${property.name}`, subject),

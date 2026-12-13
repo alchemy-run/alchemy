@@ -58,7 +58,7 @@ export const saidBy = (
 ):
   | undefined
   | { readonly _tag: "Assert"; readonly value: unknown }
-  | { readonly _tag: "Retract"; readonly value: unknown | undefined } => {
+  | { readonly _tag: "Retract"; readonly value: unknown } => {
   if (source._tag === "ReadFrom") {
     const value = state === null || state === undefined ? undefined : source.value(state as never);
     return value === undefined ? { _tag: "Retract", value } : { _tag: "Assert", value };
