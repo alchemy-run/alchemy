@@ -23,6 +23,8 @@ export const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 export const isModuleName = (module: string): boolean =>
   MODULE.test(module) &&
   !RESERVED_MODULES.includes(module) &&
+  // Folder discovery excludes schema.ts at every depth.
+  !module.endsWith("/schema") &&
   !module.split("/").some((part) => part === "_generated" || part === "_deps");
 
 /** The reserved words of a module: an export with one of these names is exported by alias. */

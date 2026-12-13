@@ -284,7 +284,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       if (!isModuleName(name)) {
         return yield* invalid(
           main,
-          `"${name}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated or _deps.`,
+          `"${name}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated, _deps or a path ending in /schema.`,
         );
       }
       for (const fn of module.functions) {
