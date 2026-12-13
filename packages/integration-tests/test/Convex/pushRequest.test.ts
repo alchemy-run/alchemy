@@ -1,12 +1,16 @@
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
+import { pushCode } from "@alchemy.run/convex/internal/push";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { addExternalPackage, CONVEX_CLI, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
@@ -94,7 +98,7 @@ const build = Effect.fn(function* (appDir: string) {
 
 layer(PlatformServices)("convex push request", (it) => {
   it.effect(
-    "is byte-equal to the request of the app's own CLI",
+    "builds the exact bytes of the CLI's request file",
     () =>
       Effect.gen(function* () {
         const appDir = yield* scratchApp("push-request", PUSH_REQUEST_FIXTURE_DIR);
@@ -158,6 +162,43 @@ layer(PlatformServices)("convex push request", (it) => {
         expect(withSources(sourceMapOf("notes.js"))).toBe(true);
         expect(withSources(sourceMapOf("auth.config.js"))).toBe(false);
         expect(withSources(request.appDefinition.schema?.sourceMap)).toBe(false);
+      }),
+    local,
+  );
+
+  it.effect(
+    "preserves the CLI's module bytes and all fields through start_push serialization",
+    () =>
+      Effect.gen(function* () {
+        const rootDir = yield* scratchApp("push-request-http", PUSH_REQUEST_FIXTURE_DIR);
+        yield* addExternalPackage(rootDir);
+        const fromCli = yield* requestFromCli(rootDir);
+        let sent: string | undefined;
+        const http = HttpClient.make((request) => {
+          if (request.url.endsWith("/start_push") && request.body._tag === "Uint8Array") {
+            sent = new TextDecoder().decode(request.body.body);
+          }
+          const response = Response.json(
+            { code: "InvalidConfig", message: "stop here" },
+            { status: 400 },
+          );
+          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        });
+        yield* pushCode({
+          rootDir,
+          target: {
+            kind: "selfHosted",
+            url: "http://127.0.0.1:9",
+            adminKey: Redacted.make(ADMIN_KEY),
+          },
+          secrets: [],
+          skipLargeIndexesCheck: true,
+          allowUnstagingSchema: true,
+          undo: Effect.void,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip);
+        // The SDK writes fields in schema order. Only the JSON key order may differ.
+        expect(sent).toBeDefined();
+        expect(JSON.parse(sent ?? "null")).toEqual(JSON.parse(fromCli));
       }),
     local,
   );
