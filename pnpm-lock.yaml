@@ -1060,10 +1060,10 @@ importers:
     dependencies:
       '@remotion/bundler':
         specifier: 'catalog:'
-        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.31)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.34))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.34)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@remotion/cli':
         specifier: 'catalog:'
-        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.31))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.31)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)(typescript@7.1.0-beta)
+        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.34))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.34)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)(typescript@7.1.0-beta)
       '@remotion/google-fonts':
         specifier: 'catalog:'
         version: 4.0.535(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
