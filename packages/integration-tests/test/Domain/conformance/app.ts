@@ -109,6 +109,9 @@ import {
 } from "./model.ts";
 
 /** The front's `fetch`, built once the model's services are provided. */
+
+/** How long `/bench?lag=1` waits for a view to have a command. */
+const LAG_BUDGET_MS = 60_000;
 export const app = Effect.gen(function* () {
   const counters = yield* Counter;
   const echoes = yield* Echo;
@@ -353,6 +356,15 @@ export const app = Effect.gen(function* () {
               tries += 1;
               const view = yield* ones.get(One.ref(key)).pipe(Effect.orDie);
               if (Option.isSome(view) && view.value.count >= committed) break;
+              // Missed: answer, and don't spin on the server after the client gave up.
+              if (Date.now() - answered > LAG_BUDGET_MS) {
+                return yield* Effect.die(
+                  new Error(`${key}'s view never reached ${committed} in ${LAG_BUDGET_MS} ms`),
+                );
+              }
+              // A pause between reads: a loop of reads with none starves workerd's
+              // timers, and so the alarm that delivers to the view (cloudflare/workerd#9052).
+              yield* Effect.sleep("1 millis");
             }
             behind.push(Date.now() - answered);
             reads.push(tries);
