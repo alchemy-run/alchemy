@@ -207,13 +207,6 @@ export type CallbackFactory = <Payload, R>(
 ) => Effect.Effect<Callback<Payload>, never, Exclude<R, Scope.Scope>>;
 
 /**
- * The durable callback implementation a runtime is provided with. Each
- * backend is its own Layer: `AWS.Scheduler.SchedulerCallbacks` keeps jobs
- * as EventBridge Scheduler schedules that invoke a Lambda Function, and
- * `Cloudflare.DurableObjectCallbacks` keeps them in a Durable Object's
- * storage and fires them from its alarm.
- */
-/**
  * A handler the runtime runs soon after {@link Wake.wake}, at least once.
  * It carries nothing and keeps no status: the handler finds its work in its
  * own storage, so a wake it finds nothing for is harmless.
@@ -232,6 +225,13 @@ export type WakeFactory = <R>(
   handler: Effect.Effect<unknown, never, R>,
 ) => Effect.Effect<Wake, never, Exclude<R, Scope.Scope>>;
 
+/**
+ * The durable callback implementation a runtime is provided with. Each
+ * backend is its own Layer: `AWS.Scheduler.SchedulerCallbacks` keeps jobs
+ * as EventBridge Scheduler schedules that invoke a Lambda Function, and
+ * `Cloudflare.DurableObjectCallbacks` keeps them in a Durable Object's
+ * storage and fires them from its alarm.
+ */
 export class Callbacks extends Context.Service<
   Callbacks,
   {
@@ -244,6 +244,21 @@ export class Callbacks extends Context.Service<
     readonly makeWake?: WakeFactory;
   }
 >()("alchemy/Callbacks") {}
+
+/**
+ * Register a {@link Wake} with the provided {@link Callbacks}, or
+ * `undefined` where it has none: schedule a callback's job instead.
+ *
+ * @internal
+ */
+export const makeWake = <R>(
+  name: string,
+  handler: Effect.Effect<unknown, never, R>,
+): Effect.Effect<Wake | undefined, never, Callbacks | Exclude<R, Scope.Scope>> =>
+  Effect.gen(function* () {
+    const callbacks = yield* Callbacks;
+    return callbacks.makeWake === undefined ? undefined : yield* callbacks.makeWake(name, handler);
+  });
 
 /**
  * Register a durable callback with the provided {@link Callbacks}
@@ -347,21 +362,6 @@ export class Callbacks extends Context.Service<
  * with pending jobs from earlier deployments; their TypeScript types are not
  * decoded at runtime.
  */
-/**
- * Register a {@link Wake} with the provided {@link Callbacks}, or
- * `undefined` where it has none: schedule a callback's job instead.
- *
- * @internal
- */
-export const makeWake = <R>(
-  name: string,
-  handler: Effect.Effect<unknown, never, R>,
-): Effect.Effect<Wake | undefined, never, Callbacks | Exclude<R, Scope.Scope>> =>
-  Effect.gen(function* () {
-    const callbacks = yield* Callbacks;
-    return callbacks.makeWake === undefined ? undefined : yield* callbacks.makeWake(name, handler);
-  });
-
 export const makeCallback = <Payload, R>(
   name: string,
   handler: (payload: Payload) => Effect.Effect<unknown, never, R>,
