@@ -386,7 +386,7 @@ export const DeviceDefaultProfileProvider = () =>
         if (!sameJSON(desired, obs.fallbackDomains)) {
           yield* zeroTrust.putDevicePolicyDefaultFallbackDomain({
             accountId,
-            domains: desired.map(encodeFallback),
+            body: desired.map(encodeFallback),
           });
         }
       }

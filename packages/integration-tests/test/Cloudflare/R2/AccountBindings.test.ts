@@ -254,11 +254,11 @@ describe.sequential("R2 account binding", () => {
         const { accountId } = yield* yield* CloudflareEnvironment;
         const name = yield* bucketName(stage, "full");
         yield* r2
-          .deleteObject({ accountId, bucketName: name, objectName: "keep.txt" })
+          .deleteBucketObject({ accountId, bucketName: name, objectName: "keep.txt" })
           .pipe(Effect.ignore);
         yield* ok("DELETE", `${url}/buckets/${name}`);
         yield* create(`${url}/buckets/${name}`);
-        yield* r2.putObject({
+        yield* r2.uploadBucketObject({
           accountId,
           bucketName: name,
           objectName: "keep.txt",
@@ -268,7 +268,7 @@ describe.sequential("R2 account binding", () => {
         expect(refused.status).toBe(500);
         expect(refused.body._tag).toBe("BucketNotEmpty");
         expect((yield* ok("GET", `${url}/buckets/${name}`)).name).toBe(name);
-        yield* r2.deleteObject({ accountId, bucketName: name, objectName: "keep.txt" });
+        yield* r2.deleteBucketObject({ accountId, bucketName: name, objectName: "keep.txt" });
         yield* ok("DELETE", `${url}/buckets/${name}`);
       }),
     { tags, timeout: 180_000 },

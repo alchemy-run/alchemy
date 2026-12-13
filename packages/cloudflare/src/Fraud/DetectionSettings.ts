@@ -298,12 +298,13 @@ const observe = (zoneId: string) =>
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
 const normalizeCriteria = (
-  criteria: { kind: "status_code"; statusCodes?: readonly number[] | null } | null | undefined,
+  criteria: fraud.FraudAuthCriteria | null | undefined,
 ): AuthenticationCriteria | undefined => {
-  if (criteria == null) return undefined;
+  // `status_code` is the only kind Cloudflare supports.
+  if (criteria == null || criteria.kind !== "status_code") return undefined;
   const statusCodes = undef(criteria.statusCodes);
   return {
-    kind: criteria.kind,
+    kind: "status_code",
     ...(statusCodes !== undefined ? { statusCodes: [...statusCodes] } : {}),
   };
 };

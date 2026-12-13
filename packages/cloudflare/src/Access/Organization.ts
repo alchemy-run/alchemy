@@ -478,7 +478,7 @@ const observe = Effect.fn(function* () {
 const settingsBody = (
   news: OrganizationProps,
   name: string,
-  observed: zeroTrust.ListOrganizationsResponse | undefined,
+  observed: zeroTrust.ListOrganizationsForAccountResponse | undefined,
 ) =>
   stripUndefinedFields({
     authDomain: news.authDomain,
@@ -511,7 +511,7 @@ const settingsBody = (
  * threshold are sent back with `enabled: false`.
  */
 const disabledServiceTokenInactivity = (
-  observed: zeroTrust.ListOrganizationsResponse["serviceTokenInactivity"],
+  observed: zeroTrust.ListOrganizationsForAccountResponse["serviceTokenInactivity"],
 ): Organization.ServiceTokenInactivity | undefined =>
   observed?.enabled && observed.action && observed.inactivityThresholdDays != null
     ? {
@@ -530,7 +530,7 @@ const observedSetting = <T>(value: object | null | undefined): T | undefined =>
 
 const toAttrs = (
   accountId: string,
-  org: zeroTrust.ListOrganizationsResponse,
+  org: zeroTrust.ListOrganizationsForAccountResponse,
   fallbackAuthDomain: string,
   fallbackName: string,
 ) => ({

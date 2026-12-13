@@ -55,7 +55,7 @@ test.provider(
         })
         .pipe(
           Effect.map((settings) =>
-            settings.find(
+            settings.result.find(
               (setting) => setting.hostname === `${testName("alchemy-htls-gate")}.${zoneName}`,
             ),
           ),
@@ -176,7 +176,11 @@ test.provider.skipIf(!acmZoneId || !acmHostname)(
           zoneId,
           settingId: "min_tls_version",
         })
-        .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+        .pipe(
+          Effect.map((settings) =>
+            settings.result.find((setting) => setting.hostname === hostname),
+          ),
+        );
       expect(live).toBeDefined();
       expect(live!.value).toEqual("1.2");
 
@@ -199,7 +203,11 @@ test.provider.skipIf(!acmZoneId || !acmHostname)(
           zoneId,
           settingId: "min_tls_version",
         })
-        .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+        .pipe(
+          Effect.map((settings) =>
+            settings.result.find((setting) => setting.hostname === hostname),
+          ),
+        );
       expect(liveUpdated!.value).toEqual("1.3");
 
       yield* stack.destroy();
@@ -207,7 +215,7 @@ test.provider.skipIf(!acmZoneId || !acmHostname)(
       // Removal is eventually consistent — poll the GET (bounded) until
       // the override disappears and the hostname reverts to zone defaults.
       const gone = yield* hostnames.listSettingsTls({ zoneId, settingId: "min_tls_version" }).pipe(
-        Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)),
+        Effect.map((settings) => settings.result.find((setting) => setting.hostname === hostname)),
         Effect.repeat({
           schedule: Schedule.spaced("3 seconds"),
           until: (entry) => entry === undefined,

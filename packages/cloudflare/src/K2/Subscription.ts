@@ -199,7 +199,7 @@ export const SubscriptionProvider = () =>
 interface ObservedSubscription {
   id: string;
   name: string;
-  startAt: k2.SubscriptionStartAt;
+  startAt: k2.CloudflareK2K2SubscriptionStartAt;
   createdAt: string;
   modifiedAt: string;
 }

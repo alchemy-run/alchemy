@@ -744,7 +744,7 @@ export const ProviderLive = () =>
         jurisdiction: Bucket.Jurisdiction,
       ) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        return yield* r2.listObjects
+        return yield* r2.listBucketObjects
           .items({
             accountId,
             bucketName,
@@ -1906,7 +1906,12 @@ const toLifecycleRule = (rule: LifecycleRuleResponse): Bucket.LifecycleRule => (
   deleteObjectsTransition: rule.deleteObjectsTransition
     ? { condition: rule.deleteObjectsTransition.condition ?? undefined }
     : undefined,
-  storageClassTransitions: rule.storageClassTransitions ?? undefined,
+  // `InfrequentAccess` is the only storage class R2 transitions to.
+  storageClassTransitions: rule.storageClassTransitions?.flatMap(({ condition, storageClass }) =>
+    storageClass === "InfrequentAccess"
+      ? [{ condition, storageClass: "InfrequentAccess" as const }]
+      : [],
+  ),
 });
 
 const normalizeLifecycleRule = (rule: BucketLifecycleRule): Bucket.LifecycleRule => ({

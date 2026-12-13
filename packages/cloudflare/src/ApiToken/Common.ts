@@ -1,4 +1,4 @@
-import type { TokensCreateRequestPoliciesItemPermissionGroupsItemMeta } from "@distilled.cloud/cloudflare/accounts";
+import type * as accounts from "@distilled.cloud/cloudflare/accounts";
 import { PERMISSION_GROUPS_BY_NAME, type PermissionGroupName } from "./PermissionGroups.ts";
 
 /**
@@ -33,7 +33,7 @@ export type PermissionGroupRef = PermissionGroupName | { id: string; meta?: Perm
  * Descriptive attributes of a permission group, as Cloudflare documents them
  * on token policies. Optional; Cloudflare does not store them on the token.
  */
-export type PermissionGroupMeta = TokensCreateRequestPoliciesItemPermissionGroupsItemMeta;
+export type PermissionGroupMeta = accounts.IamPermissionGroupInputMeta;
 
 /**
  * Value of a resource entry in an {@link Policy}. Usually `"*"`, but
@@ -142,6 +142,27 @@ export const resolvePolicies = (policies: Policy[]): ResolvedPolicy[] =>
     permissionGroups: policy.permissionGroups.map(resolvePermissionGroup),
     resources: resolveResources(policy.resources),
   }));
+
+/**
+ * The create/update request body for resolved policies. Cloudflare takes a
+ * policy's `resources` either as a flat map (`key -> "*"`) or as a nested
+ * map (`account key -> { key -> "*" }`); a policy that mixes both forms is
+ * sent as two policies with the same effect and permission groups.
+ */
+export const toTokenPolicies = (policies: ResolvedPolicy[]): accounts.IamTokenPoliciesInput =>
+  policies.flatMap((policy) => {
+    const flat: accounts.IamResourcesTypeObjectString = {};
+    const nested: accounts.IamResourcesTypeObjectNested = {};
+    for (const [key, value] of Object.entries(policy.resources)) {
+      if (typeof value === "string") flat[key] = value;
+      else nested[key] = value;
+    }
+    const base = { effect: policy.effect, permissionGroups: policy.permissionGroups };
+    const nestedPolicy = Object.keys(nested).length > 0 ? [{ ...base, resources: nested }] : [];
+    return Object.keys(flat).length > 0 || nestedPolicy.length === 0
+      ? [{ ...base, resources: flat }, ...nestedPolicy]
+      : nestedPolicy;
+  });
 
 /**
  * Find a `com.cloudflare.edge.worker.script.*` key placed at the top level of

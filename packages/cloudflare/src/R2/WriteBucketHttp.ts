@@ -53,7 +53,7 @@ export const makeWriteR2HttpClient = (
             Effect.flatMap(({ body, contentLength }) => {
               const meta = readHttpMetadata(options);
               return authorize(
-                r2.putObject({
+                r2.uploadBucketObject({
                   accountId,
                   bucketName,
                   objectName: key,
@@ -64,12 +64,7 @@ export const makeWriteR2HttpClient = (
                   contentDisposition: meta?.contentDisposition,
                   contentLanguage: meta?.contentLanguage,
                   cacheControl: meta?.cacheControl,
-                  contentLength:
-                    options?.contentLength != null
-                      ? String(options.contentLength)
-                      : contentLength != null
-                        ? String(contentLength)
-                        : undefined,
+                  contentLength: options?.contentLength ?? contentLength ?? undefined,
                   cfR2StorageClass: (options as { storageClass?: string } | undefined)
                     ?.storageClass,
                 }),
@@ -103,7 +98,7 @@ export const makeWriteR2HttpClient = (
                 }),
               ).pipe(Effect.asVoid, Effect.mapError(toR2Error))
             : authorize(
-                r2.deleteObject({
+                r2.deleteBucketObject({
                   accountId,
                   bucketName,
                   objectName: keys,

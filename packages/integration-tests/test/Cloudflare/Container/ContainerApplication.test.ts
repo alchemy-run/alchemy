@@ -55,7 +55,7 @@ import { EnvBucket, RemoteContainer } from "./fixtures/remote/object.ts";
 import RemoteContainerWorker from "./fixtures/remote/worker.ts";
 
 /** Narrows a Containers application to the scheduler-placed shape. */
-const scheduledApplication = (app: Containers.ContainerApplicationItem) => {
+const scheduledApplication = (app: Containers.ListContainerApplicationsResponse[number]) => {
   assert("instances" in app, `${app.name} is a Durable Object application`);
   return app;
 };
@@ -107,7 +107,10 @@ const waitForImage = (accountId: string, applicationId: string, image: string) =
   );
 
 /** `<repo>:<sourceHash>` — the mutable tag the provider pushed `app` as. */
-const taggedRefOf = (app: { configuration: { image?: string }; hash?: { image: string } }) => {
+const taggedRefOf = (app: {
+  configuration: { image?: string | null };
+  hash?: { image: string };
+}) => {
   const digestRef = app.configuration.image!;
   return `${digestRef.slice(0, digestRef.indexOf("@"))}:${app.hash!.image}`;
 };
@@ -2017,7 +2020,7 @@ describe.concurrent(
       (stack) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const error = yield* Containers.createDurableObjectContainerApplication({
+          const error = yield* Containers.createContainerApplication({
             accountId,
             name: `alchemy-missing-namespace-${stack.stage}`,
             schedulingPolicy: "durable_object",

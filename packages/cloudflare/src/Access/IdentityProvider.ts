@@ -822,13 +822,11 @@ export const IdentityProviderProvider = () =>
       const zoneGroups = yield* Effect.forEach(
         zones,
         (zone) =>
-          zeroTrust.listIdentityProvidersForZone.pages({ zoneId: zone.id }).pipe(
-            Stream.runCollect,
-            Effect.map((chunk) =>
-              Array.from(chunk).flatMap((page) =>
-                (page.result ?? []).map((idp) =>
-                  toAttributes(idp as unknown as ObservedIdp, zone.id, accountId, undefined),
-                ),
+          // The zone route is not paginated: one call returns every IdP.
+          zeroTrust.listIdentityProvidersForZone({ zoneId: zone.id }).pipe(
+            Effect.map((idps) =>
+              idps.map((idp) =>
+                toAttributes(idp as unknown as ObservedIdp, zone.id, accountId, undefined),
               ),
             ),
             Effect.catchTag("Forbidden", () => Effect.succeed([])),

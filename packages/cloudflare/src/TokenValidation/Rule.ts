@@ -378,8 +378,11 @@ const compareStrings = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const compareJoined = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   compareStrings(a.join(","), b.join(","));
 
-/** Canonical, order-insensitive form of a selector for diffing. */
-const canonicalSelector = (selector: ObservedRule["selector"] | ApiSelector) =>
+/**
+ * Canonical, order-insensitive form of a selector for diffing. The observed
+ * selector and the request selector share one type.
+ */
+const canonicalSelector = (selector: ApiSelector) =>
   JSON.stringify({
     include: (selector.include ?? [])
       .map((entry) => [...(entry.host ?? [])].sort(compareStrings))

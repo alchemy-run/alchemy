@@ -56,7 +56,7 @@ const ADOPT_TO = `adopt-413@${zoneName}`;
 
 const findRuleByTo = (zoneId: string, to: string) =>
   rideOutAuth(
-    emailRouting.listRules.items({ zoneId }).pipe(
+    emailRouting.accountRulesListForZone.items({ zoneId }).pipe(
       Stream.filter(
         (rule) =>
           (rule.matchers ?? []).length === 1 &&

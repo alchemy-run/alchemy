@@ -65,9 +65,9 @@ export interface DurableObjectApplication extends Resource<
     /** ISO-8601 creation time. Empty before creation. */
     createdAt: string;
     /** Application-wide container configuration (SSH and authorized keys). */
-    configuration: Containers.DurableObjectContainerConfiguration;
+    configuration: Containers.CcDurableObjectApplicationConfiguration;
     /** Application-wide logging. */
-    observability: Containers.ContainerApplicationObservability | undefined;
+    observability: Containers.CcApplicationObservability | undefined;
     /** The merged settings last applied, used to reset settings a Container stops declaring. */
     settings: DurableObjectApplicationSettings;
   },
@@ -225,7 +225,7 @@ const toAttributes = (
   createdAt: application.createdAt,
   configuration: normalizeNulls(
     application.configuration,
-  ) as Containers.DurableObjectContainerConfiguration,
+  ) as Containers.CcDurableObjectApplicationConfiguration,
   observability: normalizeNulls(application.observability ?? undefined),
   settings,
 });
@@ -337,7 +337,7 @@ export const LiveDurableObjectApplicationProvider = () =>
         yield* releaseFleetApplication(accountId, durableObjects.namespaceId, session);
         yield* session.note(`Creating container application ${name}...`);
         application = yield* retryNamespacePropagation(
-          Containers.createDurableObjectContainerApplication({
+          Containers.createContainerApplication({
             accountId,
             name,
             schedulingPolicy: "durable_object",

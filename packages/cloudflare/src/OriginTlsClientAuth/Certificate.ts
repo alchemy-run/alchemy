@@ -190,7 +190,7 @@ export const CertificateProvider = () =>
       //    id, so a destroy→deploy cycle converges naturally.
       if (!observed) {
         observed = yield* originTls
-          .createOriginTlsClientAuth({
+          .createZoneCertificate({
             zoneId,
             certificate: news.certificate,
             privateKey: unwrap(news.privateKey),
@@ -236,7 +236,7 @@ export const CertificateProvider = () =>
       const rows = yield* Effect.forEach(
         zones,
         (zone) =>
-          originTls.listOriginTlsClientAuths.pages({ zoneId: zone.id }).pipe(
+          originTls.listZoneCertificates.pages({ zoneId: zone.id }).pipe(
             Stream.runCollect,
             Effect.map((chunk) =>
               Array.from(chunk).flatMap((page) =>
@@ -263,7 +263,7 @@ export const CertificateProvider = () =>
       // (`CertificateAlreadyDeleted`). Both mean the desired end state — the
       // certificate is not live — is reached.
       yield* originTls
-        .deleteOriginTlsClientAuth({
+        .deleteZoneCertificate({
           zoneId: output.zoneId,
           certificateId: output.certificateId,
         })
@@ -297,7 +297,7 @@ const isLive = (status: string | null | undefined): boolean =>
 // Observe a certificate by id, treating "not found" and "deleted /
 // pending_deletion" (Cloudflare keeps tombstones readable by id) as missing.
 const observeById = (zoneId: string, certificateId: string) =>
-  originTls.getOriginTlsClientAuth({ zoneId, certificateId }).pipe(
+  originTls.getZoneCertificate({ zoneId, certificateId }).pipe(
     Effect.map((cert) => (isLive(cert.status) ? cert : undefined)),
     Effect.catchTag("CertificateNotFound", () => Effect.undefined),
   );
@@ -307,7 +307,7 @@ const observeById = (zoneId: string, certificateId: string) =>
 // adopting a certificate that is on its way out.
 const findByContent = (zoneId: string, certificate: string) =>
   Effect.gen(function* () {
-    const list = yield* originTls.listOriginTlsClientAuths({ zoneId });
+    const list = yield* originTls.listZoneCertificates({ zoneId });
     // Cloudflare returns `result: null` (not `[]`) for a zone whose cert store
     // is empty — treat it as no matches.
     return (list.result ?? []).find(

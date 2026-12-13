@@ -1588,7 +1588,7 @@ const waitForBucketToBeDeleted = Effect.fn(function* (
 class BucketStillExists extends Data.TaggedError("BucketStillExists") {}
 
 const putObject = (accountId: string, bucketName: string, key: string, body: string) =>
-  r2.putObject({
+  r2.uploadBucketObject({
     accountId,
     bucketName,
     objectName: key,
@@ -1603,7 +1603,7 @@ const listKeysWhenReady = Effect.fn(function* (
   bucketName: string,
   count: number,
 ) {
-  return yield* r2.listObjects({ accountId, bucketName, perPage: 1000 }).pipe(
+  return yield* r2.listBucketObjects({ accountId, bucketName, perPage: 1000 }).pipe(
     Effect.flatMap((page) => {
       const keys = (page.result ?? [])
         .map((o) => o.key)
@@ -1644,7 +1644,7 @@ const removalPolicyOf = Effect.fn(function* (
  * else will ever reclaim them.
  */
 const forceDeleteBucket = Effect.fn(function* (accountId: string, bucketName: string) {
-  yield* r2.listObjects.items({ accountId, bucketName, perPage: 1000 }).pipe(
+  yield* r2.listBucketObjects.items({ accountId, bucketName, perPage: 1000 }).pipe(
     Stream.filter((o): o is typeof o & { key: string } => typeof o.key === "string"),
     Stream.map((o) => o.key),
     Stream.runForEachArray((chunk) =>

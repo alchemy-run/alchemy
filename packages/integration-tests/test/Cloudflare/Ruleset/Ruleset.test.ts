@@ -180,7 +180,7 @@ describe.sequential(
             action: "block",
           },
         });
-        const foreignId = withForeign.rules.find((r) => r.description === "Foreign rule")?.id;
+        const foreignId = withForeign?.rules.find((r) => r.description === "Foreign rule")?.id;
         expect(foreignId).toBeTruthy();
         yield* Effect.addFinalizer(() =>
           rulesets

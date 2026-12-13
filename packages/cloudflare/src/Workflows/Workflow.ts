@@ -1348,7 +1348,7 @@ const resolveWorkflowScriptName = (
       );
 };
 
-const toPutSchedules = (schedules: string[]): workflows.UpdateRequestSchedulesList =>
+const toPutSchedules = (schedules: string[]): workflows.PutWorkflowRequestSchedulesList =>
   schedules.map((cron) => ({ cron }));
 
 const fromObservedSchedules = (schedules?: ReadonlyArray<{ cron: string }> | null): string[] =>

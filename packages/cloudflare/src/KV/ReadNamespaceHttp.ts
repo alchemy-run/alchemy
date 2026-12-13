@@ -50,7 +50,7 @@ export const makeReadKVHttpClient = (
     scope.pipe(
       Effect.flatMap(({ accountId, namespaceId }) =>
         authorize(
-          kv.bulkGetNamespaceKeys({
+          kv.namespacesKeysBulkGet({
             accountId,
             namespaceId,
             keys,

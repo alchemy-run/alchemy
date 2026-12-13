@@ -590,7 +590,7 @@ const toAttributes = (
     | waitingRooms.GetWaitingRoomResponse
     | waitingRooms.CreateWaitingRoomResponse
     | waitingRooms.UpdateWaitingRoomResponse
-    | waitingRooms.ListWaitingRoomsResponse["result"][number],
+    | waitingRooms.ListWaitingRoomsForZoneResponse["result"][number],
   zoneId: string,
 ): Attributes => ({
   // Cloudflare always echoes an id for a persisted room; distilled types it

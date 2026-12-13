@@ -44,7 +44,7 @@ export const makeReadR2HttpClient = (
       scope.pipe(
         Effect.flatMap(({ accountId, bucketName, jurisdiction }) =>
           authorize(
-            r2.getObject({
+            r2.getBucketObject({
               accountId,
               bucketName,
               objectName: key,
@@ -70,7 +70,7 @@ export const makeReadR2HttpClient = (
       scope.pipe(
         Effect.flatMap(({ accountId, bucketName, jurisdiction }) =>
           authorize(
-            r2.getObject({
+            r2.getBucketObject({
               accountId,
               bucketName,
               objectName: key,
@@ -87,7 +87,7 @@ export const makeReadR2HttpClient = (
       scope.pipe(
         Effect.flatMap(({ accountId, bucketName, jurisdiction }) =>
           authorize(
-            r2.listObjects({
+            r2.listBucketObjects({
               accountId,
               bucketName,
               jurisdiction,
@@ -125,7 +125,7 @@ export const makeReadR2HttpClient = (
   };
 };
 
-const objectBodyFromResponse = (key: string, res: r2.GetObjectResponse): R2ObjectBody => {
+const objectBodyFromResponse = (key: string, res: r2.GetBucketObjectResponse): R2ObjectBody => {
   const meta = httpMetadataOf(res);
   // The HTTP body is a single-consumption stream — expose it both as a Stream
   // and via the buffering accessors, but the caller may only read it once.
@@ -153,7 +153,7 @@ const objectBodyFromResponse = (key: string, res: r2.GetObjectResponse): R2Objec
   } as unknown as R2ObjectBody;
 };
 
-const httpMetadataOf = (res: r2.GetObjectResponse): HttpMetadata => ({
+const httpMetadataOf = (res: r2.GetBucketObjectResponse): HttpMetadata => ({
   contentType: res.contentType,
   contentEncoding: res.contentEncoding,
   contentDisposition: res.contentDisposition,

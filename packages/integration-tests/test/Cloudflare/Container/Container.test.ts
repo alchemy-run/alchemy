@@ -31,7 +31,7 @@ import { DEMO_PLAIN, DEMO_SECRET } from "./fixtures/remote/object.ts";
 import makeRemoteStack from "./fixtures/remote/stack.ts";
 
 /** Narrows a Containers application to the scheduler-placed shape. */
-const scheduledApplication = (app: Containers.ContainerApplicationItem) => {
+const scheduledApplication = (app: Containers.ListContainerApplicationsResponse[number]) => {
   assert("instances" in app, `${app.name} is a Durable Object application`);
   return app;
 };

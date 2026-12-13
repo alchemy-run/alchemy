@@ -15,7 +15,8 @@ type TypeId = typeof TypeId;
  * What makes an automation notify: an issue reaching an occurrence count,
  * or an issue recurring after a period of inactivity.
  */
-export type IssueAutomationTriggerType = workers.ObservabilityIssueAutomationTriggerType;
+export type IssueAutomationTriggerType =
+  workers.GetObservabilityIssuesAutomationResponseAutomationTriggerType;
 
 export interface IssueAutomationProps {
   /**
@@ -67,7 +68,7 @@ export interface IssueAutomationAttributes {
   /** Worker the automation is limited to, if any. */
   service: string | undefined;
   /** `service` when limited to one Worker, otherwise `account`. */
-  scope: workers.ObservabilityIssueAutomationScope;
+  scope: workers.GetObservabilityIssuesAutomationResponseAutomationScope;
   /** What makes the automation notify. */
   triggerType: IssueAutomationTriggerType;
   /** Occurrence count for an `occurrence_threshold` trigger. */
@@ -234,7 +235,7 @@ export const IssueAutomationProvider = () =>
 
       // 1. Observe — by cached id first, then by name (ownership of a name
       //    match has already been checked by `read` + the adopt policy).
-      let observed: workers.ObservabilityIssueAutomation | undefined;
+      let observed: ObservedAutomation | undefined;
       if (output?.automationId) {
         observed = yield* observeAutomation(accountId, output.automationId);
       }
@@ -244,7 +245,7 @@ export const IssueAutomationProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const { automation } = yield* workers.createObservabilityIssueAutomation({
+        const { automation } = yield* workers.createObservabilityIssuesAutomation({
           accountId,
           ...desired,
         });
@@ -254,7 +255,7 @@ export const IssueAutomationProvider = () =>
       // 3. Sync — PUT is a full replace, so send the whole desired body
       //    when any field drifts from the observed automation.
       if (!matchesObserved(desired, observed)) {
-        const { automation } = yield* workers.updateObservabilityIssueAutomation({
+        const { automation } = yield* workers.updateObservabilityIssuesAutomation({
           accountId,
           automationId: observed.id,
           ...desired,
@@ -268,7 +269,7 @@ export const IssueAutomationProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* workers
-        .deleteObservabilityIssueAutomation({
+        .deleteObservabilityIssuesAutomation({
           accountId: output.accountId,
           automationId: output.automationId,
         })
@@ -279,12 +280,18 @@ export const IssueAutomationProvider = () =>
     // service-scoped automation in one response.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const { automations } = yield* workers.listObservabilityIssueAutomations({ accountId });
+      const { automations } = yield* workers.listObservabilityIssuesAutomations({ accountId });
       return automations.map((automation) => toAttributes(automation, accountId));
     }),
   });
 
-type AutomationBody = Omit<workers.CreateObservabilityIssueAutomationRequest, "accountId">;
+type ObservedAutomation =
+  | workers.GetObservabilityIssuesAutomationResponseAutomation
+  | workers.ListObservabilityIssuesAutomationsResponseAutomationsItem
+  | workers.CreateObservabilityIssuesAutomationResponseAutomation
+  | workers.UpdateObservabilityIssuesAutomationResponseAutomation;
+
+type AutomationBody = Omit<workers.CreateObservabilityIssuesAutomationRequest, "accountId">;
 
 const createAutomationName = (id: string) => createPhysicalName({ id, lowercase: true });
 
@@ -297,10 +304,7 @@ const buildBody = (name: string, news: IssueAutomationProps): AutomationBody => 
   afterInactivitySeconds: news.afterInactivitySeconds,
 });
 
-const matchesObserved = (
-  desired: AutomationBody,
-  observed: workers.ObservabilityIssueAutomation,
-): boolean =>
+const matchesObserved = (desired: AutomationBody, observed: ObservedAutomation): boolean =>
   desired.name === observed.name &&
   desired.policyId === observed.ansPolicyId &&
   desired.enabled === observed.enabled &&
@@ -309,18 +313,18 @@ const matchesObserved = (
   desired.afterInactivitySeconds === (observed.inactivitySeconds ?? undefined);
 
 const observeAutomation = (accountId: string, automationId: string) =>
-  workers.getObservabilityIssueAutomation({ accountId, automationId }).pipe(
+  workers.getObservabilityIssuesAutomation({ accountId, automationId }).pipe(
     Effect.map(({ automation }) => automation),
     Effect.catchTag("ObservabilityIssueAutomationNotFound", () => Effect.undefined),
   );
 
 const findAutomationByName = (accountId: string, name: string) =>
   workers
-    .listObservabilityIssueAutomations({ accountId })
+    .listObservabilityIssuesAutomations({ accountId })
     .pipe(Effect.map(({ automations }) => automations.find((a) => a.name === name)));
 
 const toAttributes = (
-  observed: workers.ObservabilityIssueAutomation,
+  observed: ObservedAutomation,
   accountId: string,
 ): IssueAutomationAttributes => ({
   automationId: observed.id,

@@ -9,7 +9,7 @@ import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import type { OutputRule, Phase } from "./Ruleset.ts";
+import { requireRuleset, type OutputRule, type Phase } from "./Ruleset.ts";
 
 const TypeId = "Cloudflare.Rulesets.CustomRuleset" as const;
 type TypeId = typeof TypeId;
@@ -232,14 +232,16 @@ export const CustomRulesetProvider = () =>
 
       // 2. Ensure — create when missing.
       if (observed === undefined) {
-        const created = yield* rulesets.createRulesetForAccount({
-          accountId,
-          kind,
-          name,
-          phase: news.phase,
-          description: news.description,
-          rules: news.rules,
-        });
+        const created = yield* rulesets
+          .createRulesetForAccount({
+            accountId,
+            kind,
+            name,
+            phase: news.phase,
+            description: news.description,
+            rules: news.rules,
+          })
+          .pipe(Effect.flatMap(requireRuleset));
         return toCustomRulesetAttributes(accountId, created);
       }
 
@@ -254,13 +256,15 @@ export const CustomRulesetProvider = () =>
       ) {
         return observedAttributes;
       }
-      const updated = yield* rulesets.updateRulesetForAccount({
-        accountId,
-        rulesetId: observedAttributes.rulesetId,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const updated = yield* rulesets
+        .updateRulesetForAccount({
+          accountId,
+          rulesetId: observedAttributes.rulesetId,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toCustomRulesetAttributes(accountId, updated);
     }),
 
@@ -305,9 +309,9 @@ export const CustomRulesetProvider = () =>
 const toCustomRulesetAttributes = (
   accountId: string,
   ruleset:
-    | rulesets.GetRulesetResponse
-    | rulesets.CreateRulesetResponse
-    | rulesets.UpdateRulesetResponse,
+    | rulesets.GetRulesetForAccountResponse
+    // The create and update responses share one type.
+    | NonNullable<rulesets.CreateRulesetForAccountResponse>,
 ): CustomRulesetAttributes => ({
   rulesetId: ruleset.id,
   accountId,

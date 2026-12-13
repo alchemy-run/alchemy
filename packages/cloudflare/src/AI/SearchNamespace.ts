@@ -389,5 +389,5 @@ const toAttributes = (
   name: ns.name,
   accountId,
   description: normalize(ns.description),
-  createdAt: ns.createdAt,
+  createdAt: ns.createdAt ?? undefined,
 });

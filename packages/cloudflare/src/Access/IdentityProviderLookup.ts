@@ -39,13 +39,13 @@ export const isSingletonType = (
  * is set, account-level otherwise.
  */
 export const getIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
-  (zoneId !== undefined
-    ? zeroTrust.getIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.getIdentityProviderForAccount({ accountId, identityProviderId })
-  ).pipe(
-    Effect.map((idp): ObservedIdp | undefined => idp as ObservedIdp),
-    Effect.catchTag("AccessIdentityProviderNotFound", () => Effect.undefined),
-  );
+  Effect.gen(function* () {
+    const idp: ObservedIdp =
+      zoneId !== undefined
+        ? yield* zeroTrust.getIdentityProviderForZone({ zoneId, identityProviderId })
+        : yield* zeroTrust.getIdentityProviderForAccount({ accountId, identityProviderId });
+    return idp as ObservedIdp | undefined;
+  }).pipe(Effect.catchTag("AccessIdentityProviderNotFound", () => Effect.undefined));
 
 /**
  * Find the first identity provider in the scope matching a predicate.
@@ -55,15 +55,16 @@ export const findFirst = (
   accountId: string,
   predicate: (idp: { name: string; type: string }) => boolean,
 ) =>
-  (zoneId !== undefined
-    ? zeroTrust.listIdentityProvidersForZone.items({ zoneId })
-    : zeroTrust.listIdentityProvidersForAccount.items({ accountId })
-  ).pipe(
-    Stream.filter(predicate),
-    Stream.runHead,
-    Effect.map(Option.getOrUndefined),
-    Effect.map((idp): ObservedIdp | undefined => idp as ObservedIdp | undefined),
-  );
+  zoneId !== undefined
+    ? // The zone route is not paginated: one call returns every IdP.
+      zeroTrust
+        .listIdentityProvidersForZone({ zoneId })
+        .pipe(Effect.map((idps): ObservedIdp | undefined => idps.find(predicate)))
+    : zeroTrust.listIdentityProvidersForAccount.items({ accountId }).pipe(
+        Stream.filter(predicate),
+        Stream.runHead,
+        Effect.map((idp): ObservedIdp | undefined => Option.getOrUndefined(idp)),
+      );
 
 /**
  * Find an identity provider by exact name within the scope. Names are

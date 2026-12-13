@@ -75,7 +75,7 @@ export const findWorker = Effect.fn(function* (workerName: string, accountId: st
     accountId,
     name: workerName,
   });
-  return matches.find((worker) => worker.scriptName === workerName);
+  return matches.result.find((worker) => worker.scriptName === workerName);
 });
 
 /**

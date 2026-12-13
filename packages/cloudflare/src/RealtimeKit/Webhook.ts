@@ -303,7 +303,7 @@ export const WebhookProvider = () =>
     }),
   });
 
-type ObservedWebhook = realtimeKit.GetWebhookByIdWebhookResponse["data"];
+type ObservedWebhook = realtimeKit.RealtimekitWebhookSuccessResponse["data"];
 
 /**
  * Read a webhook by id, mapping "gone" (`RealtimeKitWebhookNotFound`,

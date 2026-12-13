@@ -196,7 +196,7 @@ export const TotalTlsProvider = () =>
         return toAttributes(zoneId, observed, initial);
       }
       const updated = yield* acm
-        .updateTotalTl({
+        .updateTotalTls({
           zoneId,
           enabled: news.enabled,
           certificateAuthority: news.certificateAuthority,
@@ -233,7 +233,7 @@ export const TotalTlsProvider = () =>
         return;
       }
       yield* acm
-        .updateTotalTl({
+        .updateTotalTls({
           zoneId,
           enabled: initialEnabled,
           // The request type accepts any string (`(string & {})`), so the
@@ -263,7 +263,7 @@ export const TotalTlsProvider = () =>
 // Helpers
 // ---------------------------------------------------------------------------
 
-type ObservedTotalTls = acm.GetTotalTlResponse | acm.UpdateTotalTlResponse;
+type ObservedTotalTls = acm.GetTotalTlResponse | acm.UpdateTotalTlsResponse;
 
 /**
  * The pre-management state restored on destroy: carried forward on

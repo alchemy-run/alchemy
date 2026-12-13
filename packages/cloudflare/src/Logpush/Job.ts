@@ -9,6 +9,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import { listAllZones } from "../Zone/lookup.ts";
 
@@ -400,7 +401,7 @@ export const JobProvider = () =>
 
       // 1. Observe — by cached id first, falling back to a list scan by
       //    name so we recover from lost state or out-of-band deletes.
-      let observed: logpush.GetJobResponse | undefined;
+      let observed: ObservedJob | undefined;
       if (output?.jobId !== undefined) {
         observed = yield* observeById(scope, output.jobId);
       }
@@ -475,14 +476,16 @@ const createJobName = (id: string, name: string | undefined) =>
     return yield* createPhysicalName({ id, lowercase: true });
   });
 
+type ObservedJob = logpush.GetJobForAccountResponse | logpush.GetJobForZoneResponse;
+
 const observeById = (scope: Scope, jobId: number) =>
-  (scope.zoneId !== undefined
-    ? logpush.getJobForZone({ zoneId: scope.zoneId, jobId })
-    : logpush.getJobForAccount({ accountId: scope.accountId, jobId })
-  ).pipe(
-    Effect.map((job): logpush.GetJobResponse | undefined => job),
-    Effect.catchTag("JobNotFound", () => Effect.undefined),
-  );
+  Effect.gen(function* () {
+    const job: ObservedJob =
+      scope.zoneId !== undefined
+        ? yield* logpush.getJobForZone({ zoneId: scope.zoneId, jobId })
+        : yield* logpush.getJobForAccount({ accountId: scope.accountId, jobId });
+    return job as ObservedJob | undefined;
+  }).pipe(Effect.catchTag("JobNotFound", () => Effect.undefined));
 
 const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
   (scope.zoneId !== undefined
@@ -490,7 +493,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
     : logpush.listJobsForAccount.items({ accountId: scope.accountId })
   ).pipe(
     Stream.runCollect,
-    Effect.map((chunk): logpush.GetJobResponse | undefined => {
+    Effect.map((chunk): ObservedJob | undefined => {
       const match = Array.from(chunk)
         .filter((job): job is NonNullable<typeof job> => job != null)
         .find((job) => job.name === name && (dataset === undefined || job.dataset === dataset));
@@ -542,7 +545,7 @@ const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
         dataset,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(Effect.map((job): ObservedJob => job));
 
 const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
   (scope.zoneId !== undefined
@@ -552,7 +555,7 @@ const updateJob = (scope: Scope, jobId: number, body: JobMutableBody) =>
         jobId,
         ...body,
       })
-  ).pipe(Effect.map((job): logpush.GetJobResponse => job));
+  ).pipe(Effect.map((job): ObservedJob => job));
 
 const asNumber = (v: "0" | number | null | undefined): number | undefined =>
   v == null ? undefined : typeof v === "string" ? Number(v) : v;
@@ -568,7 +571,7 @@ const needsUpdate = (
   desired: JobMutableBody,
   news: JobProps,
   olds: JobProps | undefined,
-  observed: logpush.GetJobResponse,
+  observed: ObservedJob,
 ): boolean => {
   if (olds === undefined) return true;
   if (revealDestination(news.destinationConf) !== revealDestination(olds.destinationConf)) {
@@ -610,7 +613,7 @@ const needsUpdate = (
  */
 const outputOptionsEqual = (
   desired: OutputOptions,
-  observed: logpush.GetJobResponse["outputOptions"],
+  observed: ObservedJob["outputOptions"],
 ): boolean => {
   const o = observed ?? {};
   for (const key of Object.keys(desired) as (keyof OutputOptions)[]) {
@@ -635,7 +638,7 @@ const outputOptionsEqual = (
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
 const toAttributes = (
-  observed: logpush.GetJobResponse | undefined,
+  observed: ObservedJob | undefined,
   scope: Scope,
 ): JobAttributes | undefined => {
   if (observed?.id == null || observed.dataset == null || observed.destinationConf == null) {
@@ -647,7 +650,7 @@ const toAttributes = (
     zoneId: scope.zoneId,
     name: observed.name ?? "",
     dataset: observed.dataset,
-    destinationConf: Redacted.make(observed.destinationConf),
+    destinationConf: toRedacted(observed.destinationConf),
     enabled: observed.enabled ?? false,
     kind: observed.kind ?? "",
     errorMessage: undef(observed.errorMessage),

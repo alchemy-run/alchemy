@@ -73,9 +73,12 @@ test.provider(
       }
 
       // Entitled — clean up the probe ruleset and run the full lifecycle.
-      yield* rulesets
-        .deleteRulesetForAccount({ accountId, rulesetId: probe.success.id })
-        .pipe(Effect.catchTag("RulesetNotFound", () => Effect.void));
+      // `result` is null only for a dry run, which the probe is not.
+      if (probe.success !== null) {
+        yield* rulesets
+          .deleteRulesetForAccount({ accountId, rulesetId: probe.success.id })
+          .pipe(Effect.catchTag("RulesetNotFound", () => Effect.void));
+      }
 
       const created = yield* stack.deploy(
         Effect.gen(function* () {
@@ -183,9 +186,12 @@ test.provider(
       }
 
       // Entitled — clean up the probe and run the full list assertion.
-      yield* rulesets
-        .deleteRulesetForAccount({ accountId, rulesetId: probe.success.id })
-        .pipe(Effect.catchTag("RulesetNotFound", () => Effect.void));
+      // `result` is null only for a dry run, which the probe is not.
+      if (probe.success !== null) {
+        yield* rulesets
+          .deleteRulesetForAccount({ accountId, rulesetId: probe.success.id })
+          .pipe(Effect.catchTag("RulesetNotFound", () => Effect.void));
+      }
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {

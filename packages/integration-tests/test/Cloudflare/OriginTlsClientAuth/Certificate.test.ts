@@ -42,7 +42,7 @@ const forbiddenRetrySchedule = Schedule.min([
 ]);
 
 const getCertificate = (zoneId: string, certificateId: string) =>
-  originTls.getOriginTlsClientAuth({ zoneId, certificateId }).pipe(
+  originTls.getZoneCertificate({ zoneId, certificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -79,7 +79,7 @@ const waitForGone = (zoneId: string, certificateId: string) =>
 // exercised by this suite).
 const purgeCertificates = (zoneId: string) =>
   Effect.gen(function* () {
-    const list = yield* originTls.listOriginTlsClientAuths({ zoneId }).pipe(
+    const list = yield* originTls.listZoneCertificates({ zoneId }).pipe(
       Effect.retry({
         while: (e) => e._tag === "Forbidden",
         schedule: forbiddenRetrySchedule,
@@ -91,7 +91,7 @@ const purgeCertificates = (zoneId: string) =>
         (c) => c.id && c.status !== "deleted" && c.status !== "pending_deletion",
       ),
       (c) =>
-        originTls.deleteOriginTlsClientAuth({ zoneId, certificateId: c.id! }).pipe(
+        originTls.deleteZoneCertificate({ zoneId, certificateId: c.id! }).pipe(
           // A leftover cert still propagating its initial deployment rejects
           // the delete with code 1434 (pending deployment); ride it out so
           // the purge actually clears the slate instead of cascading. A

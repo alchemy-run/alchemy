@@ -84,7 +84,9 @@ export const encodeWithSchema =
     );
 
 /** The `produce` request body shape for encoded records. */
-export const toProduceRecords = (records: ReadonlyArray<EncodedRecord>): Array<k2.ProduceRecord> =>
+export const toProduceRecords = (
+  records: ReadonlyArray<EncodedRecord>,
+): k2.ProduceRequest["records"] =>
   records.map((record) => ({
     content: toBase64(record.content),
     ...(record.headers ? { headers: record.headers } : {}),
@@ -92,7 +94,7 @@ export const toProduceRecords = (records: ReadonlyArray<EncodedRecord>): Array<k
 
 /** Decode the `consume` response records into bytes + headers + timestamp. */
 export const fromConsumedRecords = (
-  records: ReadonlyArray<k2.ConsumedRecord>,
+  records: k2.ConsumeResponse["records"],
 ): ReadonlyArray<ConsumedRecord> =>
   records.map((record) => ({
     content: fromBase64(record.content),

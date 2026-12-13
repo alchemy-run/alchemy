@@ -37,40 +37,18 @@ export type FlagConditionOperator =
   | "not_has";
 
 /**
- * A single targeting condition: either a flat attribute comparison or a
- * nested group of clauses combined with AND/OR.
- */
-/**
  * Value a flat condition compares against — a scalar, a JSON object, or a
  * list (for `in` / `not_in`).
  */
-export type FlagConditionValue = string | number | boolean | { [key: string]: unknown } | unknown[];
+export type FlagConditionValue = flagship.FlagshipJsonValue;
 
-export type FlagCondition =
-  | {
-      /**
-       * Evaluation-context attribute to match on (e.g. `country`, `userId`).
-       */
-      attribute: string;
-      /**
-       * Comparison operator.
-       */
-      operator: FlagConditionOperator;
-      /**
-       * Value to compare against.
-       */
-      value: FlagConditionValue;
-    }
-  | {
-      /**
-       * Nested conditions combined with `logicalOperator`.
-       */
-      clauses: FlagCondition[];
-      /**
-       * How the clauses combine.
-       */
-      logicalOperator: "AND" | "OR";
-    };
+/**
+ * A single targeting condition: either a flat attribute comparison
+ * (`{ attribute, operator, value }`) or a nested group of clauses combined
+ * with AND/OR (`{ clauses, logicalOperator }`). Cloudflare accepts groups
+ * nested at most five levels deep.
+ */
+export type FlagCondition = flagship.FlagshipCondition;
 
 /**
  * Percentage rollout applied after a rule's conditions match.
@@ -505,7 +483,13 @@ export const FlagProviderLocal = () =>
       };
       // An atomic overwrite — idempotent, so re-running after a crash
       // converges.
-      yield* LocalFlagship.writeFlag(yield* localFlagshipStore(appId), key, definition);
+      yield* LocalFlagship.writeFlag(yield* localFlagshipStore(appId), key, {
+        ...definition,
+        rules: definition.rules.map((rule) => ({
+          ...rule,
+          conditions: rule.conditions.map(toLocalCondition),
+        })),
+      });
       return {
         appId,
         accountId: yield* localAccountId,
@@ -542,6 +526,20 @@ export class LocalFlagError extends Data.TaggedError("LocalFlagError")<{
  */
 export const localFlagshipStore = (appId: string) =>
   Effect.map(localStorageDirectory, (storageDirectory) => ({ storageDirectory, appId }));
+
+/** A condition at any nesting depth: the shape every level of {@link FlagCondition} shares. */
+type AnyFlagCondition =
+  | { readonly attribute: string; readonly operator: string; readonly value: unknown }
+  | { readonly clauses: ReadonlyArray<AnyFlagCondition>; readonly logicalOperator: string };
+
+/** The local simulator's condition: Cloudflare accepts only `AND` and `OR` groups. */
+const toLocalCondition = (condition: AnyFlagCondition): LocalFlagship.FlagshipCondition =>
+  "clauses" in condition
+    ? {
+        clauses: condition.clauses.map(toLocalCondition),
+        logicalOperator: condition.logicalOperator === "OR" ? "OR" : "AND",
+      }
+    : condition;
 
 /**
  * Infer a flag's value type from its variations, as Cloudflare does on

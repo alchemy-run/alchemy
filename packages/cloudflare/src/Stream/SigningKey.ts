@@ -6,6 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Stream.SigningKey" as const;
@@ -92,7 +93,7 @@ export const SigningKeyProvider = () =>
           Array.from(chunk).flatMap((page) =>
             (page.result ?? [])
               .filter(
-                (key): key is stream.KeysGetResultItem & { id: string } =>
+                (key): key is stream.GetKeyResponseBodyItem & { id: string } =>
                   typeof key.id === "string",
               )
               .map(
@@ -152,8 +153,8 @@ export const SigningKeyProvider = () =>
         keyId: created.id ?? "",
         accountId,
         created: created.created ?? undefined,
-        pem: Redacted.make(created.pem ?? ""),
-        jwk: Redacted.make(created.jwk ?? ""),
+        pem: toRedacted(created.pem ?? ""),
+        jwk: toRedacted(created.jwk ?? ""),
       } satisfies SigningKeyAttributes;
     }),
 

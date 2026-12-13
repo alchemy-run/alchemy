@@ -134,7 +134,7 @@ test.provider(
 
       // Out-of-band: the upload is in the real bucket
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const object = yield* r2.getObject({
+      const object = yield* r2.getBucketObject({
         accountId,
         bucketName: deployed.bucket.bucketName,
         objectName: "uploads/remote.txt",

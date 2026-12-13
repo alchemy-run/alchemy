@@ -177,8 +177,11 @@ export type SettingProps = {
    *
    * Mutable — patched in place.
    */
-  value: unknown;
+  value: SettingValue;
 };
+
+/** A zone setting value: the union of every setting's value shape. */
+export type SettingValue = NonNullable<zones.PatchSettingRequest["value"]>;
 
 export type SettingAttributes = {
   /** Zone the setting belongs to. */
@@ -199,7 +202,7 @@ export type SettingAttributes = {
    * on destroy, so deleting the resource puts the zone back the way it
    * was found.
    */
-  initialValue: unknown;
+  initialValue: SettingValue | undefined;
 };
 
 export type Setting = Resource<TypeId, SettingProps, SettingAttributes, never, Providers>;
@@ -398,18 +401,17 @@ export const SettingProvider = () =>
   });
 
 /**
- * Pull the `value` out of a distilled setting response. Every member of the
- * response union carries `value` (a couple type it optional), so widen
- * rather than switch on all sixty setting ids.
+ * Pull the `value` out of a distilled setting response. Most members of the
+ * response union carry `value`.
  */
-const settingValue = (setting: zones.GetSettingResponse | zones.PatchSettingResponse): unknown =>
-  (setting as { value?: unknown }).value;
+const settingValue = (setting: zones.GetSettingResponse): SettingValue | undefined =>
+  "value" in setting ? (setting.value ?? undefined) : undefined;
 
 const toAttributes = (
   zoneId: string,
   settingId: string,
-  setting: zones.GetSettingResponse | zones.PatchSettingResponse,
-  initialValue: unknown,
+  setting: zones.GetSettingResponse,
+  initialValue: SettingValue | undefined,
 ): SettingAttributes => {
   const s = setting as {
     value?: unknown;

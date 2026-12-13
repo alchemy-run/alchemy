@@ -133,14 +133,16 @@ export const EntryProvider = () =>
     // exact `read` Attributes shape.
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* zeroTrust.listDlpEntryCustoms.pages({ accountId }).pipe(
+      return yield* zeroTrust.listDlpCustomEntries.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
             (page.result ?? [])
               .filter(
-                (entry): entry is zeroTrust.DlpEntriesListResultItemCase0 =>
-                  "type" in entry && entry.type === "custom",
+                (
+                  entry,
+                ): entry is zeroTrust.DlpEntryWithUploadStatusDlpEntryWithUploadStatusCustomEntry =>
+                  entry.type === "custom",
               )
               .map((entry) => toAttributes(entry, accountId)),
           ),
@@ -157,7 +159,7 @@ export const EntryProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        const created = yield* zeroTrust.createDlpEntryCustom({
+        const created = yield* zeroTrust.createDlpCustomEntry({
           accountId,
           name,
           enabled: news.enabled ?? true,
@@ -191,7 +193,7 @@ export const EntryProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* zeroTrust
-        .deleteDlpEntryCustom({
+        .deleteDlpCustomEntry({
           accountId: output.accountId,
           entryId: output.entryId,
         })
@@ -217,10 +219,10 @@ type ObservedEntry = {
  * the `custom` variant of the response union.
  */
 const observeEntry = (accountId: string, entryId: string) =>
-  zeroTrust.getDlpEntryCustom({ accountId, entryId }).pipe(
-    Effect.map((entry) =>
-      "type" in entry && entry.type === "custom"
-        ? (entry as zeroTrust.DlpEntriesGetResultCase0)
+  zeroTrust.getDlpCustomEntry({ accountId, entryId }).pipe(
+    Effect.map(({ type, id, name, enabled, pattern, description, profileId }) =>
+      type === "custom" && id != null && name != null && enabled != null && pattern != null
+        ? ({ id, name, enabled, pattern, description, profileId } satisfies ObservedEntry)
         : undefined,
     ),
     Effect.catchTag("DlpEntryNotFound", () => Effect.undefined),

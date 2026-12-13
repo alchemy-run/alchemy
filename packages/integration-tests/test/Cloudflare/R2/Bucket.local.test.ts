@@ -213,7 +213,7 @@ test.provider(
       // Out-of-band: the object is visible through the cloud API — the
       // remote-proxied binding really hit the live bucket.
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const object = yield* r2.getObject({
+      const object = yield* r2.getBucketObject({
         accountId,
         bucketName: deployed.bucket.bucketName,
         objectName: "seed.txt",

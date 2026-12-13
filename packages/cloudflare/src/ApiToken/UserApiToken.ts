@@ -13,6 +13,7 @@ import {
   conditionFingerprint,
   policyFingerprint,
   resolvePolicies,
+  toTokenPolicies,
   type ApiTokenBinding,
   type Props,
 } from "./Common.ts";
@@ -159,7 +160,7 @@ export const UserApiTokenProvider = () =>
       if (observed === undefined) {
         const result = yield* user.createToken({
           name,
-          policies,
+          policies: toTokenPolicies(policies),
           condition: buildConditionPayload(news.condition),
           expiresOn: news.expiresOn,
           notBefore: news.notBefore,
@@ -176,7 +177,7 @@ export const UserApiTokenProvider = () =>
       const result = yield* user.updateToken({
         tokenId: output!.tokenId,
         name,
-        policies,
+        policies: toTokenPolicies(policies),
         condition: buildConditionPayload(news.condition),
         expiresOn: news.expiresOn,
         notBefore: news.notBefore,

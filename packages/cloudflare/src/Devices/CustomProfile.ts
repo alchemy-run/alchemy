@@ -432,7 +432,7 @@ export const DeviceCustomProfileProvider = () =>
         yield* zeroTrust.putDevicePolicyCustomFallbackDomain({
           accountId,
           policyId,
-          domains: news.fallbackDomains.map(encodeFallback),
+          body: news.fallbackDomains.map(encodeFallback),
         });
       }
 

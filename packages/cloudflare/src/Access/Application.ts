@@ -123,10 +123,12 @@ export class DeclaredApplicationNotFound extends Data.TaggedError("DeclaredAppli
 }> {}
 
 /** SAML or OIDC configuration of a `saas` application. */
-export type SaasApp = zeroTrust.AccessApplicationsCreateRequestSaasApp;
+export type SaasApp = NonNullable<zeroTrust.CreateAccessApplicationForAccountRequest["saasApp"]>;
 
 /** CORS settings Access applies to requests to a self-hosted application. */
-export type CorsHeaders = zeroTrust.AccessApplicationsCreateRequestCorsHeaders;
+export type CorsHeaders = NonNullable<
+  zeroTrust.CreateAccessApplicationForAccountRequest["corsHeaders"]
+>;
 
 /**
  * An Access policy defined inline on (and owned by) an application: created
@@ -1224,13 +1226,14 @@ type ResolvedPolicy =
       }>;
     };
 
-// The self-hosted policies item union: references (id string / link /
-// per-app overrides) plus application-owned inline policies
-// (`InlineAccessPolicy`, added to distilled's model — the API docs only
-// carry the inline arm for infrastructure apps, but the live API accepts
-// it for self_hosted).
-type RequestPolicy =
-  zeroTrust.AccessApplicationsCreateForAccountRequestPoliciesSelfHostedApplicationItem;
+// The policies item union: references (id string / link / per-app
+// overrides) plus application-owned inline policies.
+type RequestPolicy = NonNullable<
+  zeroTrust.CreateAccessApplicationForAccountRequest["policies"]
+>[number];
+
+// The inline arm of `RequestPolicy`.
+type RequestInlinePolicy = Extract<RequestPolicy, { decision: unknown }>;
 
 // Settings sent verbatim when set and diffed against the live application.
 const SETTINGS = [
@@ -1329,9 +1332,9 @@ const toRequestPolicy = (p: ResolvedPolicy): RequestPolicy => {
       // application-owned policy in place (attachObservedPolicyIds).
       id: p.id,
       decision: p.decision,
-      include: normalizePolicyRules(p.include) as zeroTrust.InlineAccessPolicy["include"],
-      exclude: normalizePolicyRules(p.exclude) as zeroTrust.InlineAccessPolicy["exclude"],
-      require: normalizePolicyRules(p.require) as zeroTrust.InlineAccessPolicy["require"],
+      include: normalizePolicyRules(p.include) as RequestInlinePolicy["include"],
+      exclude: normalizePolicyRules(p.exclude) as RequestInlinePolicy["exclude"],
+      require: normalizePolicyRules(p.require) as RequestInlinePolicy["require"],
       name: p.name,
       precedence: p.precedence,
       sessionDuration: p.sessionDuration,
@@ -1348,7 +1351,7 @@ const toRequestPolicy = (p: ResolvedPolicy): RequestPolicy => {
       isolationRequired: p.isolationRequired,
       purposeJustificationRequired: p.purposeJustificationRequired,
       purposeJustificationPrompt: p.purposeJustificationPrompt,
-    } satisfies zeroTrust.InlineAccessPolicy;
+    } satisfies RequestInlinePolicy;
   }
   // The simple `{ id, precedence? }` form lacks the per-app override fields;
   // narrow once to a permissive view so we can copy them through uniformly.

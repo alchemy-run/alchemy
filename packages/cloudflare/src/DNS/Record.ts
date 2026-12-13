@@ -48,19 +48,19 @@ export type RecordType = KnownRecordType | (string & {});
  * Cloudflare's structured DNS record components, keyed by record type.
  */
 export interface RecordDataByType {
-  CAA: dns.RecordsCreateRequestDataCAARecord;
-  CERT: dns.RecordsCreateRequestDataCERTRecord;
-  DNSKEY: dns.RecordsCreateRequestDataDNSKEYRecord;
-  DS: dns.RecordsCreateRequestDataDSRecord;
-  HTTPS: dns.RecordsCreateRequestDataHTTPSRecord;
-  LOC: dns.RecordsCreateRequestDataLOCRecord;
-  NAPTR: dns.RecordsCreateRequestDataNAPTRRecord;
-  SMIMEA: dns.RecordsCreateRequestDataSMIMEARecord;
-  SRV: dns.RecordsCreateRequestDataSRVRecord;
-  SSHFP: dns.RecordsCreateRequestDataSSHFPRecord;
-  SVCB: dns.RecordsCreateRequestDataHTTPSRecord;
-  TLSA: dns.RecordsCreateRequestDataSMIMEARecord;
-  URI: dns.RecordsCreateRequestDataURIRecord;
+  CAA: dns.DnsRecordsCAARecordInputData;
+  CERT: dns.DnsRecordsCERTRecordInputData;
+  DNSKEY: dns.DnsRecordsDNSKEYRecordInputData;
+  DS: dns.DnsRecordsDSRecordInputData;
+  HTTPS: dns.DnsRecordsHTTPSRecordInputData;
+  LOC: dns.DnsRecordsLOCRecordInputData;
+  NAPTR: dns.DnsRecordsNAPTRRecordInputData;
+  SMIMEA: dns.DnsRecordsSMIMEARecordInputData;
+  SRV: dns.DnsRecordsSRVRecordInputData;
+  SSHFP: dns.DnsRecordsSSHFPRecordInputData;
+  SVCB: dns.DnsRecordsSVCBRecordInputData;
+  TLSA: dns.DnsRecordsTLSARecordInputData;
+  URI: dns.DnsRecordsURIRecordInputData;
 }
 
 /** Structured DNS record components accepted by Cloudflare. */

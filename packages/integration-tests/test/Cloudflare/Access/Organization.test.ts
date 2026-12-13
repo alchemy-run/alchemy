@@ -37,7 +37,7 @@ const resolveAuthDomain = (accountId: string) =>
 // The organization's settings as an update body, to restore it after a test.
 // A `serviceTokenInactivity` without an `action` is left out: Cloudflare
 // rejects the bare `{ enabled: false }` shape it returns.
-const restorable = (accountId: string, org: zeroTrust.ListOrganizationsResponse) => ({
+const restorable = (accountId: string, org: zeroTrust.ListOrganizationsForAccountResponse) => ({
   accountId,
   authDomain: org.authDomain ?? undefined,
   name: org.name ?? undefined,

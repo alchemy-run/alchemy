@@ -447,8 +447,8 @@ const sameEndpoints = (
       (o ?? []).map((n) => n.network),
       (d ?? []).map((n) => n.network),
     );
-  const sameToggle = (o: boolean | null | undefined, d: boolean | undefined) =>
-    d === undefined || (o ?? false) === d;
+  const sameToggle = (o: boolean | null | undefined, d: boolean | null | undefined) =>
+    d == null || (o ?? false) === d;
   return (
     sameToggle(observed.doh.enabled, desired.doh.enabled) &&
     sameToggle(observed.doh.requireToken, desired.doh.requireToken) &&

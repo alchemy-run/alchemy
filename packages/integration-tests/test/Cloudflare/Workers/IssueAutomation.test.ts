@@ -49,7 +49,7 @@ test.provider(
       expect(automation.enabled).toBe(true);
 
       // Verify out-of-band via the API.
-      const created = yield* workers.getObservabilityIssueAutomation({
+      const created = yield* workers.getObservabilityIssuesAutomation({
         accountId,
         automationId: automation.automationId,
       });
@@ -91,7 +91,7 @@ test.provider(
       expect(updated.afterOccurrences).toBeUndefined();
       expect(updated.enabled).toBe(false);
 
-      const afterUpdate = yield* workers.getObservabilityIssueAutomation({
+      const afterUpdate = yield* workers.getObservabilityIssuesAutomation({
         accountId,
         automationId: automation.automationId,
       });
@@ -134,7 +134,7 @@ test.provider(
 );
 
 const waitForAutomationDeleted = (accountId: string, automationId: string) =>
-  workers.getObservabilityIssueAutomation({ accountId, automationId }).pipe(
+  workers.getObservabilityIssuesAutomation({ accountId, automationId }).pipe(
     Effect.flatMap(() => Effect.fail({ _tag: "AutomationNotDeleted" } as const)),
     Effect.catchTag("ObservabilityIssueAutomationNotFound", () => Effect.void),
     Effect.retry({

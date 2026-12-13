@@ -65,6 +65,7 @@ import { isAssetsOnly, makeSourceContext, resolveSource } from "./Source.ts";
 import { assertCloudflareTelemetryCompatibility } from "./Telemetry.ts";
 import {
   Worker,
+  type WorkerCache,
   type WorkerProps,
   type WorkerRouteConfig,
   type WorkerUploadMetadata,
@@ -307,18 +308,27 @@ const toPreviewWire = (value: unknown): unknown => {
 
 const previewVerbatimFields = new Set(["json", "algorithm", "keyJwk", "props"]);
 
+/** A Preview's `cache_options` requires `enabled`; the API's default is `false`. */
+const toPreviewCacheOptions = (
+  cache: WorkerCache | undefined,
+): workers.WorkersCacheOptions | undefined =>
+  cache === undefined ? undefined : { ...cache, enabled: cache.enabled ?? false };
+
 /** Convert Alchemy's binding array into wrangler's Preview `env` map. */
-const bindingsToPreviewEnv = (bindings: WorkerBinding[]): Record<string, unknown> => {
-  const env: Record<string, unknown> = {};
+const bindingsToPreviewEnv = (bindings: WorkerBinding[]): workers.WorkersEnv => {
+  const env: workers.WorkersEnv = {};
   for (const binding of bindings) {
     const { name, ...rest } = binding as unknown as { name?: unknown } & Record<string, unknown>;
     if (typeof name !== "string") continue;
-    env[name] = Object.fromEntries(
-      Object.entries(rest).map(([k, v]) => [
-        toPreviewWireKey(k),
-        previewVerbatimFields.has(k) ? v : toPreviewWire(v),
-      ]),
-    );
+    env[name] = {
+      ...Object.fromEntries(
+        Object.entries(rest).map(([k, v]) => [
+          toPreviewWireKey(k),
+          previewVerbatimFields.has(k) ? v : toPreviewWire(v),
+        ]),
+      ),
+      type: binding.type,
+    };
   }
   return env;
 };
@@ -706,7 +716,7 @@ const urlHostname = (url: string): string => {
 /** The `rules` payload shape of a zone phase-entrypoint PUT. */
 type PutZoneRedirectRules = rulesets.PutPhasForZoneRequest["rules"];
 /** A rule as a zone phase entrypoint read returns it. */
-type PhaseRule = NonNullable<rulesets.GetPhasResponse["rules"]>[number];
+type PhaseRule = NonNullable<rulesets.GetPhasForZoneResponse["rules"]>[number];
 
 /**
  * The *custom domain* hostnames recorded in a Worker's persisted legacy
@@ -3353,7 +3363,7 @@ export const LiveWorkerProvider = () =>
         );
         const hostedClasses = getDurableObjectBindings(bindings, parentName);
         const classNames = [...new Set(hostedClasses.map((c) => c.className))];
-        let migrations: unknown = undefined;
+        let migrations: workers.CreatePreviewDeploymentMetadata["migrations"] = undefined;
         if (classNames.length > 0) {
           const latest = yield* workers
             .getPreviewDeployment({
@@ -3371,7 +3381,7 @@ export const LiveWorkerProvider = () =>
           const oldTag = latest?.migrationTag ?? undefined;
           const previous = output?.previewDoClasses ?? [];
           if (oldTag === undefined) {
-            migrations = { new_tag: "alchemy:v1", new_sqlite_classes: classNames };
+            migrations = { newTag: "alchemy:v1", newSqliteClasses: classNames };
           } else {
             const added = classNames.filter((c) => !previous.includes(c));
             const deleted = previous.filter((c) => !classNames.includes(c));
@@ -3384,10 +3394,10 @@ export const LiveWorkerProvider = () =>
             }
             if (added.length > 0 || deleted.length > 0) {
               migrations = {
-                old_tag: oldTag,
-                new_tag: bumpMigrationTagVersion(oldTag) ?? "alchemy:v1",
-                ...(added.length > 0 ? { new_sqlite_classes: added } : {}),
-                ...(deleted.length > 0 ? { deleted_classes: deleted } : {}),
+                oldTag,
+                newTag: bumpMigrationTagVersion(oldTag) ?? "alchemy:v1",
+                ...(added.length > 0 ? { newSqliteClasses: added } : {}),
+                ...(deleted.length > 0 ? { deletedClasses: deleted } : {}),
               };
             }
           }
@@ -3418,8 +3428,8 @@ export const LiveWorkerProvider = () =>
         const annotations =
           preview.message !== undefined || preview.tag !== undefined
             ? {
-                ...(preview.message !== undefined ? { "workers/message": preview.message } : {}),
-                ...(preview.tag !== undefined ? { "workers/tag": preview.tag } : {}),
+                ...(preview.message !== undefined ? { workersMessage: preview.message } : {}),
+                ...(preview.tag !== undefined ? { workersTag: preview.tag } : {}),
               }
             : undefined;
 
@@ -3435,7 +3445,7 @@ export const LiveWorkerProvider = () =>
             assets: metadataAssets,
             compatibilityDate: compatibility.date,
             compatibilityFlags: compatibility.flags,
-            cacheOptions: news.cache ?? getCacheBinding(bindings),
+            cacheOptions: toPreviewCacheOptions(news.cache ?? getCacheBinding(bindings)),
             annotations,
             migrations,
             containers: containers.length > 0 ? containers : undefined,
@@ -3454,7 +3464,7 @@ export const LiveWorkerProvider = () =>
             ? yield* getPreviewDurableObjectNamespaces(
                 accountId,
                 parentName,
-                deployment.previewId ?? previewResource.id,
+                previewResource.id,
                 classNames,
               )
             : {};

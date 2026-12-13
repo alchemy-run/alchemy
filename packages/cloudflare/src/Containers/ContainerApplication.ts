@@ -21,37 +21,39 @@ export { Credentials } from "@distilled.cloud/cloudflare/Credentials";
 
 export namespace ContainerApplication {
   export type InstanceType = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["instanceType"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["instanceType"]
   >;
   export type SchedulingPolicy = NonNullable<
     Containers.CreateContainerApplicationRequest["schedulingPolicy"]
   >;
   export type Observability = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["observability"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["observability"]
   >;
   export type Secret = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["secrets"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["secrets"]
   >[number];
   export type Disk = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["disk"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["disk"]
   >;
   export type EnvironmentVariable = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["environmentVariables"]
+    NonNullable<
+      Containers.CreateContainerApplicationRequest["configuration"]
+    >["environmentVariables"]
   >[number];
   export type Label = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["labels"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["labels"]
   >[number];
   export type Network = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["network"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["network"]
   >;
   export type Dns = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["dns"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["dns"]
   >;
   export type Port = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["ports"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["ports"]
   >[number];
   export type Check = NonNullable<
-    Containers.CreateContainerApplicationRequest["configuration"]["checks"]
+    NonNullable<Containers.CreateContainerApplicationRequest["configuration"]>["checks"]
   >[number];
   export type Region =
     | "ENAM"
@@ -82,7 +84,9 @@ export namespace ContainerApplication {
   export type Affinities = {
     colocation?: "datacenter";
   };
-  export type Configuration = Containers.CreateContainerApplicationRequest["configuration"];
+  export type Configuration = NonNullable<
+    Containers.CreateContainerApplicationRequest["configuration"]
+  >;
   export interface Rollout {
     strategy?: "rolling" | "immediate";
     kind?: "full_auto";
@@ -454,9 +458,9 @@ export interface DurableObjectApplicationSettings {
    */
   ssh?: ContainerSshConfiguration;
   /** SSH public keys allowed to access instances. Removing this property clears previously managed keys. */
-  authorizedKeys?: Containers.UserSSHPublicKeyList;
+  authorizedKeys?: NonNullable<ContainerApplication.Configuration["authorizedKeys"]>;
   /** Application-wide logging. Removing a previously declared value disables logs. Changes do not restart running containers. */
-  observability?: Containers.ContainerApplicationObservability;
+  observability?: Containers.CcApplicationObservability;
 }
 
 /**
@@ -573,7 +577,7 @@ export interface AnyContainerApplicationProps extends Omit<
 > {
   schedulingPolicy?: ContainerApplication.SchedulingPolicy;
   ssh?: ContainerSshConfiguration;
-  authorizedKeys?: Containers.UserSSHPublicKeyList;
+  authorizedKeys?: NonNullable<ContainerApplication.Configuration["authorizedKeys"]>;
   imagePreparationTimeout?: Duration.Input;
   /**
    * @internal Dockerfile lines contributed by mount bindings, folded in from
@@ -973,11 +977,11 @@ export interface ContainerApplication<Shape = unknown> extends Resource<
      */
     configuration: Partial<ContainerApplication.Configuration> &
       Pick<
-        Containers.DurableObjectContainerConfiguration,
+        Containers.CcDurableObjectApplicationConfiguration,
         "authorizedKeys" | "wranglerSsh" | "experimentalFlags"
       >;
     /** Application-wide logging declared by a Durable Object-managed Container. */
-    observability?: Containers.ContainerApplicationObservability;
+    observability?: Containers.CcApplicationObservability;
     /**
      * The prepared, digest-pinned image of a Durable Object-managed Container,
      * or its local image key in `alchemy dev`. Unset when the Container

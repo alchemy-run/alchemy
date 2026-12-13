@@ -4,7 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
 import { listAllZones } from "../Zone/lookup.ts";
@@ -29,7 +31,7 @@ export type Id = "ciphers" | "min_tls_version" | "http2";
  * - `min_tls_version` → `"1.0" | "1.1" | "1.2" | "1.3"`
  * - `http2` → `"on" | "off"`
  */
-export type Value = "1.0" | "1.1" | "1.2" | "1.3" | "on" | "off" | string[];
+export type Value = "1.0" | "1.1" | "1.2" | "1.3" | "on" | "off" | (string & {}) | string[];
 
 export interface Props {
   /**
@@ -169,17 +171,16 @@ export const HostnameTlsSettingProvider = () =>
           Effect.forEach(
             settingIds,
             (settingId) =>
-              hostnames
-                .listSettingsTls({ zoneId: zone.id, settingId })
-                .pipe(
-                  Effect.map((settings) =>
-                    settings.flatMap((setting) =>
-                      setting.hostname == null
-                        ? []
-                        : [toAttributes(zone.id, settingId, setting.hostname, setting)],
-                    ),
+              hostnames.listSettingsTls.items({ zoneId: zone.id, settingId }).pipe(
+                Stream.runCollect,
+                Effect.map((settings) =>
+                  Array.from(settings).flatMap((setting) =>
+                    setting.hostname == null
+                      ? []
+                      : [toAttributes(zone.id, settingId, setting.hostname, setting)],
                   ),
                 ),
+              ),
             { concurrency: "unbounded" },
           ).pipe(Effect.map((perSetting) => perSetting.flat())),
         { concurrency: 10 },
@@ -266,12 +267,14 @@ export const HostnameTlsSettingProvider = () =>
 // API helpers
 // ---------------------------------------------------------------------------
 
-type ObservedSetting = hostnames.ListSettingsTlsResponse[number];
+type ObservedSetting = hostnames.ListSettingsTlsResponseBodyItem;
 
 const findSetting = (zoneId: string, settingId: string, hostname: string) =>
-  hostnames
-    .listSettingsTls({ zoneId, settingId })
-    .pipe(Effect.map((settings) => settings.find((setting) => setting.hostname === hostname)));
+  hostnames.listSettingsTls.items({ zoneId, settingId }).pipe(
+    Stream.filter((setting) => setting.hostname === hostname),
+    Stream.runHead,
+    Effect.map(Option.getOrUndefined),
+  );
 
 /**
  * Structural equality for setting values — scalar versions/toggles compare

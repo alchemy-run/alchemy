@@ -33,7 +33,7 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
  * can be checked directly) plus the `effect.exit` attribute the tracer
  * forwards on span end, and the `exception.*` attributes of a failed span.
  */
-interface SpanRow extends workers.ObservabilitySharedQueriesGetResponseEventsEventsItemMetadata {
+interface SpanRow extends workers.WorkersObservabilityTelemetryEventMetadata {
   exit: unknown;
   exception: Record<string, unknown> | undefined;
 }

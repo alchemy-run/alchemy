@@ -87,7 +87,7 @@ describe(
 
           const { bucketName } = yield* stack;
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const object = yield* r2.getObject({
+          const object = yield* r2.getBucketObject({
             accountId,
             bucketName: bucketName!,
             objectName: "r2-roundtrip",

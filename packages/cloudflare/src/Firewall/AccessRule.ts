@@ -326,20 +326,28 @@ export const AccessRuleProvider = () =>
 // Scoped API helpers (zone-level when zoneId is set, account-level otherwise)
 // ---------------------------------------------------------------------------
 
-type ObservedRule = firewall.GetAccessRuleResponse;
+type ObservedRule =
+  | firewall.GetAccessRuleResponse
+  | firewall.GetAccessRuleForAccountResponse
+  | firewall.FirewallRule
+  | firewall.FirewallSchemasRule
+  | firewall.CreateAccessRuleForZoneResponse
+  | firewall.CreateAccessRuleForAccountResponse
+  | firewall.PatchAccessRuleForZoneResponse
+  | firewall.PatchAccessRuleForAccountResponse;
 
 /**
  * Read a rule by id, mapping "gone" (`AccessRuleNotFound`, Cloudflare error
  * code 10001 `firewallaccessrules.api.not_found`) to `undefined`.
  */
 const getRule = (zoneId: string | undefined, accountId: string, ruleId: string) =>
-  (zoneId !== undefined
-    ? firewall.getAccessRuleForZone({ zoneId, ruleId })
-    : firewall.getAccessRuleForAccount({ accountId, ruleId })
-  ).pipe(
-    Effect.map((rule): ObservedRule | undefined => rule),
-    Effect.catchTag("AccessRuleNotFound", () => Effect.undefined),
-  );
+  Effect.gen(function* () {
+    const rule: ObservedRule =
+      zoneId !== undefined
+        ? yield* firewall.getAccessRuleForZone({ zoneId, ruleId })
+        : yield* firewall.getAccessRuleForAccount({ accountId, ruleId });
+    return rule as ObservedRule | undefined;
+  }).pipe(Effect.catchTag("AccessRuleNotFound", () => Effect.undefined));
 
 /**
  * Find a rule by exact configuration (target + value) within the scope.
@@ -351,19 +359,18 @@ const findByConfiguration = (
   accountId: string,
   configuration: AccessRuleConfiguration,
 ) =>
-  (zoneId !== undefined
-    ? firewall.listAccessRulesForZone.items({ zoneId })
-    : firewall.listAccessRulesForAccount.items({ accountId })
-  ).pipe(
-    Stream.runCollect,
-    Effect.map((chunk) =>
-      Array.from(chunk).find(
-        (rule): rule is ObservedRule =>
-          rule.configuration.target === configuration.target &&
-          rule.configuration.value === configuration.value,
-      ),
-    ),
-  );
+  Effect.gen(function* () {
+    const rules: ReadonlyArray<ObservedRule> = Array.from(
+      zoneId !== undefined
+        ? yield* Stream.runCollect(firewall.listAccessRulesForZone.items({ zoneId }))
+        : yield* Stream.runCollect(firewall.listAccessRulesForAccount.items({ accountId })),
+    );
+    return rules.find(
+      (rule) =>
+        rule.configuration.target === configuration.target &&
+        rule.configuration.value === configuration.value,
+    );
+  });
 
 const createRule = (zoneId: string | undefined, accountId: string, news: AccessRuleProps) =>
   zoneId !== undefined
@@ -387,10 +394,10 @@ const patchRule = (
   news: AccessRuleProps,
 ) =>
   zoneId !== undefined
-    ? firewall.patchAccessRuleForZone({
+    ? // The zone route patches only mode and notes; configuration is immutable.
+      firewall.patchAccessRuleForZone({
         zoneId,
         ruleId,
-        configuration: news.configuration,
         mode: news.mode,
         notes: news.notes,
       })

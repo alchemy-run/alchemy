@@ -16,10 +16,26 @@ export class RulesetInvalidProps extends Data.TaggedError("RulesetInvalidProps")
   readonly cause?: unknown;
 }> {}
 
+/**
+ * A ruleset write returned no ruleset. Cloudflare sends `result: null` only
+ * for a dry run, which Alchemy never requests.
+ */
+export class RulesetMissingResult extends Data.TaggedError("RulesetMissingResult")<{
+  readonly message: string;
+}> {}
+
+/** The ruleset a write returned, failing with {@link RulesetMissingResult} on `null`. */
+export const requireRuleset = <A>(ruleset: A | null) =>
+  ruleset === null
+    ? Effect.fail(
+        new RulesetMissingResult({ message: "Cloudflare returned no ruleset for a ruleset write" }),
+      )
+    : Effect.succeed(ruleset);
+
 export type Phase = NonNullable<rulesets.CreateRulesetForZoneRequest["phase"]>;
 export type Rule = NonNullable<rulesets.PutPhasForZoneRequest["rules"]>[number];
 export type OutputRule = Omit<
-  NonNullable<rulesets.GetPhasResponse["rules"]>[number],
+  NonNullable<rulesets.GetPhasForZoneResponse["rules"]>[number],
   "lastUpdated" | "version"
 >;
 
@@ -155,13 +171,15 @@ export const RulesetProvider = () =>
         });
       }
       const name = yield* createRulesetName(id, news.name ?? output?.name);
-      const ruleset = yield* rulesets.putPhasForZone({
-        zoneId,
-        rulesetPhase: news.phase,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const ruleset = yield* rulesets
+        .putPhasForZone({
+          zoneId,
+          rulesetPhase: news.phase,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toRulesetAttributes(zoneId, ruleset);
     }),
     delete: Effect.fn(function* ({ olds, output }) {
@@ -260,7 +278,7 @@ const createRulesetName = (id: string, name: string | undefined) =>
 
 export const toRulesetAttributes = (
   zoneId: string,
-  ruleset: rulesets.GetPhasResponse | rulesets.PutPhasResponse,
+  ruleset: rulesets.GetPhasForZoneResponse | NonNullable<rulesets.PutPhasForZoneResponse>,
 ): Ruleset["Attributes"] => ({
   rulesetId: ruleset.id,
   zoneId,

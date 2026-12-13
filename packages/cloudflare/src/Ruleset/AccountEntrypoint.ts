@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
-import type { OutputRule, Phase } from "./Ruleset.ts";
+import { requireRuleset, type OutputRule, type Phase } from "./Ruleset.ts";
 
 const TypeId = "Cloudflare.Rulesets.AccountEntrypoint" as const;
 type TypeId = typeof TypeId;
@@ -244,13 +244,15 @@ export const AccountEntrypointProvider = () =>
       // PUT is a true upsert on the phase entrypoint — one call observes
       // nothing and converges everything, whether the entrypoint exists yet
       // or not.
-      const ruleset = yield* rulesets.putPhasForAccount({
-        accountId,
-        rulesetPhase: news.phase,
-        name,
-        description: news.description,
-        rules: news.rules,
-      });
+      const ruleset = yield* rulesets
+        .putPhasForAccount({
+          accountId,
+          rulesetPhase: news.phase,
+          name,
+          description: news.description,
+          rules: news.rules,
+        })
+        .pipe(Effect.flatMap(requireRuleset));
       return toAttributes(accountId, ruleset);
     }),
 
@@ -272,7 +274,7 @@ export const AccountEntrypointProvider = () =>
 
 const toAttributes = (
   accountId: string,
-  ruleset: rulesets.GetPhasResponse | rulesets.PutPhasResponse,
+  ruleset: rulesets.GetPhasForAccountResponse | NonNullable<rulesets.PutPhasForAccountResponse>,
 ): AccountEntrypointAttributes => ({
   rulesetId: ruleset.id,
   accountId,

@@ -43,7 +43,7 @@ const getSetting = (zoneId: string, settingId: string) =>
 // Normalize a setting to a known baseline so each run starts from the same
 // cloud state regardless of what a previous (possibly interrupted) run left
 // behind.
-const setBaseline = (zoneId: string, settingId: string, value: unknown) =>
+const setBaseline = (zoneId: string, settingId: string, value: Cloudflare.Zone.SettingValue) =>
   zones.patchSetting({ zoneId, settingId, value }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",

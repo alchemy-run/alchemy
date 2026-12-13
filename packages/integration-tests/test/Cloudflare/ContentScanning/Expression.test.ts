@@ -134,7 +134,7 @@ describe.sequential(
 
           // The expression is gone; the singleton was restored to its
           // pre-management status by its own destroy.
-          const status = yield* contentScanning.getContentScanning({ zoneId });
+          const status = yield* contentScanning.getSettings({ zoneId });
           if (status.value === "enabled") {
             // Zone was already enabled before the test — expressions must
             // still be cleaned up.

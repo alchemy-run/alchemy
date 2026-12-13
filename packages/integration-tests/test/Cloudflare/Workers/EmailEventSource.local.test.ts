@@ -130,7 +130,7 @@ const rulesFor = (workerName: string) =>
     const { accountId } = yield* yield* CloudflareEnvironment;
     const zone = yield* findZoneByName({ accountId, name: ZONE });
     if (!zone) return yield* Effect.die(new Error(`zone "${ZONE}" not found in account`));
-    const rules = yield* rideOutAuth(emailRouting.listRules({ zoneId: zone.id }));
+    const rules = yield* rideOutAuth(emailRouting.accountRulesListForZone({ zoneId: zone.id }));
     return (rules.result ?? []).filter((rule) =>
       (rule.actions ?? []).some((a) => a.type === "worker" && (a.value ?? []).includes(workerName)),
     );

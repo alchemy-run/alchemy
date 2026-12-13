@@ -77,7 +77,7 @@ test.provider(
       const routing = yield* rideOutAuth(emailRouting.getEmailRouting({ zoneId }));
       expect(routing.enabled).toBe(true);
 
-      const rules = yield* rideOutAuth(emailRouting.listRules({ zoneId }));
+      const rules = yield* rideOutAuth(emailRouting.accountRulesListForZone({ zoneId }));
       const ours = (rules.result ?? []).find((rule) =>
         (rule.actions ?? []).some(
           (a) => a.type === "worker" && (a.value ?? []).includes(workerName),
@@ -210,7 +210,7 @@ test.provider(
 
       // ...and no ordinary rule was created for it. `listRules` surfaces
       // the catch-all too, so exclude it by id rather than by matcher.
-      const rules = yield* rideOutAuth(emailRouting.listRules({ zoneId }));
+      const rules = yield* rideOutAuth(emailRouting.accountRulesListForZone({ zoneId }));
       const strays = (rules.result ?? [])
         .filter((r) => r.id !== catchAll.id)
         .filter((r) =>

@@ -263,7 +263,7 @@ export const RulesProvider = () =>
       if (!rulesEqual(desired, observed)) {
         yield* cloudConnector.putRule({
           zoneId,
-          rules: desired.map((rule) => ({
+          body: desired.map((rule) => ({
             provider: rule.provider,
             expression: rule.expression,
             parameters: { host: rule.host },
@@ -285,7 +285,7 @@ export const RulesProvider = () =>
       // out-of-band surfaces as InvalidRoute (Cloudflare code 7003) — the
       // rules are gone with it.
       yield* cloudConnector
-        .putRule({ zoneId: output.zoneId, rules: [] })
+        .putRule({ zoneId: output.zoneId, body: [] })
         .pipe(Effect.catchTag("InvalidRoute", () => Effect.void));
     }),
   });
