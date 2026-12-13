@@ -120,6 +120,47 @@ test.provider(
 );
 
 test.provider(
+  "concurrent pushes of the same inputs to an IMMUTABLE repository adopt the winner's image",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Both Images hash to the same tag and reconcile concurrently: both miss
+      // the pre-push describeImages, both build, and the second push is
+      // rejected because the IMMUTABLE tag is already taken.
+      const program = Effect.gen(function* () {
+        const repository = yield* Repository("ImmutableRepository", {
+          imageTagMutability: "IMMUTABLE",
+        });
+        const first = yield* Image("RacingImageA", {
+          repositoryUri: repository.repositoryUri,
+          context: fixtureDir,
+        });
+        const second = yield* Image("RacingImageB", {
+          repositoryUri: repository.repositoryUri,
+          context: fixtureDir,
+        });
+        return { first, second };
+      });
+
+      const { first, second } = yield* stack.deploy(program);
+      expect(second.imageTag).toBe(first.imageTag);
+      expect(second.digest).toBe(first.digest);
+
+      // Out-of-band: the tag holds the one image both resources report.
+      const described = yield* ecr.describeImages({
+        repositoryName: first.repositoryName,
+        imageIds: [{ imageTag: first.imageTag }],
+      });
+      expect(described.imageDetails?.[0]?.imageDigest).toBe(first.digest);
+
+      yield* stack.destroy();
+      yield* assertRepositoryDeleted(first.repositoryName);
+    }),
+  { tags: ["provider:aws", "provider:aws:ecr", "live"], timeout: 120_000 },
+);
+
+test.provider(
   "auto-creates and owns a repository when none is given",
   (stack) =>
     Effect.gen(function* () {
