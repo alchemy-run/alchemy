@@ -189,8 +189,11 @@ export interface FunctionAssets {
   >;
 }
 
-// Keep the publisher's executable code out of props and persisted bindings.
-const publishers = new WeakMap<object, FunctionAssets>();
+// A plugin may load another copy of this package. Share the publisher on
+// the resource itself, outside its props and persisted bindings.
+const AssetPublisher = Symbol.for("@alchemy.run/convex/AssetPublisher");
+const publisherOn = (resource: object): FunctionAssets | undefined =>
+  Object.getOwnPropertyDescriptor(resource, AssetPublisher)?.value;
 
 /** Attach one asset publisher to the functions that serve its files. */
 export const withFunctionAssets =
@@ -198,15 +201,16 @@ export const withFunctionAssets =
   <E, R>(resource: Effect.Effect<Functions, E, R>) =>
     Effect.tap(resource, (fn) =>
       Effect.gen(function* () {
-        if (publishers.get(fn) === publisher) return;
-        if (publishers.has(fn))
+        const existing = publisherOn(fn);
+        if (existing === publisher) return;
+        if (existing)
           return yield* Effect.die(
             new InvalidConvexProject({
               path: fn.FQN,
               message: "Only one asset publisher is allowed per Convex.Functions.",
             }),
           );
-        publishers.set(fn, publisher);
+        Object.defineProperty(fn, AssetPublisher, { value: publisher });
         yield* fn.bind("assets", { kind: "assets" });
       }),
     );
@@ -217,7 +221,7 @@ const publisherFor = Effect.fn(function* (
 ) {
   if (!bindings.length) return undefined;
   const resource = (yield* Stack).resources[fqn];
-  const publisher = resource && publishers.get(resource);
+  const publisher = resource && publisherOn(resource);
   if (!publisher)
     return yield* new InvalidConvexProject({
       path: fqn,
