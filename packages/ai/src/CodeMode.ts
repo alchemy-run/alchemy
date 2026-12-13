@@ -130,6 +130,10 @@ export const isCodeMode = (u: unknown): u is CodeModeGroup =>
  * Provide how programs are written and where they run:
  * `AI.CodeModeAsync` or `AI.CodeModeEffect`, over an `AI.Eval`.
  *
+ * In an `AI.Process` prompt, a Domain command or view can appear directly
+ * in `AI.CodeMode(...)` or inside an `AI.ToolGroup` passed to it.
+ *
+ * ### Choosing which tools a program can call
  * **Example:** Files and shell as direct calls, your tools from programs
  * ```typescript
  * const harness = yield* Pi.Harness({
