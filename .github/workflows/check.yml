@@ -75,6 +75,16 @@ jobs:
       - name: Run Domain tests
         run: timeout 240 pnpm test:integration test/Domain --retry 0
 
+      # Compare with the installed Convex CLI offline. No backend or credentials needed.
+      - name: Check Convex push requests and failure handling
+        run: >-
+          timeout 120 pnpm test:integration
+          test/Convex/bundleRules.test.ts
+          test/Convex/pushRequest.test.ts
+          test/Convex/pushFailures.test.ts
+          test/Convex/internal.test.ts
+          --retry 0
+
       - name: Test CLI launcher
         run: |
           timeout 240 pnpm test test/Cli/launcher.test.ts test/Cli/exitCodes.test.ts --retry 0 --concurrency 1
