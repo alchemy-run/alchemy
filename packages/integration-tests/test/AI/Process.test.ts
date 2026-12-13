@@ -16,7 +16,7 @@ import {
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { SandboxGrantTypeId, type SandboxGrantable } from "alchemy/Sandbox";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
-import { LanguageModel } from "effect/ai";
+import { LanguageModel, Response } from "effect/ai";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -474,31 +474,59 @@ describe("AI.Process", { tags: ["unit"] }, () => {
       class Scribe extends (AI.Process<Scribe>()("Scribe", { description: "Take notes." })`
         Your tools are ${Notes}. To write many at once, write a program over ${AI.CodeMode(Notes)}.
       `) {}
-      const harness = recording();
+      const calls = [
+        { name: "Pads_Note_send", params: { commandId: "n-1", input: { id: "p", text: "milk" } } },
+        {
+          name: "codemode",
+          params: {
+            code: 'const result = await tools.Pads_Note_send({ commandId: "n-2", input: { id: "p", text: "bread" } }); console.log("count=" + result.reply.notes);',
+          },
+        },
+      ];
+      let instructions = "";
+      const writer = Layer.effect(
+        LanguageModel.LanguageModel,
+        LanguageModel.make({
+          generateText: () => Effect.succeed([]),
+          streamText: ({ prompt }) => {
+            instructions ||= JSON.stringify(prompt);
+            const call = calls.shift();
+            const parts: Array<Response.StreamPartEncoded> =
+              call === undefined
+                ? [
+                    { type: "text-start", id: "done" },
+                    { type: "text-delta", id: "done", delta: "Done" },
+                    { type: "text-end", id: "done" },
+                  ]
+                : [{ type: "tool-call", id: call.name, ...call, providerExecuted: false }];
+            return Stream.fromIterable(parts);
+          },
+        }),
+      );
       return Effect.gen(function* () {
-        const scribe = yield* Scribe;
-        yield* scribe.get("a").send("Remember the milk.");
-
-        expect(harness.sessions.get("Scribe/a")!.instructions).toContain(
-          "Your tools are `rec_Pads_Note_send`, `rec_add`. To write many at once, write a program over `rec_Pads_Note_send`, `rec_add`.",
+        const session = (yield* Scribe).get("a");
+        yield* session.prompt("Remember the milk and bread.");
+        expect(instructions).toContain(
+          "Your tools are `Pads_Note_send`, `add`. To write many at once, write a program over `Pads_Note_send`, `add`.",
         );
-        const answer = yield* harness.call(
-          "Pads_Note_send",
-          { commandId: "n-1", input: { id: "p", text: "milk" } },
-          "call-1",
-          "Scribe/a",
-        );
-        expect(answer).toMatchObject({ isError: false, structured: { reply: { notes: 1 } } });
+        const results = (yield* session.history()).items
+          .map(({ item }) => item)
+          .filter((item) => item.type === "tool");
+        expect(results).toMatchObject([
+          { name: "Pads_Note_send", isError: false },
+          { name: "codemode", isError: false, output: expect.stringContaining("count=2") },
+        ]);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            harness.layer,
+            Pi.HarnessLive,
             AI.DefaultModel(Smart),
             AddLive,
-            Layer.succeed(AI.CodeModeConvention, undefined as never),
+            AI.CodeModeAsync.pipe(Layer.provide(AI.EvalQuickJS())),
             RuntimeContext.phantom,
           ).pipe(
-            Layer.provideMerge(Layer.mergeAll(ModelsLive, Pads.layer(Layer.empty))),
+            Layer.provide(Pi.MemoryStorage),
+            Layer.provideMerge(Layer.mergeAll(Smart.layer(writer), Pads.layer(Layer.empty))),
             Layer.provideMerge(InMemory),
             Layer.provideMerge(SecureRandom.layerWebCrypto),
           ),
