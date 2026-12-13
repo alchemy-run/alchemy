@@ -74,14 +74,14 @@ def sites(path):
 
 
 def run(command, cwd, env, limit):
-    """Whether a command passed: one that does not end in time did not."""
+    """Whether a command passed. One that does not end in time is neither: it says nothing."""
     try:
         done = subprocess.run(
             command, cwd=cwd, env=env, timeout=limit, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         return done.returncode == 0
     except subprocess.TimeoutExpired:
-        return False
+        return None
 
 
 def main():
@@ -109,7 +109,7 @@ def main():
     picked = random.Random(given.seed).sample(every, min(given.count, len(every)))
     print(f"{len(every)} places a change fits in {', '.join(given.files)}: trying {len(picked)}", flush=True)
 
-    caught, unbuilt, missed = 0, 0, []
+    caught, unbuilt, missed, slow = 0, 0, [], []
     for name, lines, (at, column, old, new) in picked:
         path = os.path.join(copy, "formal-effect", name)
         changed = list(lines)
@@ -123,12 +123,18 @@ def main():
                 unbuilt += 1
                 print(f"not built  {where}", flush=True)
                 continue
-            if not run(tests + QUICK, domain, env, 600):
+            quick = run(tests + QUICK, domain, env, 1800)
+            whole = None if quick is False or given.quick else run(tests, domain, env, 3600)
+            if quick is False:
                 caught += 1
                 print(f"caught     {where}", flush=True)
-            elif not given.quick and not run(tests, domain, env, 1800):
+            elif whole is False:
                 caught += 1
                 print(f"caught (by the whole suite)  {where}", flush=True)
+            elif quick is None or (whole is None and not given.quick):
+                # A change that makes the engine too slow to finish is not one a test failed on.
+                slow.append(where)
+                print(f"too slow   {where}", flush=True)
             else:
                 missed.append(where)
                 print(f"MISSED     {where}", flush=True)
@@ -136,7 +142,9 @@ def main():
             with open(path, "w") as file:
                 file.write("\n".join(lines))
     shutil.rmtree(work, ignore_errors=True)
-    print(f"\n{caught} caught, {len(missed)} missed, {unbuilt} not built")
+    print(f"\n{caught} caught, {len(missed)} missed, {len(slow)} too slow to say, {unbuilt} not built")
+    for where in slow:
+        print(f"  too slow: {where}")
     for where in missed:
         print(f"  missed: {where}")
     sys.exit(1 if missed else 0)
