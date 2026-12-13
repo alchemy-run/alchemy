@@ -50,13 +50,14 @@ it.effect(
       expect(real.invariants.NeverOnFive!({ at })).toBe(true);
       expect(real.invariants.NeverOnFive!(real.evolve.Stepped!({ at }, {}))).toBe(false);
 
-      // One whose command a proof does not follow names the command.
+      // One a proof does not follow says where it stops: here in the rule, which asks how
+      // long a text is.
       expect(rules["Tag.NeverLong"]).toEqual({
         name: "Tag.NeverLong",
         kind: "aggregate",
         standing: "checked",
         unproved:
-          "the proof is not followed through NameTag: line 43, `.length` is something only a search runs",
+          "the proof is not followed through the rule: line 43, `.length` is something only a search runs",
       });
 
       // With no proofs asked for, nothing is said of why there is none.
@@ -75,7 +76,7 @@ it.effect(
       expect(rendered).toContain(
         "      Step is not shown to keep it\n      from a state with at = 3",
       );
-      expect(rendered).toContain("      the proof is not followed through NameTag");
+      expect(rendered).toContain("      the proof is not followed through the rule");
     }).pipe(Effect.provide(NodeServices.layer)),
   120_000,
 );
@@ -197,7 +198,7 @@ it.effect(
 );
 
 it.effect(
-  "a rule of the model, and one of an aggregate no proof reads, say why too",
+  "a rule of the model, and one of an aggregate no proof follows, say why too",
   () =>
     Effect.gen(function* () {
       const shop = yield* Effect.promise(() => import("./fixtures/Shop.model.ts"));
@@ -225,7 +226,7 @@ it.effect(
       expect(why.NoOrderIsHeld?.[0]).toBe("Hold is not shown to keep it");
       expect(why.OnlyBigOrdersAreHeld?.[0]).toBe("Hold is not shown to keep it");
 
-      // An aggregate whose state a proof does not read names the field.
+      // An aggregate with too many ways through a command and its rules says so.
       const language = yield* Effect.promise(() => import("./fixtures/Language.model.ts"));
       const read = yield* Native.check(language.Language, {
         source: new URL("./fixtures/Language.model.ts", import.meta.url),
@@ -234,7 +235,7 @@ it.effect(
         depth: 1,
       });
       expect(read.rules.find((rule) => rule.name === "Page.AnEmptyTextIsFalse")?.unproved).toBe(
-        "the state of Page has a field the proof does not read: list is a list, or of some other kind only a search runs",
+        "the proof is not followed through WritePage: there are more than 4096 ways through it, and only a search runs them all",
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,

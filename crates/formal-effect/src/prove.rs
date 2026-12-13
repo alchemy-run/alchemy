@@ -377,6 +377,8 @@ struct Run<'m> {
     /// What was made of each of an aggregate's other instances, by the name of the part:
     /// the aggregate, and the function each instance was given to.
     mapped: Vec<(String, Sym, S)>,
+    /// What each thing in a part of a list is, by the name of the part, where a schema says.
+    typed: Vec<(String, Type)>,
 }
 
 /// An instance a step has reached: what it was before the step, and what it is now.
@@ -547,7 +549,7 @@ impl<'m> Run<'m> {
     /// finite, so a state and an event are, wherever everything from outside is.
     fn outside(&mut self, ty: &Type, hint: &str) -> P<S> {
         if !finite(ty) {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         self.any(ty, hint, true)
     }
@@ -587,10 +589,10 @@ impl<'m> Run<'m> {
             Type::Undef => S::Val(Value::Undef),
             Type::Lit { value } => S::Val(match value {
                 serde_json::Value::String(text) => Value::str(text),
-                serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(No::Unproved)?),
+                serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or_else(gave_up)?),
                 serde_json::Value::Bool(value) => Value::Bool(*value),
                 serde_json::Value::Null => Value::Null,
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             }),
             Type::Num {
                 int,
@@ -633,12 +635,25 @@ impl<'m> Run<'m> {
             }
             Type::Union { of } => {
                 if of.is_empty() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let picked = self.choose(of.len() as u32) as usize;
                 self.any(&of[picked], hint, checked)?
             }
-            Type::Any => return Err(No::Unproved),
+            // A list a state holds is one whose items are not known: a part by itself, the
+            // same wherever it is read until something is made of it.
+            Type::List { of } => {
+                let name = self.name(hint);
+                // Held against its schema, each thing in it is what the schema says.
+                if checked {
+                    self.typed.push((name.clone(), (**of).clone()));
+                }
+                S::List(Arc::new(SList {
+                    items: Vec::new(),
+                    rests: vec![name],
+                }))
+            }
+            Type::Any => return Err(gave_up()),
         })
     }
 
@@ -702,8 +717,8 @@ impl<'m> Run<'m> {
 
     /// Two numbers as terms of one kind.
     fn numbers(&self, left: &S, right: &S) -> P<(String, String, bool)> {
-        let (a, whole_a) = self.numeric(left).ok_or(No::Unproved)?;
-        let (b, whole_b) = self.numeric(right).ok_or(No::Unproved)?;
+        let (a, whole_a) = self.numeric(left).ok_or_else(gave_up)?;
+        let (b, whole_b) = self.numeric(right).ok_or_else(gave_up)?;
         Ok(if whole_a && whole_b {
             (a, b, true)
         } else {
@@ -752,7 +767,7 @@ impl<'m> Run<'m> {
                 | S::Eff(_)
                 | S::Op(_),
             ) => {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             (S::Num(..), S::Num(..))
             | (S::Num(..), S::Val(Value::Num(_)))
@@ -784,7 +799,7 @@ impl<'m> Run<'m> {
             return Ok(S::Bool(format!("(<= {a} {b})")));
         }
         if let (S::Val(a), S::Val(b)) = (&left, &right) {
-            return binary(operator, a, b).map(S::Val).ok_or(No::Unproved);
+            return binary(operator, a, b).map(S::Val).ok_or_else(gave_up);
         }
         match operator {
             Binary::Eq => self.equal(&left, &right),
@@ -812,8 +827,23 @@ impl<'m> Run<'m> {
                 };
                 Ok(S::Num(format!("({written} {a} {b})"), whole))
             }
-            // Dividing by nothing is a number to JavaScript and anything to the solver.
-            Binary::Div | Binary::Rem => Err(No::Unproved),
+            // What is left of a whole number divided by a whole number that is known and
+            // above nothing: it keeps the sign of what is divided, as JavaScript has it.
+            Binary::Rem => {
+                let (Some((a, true)), S::Val(Value::Num(by))) = (self.numeric(&left), &right) else {
+                    return Err(gave_up());
+                };
+                if !(*by >= 1.0 && by.fract() == 0.0 && *by < 9e15) {
+                    return Err(gave_up());
+                }
+                let by = *by as i64;
+                Ok(S::Num(
+                    format!("(ite (>= {a} 0) (mod {a} {by}) (- (mod (- {a}) {by})))"),
+                    true,
+                ))
+            }
+            // Dividing rounds, and by nothing gives a number that is none to the solver.
+            Binary::Div => Err(gave_up()),
         }
     }
 
@@ -822,7 +852,7 @@ impl<'m> Run<'m> {
             S::Obj(obj) => match obj.get(key) {
                 Some(held) => Ok(held.clone()),
                 // What a handler is given holds more on a real platform than is followed here.
-                None if obj.class == Some(self.program.given) => Err(No::Unproved),
+                None if obj.class == Some(self.program.given) => Err(gave_up()),
                 None => Ok(S::Val(Value::Undef)),
             },
             S::Val(value) => self
@@ -837,7 +867,7 @@ impl<'m> Run<'m> {
             S::Arr(items) if self.program.names.text(key) == "length" => {
                 Ok(S::Val(Value::Num(items.len() as f64)))
             }
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -847,17 +877,17 @@ impl<'m> Run<'m> {
             Pattern::Ignore => Ok(scope),
             // What is there is taken as it is: what is not is run, not followed.
             Pattern::Default(inner, _) => match value {
-                S::Val(Value::Undef) => Err(No::Unproved),
+                S::Val(Value::Undef) => Err(gave_up()),
                 value => self.bind(inner, value, scope),
             },
             Pattern::Object(fields, rest) => {
                 if rest.is_some() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let mut scope = scope;
                 for (key, inner) in fields {
                     let Key::Named(key) = key else {
-                        return Err(No::Unproved);
+                        return Err(gave_up());
                     };
                     let field = self.member(&value, *key)?;
                     scope = self.bind(inner, field, scope)?;
@@ -866,12 +896,12 @@ impl<'m> Run<'m> {
             }
             Pattern::Array(patterns, rest) => {
                 if rest.is_some() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let items: Vec<S> = match &value {
                     S::Arr(items) => items.to_vec(),
                     S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 };
                 let mut scope = scope;
                 for (at, inner) in patterns.iter().enumerate() {
@@ -888,11 +918,12 @@ impl<'m> Run<'m> {
 
     fn apply(&mut self, function: &Function, scope: &Scope, args: Vec<S>) -> P<S> {
         if self.depth >= DEPTH {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         // The arguments past the ones named are run, not followed.
         if function.rest.is_some() {
-            return Err(No::Unproved);
+            halt("a function that takes `...rest`".to_string());
+            return Err(gave_up());
         }
         self.depth += 1;
         let mut scope = scope.clone();
@@ -914,7 +945,7 @@ impl<'m> Run<'m> {
     /// `new Class(fields)`: the fields, with the tag its class gives it.
     fn construct(&self, class: Sym, given: Option<S>) -> P<S> {
         let Value::Obj(base) = self.program.make(class, None) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         match given {
             None => Ok(S::Val(Value::Obj(base))),
@@ -936,7 +967,7 @@ impl<'m> Run<'m> {
                     fields,
                 })))
             }
-            Some(_) => Err(No::Unproved),
+            Some(_) => Err(gave_up()),
         }
     }
 
@@ -979,7 +1010,7 @@ impl<'m> Run<'m> {
                         // `runs.start(target, input)`: keyed by the target, or by its id.
                         Lib::Start(saga) => {
                             let mut args = args.into_iter();
-                            let target = args.next().ok_or(No::Unproved)?;
+                            let target = args.next().ok_or_else(gave_up)?;
                             let key = match &target {
                                 S::Obj(_) | S::Val(Value::Obj(_)) => self.member(&target, self.program.id)?,
                                 other => other.clone(),
@@ -992,7 +1023,7 @@ impl<'m> Run<'m> {
                             if self.program.names.text(*module) == "Activity"
                                 && self.program.names.text(*member) == "make" =>
                         {
-                            let given = args.into_iter().next().ok_or(No::Unproved)?;
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
                             self.member(&given, self.program.names.met("execute"))
                         }
                         // `Option.getOrUndefined(read)`: what was read, where anything was.
@@ -1007,13 +1038,13 @@ impl<'m> Run<'m> {
                                 "getOrNull" => Value::Null,
                                 _ => Value::Undef,
                             };
-                            let given = args.into_iter().next().ok_or(No::Unproved)?;
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
                             match self.member(&given, self.program.tag)? {
                                 S::Val(Value::Str(tag)) if &*tag == "Some" => {
                                     self.member(&given, self.program.names.met("value"))
                                 }
                                 S::Val(Value::Str(tag)) if &*tag == "None" => Ok(S::Val(nothing)),
-                                _ => Err(No::Unproved),
+                                _ => Err(gave_up()),
                             }
                         }
                         // `Math.max(a, b)` and `Math.min(a, b)`: one or the other, each a way.
@@ -1025,7 +1056,7 @@ impl<'m> Run<'m> {
                             let most = self.program.names.text(*member) == "max";
                             let mut args = args.into_iter();
                             let (Some(left), Some(right)) = (args.next(), args.next()) else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             let first = self.binary(Binary::Ge, left.clone(), right.clone())?;
                             Ok(if self.test(&first) == most { left } else { right })
@@ -1035,7 +1066,7 @@ impl<'m> Run<'m> {
                             if self.program.names.text(*module) == "Workflow"
                                 && self.program.names.text(*member) == "addFinalizer" =>
                         {
-                            let run = args.into_iter().next().ok_or(No::Unproved)?;
+                            let run = args.into_iter().next().ok_or_else(gave_up)?;
                             Ok(S::Eff(Arc::new(SEff::Finalizer(run))))
                         }
                         // `runs.get(target)`: one run, by the target's id or by the key itself.
@@ -1043,9 +1074,9 @@ impl<'m> Run<'m> {
                             if self.program.names.text(*name) == "get" && matches!(&**of, Lib::Runs(_)) =>
                         {
                             let Lib::Runs(saga) = &**of else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
-                            let target = args.into_iter().next().ok_or(No::Unproved)?;
+                            let target = args.into_iter().next().ok_or_else(gave_up)?;
                             let key = match &target {
                                 S::Obj(_) | S::Val(Value::Obj(_)) => self.member(&target, self.program.id)?,
                                 other => other.clone(),
@@ -1058,9 +1089,9 @@ impl<'m> Run<'m> {
                                 && matches!(&**of, Lib::Client(_)) =>
                         {
                             let Lib::Client(aggregate) = &**of else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
-                            let command = args.into_iter().next().ok_or(No::Unproved)?;
+                            let command = args.into_iter().next().ok_or_else(gave_up)?;
                             Ok(S::Eff(Arc::new(SEff::Schedule(*aggregate, command))))
                         }
                         // `Saga.withCompensation(undo)`: a step an effect is piped through.
@@ -1068,12 +1099,12 @@ impl<'m> Run<'m> {
                             if self.program.names.text(*name) == "withCompensation"
                                 && matches!(&**of, Lib::Class(_)) =>
                         {
-                            let undo = args.into_iter().next().ok_or(No::Unproved)?;
+                            let undo = args.into_iter().next().ok_or_else(gave_up)?;
                             Ok(S::Op(Arc::new(SOp::Compensate(undo))))
                         }
                         // `client.send(command)`: sent where a reaction is run.
                         Lib::Send(aggregate) => {
-                            let command = args.into_iter().next().ok_or(No::Unproved)?;
+                            let command = args.into_iter().next().ok_or_else(gave_up)?;
                             Ok(S::Eff(Arc::new(SEff::Send(*aggregate, command))))
                         }
                         Lib::Member(module, member)
@@ -1091,7 +1122,7 @@ impl<'m> Run<'m> {
                                 ) =>
                         {
                             let mut args = args.into_iter();
-                            let first = args.next().ok_or(No::Unproved)?;
+                            let first = args.next().ok_or_else(gave_up)?;
                             Ok(S::Op(Arc::new(match self.program.names.text(*member) {
                                 "map" => SOp::Map(first),
                                 "flatMap" | "andThen" => SOp::FlatMap(first),
@@ -1106,9 +1137,9 @@ impl<'m> Run<'m> {
                                                 _ => None,
                                             })
                                             .collect(),
-                                        _ => return Err(No::Unproved),
+                                        _ => return Err(gave_up()),
                                     };
-                                    SOp::CatchTag(tags, args.next().ok_or(No::Unproved)?)
+                                    SOp::CatchTag(tags, args.next().ok_or_else(gave_up)?)
                                 }
                                 _ => SOp::CatchAll(first),
                             })))
@@ -1116,7 +1147,7 @@ impl<'m> Run<'m> {
                         Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "make" => {
                             match &**of {
                                 Lib::Class(class) => self.construct(*class, args.into_iter().next()),
-                                _ => Err(No::Unproved),
+                                _ => Err(gave_up()),
                             }
                         }
                         // What only tells whoever is watching does nothing to the model.
@@ -1153,7 +1184,7 @@ impl<'m> Run<'m> {
                                     }
                                     Ok(S::Str(format!("(day!of {time})")))
                                 }
-                                _ => Err(No::Unproved),
+                                _ => Err(gave_up()),
                             }
                         }
                         Lib::Method(Value::Lib(of), name) if self.program.names.text(*name) == "modify" => {
@@ -1161,7 +1192,7 @@ impl<'m> Run<'m> {
                                 (Lib::Optic(path), Some(change)) => {
                                     Ok(S::Modify(path.clone(), Box::new(change)))
                                 }
-                                _ => Err(No::Unproved),
+                                _ => Err(gave_up()),
                             }
                         }
                         // `optic.modify(change)(whole)`: the part the optic leads to, changed.
@@ -1176,10 +1207,10 @@ impl<'m> Run<'m> {
                                 && self.program.names.text(*member) == "replace" =>
                         {
                             let [whole, S::Val(Value::Lib(optic)), with] = args.as_slice() else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             let Lib::Optic(path) = &**optic else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             let with = with.clone();
                             self.focus(path, whole, &mut |_, _| Ok(with.clone()))
@@ -1189,12 +1220,12 @@ impl<'m> Run<'m> {
                             S::Val(Value::Num(*slot as f64)),
                             args.into_iter().next().unwrap_or(S::Val(Value::Undef)),
                         ]))),
-                        _ => Err(No::Unproved),
+                        _ => Err(gave_up()),
                     },
-                    _ => Err(No::Unproved),
+                    _ => Err(gave_up()),
                 }
             }
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -1232,7 +1263,7 @@ impl<'m> Run<'m> {
                         .iter()
                         .find(|(of, _)| of == class)
                         .map(|(_, ty)| ty)
-                        .ok_or(No::Unproved)?;
+                        .ok_or_else(gave_up)?;
                     let read = self.outside(ty, "context")?;
                     self.contexts.push((*class, read.clone()));
                     Ok(read)
@@ -1287,9 +1318,9 @@ impl<'m> Run<'m> {
                 {
                     self.perform(S::Val(base.clone()))
                 }
-                _ => Err(No::Unproved),
+                _ => Err(gave_up()),
             },
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -1299,18 +1330,18 @@ impl<'m> Run<'m> {
         let program = self.program;
         let model = self.model;
         if !self.trail.is_empty() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let Value::Str(key) = key else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let state_type = model
             .views
             .iter()
             .find(|one| one.name == view)
             .and_then(|one| one.state.as_ref())
-            .ok_or(No::Unproved)?;
-        let reads = self.reading.as_mut().ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
+        let reads = self.reading.as_mut().ok_or_else(gave_up)?;
         let at = match reads.iter().position(|(of, under)| *of == view && under == key) {
             Some(at) => at,
             None => {
@@ -1340,20 +1371,20 @@ impl<'m> Run<'m> {
     /// A saga waiting for something under a name: what it is given, or that it waits.
     fn awaited(&mut self, name: &Arc<str>) -> P<S> {
         if self.finals.is_none() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         // What it was given under a name it is given again: the first is the one that stands.
         if let Some((_, value)) = self.given_waits.iter().find(|(of, _)| of == name) {
             return Ok(value.clone());
         }
         let value = match self.awaits.clone() {
-            Awaits::Never => return Err(No::Unproved),
+            Awaits::Never => return Err(gave_up()),
             Awaits::Stops => {
                 self.waited = Some(name.clone());
                 return Err(No::Wait);
             }
             Awaits::Given(of, value) if of == *name => value,
-            Awaits::Given(..) => return Err(No::Unproved),
+            Awaits::Given(..) => return Err(gave_up()),
             Awaits::Either => {
                 if self.choose(2) == 1 {
                     self.waited = Some(name.clone());
@@ -1365,7 +1396,7 @@ impl<'m> Run<'m> {
             }
             Awaits::Each(values) => {
                 if values.is_empty() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let value = values[self.choose(values.len() as u32) as usize].clone();
                 self.trail.push(Trailed::Await(name.clone(), value.clone()));
@@ -1398,10 +1429,10 @@ impl<'m> Run<'m> {
         let failed = match &ran {
             Ok(_) => None,
             Err(No::Refused(class)) => Some(*class),
-            Err(No::Rejected) => Some(self.rejected.ok_or(No::Unproved)?),
+            Err(No::Rejected) => Some(self.rejected.ok_or_else(gave_up)?),
             Err(No::Wait) => return Ok(false),
             Err(No::Stop) => return Err(No::Stop),
-            Err(No::Unproved) => return Err(No::Unproved),
+            Err(No::Unproved) => return Err(gave_up()),
         };
         let cause = match failed {
             Some(class) => object(vec![(
@@ -1456,7 +1487,7 @@ impl<'m> Run<'m> {
     fn held(&mut self, rule: &Value, args: Vec<S>) -> P<S> {
         match self.call(&S::Val(rule.clone()), args, 0)? {
             effect @ (S::Effect(..) | S::Val(Value::Lib(_))) => match self.perform(effect) {
-                Err(No::Rejected) => Err(No::Unproved),
+                Err(No::Rejected) => Err(gave_up()),
                 made => made,
             },
             value => Ok(value),
@@ -1472,10 +1503,10 @@ impl<'m> Run<'m> {
             SEff::Start(saga, key, input) => {
                 // A saga started by a reaction to what a reaction did is not followed.
                 if self.chain.as_ref().is_some_and(|chain| chain.nested > 0) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 if self.sends.is_none() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 self.started.push((*saga, key.clone(), input.clone()));
                 self.trail.push(Trailed::Start(*saga, key.clone(), input.clone()));
@@ -1483,16 +1514,16 @@ impl<'m> Run<'m> {
             }
             SEff::Finalizer(run) => {
                 let Some(finals) = self.finals.as_mut() else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 finals.push(Final::Always(run.clone()));
                 Ok(S::Val(Value::Undef))
             }
             // A run by itself is nothing to do.
-            SEff::Handle(..) => Err(No::Unproved),
+            SEff::Handle(..) => Err(gave_up()),
             SEff::Signal(saga, key, name, value) => {
                 if self.sends.is_none() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 self.signals
                     .push((*saga, key.clone(), name.clone(), value.clone()));
@@ -1510,7 +1541,7 @@ impl<'m> Run<'m> {
             }
             SEff::Schedule(aggregate, command) => {
                 if self.sends.is_none() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 self.scheduled.push((*aggregate, command.clone()));
                 self.trail.push(Trailed::Later(*aggregate, command.clone()));
@@ -1521,7 +1552,7 @@ impl<'m> Run<'m> {
             }
             SEff::Send(aggregate, command) => {
                 let Some(sends) = self.sends.as_mut() else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 sends.push((*aggregate, command.clone()));
                 let mut rejections: Vec<Sym> = program
@@ -1578,7 +1609,7 @@ impl<'m> Run<'m> {
                     if let Some(undo) = undo {
                         if let Ok(value) = &result {
                             let Some(finals) = self.finals.as_mut() else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             finals.push(Final::Undo(undo, value.clone()));
                         }
@@ -1604,7 +1635,7 @@ impl<'m> Run<'m> {
                         (_, Some("ignore"), Ok(_) | Err(No::Refused(_) | No::Rejected)) => {
                             Ok(S::Val(Value::Undef))
                         }
-                        (_, Some(_), _) => return Err(No::Unproved),
+                        (_, Some(_), _) => return Err(gave_up()),
                         (S::Op(op), _, result) => match (&**op, result) {
                             (SOp::Map(function), Ok(value)) => self.call(function, vec![value], 0),
                             (SOp::FlatMap(function), Ok(value)) => match function {
@@ -1635,7 +1666,7 @@ impl<'m> Run<'m> {
                             }
                             (_, other) => other,
                         },
-                        _ => return Err(No::Unproved),
+                        _ => return Err(gave_up()),
                     };
                 }
                 result
@@ -1650,12 +1681,12 @@ impl<'m> Run<'m> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let before = if existed {
             let state = self.any(state_type, "state", trusted)?;
@@ -1677,8 +1708,8 @@ impl<'m> Run<'m> {
             S::Val(aggregate.initial.clone())
         };
         let tag = match self.member(sent, program.tag)? {
-            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-            _ => return Err(No::Unproved),
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+            _ => return Err(gave_up()),
         };
         let Some(decide) = aggregate.decide.get(tag) else {
             return Ok(None);
@@ -1714,7 +1745,7 @@ impl<'m> Run<'m> {
             S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
             S::Obj(obj) if rejects(obj.class) => return Ok(None),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(None),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if events.is_empty() {
             return Ok(None);
@@ -1722,8 +1753,8 @@ impl<'m> Run<'m> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self
@@ -1742,7 +1773,10 @@ impl<'m> Run<'m> {
         for statement in statements {
             match statement {
                 // A loop over a list that is a name for a value is not followed.
-                Stmt::Each(..) => return Err(No::Unproved),
+                Stmt::Each(..) => {
+                    halt("a loop".to_string());
+                    return Err(gave_up());
+                }
                 Stmt::Let(pattern, expr) => {
                     let value = self.expr(expr, scope)?;
                     *scope = self.bind(pattern, value, scope.clone())?;
@@ -1791,7 +1825,7 @@ impl<'m> Run<'m> {
                 Stmt::Break => return Ok(Flow::Break),
                 // A name given another value, and a loop with no list to end it, are run and
                 // not followed.
-                Stmt::Assign(..) | Stmt::Loop(..) | Stmt::Continue => return Err(No::Unproved),
+                Stmt::Assign(..) | Stmt::Loop(..) | Stmt::Continue => return Err(gave_up()),
             }
         }
         Ok(Flow::Next)
@@ -1900,7 +1934,7 @@ impl<'m> Run<'m> {
                     .program
                     .global(*name)
                     .map(|value| S::Val(value.clone()))
-                    .ok_or(No::Unproved),
+                    .ok_or_else(gave_up),
             },
             Expr::Function(function) => Ok(S::Fn(function.clone(), scope.clone())),
             Expr::Member(object, key) => {
@@ -1909,7 +1943,7 @@ impl<'m> Run<'m> {
                     if self.program.names.text(*key) == "length" {
                         return self.length(&list.clone());
                     }
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 self.member(&object, *key)
             }
@@ -1940,9 +1974,9 @@ impl<'m> Run<'m> {
                                 }
                             }
                             S::Val(Value::Undef | Value::Null) => {}
-                            _ => return Err(No::Unproved),
+                            _ => return Err(gave_up()),
                         },
-                        Field::Computed(..) => return Err(No::Unproved),
+                        Field::Computed(..) => return Err(gave_up()),
                     }
                 }
                 let made = S::Obj(Arc::new(SObj {
@@ -1953,15 +1987,25 @@ impl<'m> Run<'m> {
             }
             Expr::Array(items) => {
                 let mut out = Vec::with_capacity(items.len());
+                let mut rests: Vec<String> = Vec::new();
                 for item in items {
                     match item {
                         Item::One(expr) => out.push(self.expr(expr, scope)?),
                         Item::Spread(expr) => match self.expr(expr, scope)? {
                             S::Arr(items) => out.extend(items.iter().cloned()),
                             S::Val(Value::Arr(items)) => out.extend(items.iter().cloned().map(S::Val)),
-                            _ => return Err(No::Unproved),
+                            // A list only part of which is known, with more written round it:
+                            // what is known of it is what it holds, in no order.
+                            S::List(list) => {
+                                out.extend(list.items.iter().cloned());
+                                rests.extend(list.rests.iter().cloned());
+                            }
+                            _ => return Err(gave_up()),
                         },
                     }
+                }
+                if !rests.is_empty() {
+                    return Ok(S::List(Arc::new(SList { items: out, rests })));
                 }
                 let made = S::Arr(Arc::new(out));
                 Ok(self.whole(&made).map(S::Val).unwrap_or(made))
@@ -1977,16 +2021,28 @@ impl<'m> Run<'m> {
                     if let S::List(list) = &object {
                         return self.listed(&list.clone(), *name, values, *line);
                     }
+                    // Whether a text that is a name for one begins with, ends with or holds a
+                    // text that is known. A known text is whole letters, so where it lies in
+                    // the other is the same counted in letters as in halves of sixteen bits.
+                    if let (S::Str(held), [S::Val(Value::Str(part))]) = (&object, values.as_slice()) {
+                        let part = text(part);
+                        match self.program.names.text(*name) {
+                            "startsWith" => return Ok(S::Bool(format!("(str.prefixof {part} {held})"))),
+                            "endsWith" => return Ok(S::Bool(format!("(str.suffixof {part} {held})"))),
+                            "includes" => return Ok(S::Bool(format!("(str.contains {held} {part})"))),
+                            _ => {}
+                        }
+                    }
                     if let S::Eff(effect) = &object {
                         if let (SEff::Handle(saga, key), "signal") =
                             (&**effect, self.program.names.text(*name))
                         {
                             let mut values = values.into_iter();
                             let Some(S::Val(Value::Lib(deferred))) = values.next() else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             let Lib::Deferred(deferred) = &*deferred else {
-                                return Err(No::Unproved);
+                                return Err(gave_up());
                             };
                             let value = values.next().unwrap_or(S::Val(Value::Undef));
                             return Ok(S::Eff(Arc::new(SEff::Signal(
@@ -2069,25 +2125,90 @@ impl<'m> Run<'m> {
             Expr::Neg(inner) => match self.expr(inner, scope)? {
                 S::Val(Value::Num(value)) => Ok(S::Val(Value::Num(-value))),
                 S::Num(term, whole) => Ok(S::Num(format!("(- {term})"), whole)),
-                _ => Err(No::Unproved),
+                _ => Err(gave_up()),
             },
             Expr::Binary(operator, left, right) => {
                 let left = self.expr(left, scope)?;
                 let right = self.expr(right, scope)?;
                 self.binary(*operator, left, right)
             }
-            Expr::Index(..) | Expr::Template(..) => {
-                // Run as the model runs it, where nothing in it is a name for a value.
-                let _ = scope;
-                Err(No::Unproved)
+            // A place in a list that is known whole, by a number that is: any other is not
+            // followed.
+            Expr::Index(object, index) => {
+                let object = self.expr(object, scope)?;
+                let index = self.expr(index, scope)?;
+                let items: Vec<S> = match &object {
+                    S::Arr(items) => items.to_vec(),
+                    S::Val(Value::Arr(items)) => items.iter().cloned().map(S::Val).collect(),
+                    S::Obj(_) | S::Val(Value::Obj(_)) => {
+                        return match &index {
+                            S::Val(Value::Str(key)) => match self.program.names.find(key) {
+                                Some(key) => self.member(&object, key),
+                                None => Ok(S::Val(Value::Undef)),
+                            },
+                            _ => Err(gave_up()),
+                        };
+                    }
+                    _ => return Err(gave_up()),
+                };
+                match index {
+                    S::Val(Value::Num(at)) => {
+                        Ok(if at >= 0.0 && at.fract() == 0.0 && at < items.len() as f64 {
+                            items[at as usize].clone()
+                        } else {
+                            S::Val(Value::Undef)
+                        })
+                    }
+                    _ => Err(gave_up()),
+                }
+            }
+            // A text with values written into it: each a text, a truth, or a whole number,
+            // which is written as its digits. Any other number is written as JavaScript
+            // writes it only where it is known.
+            Expr::Template(texts, values) => {
+                let mut parts: Vec<String> = Vec::new();
+                let mut known = Some(String::new());
+                let mut put = |part: Result<String, String>, parts: &mut Vec<String>| match part {
+                    Ok(written) => {
+                        if let Some(known) = known.as_mut() {
+                            known.push_str(&written);
+                        }
+                        if !written.is_empty() {
+                            parts.push(text(&written));
+                        }
+                    }
+                    Err(term) => {
+                        known = None;
+                        parts.push(term);
+                    }
+                };
+                for (at, written) in texts.iter().enumerate() {
+                    put(Ok(written.to_string()), &mut parts);
+                    let Some(value) = values.get(at) else { continue };
+                    let part = match self.expr(value, scope)? {
+                        S::Val(value) => Ok(value.text().ok_or_else(gave_up)?),
+                        S::Str(term) => Err(term),
+                        S::Bool(term) => Err(format!("(ite {term} \"true\" \"false\")")),
+                        S::Num(term, true) => Err(format!(
+                            "(ite (< {term} 0) (str.++ \"-\" (int.to.str (- {term}))) (int.to.str {term}))"
+                        )),
+                        _ => return Err(gave_up()),
+                    };
+                    put(part, &mut parts);
+                }
+                Ok(match known {
+                    Some(known) => S::Val(Value::str(&known)),
+                    None if parts.len() == 1 => S::Str(parts.remove(0)),
+                    None => S::Str(format!("(str.++ {})", parts.join(" "))),
+                })
             }
             Expr::Yield(inner) => {
                 let effect = self.expr(inner, scope)?;
                 self.perform(effect)
             }
             // The arguments a list is spread into are run, not followed.
-            Expr::Spread(_) => Err(No::Unproved),
-            Expr::Unread(..) => Err(No::Unproved),
+            Expr::Spread(_) => Err(gave_up()),
+            Expr::Unread(..) => Err(gave_up()),
         }
     }
 
@@ -2155,7 +2276,34 @@ impl<'m> Run<'m> {
         let no = Ok(None);
         let yes = Ok(Some(Vec::new()));
         match ty {
-            Type::Any => Err(No::Unproved),
+            Type::Any => Err(gave_up()),
+            // Each thing known to be in it is what the schema says, and each part that is
+            // not known is one that was: a part made some other way is not shown to be.
+            Type::List { of } => {
+                let (items, rests): (Vec<S>, &[String]) = match value {
+                    S::List(list) => (list.items.clone(), &list.rests),
+                    S::Arr(items) => (items.to_vec(), &[]),
+                    S::Val(Value::Arr(items)) => (items.iter().cloned().map(S::Val).collect(), &[]),
+                    _ => return no,
+                };
+                if matches!(**of, Type::Any) {
+                    return yes;
+                }
+                if !rests
+                    .iter()
+                    .all(|rest| self.typed.iter().any(|(name, ty)| name == rest && *ty == **of))
+                {
+                    return no;
+                }
+                let mut goals = Vec::new();
+                for item in &items {
+                    match self.fits(item, of)? {
+                        Some(more) => goals.extend(more),
+                        None => return no,
+                    }
+                }
+                Ok(Some(goals))
+            }
             Type::String => match value {
                 S::Str(_) | S::Val(Value::Str(_)) => yes,
                 _ => no,
@@ -2204,7 +2352,7 @@ impl<'m> Run<'m> {
                     format!("(not {term})")
                 }])),
                 (S::Num(..), serde_json::Value::Number(wanted)) => {
-                    let wanted = S::Val(Value::Num(wanted.as_f64().ok_or(No::Unproved)?));
+                    let wanted = S::Val(Value::Num(wanted.as_f64().ok_or_else(gave_up)?));
                     let (a, b, _) = self.numbers(value, &wanted)?;
                     Ok(Some(vec![format!("(= {a} {b})")]))
                 }
@@ -2221,7 +2369,10 @@ impl<'m> Run<'m> {
                 let Some((term, whole)) = self.numeric(value) else {
                     return match value {
                         // A number that is no number to the solver: not one to say anything of.
-                        S::Val(Value::Num(_)) => Err(No::Unproved),
+                        S::Val(Value::Num(_)) => {
+                            halt("a state that holds `NaN` or an infinity".to_string());
+                            Err(gave_up())
+                        }
                         _ => no,
                     };
                 };
@@ -2288,7 +2439,7 @@ impl<'m> Run<'m> {
         let program = self.program;
         let names = &program.names;
         let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         // Any state its schema allows: that every command leaves one is asked below.
         let before = self.any(state_type, "state", true)?;
@@ -2335,7 +2486,7 @@ impl<'m> Run<'m> {
             // A rejection records nothing: the state stays as it was.
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if events.is_empty() {
             return Ok(());
@@ -2343,8 +2494,8 @@ impl<'m> Run<'m> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self
@@ -2419,10 +2570,10 @@ impl<'m> Run<'m> {
             .aggregates
             .iter()
             .position(|one| one.name == aggregate)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let defined = &model.aggregates[place];
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
-        let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "other", trusted)?;
+        let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "other", trusted)?;
         if trusted {
             for at in self.given.assumed.clone() {
                 if model.checks[at].of != aggregate {
@@ -2443,7 +2594,7 @@ impl<'m> Run<'m> {
             match taken {
                 S::Str(term) => self.path.push(format!("(not (= {id} {term}))")),
                 S::Val(Value::Str(known)) => self.path.push(format!("(not (= {id} {}))", text(known))),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             }
         }
         Ok(Some(self.instance(&S::Str(id), &state)))
@@ -2487,7 +2638,7 @@ impl<'m> Run<'m> {
         for at in self.given.related.clone() {
             let relation = &model.relations[at];
             let [(first, first_of), (second, second_of)] = relation.over.as_slice() else {
-                return Err(No::Unproved);
+                return Err(gave_up());
             };
             let sides = |of: Sym| -> Vec<Option<usize>> {
                 (0..written.len())
@@ -2580,7 +2731,7 @@ impl<'m> Run<'m> {
         let model = self.model;
         let relation = &model.relations[at];
         let [(first, first_of), (second, second_of)] = relation.over.as_slice() else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let mut sides: Vec<S> = Vec::with_capacity(2);
         let mut taken: Option<String> = None;
@@ -2589,7 +2740,7 @@ impl<'m> Run<'m> {
                 .aggregates
                 .iter()
                 .find(|one| one.name == of)
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             let id = self.name("new.id");
             self.declared.push(format!("(declare-const {id} String)"));
             // Two names of one aggregate stand for two instances.
@@ -2642,7 +2793,7 @@ fn unmoved(model: &Model, given: &Given, by: usize, method: &str, named: usize, 
                 let is = run.call(&S::Val(handler.clone()), vec![was.clone(), input], 0)?;
                 // An event removed is not read the same by anything that reads it at all.
                 if matches!(is, S::Val(Value::Null | Value::Undef)) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let before = run.call(function, vec![was], 0)?;
                 let after = run.call(function, vec![is], 0)?;
@@ -2690,7 +2841,7 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
             return Ok(());
         };
         // What it recorded is not known: a function that reads it is not settled here.
-        let mut fields = run.fields(&instance).ok_or(No::Unproved)?;
+        let mut fields = run.fields(&instance).ok_or_else(gave_up)?;
         fields.push((
             run.program.names.met("events"),
             S::List(Arc::new(SList {
@@ -2700,7 +2851,7 @@ fn none_below(model: &Model, given: &Given, named: &str, aggregate: Sym, functio
         ));
         let instance = S::Obj(Arc::new(SObj { class: None, fields }));
         let made = run.call(function, vec![instance], 0)?;
-        let (term, _) = run.numeric(&made).ok_or(No::Unproved)?;
+        let (term, _) = run.numeric(&made).ok_or_else(gave_up)?;
         run.ask(0, Truth::Term(format!("(>= {term} 0)")), queries);
         Ok(())
     });
@@ -2938,7 +3089,7 @@ impl Run<'_> {
             S::Fn(inner, _) => Ok(Arc::as_ptr(inner) as usize),
             S::Val(Value::Fn(closure)) => Ok(Arc::as_ptr(&closure.function) as usize),
             S::Val(Value::Lib(inner)) => Ok(Arc::as_ptr(inner) as *const u8 as usize),
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -2968,7 +3119,20 @@ impl Run<'_> {
                     S::Val(Value::Num(list.items.len() as f64)),
                 ));
             }
-            terms.push(self.taken("count", rest, "Int"));
+            let count = self.taken("count", rest, "Int");
+            // What was picked out of a part is no more than the part.
+            let mut whole = rest.as_str();
+            while let Some((base, picked)) = whole.rsplit_once("|filter:") {
+                if picked.contains('|') {
+                    break;
+                }
+                let wider = self.taken("count", base, "Int");
+                if !self.loose {
+                    self.path.push(format!("(<= {count} {wider})"));
+                }
+                whole = base;
+            }
+            terms.push(count);
         }
         Ok(match terms.len() {
             1 => S::Val(Value::Num(list.items.len() as f64)),
@@ -3005,12 +3169,14 @@ impl Run<'_> {
                         .iter()
                         .all(|rest| self.others.iter().any(|(name, _)| name == rest));
                 if !list.rests.is_empty() && !general && !(self.settled(&function) && takes_one(&function)) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
+                let mut named_as = 0usize;
                 let rests: Vec<String> = match list.rests.is_empty() || general {
                     true => Vec::new(),
                     false => {
                         let named = self.named(&function)?;
+                        named_as = named;
                         // A number made of each of an aggregate's other instances: what they
                         // add up to can be said something of, from what is proved of each.
                         if method == "map" {
@@ -3063,6 +3229,15 @@ impl Run<'_> {
                             let kept = self.call(&function, vec![item.clone()], line)?;
                             if self.test(&kept) {
                                 items.push(item.clone());
+                            }
+                        }
+                        // What is left of a part is of the things the part was of.
+                        for (from, to) in list.rests.iter().zip(&rests) {
+                            let known = self.typed.iter().find(|(name, _)| name == from).cloned();
+                            if let Some((_, ty)) = known {
+                                if !self.typed.iter().any(|(name, _)| name == to) {
+                                    self.typed.push((to.clone(), ty));
+                                }
                             }
                         }
                         Ok(S::List(Arc::new(SList { items, rests })))
@@ -3118,8 +3293,26 @@ impl Run<'_> {
                         if let Some(known) = settled {
                             return Ok(S::Val(Value::Bool(known)));
                         }
-                        for rest in &rests {
-                            terms.push(self.taken("holds", rest, "Bool"));
+                        for (from, rest) in list.rests.iter().zip(&rests) {
+                            let held = self.taken("holds", rest, "Bool");
+                            // What was picked out of a part is some of the part: what holds
+                            // of every one of the part holds of every one picked, and what
+                            // holds of some one picked holds of some one of the part.
+                            let mut whole = from.as_str();
+                            while let Some((base, picked)) = whole.rsplit_once("|filter:") {
+                                if picked.contains('|') {
+                                    break;
+                                }
+                                let wider =
+                                    self.taken("holds", &format!("{base}|{method}:{named_as}"), "Bool");
+                                self.path.push(if every {
+                                    format!("(=> {wider} {held})")
+                                } else {
+                                    format!("(=> {held} {wider})")
+                                });
+                                whole = base;
+                            }
+                            terms.push(held);
                         }
                         if general {
                             for rest in &list.rests {
@@ -3173,7 +3366,7 @@ impl Run<'_> {
                     return Ok(made);
                 }
                 if !added || args.is_empty() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let mut sum = args.remove(0);
                 for item in &list.items {
@@ -3195,7 +3388,12 @@ impl Run<'_> {
                         .unknown
                         .iter()
                         .any(|(known, _)| *known == format!("sum {rest}"));
-                    let name = self.taken("sum", rest, "Real");
+                    // Whole numbers add up to a whole number.
+                    let whole = self
+                        .typed
+                        .iter()
+                        .any(|(name, ty)| name == rest && matches!(ty, Type::Num { int: true, .. }));
+                    let name = self.taken("sum", rest, if whole { "Int" } else { "Real" });
                     // Numbers none of which is below nothing come to no less than nothing.
                     if fresh {
                         let made = self.mapped.iter().find(|(named, ..)| named == rest).cloned();
@@ -3205,7 +3403,7 @@ impl Run<'_> {
                             }
                         }
                     }
-                    sum = self.binary(Binary::Add, sum, S::Num(name, false))?;
+                    sum = self.binary(Binary::Add, sum, S::Num(name, whole))?;
                 }
                 Ok(sum)
             }
@@ -3219,11 +3417,11 @@ impl Run<'_> {
                     }
                     S::Arr(other) => items.extend(other.iter().cloned()),
                     S::Val(Value::Arr(other)) => items.extend(other.iter().cloned().map(S::Val)),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 }
                 Ok(S::List(Arc::new(SList { items, rests })))
             }
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -3422,7 +3620,7 @@ impl Run<'_> {
             .iter()
             .find(|(name, _)| name == rest)
             .map(|(_, other)| other.clone())
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let id = self.name("other.id");
         self.declared.push(format!("(declare-const {id} String)"));
         let (apart, item) = match spec {
@@ -3431,7 +3629,7 @@ impl Run<'_> {
                     .aggregates
                     .iter()
                     .find(|one| one.name == of)
-                    .ok_or(No::Unproved)?;
+                    .ok_or_else(gave_up)?;
                 let Some(state) = self.allowed(aggregate)? else {
                     self.generic.push((rest.to_string(), None));
                     return Ok(None);
@@ -3453,8 +3651,8 @@ impl Run<'_> {
                 )
             }
             Other::Row(place, keys) => {
-                let view = model.views.get(place).ok_or(No::Unproved)?;
-                let state = self.any(view.state.as_ref().ok_or(No::Unproved)?, "row", true)?;
+                let view = model.views.get(place).ok_or_else(gave_up)?;
+                let state = self.any(view.state.as_ref().ok_or_else(gave_up)?, "row", true)?;
                 (
                     keys,
                     S::Obj(Arc::new(SObj {
@@ -3468,7 +3666,7 @@ impl Run<'_> {
             let term = match known {
                 S::Str(term) => term.clone(),
                 S::Val(Value::Str(known)) => text(known),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             self.path.push(format!("(not (= {id} {term}))"));
         }
@@ -3498,7 +3696,7 @@ impl Run<'_> {
                 left.push(place);
                 continue;
             }
-            let state_type = view.state.as_ref().ok_or(No::Unproved)?;
+            let state_type = view.state.as_ref().ok_or_else(gave_up)?;
             let start = S::Val(view.initial.clone());
             let mut mine: Vec<Row> = Vec::new();
             let mut sent: Vec<(usize, S, S, S)> = Vec::new();
@@ -3537,8 +3735,8 @@ impl Run<'_> {
                 }));
                 for event in recorded {
                     let tag = match self.member(event, program.tag)? {
-                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                        _ => return Err(No::Unproved),
+                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                        _ => return Err(gave_up()),
                     };
                     let pick = |handlers: &Obj| {
                         handlers
@@ -3746,8 +3944,8 @@ impl Run<'_> {
                     continue;
                 }
                 let tag = match self.member(&event, program.tag)? {
-                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                    _ => return Err(No::Unproved),
+                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                    _ => return Err(gave_up()),
                 };
                 let own = match &source {
                     S::Obj(_) => self.member(&source, program.id)?,
@@ -3904,12 +4102,12 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let before = self.any(state_type, "state", trusted)?;
         if trusted {
@@ -3958,20 +4156,20 @@ impl Run<'_> {
             // Rolled up, it holds what its roll-up comes to, and recorded only that.
             (None, Some(rollup)) => {
                 if matches!(rollup, Value::Fn(closure) if closure.function.params.len() > 1) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before], 0)? {
                     S::Arr(events) => events.to_vec(),
                     S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 };
                 let now = self.name("at");
                 self.declared.push(format!("(declare-const {now} Int)"));
                 let mut after = S::Val(aggregate.initial.clone());
                 for event in &events {
                     let tag = match self.member(event, program.tag)? {
-                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                        _ => return Err(No::Unproved),
+                        S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                        _ => return Err(gave_up()),
                     };
                     if let Some(evolve) = aggregate.evolve.get(tag) {
                         let clock = S::Obj(Arc::new(SObj {
@@ -4012,7 +4210,7 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
+        let input = decision.command.input.as_ref().ok_or_else(gave_up)?;
         let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
@@ -4025,7 +4223,7 @@ impl Run<'_> {
                 .aggregates
                 .iter()
                 .position(|one| one.name == *aggregate)
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             let defined = &model.aggregates[place];
             // Two names of one aggregate could be one instance: that is not followed.
             if aggregates.iter().any(|one| one.name == defined.name) {
@@ -4033,11 +4231,11 @@ impl Run<'_> {
                     "it reads two instances of {}, which could be one and the same, and that",
                     names.text(defined.name)
                 ));
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             let state = if existed & (1 << slot) != 0 {
                 let trusted = self.given.provable.get(place).copied().unwrap_or(false);
-                let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", trusted)?;
+                let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
                 if trusted {
                     for at in self.given.assumed.clone() {
                         if model.checks[at].of != defined.name {
@@ -4104,7 +4302,7 @@ impl Run<'_> {
             S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if recorded.is_empty() {
             return Ok(());
@@ -4115,16 +4313,16 @@ impl Run<'_> {
             let pair: Vec<S> = match one {
                 S::Arr(pair) => pair.to_vec(),
                 S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
-                return Err(No::Unproved);
+                return Err(gave_up());
             };
             let slot = *slot as usize;
-            let defined = aggregates.get(slot).ok_or(No::Unproved)?;
+            let defined = aggregates.get(slot).ok_or_else(gave_up)?;
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = defined.evolve.get(tag) {
                 let held = after[slot].clone();
@@ -4198,13 +4396,13 @@ impl Run<'_> {
         let model = self.model;
         let names = &program.names;
         let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let before = if existed {
             let state = self.any(state_type, "state", trusted)?;
@@ -4257,7 +4455,7 @@ impl Run<'_> {
             S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if events.is_empty() {
             return Ok(());
@@ -4265,8 +4463,8 @@ impl Run<'_> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self
@@ -4381,11 +4579,11 @@ impl Run<'_> {
         let program = self.program;
         let names = &program.names;
         let tag = match self.member(sent, program.tag)? {
-            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-            _ => return Err(No::Unproved),
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+            _ => return Err(gave_up()),
         };
         let Some(decide) = aggregate.decide.get(tag) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let now = self.name("now");
         self.declared.push(format!("(declare-const {now} Int)"));
@@ -4413,13 +4611,13 @@ impl Run<'_> {
         self.chain = chain;
         let rejects = |class: Option<Sym>| class.is_some_and(|class| program.kind(class) == Kind::Rejection);
         let events: Vec<S> = match decided {
-            Err(No::Rejected) => return Ok(Err(Some(self.rejected.ok_or(No::Unproved)?))),
+            Err(No::Rejected) => return Ok(Err(Some(self.rejected.ok_or_else(gave_up)?))),
             Err(other) => return Err(other),
             Ok(S::Arr(events)) => events.to_vec(),
             Ok(S::Val(Value::Arr(events))) => events.iter().cloned().map(S::Val).collect(),
             Ok(S::Obj(obj)) if rejects(obj.class) => return Ok(Err(obj.class)),
             Ok(S::Val(Value::Obj(obj))) if rejects(obj.class) => return Ok(Err(obj.class)),
-            Ok(_) => return Err(No::Unproved),
+            Ok(_) => return Err(gave_up()),
         };
         if events.is_empty() {
             return Ok(Err(None));
@@ -4427,8 +4625,8 @@ impl Run<'_> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self
@@ -4446,12 +4644,12 @@ impl Run<'_> {
     /// Any state of an aggregate its proved rules allow. `None` where no state is one.
     fn allowed(&mut self, aggregate: &Aggregate) -> P<Option<S>> {
         let model = self.model;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let state = self.any(state_type, "state", trusted)?;
         if trusted {
@@ -4498,15 +4696,15 @@ impl Run<'_> {
         // A saga goes on by itself once it is started: what the policy sends after is not
         // known to land before or after what the saga sends.
         if !apart && !self.started.is_empty() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let aggregate = model
             .aggregates
             .iter()
             .find(|one| one.name == to)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let key = self.call(&S::Val(aggregate.key_of.clone()), vec![command.clone()], 0)?;
-        let (root, id, state) = match self.chain.as_ref().ok_or(No::Unproved)?.hand.first() {
+        let (root, id, state) = match self.chain.as_ref().ok_or_else(gave_up)?.hand.first() {
             Some(first) if !apart => (Some(first.aggregate), first.id.clone(), first.state.clone()),
             _ => (None, S::Val(Value::Undef), S::Val(Value::Undef)),
         };
@@ -4515,7 +4713,7 @@ impl Run<'_> {
             // A reaction to what the step's own commands recorded runs beside the rest of the
             // step: what it sends the first instance lands in no order that is known.
             if nested > 0 || !matches!((&key, &id), (S::Str(sent), S::Str(began)) if sent == began) {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             // What a caller can send, and what a reaction to some other aggregate could.
             let foreign = foreign(model, to);
@@ -4527,7 +4725,7 @@ impl Run<'_> {
             let pick = self.choose(others.len() as u32 + 1) as usize;
             if pick > 0 {
                 let other = others[pick - 1];
-                let input = other.input.as_ref().ok_or(No::Unproved)?;
+                let input = other.input.as_ref().ok_or_else(gave_up)?;
                 let given = self.outside(input, "other")?;
                 let sent = self.construct(other.class, Some(given))?;
                 if self.lands(aggregate, &state, &sent)?.is_ok() {
@@ -4572,7 +4770,7 @@ impl Run<'_> {
         };
         match landed {
             // What the first instance records again is reacted to in turn, which is not followed.
-            Ok((_, events)) if Some(to) == root && self.reacts(to, &events) => Err(No::Unproved),
+            Ok((_, events)) if Some(to) == root && self.reacts(to, &events) => Err(gave_up()),
             // What lands apart is reacted to in a step of its own.
             Ok(_) if apart => Ok(S::Val(Value::Undef)),
             // What another instance records is reacted to beside the rest of the step. Each
@@ -4581,7 +4779,7 @@ impl Run<'_> {
             Ok((_, events)) => {
                 if self.reacts(to, &events) {
                     if nested >= 3 {
-                        return Err(No::Unproved);
+                        return Err(gave_up());
                     }
                     self.react(aggregate, &key, &events, nested)?;
                 }
@@ -4609,7 +4807,7 @@ impl Run<'_> {
                     continue;
                 }
                 if matches!(policy.handler, Value::Undef) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let source = S::Obj(Arc::new(SObj {
                     class: None,
@@ -4642,7 +4840,7 @@ impl Run<'_> {
                 match ended {
                     Ok(_) => {}
                     Err(No::Stop) => return Err(No::Stop),
-                    Err(_) => return Err(No::Unproved),
+                    Err(_) => return Err(gave_up()),
                 }
             }
         }
@@ -4667,7 +4865,7 @@ impl Run<'_> {
         let model = self.model;
         let names = &program.names;
         self.loose = true;
-        let input = command.input.as_ref().ok_or(No::Unproved)?;
+        let input = command.input.as_ref().ok_or_else(gave_up)?;
         let start = S::Val(aggregate.initial.clone());
         let before = if existed {
             match self.allowed(aggregate)? {
@@ -4724,11 +4922,11 @@ impl Run<'_> {
         }
         // Two reactions to one command land in no order that is known.
         if triggers.len() > 1 {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         if let Some((policy, event)) = triggers.pop() {
             if matches!(policy.handler, Value::Undef) {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             let source = S::Obj(Arc::new(SObj {
                 class: None,
@@ -4758,14 +4956,14 @@ impl Run<'_> {
                 Ok(_) => {}
                 Err(No::Stop) => return self.stopped(queries),
                 // A reaction that fails is run again, which is not followed.
-                Err(_) => return Err(No::Unproved),
+                Err(_) => return Err(gave_up()),
             }
             let started = std::mem::take(&mut self.started);
             match started.as_slice() {
                 [] => {}
                 [(saga, key, input)] => {
                     if !matches!((key, &id), (S::Str(under), S::Str(began)) if under == began) {
-                        return Err(No::Unproved);
+                        return Err(gave_up());
                     }
                     if !sagas.contains(saga) {
                         sagas.push(*saga);
@@ -4775,9 +4973,9 @@ impl Run<'_> {
                             .sagas
                             .iter()
                             .find(|one| one.name == *saga)
-                            .ok_or(No::Unproved)?;
+                            .ok_or_else(gave_up)?;
                         if matches!(defined.handler, Value::Undef) {
-                            return Err(No::Unproved);
+                            return Err(gave_up());
                         }
                         let mut fields = self.fields(input).unwrap_or_default();
                         fields.push((names.met("key"), key.clone()));
@@ -4785,18 +4983,18 @@ impl Run<'_> {
                         match self.saga(&defined.handler, given) {
                             Ok(_) => {}
                             Err(No::Stop) => return self.stopped(queries),
-                            Err(_) => return Err(No::Unproved),
+                            Err(_) => return Err(gave_up()),
                         }
                         if !self.started.is_empty() {
-                            return Err(No::Unproved);
+                            return Err(gave_up());
                         }
                     }
                 }
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             }
             self.sends = None;
         }
-        let chain = self.chain.take().ok_or(No::Unproved)?;
+        let chain = self.chain.take().ok_or_else(gave_up)?;
         self.tallied(chain, rules, queries)
     }
 
@@ -4926,7 +5124,7 @@ impl Run<'_> {
             Ok(_) => {}
             Err(No::Stop) => return Ok(()),
             // A reaction that fails is run again, which is not followed.
-            Err(_) => return Err(No::Unproved),
+            Err(_) => return Err(gave_up()),
         }
         for (saga, key, input) in std::mem::take(&mut self.started) {
             // A run starts once under a key: started again, nothing more is done.
@@ -4937,9 +5135,9 @@ impl Run<'_> {
                 .sagas
                 .iter()
                 .find(|one| one.name == saga)
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             if matches!(defined.handler, Value::Undef) {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             let mut fields = self.fields(&input).unwrap_or_default();
             fields.push((names.met("key"), key));
@@ -4947,15 +5145,15 @@ impl Run<'_> {
             match self.saga(&defined.handler, given) {
                 Ok(_) => {}
                 Err(No::Stop) => return Ok(()),
-                Err(_) => return Err(No::Unproved),
+                Err(_) => return Err(gave_up()),
             }
             // A saga that starts another is not followed further.
             if !self.started.is_empty() {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
         }
         self.sends = None;
-        let chain = self.chain.take().ok_or(No::Unproved)?;
+        let chain = self.chain.take().ok_or_else(gave_up)?;
         self.tallied(chain, rules, queries)
     }
 
@@ -4977,7 +5175,7 @@ impl Run<'_> {
         existed: bool,
         queries: &mut Vec<Query>,
     ) -> P<()> {
-        let input = command.input.as_ref().ok_or(No::Unproved)?;
+        let input = command.input.as_ref().ok_or_else(gave_up)?;
         let start = S::Val(aggregate.initial.clone());
         let before = if existed {
             match self.allowed(aggregate)? {
@@ -5553,11 +5751,11 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                             return run.refused(aggregate, &command, &check.rule, queries);
                         }
                         let tag = match run.member(&command, program.tag)? {
-                            S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or(No::Unproved)?,
-                            _ => return Err(No::Unproved),
+                            S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or_else(gave_up)?,
+                            _ => return Err(gave_up()),
                         };
                         if !aggregate.decide.fields.iter().any(|(name, _)| *name == tag) {
-                            return Err(No::Unproved);
+                            return Err(gave_up());
                         }
                         if let Some((_, after, _)) = run.landing(aggregate, &command, true)? {
                             let held = run.held(&check.rule, vec![after])?;
@@ -5596,7 +5794,7 @@ fn settled(model: &Model, provable: &[bool], assumed: &[usize], solver: &str, sk
                 for existed in [true, false] {
                     ran &= ways(model, &given, &mut queries, |run, queries| {
                         let Some(input) = &command.input else {
-                            return Err(No::Unproved);
+                            return Err(gave_up());
                         };
                         let sent = run.outside(input, "command")?;
                         let sent = run.construct(command.class, Some(sent))?;
@@ -5727,7 +5925,7 @@ impl Run<'_> {
     fn kind(&self, state: &S) -> P<Arc<str>> {
         match self.member(state, self.program.tag)? {
             S::Val(Value::Str(tag)) => Ok(tag),
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -5834,7 +6032,7 @@ impl Run<'_> {
         let made = self.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
         // A reaction that fails is run again, which is not followed.
         if self.perform(made).is_err() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let started = std::mem::take(&mut self.started);
         let signals = std::mem::take(&mut self.signals);
@@ -5843,15 +6041,15 @@ impl Run<'_> {
         match (started.as_slice(), signals.as_slice()) {
             ([(saga, key, input)], []) if sends.is_empty() && scheduled.is_empty() => {
                 if !same_text(key, id) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let defined = model
                     .sagas
                     .iter()
                     .find(|one| one.name == *saga)
-                    .ok_or(No::Unproved)?;
+                    .ok_or_else(gave_up)?;
                 if matches!(defined.handler, Value::Undef) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 if !sagas.contains(saga) {
                     sagas.push(*saga);
@@ -5866,27 +6064,27 @@ impl Run<'_> {
                 let sends = self.sends.take().unwrap_or_default();
                 let ended = match ended {
                     Ok(ended) => ended,
-                    Err(_) => return Err(No::Unproved),
+                    Err(_) => return Err(gave_up()),
                 };
                 // What a saga starts, signals or schedules itself is not followed.
                 if !self.started.is_empty() || !self.signals.is_empty() || !self.scheduled.is_empty() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 if !ended {
-                    return Ok(Wakes::Start(Err(self.waited.clone().ok_or(No::Unproved)?)));
+                    return Ok(Wakes::Start(Err(self.waited.clone().ok_or_else(gave_up)?)));
                 }
                 Ok(Wakes::Start(Ok(self.ends(aggregate, id, &sends, rule, queries)?)))
             }
             ([], [(saga, key, name, value)]) if sends.is_empty() && scheduled.is_empty() => {
                 if !same_text(key, id) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 if !sagas.contains(saga) {
                     sagas.push(*saga);
                 }
                 match value {
                     S::Val(Value::Str(value)) => Ok(Wakes::Signal(name.clone(), value.clone())),
-                    _ => Err(No::Unproved),
+                    _ => Err(gave_up()),
                 }
             }
             ([], []) => {
@@ -5900,7 +6098,7 @@ impl Run<'_> {
                     ends => Wakes::Direct(ends),
                 })
             }
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -5919,7 +6117,7 @@ impl Run<'_> {
         edges: &mut Vec<Edge>,
         queries: &mut Vec<Query>,
     ) -> P<()> {
-        let input = command.input.as_ref().ok_or(No::Unproved)?;
+        let input = command.input.as_ref().ok_or_else(gave_up)?;
         let sent = self.outside(input, "command")?;
         let sent = self.construct(command.class, Some(sent))?;
         let Some((before, after, events)) = self.landing(aggregate, &sent, existed)? else {
@@ -5961,7 +6159,7 @@ impl Run<'_> {
                 self.wakes(aggregate, policy, &id, event, rule, eventual, sagas, queries)?
             }
             // Two reactions to one command land in no order that is known.
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         let feasible = queries.len();
         self.ask(feasible, Truth::Known(false), queries);
@@ -6021,20 +6219,20 @@ impl Run<'_> {
         self.started.clear();
         let made = self.call(&S::Val(policy.handler.clone()), vec![trigger], 0)?;
         if self.perform(made).is_err() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let started = std::mem::take(&mut self.started);
         let [(saga, key, input)] = started.as_slice() else {
             return Ok(());
         };
         if !same_text(key, &id) {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let defined = model
             .sagas
             .iter()
             .find(|one| one.name == *saga)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let mut fields = self.fields(input).unwrap_or_default();
         fields.push((names.met("key"), key.clone()));
         let given = S::Obj(Arc::new(SObj { class: None, fields }));
@@ -6045,10 +6243,10 @@ impl Run<'_> {
         let sends = self.sends.take().unwrap_or_default();
         // Given what it waits for, it runs to its end: one that waits again is not followed.
         if !matches!(ended, Ok(true)) {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         if !self.started.is_empty() || !self.signals.is_empty() || !self.scheduled.is_empty() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         // A way that never waited is not one a signal wakes.
         if self.given_waits.is_empty() {
@@ -6532,7 +6730,7 @@ impl Run<'_> {
         // However it ended, it has ended: what it sent last is what stands.
         if matches!(ended, Err(No::Unproved)) {
             note("a policy's handler is not run on names for values");
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         // A saga it started under the instance's id goes on from where the policy left off: it
         // is waiting from the moment the policy starts it.
@@ -6542,33 +6740,33 @@ impl Run<'_> {
             if let [(saga, key, input)] = started.as_slice() {
                 if !matches!(key, S::Str(term) if *term == id) {
                     note("a saga is started under a key that is not the instance's id");
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let defined = model
                     .sagas
                     .iter()
                     .find(|one| one.name == *saga)
-                    .ok_or(No::Unproved)?;
+                    .ok_or_else(gave_up)?;
                 if matches!(defined.handler, Value::Undef) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let mut fields = self.fields(input).unwrap_or_default();
                 fields.push((names.met("key"), key.clone()));
                 let given = S::Obj(Arc::new(SObj { class: None, fields }));
                 if matches!(self.saga(&defined.handler, given), Err(No::Unproved)) {
                     note("a saga's handler is not run on names for values");
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 // A saga that starts another is not followed further.
                 if !self.started.is_empty() {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 followed = Some(*saga);
             } else if !started.is_empty() {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
         } else if !started.is_empty() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let sends = self.sends.take().unwrap_or_default();
         for (to, command) in sends.iter().rev() {
@@ -6589,12 +6787,12 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let before = self.any(state_type, "state", trusted)?;
         if trusted {
@@ -6611,11 +6809,11 @@ impl Run<'_> {
             }
         }
         let tag = match self.member(sent, program.tag)? {
-            S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-            _ => return Err(No::Unproved),
+            S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+            _ => return Err(gave_up()),
         };
         let Some(decide) = aggregate.decide.get(tag) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let now = self.name("now");
         self.declared.push(format!("(declare-const {now} Int)"));
@@ -6642,7 +6840,7 @@ impl Run<'_> {
             Ok(S::Val(Value::Arr(events))) => events.is_empty(),
             Ok(S::Obj(obj)) if rejects(obj.class) => true,
             Ok(S::Val(Value::Obj(obj))) if rejects(obj.class) => true,
-            Ok(_) => return Err(No::Unproved),
+            Ok(_) => return Err(gave_up()),
         };
         if nothing {
             let held = self.held(rule, vec![before])?;
@@ -6686,11 +6884,11 @@ impl Run<'_> {
     /// What a rule comes to of one instance alone, as something tried of it.
     fn alone(&mut self, rule: &Value, tried: &Alone, hand: InHand) -> P<Truth> {
         if let Some(kind) = &tried.strict {
-            let state = hand.2.as_ref().ok_or(No::Unproved)?;
+            let state = hand.2.as_ref().ok_or_else(gave_up)?;
             match self.member(state, self.program.tag)? {
                 S::Val(Value::Str(tag)) if *tag == **kind => {}
                 S::Val(_) => return Ok(Truth::Known(true)),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             }
         }
         let world = self.world(&[hand], &[]);
@@ -6700,9 +6898,9 @@ impl Run<'_> {
         let held = held?;
         Ok(match (self.truth(&held), &tried.strict) {
             (truth, None) => truth,
-            (Truth::Term(term), Some(_)) => Truth::Term(strictly(&term).ok_or(No::Unproved)?),
+            (Truth::Term(term), Some(_)) => Truth::Term(strictly(&term).ok_or_else(gave_up)?),
             // With nothing to compare there is no room to speak of.
-            (Truth::Known(_), Some(_)) => return Err(No::Unproved),
+            (Truth::Known(_), Some(_)) => return Err(gave_up()),
         })
     }
 
@@ -6721,13 +6919,13 @@ impl Run<'_> {
         let model = self.model;
         let names = &program.names;
         let (Some(state_type), Some(input)) = (&aggregate.state, &command.input) else {
-            return Err(No::Unproved);
+            return Err(gave_up());
         };
         let place = model
             .aggregates
             .iter()
             .position(|one| one.name == aggregate.name)
-            .ok_or(No::Unproved)?;
+            .ok_or_else(gave_up)?;
         let trusted = self.given.provable.get(place).copied().unwrap_or(false);
         let before = if existed {
             let state = self.any(state_type, "state", trusted)?;
@@ -6780,7 +6978,7 @@ impl Run<'_> {
             S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if events.is_empty() {
             return Ok(());
@@ -6788,8 +6986,8 @@ impl Run<'_> {
         let mut after = before.clone();
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 after = self
@@ -7313,7 +7511,7 @@ impl Run<'_> {
                 S::Val(Value::Str(own)) if own == *tag => self.focus(rest, whole, change),
                 S::Val(_) => Ok(whole.clone()),
                 // Which kind it is, is the solver's to say: that is not followed.
-                _ => Err(No::Unproved),
+                _ => Err(gave_up()),
             },
             Focus::Key(key) => {
                 let Some((_, part)) = fields.iter().find(|(name, _)| name == key) else {
@@ -7405,7 +7603,7 @@ impl Run<'_> {
             _ => match self.equal(left, right)? {
                 S::Bool(term) => Truth::Term(term),
                 S::Val(value) => Truth::Known(value.truthy()),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             },
         })
     }
@@ -7413,13 +7611,13 @@ impl Run<'_> {
     /// A state with these of its fields made anything their schema's kind allows.
     fn replaced(&mut self, state: &S, state_type: &Type, changed: &[Sym]) -> P<S> {
         let program = self.program;
-        let known = shape(program, state_type, state).ok_or(No::Unproved)?;
-        let mut fields = self.fields(state).ok_or(No::Unproved)?;
+        let known = shape(program, state_type, state).ok_or_else(gave_up)?;
+        let mut fields = self.fields(state).ok_or_else(gave_up)?;
         for (key, value) in &mut fields {
             if !changed.contains(key) {
                 continue;
             }
-            let ty = known.get(program.names.text(*key)).ok_or(No::Unproved)?;
+            let ty = known.get(program.names.text(*key)).ok_or_else(gave_up)?;
             // What a rewrite leaves was held against nothing: only its kind is known.
             *value = self.any(ty, "rewritten", false)?;
         }
@@ -7439,7 +7637,7 @@ impl Run<'_> {
     ) -> P<()> {
         let program = self.program;
         let names = &program.names;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let (class, tag, ty) = event;
         let recorded = self.any(state_type, "state", false)?;
         let rewritten = self.replaced(&recorded, state_type, changed)?;
@@ -7458,7 +7656,7 @@ impl Run<'_> {
             Some(handler) => {
                 // The envelope is not something a proof has: a handler that takes it is not run.
                 if matches!(handler, Value::Fn(closure) if closure.function.params.len() > 2) {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 }
                 let input = match &rewrite.input {
                     Some(input) => self.outside(input, "input")?,
@@ -7469,8 +7667,8 @@ impl Run<'_> {
         };
         let evolved = |run: &mut Self, state: S, event: &S| -> P<S> {
             let tag = match run.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             match aggregate.evolve.get(tag) {
                 Some(evolve) => run
@@ -7483,7 +7681,7 @@ impl Run<'_> {
         let after = match &is {
             // The event is removed: the state is as if it never was.
             S::Val(Value::Null) => rewritten,
-            S::Val(Value::Undef) => return Err(No::Unproved),
+            S::Val(Value::Undef) => return Err(gave_up()),
             event => evolved(self, rewritten, event)?,
         };
         let kind = self.same(
@@ -7513,10 +7711,10 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         // What else it is given is not something a proof has.
         if matches!(rollup, Value::Fn(closure) if closure.function.params.len() > 1) {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let before = self.any(state_type, "state", true)?;
         for at in assumed {
@@ -7530,15 +7728,15 @@ impl Run<'_> {
         let events: Vec<S> = match self.call(&S::Val(rollup.clone()), vec![before.clone()], 0)? {
             S::Arr(events) => events.to_vec(),
             S::Val(Value::Arr(events)) => events.iter().cloned().map(S::Val).collect(),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         let now = self.name("at");
         self.declared.push(format!("(declare-const {now} Int)"));
         let mut after = S::Val(aggregate.initial.clone());
         for event in &events {
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = aggregate.evolve.get(tag) {
                 let clock = S::Obj(Arc::new(SObj {
@@ -7594,7 +7792,7 @@ impl Run<'_> {
         queries: &mut Vec<Query>,
     ) -> P<()> {
         let model = self.model;
-        let state_type = aggregate.state.as_ref().ok_or(No::Unproved)?;
+        let state_type = aggregate.state.as_ref().ok_or_else(gave_up)?;
         let before = self.any(state_type, "state", true)?;
         for at in assumed {
             let held = self.held(&model.checks[*at].rule, vec![before.clone()])?;
@@ -7648,17 +7846,17 @@ fn changed(
             }
         }
     };
-    match aggregate.state.as_ref().ok_or(No::Unproved)? {
+    match aggregate.state.as_ref().ok_or_else(gave_up)? {
         Type::Struct { fields, .. } => add(fields),
         Type::Union { of } => {
             for inner in of {
                 match inner {
                     Type::Struct { fields, .. } => add(fields),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 }
             }
         }
-        _ => return Err(No::Unproved),
+        _ => return Err(gave_up()),
     }
     let mut found: Vec<Sym> = Vec::new();
     loop {
@@ -7672,7 +7870,7 @@ fn changed(
             }
             ran?;
         }
-        let answered = answers(solver, &queries).ok_or(No::Unproved)?;
+        let answered = answers(solver, &queries).ok_or_else(gave_up)?;
         let kept = |at: usize| {
             queries
                 .iter()
@@ -7682,7 +7880,7 @@ fn changed(
         // A rewrite that can leave another kind of state is not followed.
         if !kept(KIND) {
             note("a rewrite can leave another kind of state");
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let more: Vec<Sym> = all
             .iter()
@@ -7711,7 +7909,7 @@ impl Run<'_> {
         let program = self.program;
         let model = self.model;
         let names = &program.names;
-        let input = decision.command.input.as_ref().ok_or(No::Unproved)?;
+        let input = decision.command.input.as_ref().ok_or_else(gave_up)?;
         let given = self.outside(input, "command")?;
         let sent = self.construct(decision.command.class, Some(given))?;
         let keys = self.call(&S::Val(decision.key_of.clone()), vec![sent.clone()], 0)?;
@@ -7723,18 +7921,18 @@ impl Run<'_> {
                 .aggregates
                 .iter()
                 .find(|one| one.name == *aggregate)
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             // Two names of one aggregate could be one instance: that is not followed.
             if aggregates.iter().any(|one| one.name == defined.name) {
                 halt(format!(
                     "it reads two instances of {}, which could be one and the same, and that",
                     names.text(defined.name)
                 ));
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             let place = model.aggregates.iter().position(|one| one.name == defined.name);
             let trusted = writer.is_some_and(|(provable, _)| place.is_some_and(|place| provable[place]));
-            let state = self.any(defined.state.as_ref().ok_or(No::Unproved)?, "state", trusted)?;
+            let state = self.any(defined.state.as_ref().ok_or_else(gave_up)?, "state", trusted)?;
             if let (true, Some((_, assumed))) = (trusted, writer) {
                 for at in assumed.iter().filter(|at| model.checks[**at].of == defined.name) {
                     let held = self.held(&model.checks[*at].rule, vec![state.clone()])?;
@@ -7793,7 +7991,7 @@ impl Run<'_> {
             S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
             S::Obj(obj) if rejects(obj.class) => return Ok(()),
             S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         };
         if recorded.is_empty() {
             return Ok(());
@@ -7804,19 +8002,19 @@ impl Run<'_> {
             let pair: Vec<S> = match one {
                 S::Arr(pair) => pair.to_vec(),
                 S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
-                return Err(No::Unproved);
+                return Err(gave_up());
             };
             let slot = *slot as usize;
             if let Some(mark) = wrote.get_mut(slot) {
                 *mark = true;
             }
-            let defined = aggregates.get(slot).ok_or(No::Unproved)?;
+            let defined = aggregates.get(slot).ok_or_else(gave_up)?;
             let tag = match self.member(event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             if let Some(evolve) = defined.evolve.get(tag) {
                 let held = after[slot].1.clone();
@@ -7831,11 +8029,11 @@ impl Run<'_> {
                     .aggregates
                     .iter()
                     .position(|one| one.name == defined.name)
-                    .ok_or(No::Unproved)?;
+                    .ok_or_else(gave_up)?;
                 if !provable[place] {
                     continue;
                 }
-                let state_type = defined.state.as_ref().ok_or(No::Unproved)?;
+                let state_type = defined.state.as_ref().ok_or_else(gave_up)?;
                 let fitted = match self.fits(&after[slot].1, state_type)? {
                     Some(goals) if goals.is_empty() => Truth::Known(true),
                     Some(goals) => Truth::Term(format!("(and {})", goals.join(" "))),
@@ -7970,6 +8168,7 @@ fn every(
         scheduled: Vec::new(),
         unknown: Vec::new(),
         mapped: Vec::new(),
+        typed: Vec::new(),
     };
     let mut taken = 0usize;
     loop {
@@ -7981,6 +8180,7 @@ fn every(
         run.contexts.clear();
         run.unknown.clear();
         run.mapped.clear();
+        run.typed.clear();
         run.sends = None;
         run.started.clear();
         run.rewritten = None;
@@ -8012,7 +8212,12 @@ fn every(
             None => return Ok(run.more),
         }
         if taken >= PATHS {
-            return Err(No::Unproved);
+            STOPPED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            halt(format!("more than {PATHS} ways through it"));
+            return Err(gave_up());
         }
     }
 }
@@ -8040,6 +8245,16 @@ fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usi
 /// The code a run on names for values last stopped at: the innermost that was not followed.
 static STOPPED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// A run stops here, unproved. For whoever is finding out why, it says where in the engine.
+#[track_caller]
+fn gave_up() -> No {
+    static SAID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SAID.get_or_init(|| std::env::var_os("FORMAL_EFFECT_LOST").is_some()) {
+        eprintln!("; lost at {}", std::panic::Location::caller());
+    }
+    No::Unproved
+}
+
 /// Say what a run is about to stop at, where that is no one piece of code.
 fn halt(what: String) {
     let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -8056,6 +8271,9 @@ fn stopped() -> String {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take()
     {
+        Some(at) if at.starts_with("more than ") => {
+            format!(": there are {at}, and only a search runs them all")
+        }
         Some(at) => format!(": {at} is something only a search runs"),
         None => ": it has something only a search runs".to_string(),
     }
@@ -8396,7 +8614,7 @@ fn proved_by(model: &Model, decision: &crate::model::Decision, solver: &str) -> 
         }
     }
     ran?;
-    let answered = answers(solver, &queries).ok_or(No::Unproved)?;
+    let answered = answers(solver, &queries).ok_or_else(gave_up)?;
     for (query, no) in queries.iter_mut().zip(&answered) {
         if !*no {
             query.by = Some(decision.name);
@@ -8722,6 +8940,7 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         scheduled: Vec::new(),
         unknown: Vec::new(),
         mapped: Vec::new(),
+        typed: Vec::new(),
     };
     // Every instance starts in a state the schema allows, or no proof has a place to start.
     let mut provable: Vec<bool> = model
@@ -8794,16 +9013,10 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
             }
         })
         .collect();
-    // A helper is tried only where it runs: one the engine does not run on names for values
-    // would stop the proof of everything its aggregate declares.
-    assumed.retain(|at| {
-        let check = &model.checks[*at];
-        if !check.helper {
-            return true;
-        }
-        let Some(aggregate) = place(check.of).map(|at| &model.aggregates[at]) else {
-            return false;
-        };
+    // A rule is tried only where it runs: one the engine does not run on names for values
+    // would stop the proof of everything its aggregate declares. Where the commands are run
+    // with no rule asked of them and not with this one, it is the rule that is not run.
+    let alone = |rules: &[usize], aggregate: &Aggregate| {
         questions(
             model,
             aggregate,
@@ -8812,9 +9025,34 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
                 solver: solver.to_string(),
                 ..Given::default()
             },
-            &[*at],
+            rules,
         )
         .is_ok()
+    };
+    let runs: Vec<bool> = model
+        .aggregates
+        .iter()
+        .enumerate()
+        .map(|(at, aggregate)| provable[at] && alone(&[], aggregate))
+        .collect();
+    assumed.retain(|at| {
+        let check = &model.checks[*at];
+        let Some(of) = place(check.of) else {
+            return false;
+        };
+        let aggregate = &model.aggregates[of];
+        if check.helper {
+            return alone(&[*at], aggregate);
+        }
+        // Commands that are not run stop every proof of the aggregate, and say so below.
+        if !runs[of] || alone(&[*at], aggregate) {
+            return true;
+        }
+        why(
+            Whom::Check(*at),
+            Reason::Said(format!("the proof is not followed through the rule{}", stopped())),
+        );
+        false
     });
     // What each rewrite can change of its aggregate's state. One that is not read, or not
     // followed, could leave anything.
@@ -9236,15 +9474,15 @@ impl Run<'_> {
                     Type::Num { .. } => S::Num(atom, true),
                     Type::Lit { value } => S::Val(match value {
                         serde_json::Value::String(text) => Value::str(text),
-                        serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or(No::Unproved)?),
+                        serde_json::Value::Number(number) => Value::Num(number.as_f64().ok_or_else(gave_up)?),
                         serde_json::Value::Bool(value) => Value::Bool(*value),
-                        _ => return Err(No::Unproved),
+                        _ => return Err(gave_up()),
                     }),
                     Type::Struct { fields, .. } => S::Obj(Arc::new(SObj {
                         class: None,
                         fields: fields_of(run, fields, &atom)?,
                     })),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 };
                 made.push((run.program.names.met(key), value));
             }
@@ -9264,13 +9502,13 @@ impl Run<'_> {
             Type::Union { of } => {
                 let picked = self.choose(of.len() as u32) as usize;
                 let Type::Struct { fields, .. } = &of[picked] else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 let Some(Type::Lit {
                     value: serde_json::Value::String(tag),
                 }) = fields.get("_tag")
                 else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 let made = fields_of(self, fields, st)?;
                 Ok((
@@ -9281,7 +9519,7 @@ impl Run<'_> {
                     vec![format!("(= {st}.tagOf {})", text(tag))],
                 ))
             }
-            _ => Err(No::Unproved),
+            _ => Err(gave_up()),
         }
     }
 
@@ -9306,7 +9544,7 @@ impl Run<'_> {
                     .map(|(key, value)| Ok((self.program.names.text(*key).to_string(), self.tree(value)?)))
                     .collect::<P<_>>()?,
             ),
-            _ => return Err(No::Unproved),
+            _ => return Err(gave_up()),
         })
     }
 }
@@ -9398,7 +9636,7 @@ pub fn moves(
                     made.push(refused);
                     return Ok(());
                 }
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             if events.is_empty() {
                 let nothing = other(run, &guard, Way::Nothing);
@@ -9408,8 +9646,8 @@ pub fn moves(
             let mut after = before.clone();
             for event in &events {
                 let tag = match run.member(event, program.tag)? {
-                    S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or(No::Unproved)?,
-                    _ => return Err(No::Unproved),
+                    S::Val(Value::Str(tag)) => program.names.find(&tag).ok_or_else(gave_up)?,
+                    _ => return Err(gave_up()),
                 };
                 if let Some(evolve) = aggregate.evolve.get(tag) {
                     after = run
@@ -9537,7 +9775,7 @@ pub fn joint(
             for (slot, one) in defined.iter().enumerate() {
                 let st = format!("sl{slot}");
                 let state = if lives >> slot & 1 == 1 {
-                    let (state, kinds) = run.stated_as(one.state.as_ref().ok_or(No::Unproved)?, &st)?;
+                    let (state, kinds) = run.stated_as(one.state.as_ref().ok_or_else(gave_up)?, &st)?;
                     guard.push(format!("{st}.live"));
                     guard.extend(kinds);
                     state
@@ -9589,7 +9827,7 @@ pub fn joint(
                 S::Val(Value::Arr(recorded)) => recorded.iter().cloned().map(S::Val).collect(),
                 S::Obj(obj) if rejects(obj.class) => return Ok(()),
                 S::Val(Value::Obj(obj)) if rejects(obj.class) => return Ok(()),
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             if recorded.is_empty() {
                 return Ok(());
@@ -9601,21 +9839,21 @@ pub fn joint(
                 let pair: Vec<S> = match one {
                     S::Arr(pair) => pair.to_vec(),
                     S::Val(Value::Arr(pair)) => pair.iter().cloned().map(S::Val).collect(),
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 };
                 let (Some(S::Val(Value::Num(slot))), Some(event)) = (pair.first(), pair.get(1)) else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 let slot = *slot as usize;
-                let aggregate = defined.get(slot).ok_or(No::Unproved)?;
+                let aggregate = defined.get(slot).ok_or_else(gave_up)?;
                 wrote[slot] = true;
                 match (run.whole(event), &mut events[slot]) {
                     (Some(event), Some(known)) => known.push(event),
                     _ => events[slot] = None,
                 }
                 let tag = match run.member(event, program.tag)? {
-                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                    _ => return Err(No::Unproved),
+                    S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                    _ => return Err(gave_up()),
                 };
                 if let Some(evolve) = aggregate.evolve.get(tag) {
                     let held = after[slot].1.clone();
@@ -9693,9 +9931,9 @@ pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>
                 .aggregates
                 .iter()
                 .find(|one| one.name == *aggregate)
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             let (state, kinds) =
-                run.stated_as(one.state.as_ref().ok_or(No::Unproved)?, &format!("sl{slot}"))?;
+                run.stated_as(one.state.as_ref().ok_or_else(gave_up)?, &format!("sl{slot}"))?;
             guard.extend(kinds);
             let events = S::List(Arc::new(SList {
                 items: Vec::new(),
@@ -9717,7 +9955,7 @@ pub fn relates(model: &Model, relation: &crate::model::Relation, ids: &[Arc<str>
         let held = run.held(&relation.holds, vec![given])?;
         // Anything it took that is no state of these is not something this writes out.
         if !run.declared.is_empty() {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let holds = match run.truth(&held) {
             Truth::Known(true) => return Ok(()),
@@ -9802,11 +10040,11 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
         while let Some((origin, source, event, state)) = queue.pop_front() {
             folds += 1;
             if folds > 64 {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             let tag = match run.member(&event, program.tag)? {
-                S::Val(Value::Str(tag)) => names.find(&tag).ok_or(No::Unproved)?,
-                _ => return Err(No::Unproved),
+                S::Val(Value::Str(tag)) => names.find(&tag).ok_or_else(gave_up)?,
+                _ => return Err(gave_up()),
             };
             let own = match &source {
                 S::Val(Value::Str(_)) => source.clone(),
@@ -9828,7 +10066,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                     if pick(&view.emit).is_some()
                         || view.declared.as_ref().is_some_and(|tags| tags.contains(&tag))
                     {
-                        return Err(No::Unproved);
+                        return Err(gave_up());
                     }
                     continue;
                 };
@@ -9853,7 +10091,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                         match run.call(&S::Val(to), vec![routing], 0)? {
                             made @ S::Val(Value::Str(_)) => made,
                             made @ (S::Obj(_) | S::Val(Value::Obj(_))) => run.member(&made, program.id)?,
-                            _ => return Err(No::Unproved),
+                            _ => return Err(gave_up()),
                         }
                     }
                     None if view.own.contains(&origin) => own.clone(),
@@ -9861,7 +10099,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                 };
                 // A key the terms cannot name is not one a variable is kept for.
                 let S::Val(Value::Str(under)) = &key else {
-                    return Err(No::Unproved);
+                    return Err(gave_up());
                 };
                 let row = match reached
                     .iter()
@@ -9879,7 +10117,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                         let st = format!("vw{row}");
                         let before = if run.choose(2) == 0 {
                             let (before, kinds) =
-                                run.stated_as(view.state.as_ref().ok_or(No::Unproved)?, &st)?;
+                                run.stated_as(view.state.as_ref().ok_or_else(gave_up)?, &st)?;
                             guard.push(format!("{st}.live"));
                             guard.extend(kinds);
                             Some(before)
@@ -9944,7 +10182,7 @@ pub fn folded(model: &Model, recorded: &[(Sym, Arc<str>, Vec<Value>)]) -> Result
                         out @ (S::Obj(_) | S::Val(Value::Obj(_))) => {
                             queue.push_back((view.name, about.clone(), out, now.clone()));
                         }
-                        _ => return Err(No::Unproved),
+                        _ => return Err(gave_up()),
                     }
                 }
             }
@@ -10093,7 +10331,7 @@ pub fn said(
                         .find(|one| one.name == *of)
                         .and_then(|one| one.state.as_ref())
                 })
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             let (state, kinds) = run.stated_as(state_type, st)?;
             guard.extend(kinds);
             let events = S::List(Arc::new(SList {
@@ -10113,7 +10351,7 @@ pub fn said(
             }));
             match fields.iter_mut().find(|(name, _)| name == of) {
                 Some((_, items)) => items.push(item),
-                None => return Err(No::Unproved),
+                None => return Err(gave_up()),
             }
         }
         let mut lists: Vec<(Sym, S)> = fields
@@ -10170,7 +10408,7 @@ pub fn said(
                 .iter()
                 .find(|one| one.name == *of)
                 .and_then(|one| one.state.as_ref())
-                .ok_or(No::Unproved)?;
+                .ok_or_else(gave_up)?;
             let (state, _) = run.stated_as(state_type, st)?;
             let hand = [(
                 *of,
@@ -10236,7 +10474,7 @@ pub fn said(
                 .any(|line| !line.starts_with("(declare-const rest!")))
             || run.unknown.iter().any(|(key, _)| key.contains("!unwritten"))
         {
-            return Err(No::Unproved);
+            return Err(gave_up());
         }
         let holds = match run.truth(&held) {
             Truth::Known(true) => "true".to_string(),
@@ -10247,14 +10485,14 @@ pub fn said(
         let mut known = Vec::new();
         for (key, value) in run.noted.take().unwrap_or_default() {
             let text = match value {
-                S::Val(Value::Num(value)) => number(value).ok_or(No::Unproved)?.0,
+                S::Val(Value::Num(value)) => number(value).ok_or_else(gave_up)?.0,
                 S::Val(Value::Bool(value)) => value.to_string(),
                 S::Bool(term) | S::Num(term, _) => term,
-                _ => return Err(No::Unproved),
+                _ => return Err(gave_up()),
             };
             // What it comes to has to be said without a name for something not known.
             if text.contains('!') {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
             known.push((key, text));
         }
@@ -10410,7 +10648,7 @@ pub fn gated(model: &Model, handler: &Value, argument: &Value, saga: bool) -> Re
             let ended = run.saga(handler, S::Val(argument.clone()));
             run.awaits = Awaits::Never;
             if !matches!(ended, Ok(true)) {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
         } else {
             let ended = match run.call(&S::Val(handler.clone()), vec![S::Val(argument.clone())], 0) {
@@ -10419,7 +10657,7 @@ pub fn gated(model: &Model, handler: &Value, argument: &Value, saga: bool) -> Re
             };
             // It ended, or failed with what it did not catch: either way it does no more.
             if !matches!(ended, Ok(_) | Err(No::Refused(_) | No::Rejected)) {
-                return Err(No::Unproved);
+                return Err(gave_up());
             }
         }
         reads = run.reading.take().unwrap_or_default();
@@ -10427,22 +10665,22 @@ pub fn gated(model: &Model, handler: &Value, argument: &Value, saga: bool) -> Re
         for one in &run.trail {
             sent.push(match one {
                 Trailed::Send(aggregate, command, ended) => {
-                    Sent::Send(*aggregate, run.whole(command).ok_or(No::Unproved)?, *ended)
+                    Sent::Send(*aggregate, run.whole(command).ok_or_else(gave_up)?, *ended)
                 }
                 Trailed::Start(saga, key, input) => Sent::Start(
                     *saga,
-                    run.whole(key).ok_or(No::Unproved)?,
-                    run.whole(input).ok_or(No::Unproved)?,
+                    run.whole(key).ok_or_else(gave_up)?,
+                    run.whole(input).ok_or_else(gave_up)?,
                 ),
                 Trailed::Signal(saga, key, name, value) => match (run.whole(key), run.whole(value)) {
                     (Some(Value::Str(key)), Some(Value::Str(value))) => {
                         Sent::Signal(*saga, key, name.clone(), value)
                     }
-                    _ => return Err(No::Unproved),
+                    _ => return Err(gave_up()),
                 },
                 Trailed::Await(name, value) => Sent::Await(name.clone(), value.clone()),
                 Trailed::Later(aggregate, command) => {
-                    Sent::Later(*aggregate, run.whole(command).ok_or(No::Unproved)?)
+                    Sent::Later(*aggregate, run.whole(command).ok_or_else(gave_up)?)
                 }
             });
         }

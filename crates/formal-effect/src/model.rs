@@ -147,6 +147,10 @@ pub enum Type {
     Union {
         of: Vec<Type>,
     },
+    /// A list, and what its schema says each thing in it is.
+    List {
+        of: Box<Type>,
+    },
     /// Something a proof does not read: nothing is proved of an aggregate that holds one.
     Any,
 }

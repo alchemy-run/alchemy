@@ -1,4 +1,13 @@
 {
+  "Basket.Baskets": {
+    "Basket.CountIsNotBelowNothing": "proved",
+    "Basket.EveryItemIsAbove": "proved",
+    "Basket.CountIsHowMany": "proved",
+    "Basket.TotalIsTheSum": "proved",
+    "Basket.NoItemIsThree": "broken",
+    "Basket.HoldsAtMostOne": "broken",
+    "Basket.TheFirstIsAbove": "checked"
+  },
   "Board.Board": {
     "Card.ACardKeepsItsAuthor": "broken",
     "Tally.NeverOverThree": "proved",
@@ -106,6 +115,15 @@
   "Errands.Handed": {
     "NoErrandLeftAsked": "proved",
     "models reached": 1
+  },
+  "Face.Faces": {
+    "Face.StaysOnTheFace": "proved",
+    "Face.LeftIsWithinFive": "proved",
+    "Face.LeftIsNotBelowNothing": "broken",
+    "Face.LabelSaysDial": "proved",
+    "Face.LabelIsShort": "checked",
+    "Face.LabelIsOnlyTheWord": "broken",
+    "models reached": 6498
   },
   "Fleet.Fleet": {
     "AGarageHoldsItsVans": "checked",
@@ -389,8 +407,8 @@
     "Notch.IsZeroOrAtLeastOne": "broken",
     "Notch.IsNeverPastTen": "proved",
     "Wheel.ARemainderIsNeverBelowZero": "broken",
-    "Wheel.IsWithinTen": "checked",
-    "models reached": 96
+    "Wheel.IsWithinTen": "proved",
+    "models reached": 71
   },
   "Numbers.Sums": {
     "ASumIsWorked": "reached",

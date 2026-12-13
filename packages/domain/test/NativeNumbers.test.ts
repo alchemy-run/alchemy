@@ -143,7 +143,8 @@ it.effect(
           "Notch.IsZeroOrAtLeastOne": "broken",
           "Notch.IsNeverPastTen": proofs ? "proved" : "checked",
           "Wheel.ARemainderIsNeverBelowZero": "broken",
-          "Wheel.IsWithinTen": "checked",
+          // Proved beside a rule of what is left of a division, which a proof follows.
+          "Wheel.IsWithinTen": proofs ? "proved" : "checked",
         });
         expect(traceOf(report, "Gauge.IsNeverBelowZero")).toEqual([
           'SetGauge {"_tag":"SetGauge","gaugeId":"gauge-1","level":NaN}',

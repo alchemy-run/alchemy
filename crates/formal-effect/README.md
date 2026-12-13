@@ -122,7 +122,11 @@ A rule under an aggregate's `invariants` or `transitions` stands `proved` where 
 - A relation is proved of commands and decisions, as the TypeScript prover claims it: a rewrite that removes one side is not asked about.
 - Optics, the day a time falls on, and rules written as effects are run on names for values as handlers are.
 - A compaction is a writer too: any state the rules allow is rolled up into events, and what those come to from where an instance starts has to be a state the schema and the rules allow.
-- Nothing is proved of an aggregate whose handlers it does not run on names for values: division, list methods, a library function given one.
+- A list a state holds is a part that is not known, and the same part wherever nothing was made of it. `[...list, item]`, `concat`, `filter`, `map`, `flatMap`, `every`, `some`, `length` and a `reduce` that adds are followed: what a rule makes of the part is one unknown, the same before a step and after. What holds of every item of a list holds of every item picked out of it, and there are no more of those. Whole numbers a schema says a list holds add up to a whole number. A place in such a list, `list[0]`, is not followed.
+- A text with values written into it, `` `order-${id}` ``, is followed where each value is a text, a truth or a whole number, and so are `startsWith`, `endsWith` and `includes` given a text that is known. How long a text is is not: JavaScript counts halves of sixteen bits, and the solver letters.
+- What is left of a whole number divided by a whole number that is known and above nothing is followed, with the sign JavaScript gives it. Dividing is not: it rounds.
+- A place in a list that is known whole, `SIZES[0]`, is read.
+- A rule a proof does not follow stops only its own proof. A command a proof does not follow stops every proof of its aggregate: a loop, a function that takes `...rest`, a library function given one, or more than 4,096 ways through it.
 - With no `z3` on the path, or one that does not answer, nothing is proved.
 
 ## What it does not do yet

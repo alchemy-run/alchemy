@@ -321,6 +321,8 @@ interface Writer {
 /** What a schema says a value is, as far as the engine's proofs read it. */
 type Type =
   | { readonly t: "string" | "bool" | "null" | "undef" | "any" }
+  /** A list: `of` is what each thing in it is, or anything where its places differ. */
+  | { readonly t: "list"; readonly of: Type }
   | { readonly t: "lit"; readonly value: string | number | boolean | null }
   | {
       readonly t: "num";
@@ -367,6 +369,8 @@ const typeOf = (ast: unknown): Type => {
           readonly name: PropertyKey;
           readonly type: { readonly context?: { readonly isOptional?: boolean } };
         }>;
+        readonly elements?: ReadonlyArray<unknown>;
+        readonly rest?: ReadonlyArray<unknown>;
       }
     | undefined;
   switch (node?._tag) {
@@ -437,6 +441,15 @@ const typeOf = (ast: unknown): Type => {
               : [],
           ),
         ),
+      };
+    // A list, whatever it holds: a proof takes nothing of its items but what a rule says.
+    case "Arrays":
+      return {
+        t: "list",
+        of:
+          (node.elements ?? []).length === 0 && node.rest?.length === 1
+            ? typeOf(node.rest[0])
+            : { t: "any" },
       };
     default:
       return { t: "any" };
