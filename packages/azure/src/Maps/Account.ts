@@ -252,6 +252,12 @@ const normLocation = (value: string | undefined) => value?.toLowerCase().replace
 
 const physicalName = (id: string) => createPhysicalName({ id, maxLength: 98 });
 
+/** The SDK returns a sensitive key as a string or already redacted. */
+const asRedacted = (
+  key: string | Redacted.Redacted<string> | undefined,
+): Redacted.Redacted<string> | undefined =>
+  key === undefined ? undefined : Redacted.isRedacted(key) ? key : Redacted.make(key);
+
 const listKeys = (
   subscriptionId: string,
   resourceGroupName: string,
@@ -262,8 +268,8 @@ const listKeys = (
     ? Effect.succeed({ primary: undefined, secondary: undefined })
     : maps.ListAccountKeys({ subscriptionId, resourceGroupName, accountName }).pipe(
         Effect.map((keys) => ({
-          primary: keys.primaryKey === undefined ? undefined : Redacted.make(keys.primaryKey),
-          secondary: keys.secondaryKey === undefined ? undefined : Redacted.make(keys.secondaryKey),
+          primary: asRedacted(keys.primaryKey),
+          secondary: asRedacted(keys.secondaryKey),
         })),
       );
 
