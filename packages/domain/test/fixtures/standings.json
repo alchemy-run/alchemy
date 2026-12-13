@@ -64,6 +64,11 @@
     "NoSwitchBreaks": "proved",
     "models reached": 1
   },
+  "Echo.Echoes": {
+    "CaughtNoMoreThanPoured": "proved",
+    "EchoedIsWhatWasCalled": "broken",
+    "models reached": 329
+  },
   "Emptied.Emptied": {
     "WhatIsKeptIsTheBalance": "checked",
     "SomethingWasWithdrawn": "reached",
@@ -135,6 +140,11 @@
   "Gate.Gates": {
     "NoGateFires": "checked",
     "models reached": 4
+  },
+  "Idle.Springs": {
+    "Spring.IsWound": "checked",
+    "Coil.WoundFurther": "proved",
+    "Pair.BothAreWoundFurther": "proved"
   },
   "Jar.Pantry": {
     "Jar.NeverBelowNothing": "broken",

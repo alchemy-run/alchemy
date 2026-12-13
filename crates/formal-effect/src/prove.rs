@@ -4029,6 +4029,10 @@ impl Run<'_> {
             let defined = &model.aggregates[place];
             // Two names of one aggregate could be one instance: that is not followed.
             if aggregates.iter().any(|one| one.name == defined.name) {
+                halt(format!(
+                    "it reads two instances of {}, which could be one and the same, and that",
+                    names.text(defined.name)
+                ));
                 return Err(No::Unproved);
             }
             let state = if existed & (1 << slot) != 0 {
@@ -7723,6 +7727,10 @@ impl Run<'_> {
                 .ok_or(No::Unproved)?;
             // Two names of one aggregate could be one instance: that is not followed.
             if aggregates.iter().any(|one| one.name == defined.name) {
+                halt(format!(
+                    "it reads two instances of {}, which could be one and the same, and that",
+                    names.text(defined.name)
+                ));
                 return Err(No::Unproved);
             }
             let place = model.aggregates.iter().position(|one| one.name == defined.name);
@@ -8032,6 +8040,14 @@ fn questions(model: &Model, aggregate: &Aggregate, given: &Given, assumed: &[usi
 
 /// The code a run on names for values last stopped at: the innermost that was not followed.
 static STOPPED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Say what a run is about to stop at, where that is no one piece of code.
+fn halt(what: String) {
+    let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if stopped.is_none() {
+        *stopped = Some(what);
+    }
+}
 
 /// What a run stopped at, said after what it was a run of: `: line 4, …`, or that it has
 /// something only a search runs where the place is not known.
