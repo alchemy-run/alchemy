@@ -226,7 +226,8 @@ it.effect(
       expect(why.NoOrderIsHeld?.[0]).toBe("Hold is not shown to keep it");
       expect(why.OnlyBigOrdersAreHeld?.[0]).toBe("Hold is not shown to keep it");
 
-      // An aggregate with too many ways through a command and its rules says so.
+      // A rule made of choices is one question, whichever way each goes: it is proved, and
+      // has nothing to say. `NativeTruths.test.ts` holds what is proved so to every state.
       const language = yield* Effect.promise(() => import("./fixtures/Language.model.ts"));
       const read = yield* Native.check(language.Language, {
         source: new URL("./fixtures/Language.model.ts", import.meta.url),
@@ -234,9 +235,8 @@ it.effect(
         proofs: true,
         depth: 1,
       });
-      expect(read.rules.find((rule) => rule.name === "Page.AnEmptyTextIsFalse")?.unproved).toBe(
-        "the proof is not followed through WritePage: there are more than 4096 ways through it, and only a search runs them all",
-      );
+      const empty = read.rules.find((rule) => rule.name === "Page.AnEmptyTextIsFalse");
+      expect([empty?.standing, empty?.unproved]).toEqual(["proved", undefined]);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

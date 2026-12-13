@@ -325,6 +325,11 @@ struct Run<'m> {
     more: bool,
     /// Leave `<=` between two known numbers as a comparison, and do not work it out.
     spell: bool,
+    /// Both sides of a choice are being worked out to be put together as one value: nothing
+    /// may go one way or the other meanwhile.
+    quiet: bool,
+    /// Something went one way or the other while it was to be quiet: it is not put together.
+    forked: bool,
     /// What the instance in hand recorded has been rewritten, by the rewrite at this place
     /// among the model's: it is no longer what it was.
     rewritten: Option<usize>,
@@ -519,6 +524,10 @@ fn real(term: &str, whole: bool) -> String {
 
 impl<'m> Run<'m> {
     fn choose(&mut self, of: u32) -> u32 {
+        if self.quiet {
+            self.forked = true;
+            return 0;
+        }
         if self.at == self.decisions.len() {
             self.decisions.push((0, of));
         }
@@ -528,9 +537,97 @@ impl<'m> Run<'m> {
 
     /// Go one way or the other on something the solver decides: both are followed in turn.
     fn branch(&mut self, term: String) -> bool {
+        if self.quiet {
+            self.forked = true;
+            return true;
+        }
         let taken = self.choose(2) == 0;
         self.path.push(if taken { term } else { format!("(not {term})") });
         taken
+    }
+
+    /// Whether working an expression out only gives a value. What it calls gives a value
+    /// too: an effect is a value until a `yield*` runs it, and nothing here has one.
+    fn plain(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Lit(_) | Expr::Var(..) | Expr::Function(_) => true,
+            Expr::Yield(_) | Expr::Unread(..) | Expr::New(..) => false,
+            Expr::Member(inner, _) | Expr::Not(inner) | Expr::Neg(inner) | Expr::Spread(inner) => {
+                self.plain(inner)
+            }
+            Expr::Binary(_, left, right)
+            | Expr::And(left, right)
+            | Expr::Or(left, right)
+            | Expr::Coalesce(left, right)
+            | Expr::Index(left, right) => self.plain(left) && self.plain(right),
+            Expr::Cond(test, then, otherwise) => {
+                self.plain(test) && self.plain(then) && self.plain(otherwise)
+            }
+            Expr::Template(_, values) => values.iter().all(|value| self.plain(value)),
+            Expr::Call(callee, args, _) => self.plain(callee) && args.iter().all(|arg| self.plain(arg)),
+            Expr::Array(items) => items.iter().all(|item| match item {
+                Item::One(inner) | Item::Spread(inner) => self.plain(inner),
+            }),
+            Expr::Object(fields) => fields.iter().all(|field| match field {
+                Field::One(_, inner) | Field::Spread(inner) => self.plain(inner),
+                Field::Computed(key, inner) => self.plain(key) && self.plain(inner),
+            }),
+        }
+    }
+
+    /// Work an expression out with nothing going one way or the other: nothing, where it
+    /// would have, or where it stops.
+    fn quietly(&mut self, expr: &Expr, scope: &Scope) -> Option<S> {
+        let (was_quiet, was_forked) = (self.quiet, self.forked);
+        let (declared, path) = (self.declared.len(), self.path.len());
+        self.quiet = true;
+        self.forked = false;
+        let made = self.expr(expr, scope);
+        let forked = self.forked;
+        self.quiet = was_quiet;
+        self.forked = was_forked;
+        match made {
+            Ok(value) if !forked => Some(value),
+            _ => {
+                self.declared.truncate(declared);
+                self.path.truncate(path);
+                None
+            }
+        }
+    }
+
+    /// One value that is `then` where `test` holds and `otherwise` where it does not: the
+    /// solver is handed the choice, in place of two ways each followed to its end. Nothing,
+    /// where the two are not of one kind the solver has a choice for.
+    fn either(&self, test: &str, then: &S, otherwise: &S) -> Option<S> {
+        let truth = |value: &S| match value {
+            S::Bool(term) => Some(term.clone()),
+            S::Val(Value::Bool(known)) => Some(known.to_string()),
+            _ => None,
+        };
+        let written = |value: &S| match value {
+            S::Str(term) => Some(term.clone()),
+            S::Val(Value::Str(known)) => Some(text(known)),
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (truth(then), truth(otherwise)) {
+            return Some(S::Bool(format!("(ite {test} {a} {b})")));
+        }
+        // Two texts that are both known are followed each its own way: a text written out
+        // is how a state says what kind it is, and that is read off a text that is known.
+        if matches!((then, otherwise), (S::Val(_), S::Val(_))) && written(then).is_some() {
+            return None;
+        }
+        if let (Some(a), Some(b)) = (written(then), written(otherwise)) {
+            return Some(S::Str(format!("(ite {test} {a} {b})")));
+        }
+        if matches!(then, S::Num(..) | S::Val(Value::Num(_)))
+            && matches!(otherwise, S::Num(..) | S::Val(Value::Num(_)))
+        {
+            let (a, b, whole) = self.numbers(then, otherwise).ok()?;
+            return Some(S::Num(format!("(ite {test} {a} {b})"), whole));
+        }
+        None
     }
 
     fn name(&mut self, hint: &str) -> String {
@@ -1059,7 +1156,35 @@ impl<'m> Run<'m> {
                                 return Err(gave_up());
                             };
                             let first = self.binary(Binary::Ge, left.clone(), right.clone())?;
+                            if let Truth::Term(term) = self.truth(&first) {
+                                let (more, less) = if most { (&left, &right) } else { (&right, &left) };
+                                if let Some(made) = self.either(&term, more, less) {
+                                    return Ok(made);
+                                }
+                            }
                             Ok(if self.test(&first) == most { left } else { right })
+                        }
+                        // `Math.abs(a)`: the number, or what it is taken from nothing: each a way.
+                        Lib::Member(module, member)
+                            if self.program.names.text(*module) == "Math"
+                                && self.program.names.text(*member) == "abs"
+                                && args.len() == 1
+                                && matches!(args[0], S::Num(..)) =>
+                        {
+                            let given = args.into_iter().next().ok_or_else(gave_up)?;
+                            let nothing = S::Val(Value::Num(0.0));
+                            let above = self.binary(Binary::Ge, given.clone(), nothing.clone())?;
+                            if let Truth::Term(term) = self.truth(&above) {
+                                let below = self.binary(Binary::Sub, nothing.clone(), given.clone())?;
+                                if let Some(made) = self.either(&term, &given, &below) {
+                                    return Ok(made);
+                                }
+                            }
+                            if self.test(&above) {
+                                Ok(given)
+                            } else {
+                                self.binary(Binary::Sub, nothing, given)
+                            }
                         }
                         // `Workflow.addFinalizer(run)`: run when the saga ends.
                         Lib::Member(module, member)
@@ -1833,7 +1958,8 @@ impl<'m> Run<'m> {
 
     fn expr(&mut self, expr: &Expr, scope: &Scope) -> P<S> {
         let made = self.expr_of(expr, scope);
-        if matches!(made, Err(No::Unproved)) {
+        // What stops a side worked out quietly stops nothing: it is followed the other way.
+        if matches!(made, Err(No::Unproved)) && !self.quiet {
             let mut stopped = STOPPED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             // The innermost is the first to say so.
             if stopped.is_none() {
@@ -2021,6 +2147,54 @@ impl<'m> Run<'m> {
                     if let S::List(list) = &object {
                         return self.listed(&list.clone(), *name, values, *line);
                     }
+                    // A list written out of names for values is a list all of which is known:
+                    // how many there are, and each by its place.
+                    // One written out of values that are known is the same, where what it is
+                    // asked is not: a function that reads a name for a value, or such a value.
+                    let known = match &object {
+                        S::Val(Value::Arr(items))
+                            if values.iter().any(|value| !matches!(value, S::Val(_))) =>
+                        {
+                            Some(Arc::new(items.iter().cloned().map(S::Val).collect::<Vec<_>>()))
+                        }
+                        S::Arr(items) => Some(items.clone()),
+                        _ => None,
+                    };
+                    if let Some(items) = &known {
+                        let method = self.program.names.text(*name);
+                        if matches!(
+                            method,
+                            "map" | "filter" | "flatMap" | "every" | "some" | "reduce" | "concat"
+                        ) {
+                            let list = SList {
+                                items: items.to_vec(),
+                                rests: Vec::new(),
+                            };
+                            return Ok(match self.listed(&list, *name, values, *line)? {
+                                S::List(made) if made.rests.is_empty() => {
+                                    S::Arr(Arc::new(made.items.clone()))
+                                }
+                                made => made,
+                            });
+                        }
+                        // `includes(value)`: it is one of them.
+                        if let ("includes", [wanted]) = (method, values.as_slice()) {
+                            let mut terms = Vec::new();
+                            for item in items.iter() {
+                                let same = self.binary(Binary::Eq, item.clone(), wanted.clone())?;
+                                match self.truth(&same) {
+                                    Truth::Known(true) => return Ok(S::Val(Value::Bool(true))),
+                                    Truth::Known(false) => {}
+                                    Truth::Term(term) => terms.push(term),
+                                }
+                            }
+                            return Ok(match terms.len() {
+                                0 => S::Val(Value::Bool(false)),
+                                1 => S::Bool(terms.remove(0)),
+                                _ => S::Bool(format!("(or {})", terms.join(" "))),
+                            });
+                        }
+                    }
                     // Whether a text that is a name for one begins with, ends with or holds a
                     // text that is known. A known text is whole letters, so where it lies in
                     // the other is the same counted in letters as in halves of sixteen bits.
@@ -2082,6 +2256,18 @@ impl<'m> Run<'m> {
             }
             Expr::Cond(test, then, otherwise) => {
                 let tested = self.expr(test, scope)?;
+                // Two values that only say something are one value the solver chooses
+                // between: a rule with ten choices in it is one question, and not a
+                // thousand ways.
+                if let (Truth::Term(term), true) =
+                    (self.truth(&tested), self.plain(then) && self.plain(otherwise))
+                {
+                    if let (Some(a), Some(b)) = (self.quietly(then, scope), self.quietly(otherwise, scope)) {
+                        if let Some(made) = self.either(&term, &a, &b) {
+                            return Ok(made);
+                        }
+                    }
+                }
                 if self.test(&tested) {
                     self.expr(then, scope)
                 } else {
@@ -2090,6 +2276,14 @@ impl<'m> Run<'m> {
             }
             Expr::And(left, right) => {
                 let left = self.expr(left, scope)?;
+                if let (S::Bool(term), true) = (&left, self.plain(right)) {
+                    match self.quietly(right, scope) {
+                        Some(S::Bool(other)) => return Ok(S::Bool(format!("(and {term} {other})"))),
+                        Some(S::Val(Value::Bool(true))) => return Ok(left),
+                        Some(S::Val(Value::Bool(false))) => return Ok(S::Val(Value::Bool(false))),
+                        _ => {}
+                    }
+                }
                 if self.test(&left) {
                     self.expr(right, scope)
                 } else {
@@ -2102,6 +2296,14 @@ impl<'m> Run<'m> {
             }
             Expr::Or(left, right) => {
                 let left = self.expr(left, scope)?;
+                if let (S::Bool(term), true) = (&left, self.plain(right)) {
+                    match self.quietly(right, scope) {
+                        Some(S::Bool(other)) => return Ok(S::Bool(format!("(or {term} {other})"))),
+                        Some(S::Val(Value::Bool(false))) => return Ok(left),
+                        Some(S::Val(Value::Bool(true))) => return Ok(S::Val(Value::Bool(true))),
+                        _ => {}
+                    }
+                }
                 if self.test(&left) {
                     Ok(match left {
                         S::Bool(_) => S::Val(Value::Bool(true)),
@@ -2376,6 +2578,15 @@ impl<'m> Run<'m> {
                         _ => no,
                     };
                 };
+                // A number that is known is within its bounds or is not: nothing is asked.
+                if let S::Val(Value::Num(known)) = value {
+                    let within = (!*int || known.fract() == 0.0)
+                        && min.is_none_or(|bound| *known >= bound)
+                        && max.is_none_or(|bound| *known <= bound)
+                        && xmin.is_none_or(|bound| *known > bound)
+                        && xmax.is_none_or(|bound| *known < bound);
+                    return if within { yes } else { no };
+                }
                 let mut goals = Vec::new();
                 if *int && !whole {
                     goals.push(format!("(is_int {term})"));
@@ -8153,6 +8364,8 @@ fn every(
         given: given.clone(),
         more: false,
         spell: false,
+        quiet: false,
+        forked: false,
         sends: None,
         started: Vec::new(),
         rewritten: None,
@@ -8925,6 +9138,8 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
         given: Given::default(),
         more: false,
         spell: false,
+        quiet: false,
+        forked: false,
         sends: None,
         started: Vec::new(),
         rewritten: None,

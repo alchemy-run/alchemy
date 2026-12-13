@@ -51,6 +51,8 @@ QUICK = [
     "test/NativeUnproved.test.ts",
     "test/NativeMutants.test.ts",
     "test/NativeProofs.test.ts",
+    # Rules written at random of a state every value of which is run: what is true is known.
+    "test/NativeTruths.test.ts",
     # Every fixture model written a little otherwise: no rule of one was written to stand any way.
     "test/NativeVariants.test.ts",
 ]
