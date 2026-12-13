@@ -8,6 +8,8 @@ export class ReviseTools extends Pi.Extension<ReviseTools>()(
   Effect.succeed({
     hooks: {
       beforeRequest: ({ messages }) => {
+        if (!messages.some((message) => message.role === "assistant"))
+          return Effect.succeed(undefined);
         const add = messages
           .flatMap((message) => (message.role === "system" ? (message.toolsAdded ?? []) : []))
           .find((tool) => tool.name === "add");

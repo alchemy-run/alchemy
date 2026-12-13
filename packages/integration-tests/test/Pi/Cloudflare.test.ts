@@ -136,9 +136,18 @@ test(
   Effect.gen(function* () {
     const path = `/replay-${crypto.randomUUID()}/invoice`;
     yield* call(`${path}/create`, { tools: ["add", "save_note"], reviseTools: true });
-    const result = yield* call(`${path}/prompt`, {
+    const first = yield* call(`${path}/prompt`, {
       text: "Reply with just the word ready.",
       requestId: "invoice-1",
+    });
+    expect(first.status).toBe("done");
+    expect(first.offered.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "add",
+      "save_note",
+    ]);
+    const result = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready again.",
+      requestId: "invoice-2",
     });
     expect(result.status).toBe("done");
     expect(result.offered).toEqual([{ name: "add", description: "Sum the two invoice amounts." }]);

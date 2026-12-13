@@ -98,7 +98,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         ) {
           const conversation = yield* harness.createConversation({
             name,
-            extensions: reviseTools ? [Guard, ReviseTools] : [Guard],
+            extensions: reviseTools ? undefined : { remove: [ReviseTools] },
             tools: tools.map((tool) =>
               tool === "add"
                 ? Add
