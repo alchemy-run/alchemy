@@ -110,18 +110,22 @@ export const makeLocalState = () =>
     //
     // Mode 0600: a state file holds resource attributes in the clear unless a
     // StateEncryption is configured, so it must not be world- or group-readable
-    // on a shared machine. The enclosing directories are created 0700 in
+    // on a shared machine. The state directories are restricted to 0700 in
     // `ensure`.
     const writeAtomic = (file: string, contents: string) =>
       writeFileAtomic(fs, file, contents, 0o600);
 
-    // Parse a state file, tolerating an empty read. A zero-length file can
-    // linger from a write that was interrupted before this atomic-write change
-    // (or any non-atomic external writer); treat it as "absent" rather than
-    // throwing a JSON parse error that would abort the whole operation.
+    // A genuinely missing file is absent, but a zero-length persisted file
+    // may have held a secret. Never treat damaged state as a new resource.
+    // The codec handles the new StateEncryption format and malformed JSON.
     const parseState = <T>(scope: SealingScope, file: string, contents: string) =>
       contents.trim().length === 0
-        ? Effect.undefined
+        ? Effect.fail(
+            new StateStoreError({
+              message:
+                "Stored state is empty or malformed. Refusing to treat an existing record as absent; restore it from a trusted backup.",
+            }),
+          )
         : codec.decode<T>(scope, contents, `state file '${file}'`);
 
     const created = new Set<string>();
@@ -129,15 +133,23 @@ export const makeLocalState = () =>
     const ensure = (dir: string) =>
       created.has(dir)
         ? Effect.void
-        : fs
-            .makeDirectory(dir, { recursive: true })
-            // 0700: state directories hold possibly-plaintext secrets, so keep
-            // them owner-only on shared machines (best-effort — ignored where
-            // chmod is unsupported).
-            .pipe(
-              Effect.flatMap(() => fs.chmod(dir, 0o700).pipe(Effect.ignore)),
-              Effect.tap(() => Effect.sync(() => created.add(dir))),
-            );
+        : Effect.gen(function* () {
+            const privateStateDirectory = dir === stateDir || dir.startsWith(stateDir + path.sep);
+            // The format record lives in the shared .alchemy directory.
+            // Restrict only the state tree, never its shared parent.
+            yield* fs.makeDirectory(dir, {
+              recursive: true,
+              ...(privateStateDirectory ? { mode: 0o700 } : {}),
+            });
+            if (privateStateDirectory) {
+              for (const ancestor of [stateDir, path.dirname(dir), dir]) {
+                if (ancestor !== path.dirname(stateDir)) {
+                  yield* fs.chmod(ancestor, 0o700);
+                }
+              }
+            }
+            created.add(dir);
+          });
 
     // The store's format record: checked before reading, written before the
     // first write, so a directory this version never wrote to stays as it is.
