@@ -645,6 +645,66 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         .map(([, column]) => `${row}${quoted(column.name)} IS NOT NULL`),
     ].join(" OR ");
 
+  /** One end of a named property's pairs: what a SQL expression is known to be read from. */
+  interface End {
+    readonly property: NamedProperty;
+    readonly side: "subject" | "value";
+  }
+  /** The end of a named property that an end of a property expression is, where it is one. */
+  const endOf = (expression: PropertyExpression, side: "subject" | "value"): ReadonlyArray<End> => {
+    const other = side === "subject" ? "value" : "subject";
+    const [property, at] =
+      expression._tag === "Property"
+        ? [expression, side]
+        : expression._tag === "InverseOf" && expression.property._tag === "Property"
+          ? [expression.property, other]
+          : [undefined, side];
+    const listed = property === undefined ? undefined : ontology.properties.get(property.name);
+    return listed === undefined ? [] : [{ property: listed, side: at as "subject" | "value" }];
+  };
+  /**
+   * Whether what is read from one of these ends is of the class for that
+   * alone: a subject of a property is of its domain, and a value of its range,
+   * which is one of the ways `memberOf` finds an individual of either.
+   */
+  const followsFrom = (
+    ends: ReadonlyArray<End>,
+    expression: ClassExpression,
+    busy: ReadonlySet<string>,
+  ): boolean =>
+    expression._tag === "Class" &&
+    !busy.has(expression.name) &&
+    ends.some(({ property, side }) =>
+      isNamed(expression.name)(side === "subject" ? property.domain : property.range),
+    );
+  /** The ends every individual of an expression is read from, when it is listed by `listOf`. */
+  const endsOf = (expression: ClassExpression): ReadonlyArray<End> => {
+    switch (expression._tag) {
+      case "HasValue":
+      case "HasSelf":
+      case "SomeValuesFrom":
+        return endOf(expression.property, "subject");
+      case "MinCardinality":
+      case "ExactCardinality":
+        return expression.cardinality === 0 ? [] : endOf(expression.property, "subject");
+      case "IntersectionOf":
+        return expression.operands.flatMap(endsOf);
+      default:
+        return [];
+    }
+  };
+  /** A condition on a value of a property, or nothing where every value meets it. */
+  const ofFiller = (
+    context: Context,
+    property: PropertyExpression,
+    filler: ClassExpression | undefined,
+    of: string,
+    busy: ReadonlySet<string>,
+  ): string | undefined =>
+    filler === undefined || followsFrom(endOf(property, "value"), filler, busy)
+      ? undefined
+      : conditionOf(context, filler, of, busy);
+
   /** Whether the SQL expression `of` is of a named class. */
   const memberOf = (
     context: Context,
@@ -716,19 +776,32 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
           : `${of} IN (${expression.individuals.map((one) => literalOf(context, one, type)).join(", ")})`;
       }
       case "SomeValuesFrom":
-        return exists(
-          context,
-          expression.property,
-          (row) =>
-            `${row}.subject = ${of} AND ${conditionOf(context, expression.filler, `${row}.value`, busy)}`,
-        );
-      case "AllValuesFrom":
-        return `NOT ${exists(
-          context,
-          expression.property,
-          (row) =>
-            `${row}.subject = ${of} AND NOT (${conditionOf(context, expression.filler, `${row}.value`, busy)})`,
-        )}`;
+        return exists(context, expression.property, (row) => {
+          const filler = ofFiller(
+            context,
+            expression.property,
+            expression.filler,
+            `${row}.value`,
+            busy,
+          );
+          return `${row}.subject = ${of}${filler === undefined ? "" : ` AND ${filler}`}`;
+        });
+      case "AllValuesFrom": {
+        let held = false;
+        const other = exists(context, expression.property, (row) => {
+          const filler = ofFiller(
+            context,
+            expression.property,
+            expression.filler,
+            `${row}.value`,
+            busy,
+          );
+          held = filler === undefined;
+          return `${row}.subject = ${of} AND NOT (${filler})`;
+        });
+        // Every value is of the filler for being a value at all.
+        return held ? always : `NOT ${other}`;
+      }
       case "HasValue": {
         const range = rangeOf(expression.property);
         const value = literalOf(context, expression.value, typeOf(range));
@@ -748,9 +821,14 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
       case "MaxCardinality":
       case "ExactCardinality": {
         const row = alias(context, "p");
-        const filler = expression.filler;
-        const within =
-          filler === undefined ? "" : ` AND ${conditionOf(context, filler, `${row}.value`, busy)}`;
+        const filler = ofFiller(
+          context,
+          expression.property,
+          expression.filler,
+          `${row}.value`,
+          busy,
+        );
+        const within = filler === undefined ? "" : ` AND ${filler}`;
         // An engine that answers a subquery with a join gives null, not 0, where nothing matches.
         const count = `COALESCE((SELECT COUNT(DISTINCT ${row}.value) FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.subject = ${of}${within}), 0)`;
         const comparison =
@@ -829,14 +907,30 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     return `SELECT ${row}.id AS id FROM (${listed}) ${row} WHERE ${conditionOf(context, expression, `${row}.id`, busy)}`;
   };
 
+  /**
+   * The subjects that hold a value the expression asks for, read from the
+   * property's pairs once: its values are filtered and counted as they are
+   * read, not asked for again of each subject.
+   */
   const subjectsHolding = (
     context: Context,
-    expression: ClassExpression & { readonly property: PropertyExpression },
+    expression:
+      | Extract<ClassExpression, { readonly _tag: "SomeValuesFrom" | "HasSelf" }>
+      | Extract<ClassExpression, { readonly cardinality: number }>,
     busy: ReadonlySet<string>,
   ): string => {
     const row = alias(context, "p");
-    const subjects = `SELECT DISTINCT ${row}.subject AS id FROM (${pairsOf(context, expression.property, new Set())}) ${row}`;
-    return filtered(context, subjects, expression, busy);
+    const pairs = `(${pairsOf(context, expression.property, new Set())}) ${row}`;
+    if (expression._tag === "HasSelf") {
+      return `SELECT DISTINCT ${row}.subject AS id FROM ${pairs} WHERE ${row}.subject = ${row}.value`;
+    }
+    const filler = ofFiller(context, expression.property, expression.filler, `${row}.value`, busy);
+    const where = filler === undefined ? "" : ` WHERE ${filler}`;
+    if (expression._tag === "SomeValuesFrom") {
+      return `SELECT DISTINCT ${row}.subject AS id FROM ${pairs}${where}`;
+    }
+    const comparison = expression._tag === "MinCardinality" ? ">=" : "=";
+    return `SELECT ${row}.subject AS id FROM ${pairs}${where} GROUP BY ${row}.subject HAVING COUNT(DISTINCT ${row}.value) ${comparison} ${expression.cardinality}`;
   };
 
   const ofDomain = (
@@ -898,7 +992,11 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
           const listed = listOf(context, operand, busy);
           if (listed === undefined) continue;
           // What was listed is of that operand already: only the others are asked.
-          const others = expression.operands.filter((other) => other !== operand);
+          // And what follows from where it was read needs no asking either.
+          const ends = endsOf(operand);
+          const others = expression.operands.filter(
+            (other) => other !== operand && !followsFrom(ends, other, busy),
+          );
           const row = alias(context, "m");
           const conditions = others.map((other) => conditionOf(context, other, `${row}.id`, busy));
           return conditions.length === 0

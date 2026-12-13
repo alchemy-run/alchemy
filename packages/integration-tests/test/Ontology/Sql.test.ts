@@ -14,7 +14,17 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
-import { Account, account, Balance, Bank, Cents, customer, HeldBy, Overdrawn } from "./bank.ts";
+import {
+  Account,
+  account,
+  Balance,
+  Bank,
+  Cents,
+  customer,
+  HeldBy,
+  Negative,
+  Overdrawn,
+} from "./bank.ts";
 import { eventCase, sorted, storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
@@ -141,9 +151,25 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
   it("lists a class from its most selective part", () => {
     const SamsAccounts = Ontology.and(Account, Ontology.value(HeldBy, customer("sam")));
     const query = OntologySql.select(Bank, SamsAccounts, "postgres")!;
-    // The accounts sam holds are found by the indexed column, not by reading every account.
-    expect(query).toMatch(
-      /^SELECT m\d+\.id AS id FROM \(SELECT DISTINCT p0\.subject AS id FROM .* p0 WHERE p0\.value = 'sam'\) m\d+ WHERE /,
+    // The accounts sam holds are found by the indexed column, not by reading every account,
+    // and are not asked again whether they are accounts: what holds is one.
+    expect(query).toBe(
+      `SELECT DISTINCT p0.subject AS id FROM (SELECT "id" AS subject, "held_by" AS value FROM "account" WHERE "held_by" IS NOT NULL) p0 WHERE p0.value = 'sam'`,
+    );
+  });
+
+  it("lists what holds a value by reading the property's pairs once", () => {
+    const balances = `(SELECT "id" AS subject, "balance" AS value FROM "account" WHERE "balance" IS NOT NULL)`;
+    const held = `(SELECT "id" AS subject, "held_by" AS value FROM "account" WHERE "held_by" IS NOT NULL)`;
+    // The values are filtered as they are read.
+    expect(OntologySql.select(Bank, Ontology.some(Balance, Negative), "postgres")).toBe(
+      `SELECT DISTINCT p0.subject AS id FROM ${balances} p0 WHERE (p0.value < 0)`,
+    );
+    // And counted as they are read: no subject is asked for its values again.
+    expect(
+      OntologySql.select(Bank, Ontology.min(Ontology.inverse(HeldBy), 3, Account), "postgres"),
+    ).toBe(
+      `SELECT p0.subject AS id FROM (SELECT value AS subject, subject AS value FROM ${held} s1) p0 GROUP BY p0.subject HAVING COUNT(DISTINCT p0.value) >= 3`,
     );
   });
 
