@@ -431,24 +431,22 @@ test.provider(
 );
 
 test.provider(
-  "prepares assets before bundling, initializes once and stops on a failed push",
+  "prepares assets before bundling and stops on a failed push",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const name = yield* testName("functions-assets");
       const rootDir = yield* scratchApp("functions-assets");
       const events: string[] = [];
-      const deploy = (revision: string, overwrite = false) =>
+      const deploy = (revision: string) =>
         Effect.gen(function* () {
           const project = yield* Convex.Project("App", { name }).pipe(RemovalPolicy.destroy());
           const deployment = yield* Convex.Deployment("Deployment", { project, type: "preview" });
-          yield* Convex.Functions("Functions", { deployment, rootDir }).pipe(
-            Convex.withInitialEnv((names): Record<string, string> => {
-              if (overwrite) return { APP_KEY: "replacement" };
-              if (names.has("APP_KEY")) return {};
-              events.push("initialize");
-              return { APP_KEY: "initialized" };
-            }),
+          yield* Convex.Functions("Functions", {
+            deployment,
+            rootDir,
+            env: { APP_KEY: "managed" },
+          }).pipe(
             Convex.withFunctionAssets({
               fingerprint: () => Effect.succeed(revision),
               prepare: () =>
@@ -472,20 +470,17 @@ test.provider(
           return { deployment };
         });
       const { deployment } = yield* stack.deploy(deploy("install"));
-      expect(events).toEqual(["initialize", "prepare", "installed", "served"]);
+      expect(events).toEqual(["prepare", "installed", "served"]);
       expect(pushAction(yield* stack.plan(deploy("install")))).toBe("noop");
       expect(pushAction(yield* stack.plan(deploy("update")))).toBe("update");
       events.length = 0;
-      const refused = yield* stack.deploy(deploy("update", true)).pipe(Effect.result);
-      expect(Result.isFailure(refused)).toBe(true);
-      expect(events).toEqual([]);
       yield* stack.deploy(deploy("update"));
       expect(events).toEqual(["prepare", "served"]);
       yield* breakApp(rootDir);
       const failed = yield* stack.deploy(deploy("broken")).pipe(Effect.result);
       expect(Result.isFailure(failed)).toBe(true);
       expect(events).toEqual(["prepare", "served", "prepare"]);
-      expect((yield* variables(deployment.url)).APP_KEY).toBe("initialized");
+      expect((yield* variables(deployment.url)).APP_KEY).toBe("managed");
       yield* stack.destroy();
     }),
   options,

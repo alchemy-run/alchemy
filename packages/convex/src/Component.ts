@@ -66,7 +66,7 @@ export interface AnyLocalComponent extends LocalComponentProps<ReadonlyArray<Ser
 }
 
 /** The service that runs a function of `Kind` by its reference. */
-export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
+type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
   ? QueryRunner
   : Kind extends "mutation"
     ? MutationRunner

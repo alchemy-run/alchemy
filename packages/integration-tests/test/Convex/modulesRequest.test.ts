@@ -12,6 +12,7 @@ import {
   describeModules,
   packageDirOf,
 } from "@alchemy.run/convex/internal/layers/modules";
+import { FunctionSource } from "@alchemy.run/convex/Serve";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Duration from "effect/Duration";
@@ -87,7 +88,7 @@ type App = Omit<AppInput, "functions" | "components"> & {
   readonly components?: ReadonlyArray<Convex.AnyComponent>;
 };
 
-const listed = (served: Convex.ServedFunction) => [served[Convex.FunctionSource].fn.path];
+const listed = (served: Convex.ServedFunction) => [served[FunctionSource].fn.path];
 
 /** The whole fixture app: three modules of functions, the table, the jobs and the routes. */
 const APP: App = {

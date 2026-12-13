@@ -63,7 +63,7 @@ const cronField = (values: ReadonlySet<number>, show: (value: number) => string 
  * The cron expression of Convex for `cron`: minute, hour, day of the month,
  * month, day of the week. Throws for what Convex cannot run.
  */
-export const convexCronExpression = (name: string, cron: Cron.Cron): string => {
+const convexCronExpression = (name: string, cron: Cron.Cron): string => {
   const refuse = (why: string) => new Error(`The cron job "${name}" ${why}`);
   if (Option.isSome(cron.tz)) {
     const zone = cron.tz.value;
@@ -97,7 +97,7 @@ export const convexCronExpression = (name: string, cron: Cron.Cron): string => {
 type Interval = Parameters<Crons["interval"]>[1];
 
 /** The interval of Convex for `duration`: whole hours, minutes or seconds. Throws for another duration. */
-export const convexInterval = (name: string, duration: Duration.Duration): Interval => {
+const convexInterval = (name: string, duration: Duration.Duration): Interval => {
   const millis = Duration.toMillis(duration);
   const seconds = millis / 1000;
   if (!Number.isInteger(seconds) || seconds <= 0) {

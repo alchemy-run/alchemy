@@ -9,14 +9,33 @@
  * ```
  */
 export * from "./Action.ts";
-export * from "./AuthConfig.ts";
+export {
+  type EnvironmentVariable,
+  environmentVariable,
+  type AuthValue,
+  type AuthProvider,
+  type AuthConfig,
+} from "./AuthConfig.ts";
 export * from "./Component.ts";
-export * from "./CronJob.ts";
+export { type CronJob, cronJob } from "./CronJob.ts";
 export * from "./Function.ts";
-export * from "./HttpModule.ts";
+export {
+  type HttpServices,
+  type HttpRoutes,
+  type HttpModuleProps,
+  type AnyHttpModule,
+  type HttpModuleClass,
+  HttpModule,
+} from "./HttpModule.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
-export * from "./Serve.ts";
+export {
+  type DeclarationServices,
+  type Served,
+  type ServedFunction,
+  type ServeOptions,
+  serve,
+} from "./Serve.ts";
 export * from "./Table.ts";
 export {
   Bytes,
