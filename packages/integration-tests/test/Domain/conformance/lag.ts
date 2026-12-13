@@ -77,7 +77,7 @@ const get = <S extends Schema.Top>(schema: S, base: string, path: string) =>
     return yield* Schema.decodeUnknownEffect(schema)(yield* response.json);
   });
 
-export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
+export const lag = ({ test, kind, label, url, ceiling = 30_000 }: LagOptions) => {
   const ceilingOf = (cell: LagCell) =>
     typeof ceiling === "number" ? ceiling : (ceiling[cell] ?? 30_000);
 
@@ -148,7 +148,7 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
           })),
         );
       }),
-      { timeout: (SECONDS + BUDGET_SECONDS + 60) * 1000 },
+      { timeout: (SECONDS + BUDGET_SECONDS + 60) * 1000, tags: [kind] },
     );
   }
 
@@ -161,7 +161,7 @@ export const lag = ({ test, label, url, ceiling = 30_000 }: LagOptions) => {
           { id: `${runId}-burst`, query: `mode=burst&n=${n}&version=1`, n },
         ]);
       }),
-      { timeout: (BUDGET_SECONDS + 60) * 1000 },
+      { timeout: (BUDGET_SECONDS + 60) * 1000, tags: [kind] },
     );
   }
 };

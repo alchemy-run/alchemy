@@ -107,10 +107,11 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
           const context = yield* Effect.context<never>();
           wakes.set(
             name,
+            // The context the wake was registered in provides what the handler needs.
             Effect.scoped(handler).pipe(
               Effect.provide(context),
               Effect.asVoid,
-            ) as Effect.Effect<void>,
+            ) as unknown as Effect.Effect<void>,
           );
           const wake: Wake = {
             wake: Effect.gen(function* () {

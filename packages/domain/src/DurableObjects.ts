@@ -3405,133 +3405,127 @@ const projectionObject = Effect.fn(function* (
   // A run of the key's callback: handles batches for up to a pass, then hands
   // the rest on to a new run. The key drains only here, never in the
   // background of the call that took an input in, which a host may drop.
-  // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
-  const drainFrom = (initial?: Handed): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const held = yield* acquire;
-      // Held by another drain: it looks again before it lets go (`again`), and
-      // once the lease expires, should its instance die first, so does this.
-      if (held !== undefined) {
-        again = true;
-        return yield* wake(held);
-      }
-      // What the intake just took is what's left only if no drain ran since.
-      let handed = initial !== undefined && initial.drains === drains ? initial : undefined;
-      const started = yield* Clock.currentTimeMillis;
-      const exit = yield* Effect.exit(
-        holding(lease)(
-          Effect.gen(function* () {
-            // What the last batch's transaction read and wrote: as fresh as that
-            // transaction, so the next batch needn't read it again.
-            let written: ProjectionMeta | undefined;
-            while (true) {
-              const meta = written ?? handed?.meta ?? (yield* readMeta);
-              written = undefined;
-              if (meta.key === null || meta.processed >= meta.accepted) {
-                // Inputs taken in while this ran, by a call that found it busy.
-                if (!again) return;
-                again = false;
-                continue;
-              }
-              const now = yield* Clock.currentTimeMillis;
-              if (now - started >= PASS_MS) return yield* handOn(now);
-              const rows =
-                handed === undefined
-                  ? yield* state.storage.list<Accepted>({
-                      prefix: "in:",
-                      start: `in:${pad(meta.processed + 1)}`,
-                      limit: take,
-                    })
-                  : new Map(
-                      handed.rows
-                        .slice(0, take)
-                        .map((row) => [`in:${pad(row.position)}`, row] as const),
-                    );
-              handed = undefined;
-              const run = [...rows.values()];
-              if (run.length === 0) return;
-              if (
-                run.length < size &&
-                waitMillis > 0 &&
-                (yield* Clock.currentTimeMillis) - run[0]!.at < waitMillis
-              ) {
-                return yield* handOn(run[0]!.at + waitMillis);
-              }
-              yield* kit.run(meta.key, run);
-              // Read and written in one transaction: another copy of the instance
-              // may have accepted more inputs since (see `stillAt`).
-              written = yield* exclusively(
-                state.storage.transaction(
-                  Effect.gen(function* () {
-                    const current = yield* upgrade(yield* readMeta);
-                    // Still draining: the lease lasts from each batch, so it never
-                    // runs out under a drain whose handler is slow.
-                    yield* lease.renew;
-                    const handled: Record<string, number> = {};
-                    for (const { delivery } of run) {
-                      handled[delivery.source] = Math.max(
-                        handled[delivery.source] ?? 0,
-                        delivery.seq,
-                      );
-                      // Every revision of a rewrite from this source is handled.
-                      if (delivery.revision?.done) {
-                        yield* state.storage.put(
-                          `settled:${delivery.revision.root}|${delivery.source}`,
-                          true,
-                        );
-                      }
-                    }
-                    // A source's row moves forward only: a rewrite's revisions
-                    // carry the `seq` of events handled before, and its `done` 0.
-                    const ahead: Array<readonly [string, number]> = [];
-                    for (const [source, seq] of Object.entries(handled)) {
-                      if (seq > (yield* cursor(CHECKPOINT, source))) {
-                        ahead.push([CHECKPOINT + source, seq]);
-                      }
-                    }
-                    const next = {
-                      ...current,
-                      processed: Math.max(current.processed, run[run.length - 1]!.position),
-                    } satisfies ProjectionMeta;
-                    yield* putRows<unknown>(state.storage, [...ahead, ["meta", next]]);
-                    // A handled input is not kept: the store the handler wrote has it.
-                    yield* deleteRows(state.storage, [...rows.keys()]);
-                    // Inputs handled on 2.0.0-beta.87 and earlier stayed: a batch of them goes each run.
-                    // Read once true: pruned is never undone (a write isn't trusted, as
-                    // this transaction can roll it back).
-                    if (!pruned && (yield* state.storage.get<boolean>("in-pruned"))) pruned = true;
-                    if (!pruned) {
-                      const handled = yield* state.storage.list({
-                        prefix: "in:",
-                        end: `in:${pad(current.processed + 1)}`,
-                        limit: 128,
-                      });
-                      if (handled.size > 0) yield* state.storage.delete([...handled.keys()]);
-                      if (handled.size < 128) yield* state.storage.put("in-pruned", true);
-                    }
-                    return next;
-                  }),
-                ),
+  const runDrain = Effect.fn(function* (initial?: Handed) {
+    const held = yield* acquire;
+    // Held by another drain: it looks again before it lets go (`again`), and
+    // once the lease expires, should its instance die first, so does this.
+    if (held !== undefined) {
+      again = true;
+      return yield* wake(held);
+    }
+    // What the intake just took is what's left only if no drain ran since.
+    let handed = initial !== undefined && initial.drains === drains ? initial : undefined;
+    const started = yield* Clock.currentTimeMillis;
+    const exit = yield* Effect.gen(function* () {
+      // What the last batch's transaction read and wrote: as fresh as that
+      // transaction, so the next batch needn't read it again.
+      let written: ProjectionMeta | undefined;
+      while (true) {
+        const meta = written ?? handed?.meta ?? (yield* readMeta);
+        written = undefined;
+        if (meta.key === null || meta.processed >= meta.accepted) {
+          // Inputs taken in while this ran, by a call that found it busy.
+          if (!again) return;
+          again = false;
+          continue;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        if (now - started >= PASS_MS) return yield* handOn(now);
+        const rows =
+          handed === undefined
+            ? yield* state.storage.list<Accepted>({
+                prefix: "in:",
+                start: `in:${pad(meta.processed + 1)}`,
+                limit: take,
+              })
+            : new Map(
+                handed.rows.slice(0, take).map((row) => [`in:${pad(row.position)}`, row] as const),
               );
-            }
-          }),
-        ),
-        // Also when the run is cut off: nothing is left held for the next to wait out.
-      ).pipe(
-        Effect.ensuring(
-          Effect.andThen(
-            Effect.sync(() => {
-              drains += 1;
+        handed = undefined;
+        const run = [...rows.values()];
+        if (run.length === 0) return;
+        if (
+          run.length < size &&
+          waitMillis > 0 &&
+          (yield* Clock.currentTimeMillis) - run[0]!.at < waitMillis
+        ) {
+          return yield* handOn(run[0]!.at + waitMillis);
+        }
+        yield* kit.run(meta.key, run);
+        // Read and written in one transaction: another copy of the instance
+        // may have accepted more inputs since (see `stillAt`).
+        written = yield* exclusively(
+          state.storage.transaction(
+            Effect.gen(function* () {
+              const current = yield* upgrade(yield* readMeta);
+              // Still draining: the lease lasts from each batch, so it never
+              // runs out under a drain whose handler is slow.
+              yield* lease.renew;
+              const handled: Record<string, number> = {};
+              for (const { delivery } of run) {
+                handled[delivery.source] = Math.max(handled[delivery.source] ?? 0, delivery.seq);
+                // Every revision of a rewrite from this source is handled.
+                if (delivery.revision?.done) {
+                  yield* state.storage.put(
+                    `settled:${delivery.revision.root}|${delivery.source}`,
+                    true,
+                  );
+                }
+              }
+              // A source's row moves forward only: a rewrite's revisions
+              // carry the `seq` of events handled before, and its `done` 0.
+              const ahead: Array<readonly [string, number]> = [];
+              for (const [source, seq] of Object.entries(handled)) {
+                if (seq > (yield* cursor(CHECKPOINT, source))) {
+                  ahead.push([CHECKPOINT + source, seq]);
+                }
+              }
+              const next = {
+                ...current,
+                processed: Math.max(current.processed, run[run.length - 1]!.position),
+              } satisfies ProjectionMeta;
+              yield* putRows<unknown>(state.storage, [...ahead, ["meta", next]]);
+              // A handled input is not kept: the store the handler wrote has it.
+              yield* deleteRows(state.storage, [...rows.keys()]);
+              // Inputs handled on 2.0.0-beta.87 and earlier stayed: a batch of them goes each run.
+              // Read once true: pruned is never undone (a write isn't trusted, as
+              // this transaction can roll it back).
+              if (!pruned && (yield* state.storage.get<boolean>("in-pruned"))) pruned = true;
+              if (!pruned) {
+                const handled = yield* state.storage.list({
+                  prefix: "in:",
+                  end: `in:${pad(current.processed + 1)}`,
+                  limit: 128,
+                });
+                if (handled.size > 0) yield* state.storage.delete([...handled.keys()]);
+                if (handled.size < 128) yield* state.storage.put("in-pruned", true);
+              }
+              return next;
             }),
-            lease.release,
           ),
-        ),
-      );
-      if (exit._tag === "Failure") {
-        yield* Effect.logError(`projection ${kit.name} failed; retrying`, exit.cause);
-        yield* wake((yield* Clock.currentTimeMillis) + PROJECTION_RETRY_MS);
+        );
       }
-    }) as Effect.Effect<void>;
+    }).pipe(
+      holding(lease),
+      Effect.exit,
+      // Also when the run is cut off: nothing is left held for the next to wait out.
+      Effect.ensuring(
+        Effect.andThen(
+          Effect.sync(() => {
+            drains += 1;
+          }),
+          lease.release,
+        ),
+      ),
+    );
+    if (exit._tag === "Failure") {
+      yield* Effect.logError(`projection ${kit.name} failed; retrying`, exit.cause);
+      yield* wake((yield* Clock.currentTimeMillis) + PROJECTION_RETRY_MS);
+    }
+  });
+  const drainFrom = (initial?: Handed) =>
+    // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the Durable Object provides its state and RuntimeContext on every event
+    runDrain(initial) as Effect.Effect<void>;
   const drain = drainFrom();
   const callback = yield* makeCallback("domain:projection", () => drain);
   wake = (at, progress) => {
