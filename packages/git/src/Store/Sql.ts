@@ -148,6 +148,13 @@ export const REPO_DDL: ReadonlyArray<string> = [
  */
 export const REPO_MIGRATIONS: ReadonlyArray<string> = [];
 
+/** Free a deleted fork's name but keep its parent pinned while descendants share its keys. */
+export const RETAIN_FORK_LINEAGE = `UPDATE repos SET owner = '', name = repo_id,
+  deleted_at = COALESCE(deleted_at, created_at)
+  WHERE repo_id = ? AND fork_of IS NOT NULL
+    AND EXISTS (SELECT 1 FROM repos child WHERE child.fork_of = repos.repo_id)
+  RETURNING repo_id`;
+
 /**
  * The Registry DO DDL (DESIGN.md §3.1, bottom): the `owner/name → repoId`
  * authority, listing surface, and fork-lineage ledger.

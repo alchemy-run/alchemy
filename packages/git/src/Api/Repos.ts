@@ -147,6 +147,7 @@ export const CompactRepo = HttpApiEndpoint.post("compact", "/repos/:owner/:repo/
 export const StartGc = HttpApiEndpoint.post("gc", "/repos/:owner/:repo/gc", {
   params: RepoPath,
   payload: Schema.Struct({
+    /** Minimum time in milliseconds since GC first observed an unreachable object. Defaults to 14 days; zero prunes immediately. */
     graceMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   success: GcStatus,

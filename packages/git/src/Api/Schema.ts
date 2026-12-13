@@ -275,13 +275,15 @@ export const GcStats = Schema.Struct({
   r2BytesFreed: Schema.Number,
   /** Unreferenced R2 blobs found (left by crashes or aborted pushes). */
   orphanBlobs: Schema.Number,
-  /** SQLite database size when the run started and when it finished. */
+  /** SQLite database size in bytes at the start of the run. */
   databaseBytesBefore: Schema.Number,
+  /** SQLite database size in bytes at the end of the run. */
   databaseBytesAfter: Schema.Number,
 });
 
 /** Where a repo's garbage collection stands. */
 export const GcStatus = Schema.Struct({
+  /** The active run, or null when the repository is idle. */
   running: Schema.NullOr(
     Schema.Struct({
       runId: Schema.String,
@@ -292,6 +294,7 @@ export const GcStatus = Schema.Struct({
       stats: GcStats,
     }),
   ),
+  /** The most recently completed run, if any. */
   last: Schema.NullOr(
     Schema.Struct({
       runId: Schema.String,
@@ -304,6 +307,7 @@ export const GcStatus = Schema.Struct({
       nextAt: Schema.NullOr(Schema.Number),
     }),
   ),
+  /** A host-requested run waiting for the alarm to start it. */
   next: Schema.NullOr(
     Schema.Struct({ at: Schema.Number, graceMs: Schema.Number, reason: Schema.String }),
   ),

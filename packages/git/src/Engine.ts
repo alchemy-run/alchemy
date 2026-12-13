@@ -333,7 +333,19 @@ const make = Effect.gen(function* () {
       import: (payload: Parameters<typeof operations.repos.import>[0]["payload"]) =>
         operations.repos.import({ payload }),
       compact: (repo: RepoMetaData) => operations.repos.compact({ params: path(repo) }),
-      /** Starts a garbage-collection run (DESIGN §22.22) unless one is running. */
+      /**
+       * Requests one garbage-collection run unless one is already active. The host
+       * must request a follow-up after the grace period to reclaim deferred objects.
+       *
+       * ### Reclaiming unreachable history
+       * **Example:** Request collection and check the last completed run
+       * ```typescript
+       * const git = yield* Git.Engine;
+       * const repo = yield* git.repositories.get({ owner: "acme", repo: "docs" });
+       * yield* git.repositories.gc(repo);
+       * const status = yield* git.repositories.gcStatus(repo);
+       * ```
+       */
       gc: (repo: RepoMetaData, input?: { readonly graceMs?: number | undefined }) =>
         repos.getByName(repo.repoId).startGc(input),
       /** Where garbage collection stands for one repository. */

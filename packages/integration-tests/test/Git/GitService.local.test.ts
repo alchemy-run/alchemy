@@ -814,7 +814,7 @@ test(
 // ═══════════════════════════════════════════════════════════════════════════
 
 test(
-  "compaction: objects move into an R2 pack and clones stay byte-identical",
+  "compaction and GC: prune a force-push and preserve packed blobs across nested forks",
   Effect.gen(function* () {
     const { url } = yield* stack;
     const repo = yield* createRepo(url, "acme", "compaction");
@@ -878,6 +878,73 @@ test(
     yield* mustGit(work, "push", "origin", "main");
     yield* mustGit(verify, "pull", "origin", "main");
     expect(yield* fs.readFileString(path.join(verify, "after.txt"))).toBe("after\n");
+
+    const params = { owner: "acme", repo: "compaction" };
+    const tip = yield* revParse(work, "HEAD");
+    yield* mustGit(work, "push", "--force", "origin", "HEAD~1:refs/heads/main");
+    const collect = (payload: { graceMs?: number }) =>
+      Effect.gen(function* () {
+        const previous = yield* repo.client.repos.gcStatus({ params });
+        yield* repo.client.repos.gc({ params, payload });
+        const status = yield* repo.client.repos.gcStatus({ params }).pipe(
+          Effect.repeat({
+            schedule: Schedule.spaced("500 millis"),
+            until: ({ last }) => last !== null && last.runId !== previous.last?.runId,
+            times: 10,
+          }),
+        );
+        expect(status.last?.runId).not.toBe(previous.last?.runId);
+        return status.last!;
+      });
+    const deferred = yield* collect({});
+    expect(deferred.stats.deletedObjects).toBe(0);
+    expect(deferred.stats.deferred).toBe(3);
+    expect(deferred.nextAt).not.toBeNull();
+    const pruned = yield* collect({ graceMs: 0 });
+    expect(pruned.stats.deletedObjects).toBe(3);
+    expect(pruned.nextAt).toBeNull();
+    yield* mustGit(tmp, "clone", repo.remote, "pruned");
+    const prunedClone = path.join(tmp, "pruned");
+    yield* mustGit(prunedClone, "fsck", "--strict");
+    expect(yield* revParse(prunedClone, "HEAD")).toBe(yield* revParse(work, "HEAD~1"));
+    yield* mustFailGit(prunedClone, "cat-file", "-e", tip);
+    expect(yield* fs.readFile(path.join(prunedClone, "blob.bin"))).toEqual(binary);
+
+    const fork = (source: string, targetName: string) =>
+      Effect.gen(function* () {
+        yield* repo.client.repos.fork({
+          params: { owner: params.owner, repo: source },
+          payload: { targetOwner: params.owner, targetName },
+        });
+        const child = yield* repo.client.repos
+          .get({ params: { owner: params.owner, repo: targetName } })
+          .pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (result) => result.status === "ready",
+              times: 10,
+            }),
+          );
+        expect(child.status).toBe("ready");
+      });
+    yield* fork(params.repo, "packed-child");
+    yield* fork("packed-child", "packed-grandchild");
+    for (const name of ["packed-child", params.repo]) {
+      const target = { owner: params.owner, repo: name };
+      yield* repo.client.repos.delete({ params: target });
+      const gone = yield* repo.client.repos.get({ params: target }).pipe(
+        Effect.as(false),
+        Effect.catchTag("RepoNotFound", () => Effect.succeed(true)),
+        Effect.repeat({ schedule: Schedule.spaced("1 second"), until: Boolean, times: 10 }),
+      );
+      expect(gone).toBe(true);
+    }
+    const remote = yield* authRemote(url, TEST_SECRET, params.owner, "packed-grandchild");
+    yield* mustGit(tmp, "clone", remote, "grandchild");
+    const grandchild = path.join(tmp, "grandchild");
+    yield* mustGit(grandchild, "fsck", "--strict");
+    expect(yield* fs.readFile(path.join(grandchild, "blob.bin"))).toEqual(binary);
+    yield* repo.client.repos.delete({ params: { owner: params.owner, repo: "packed-grandchild" } });
   }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:r2", "provider:cloudflare:worker", "local"],

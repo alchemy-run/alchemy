@@ -297,9 +297,11 @@ const decoder = new TextDecoder();
 /** `object <oid>` of a tag; `tree` and `parent` lines of a commit. */
 const headerOids = (content: Uint8Array, keys: ReadonlyArray<string>, out: Array<string>): void => {
   // Headers end at the first blank line; they are ASCII.
-  const text = decoder.decode(content.subarray(0, Math.min(content.length, 64 * 1024)));
-  for (const line of text.split("\n")) {
-    if (line === "") break;
+  for (let at = 0; at < content.length;) {
+    const newline = content.indexOf(10, at);
+    if (newline === at) break;
+    const line = decoder.decode(content.subarray(at, newline < 0 ? content.length : newline));
+    at = newline < 0 ? content.length : newline + 1;
     const space = line.indexOf(" ");
     if (space < 0) continue;
     if (keys.includes(line.slice(0, space))) {
@@ -410,23 +412,18 @@ const insertMany = (
   }
 };
 
-const readMarkRows = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): Array<MarkRow> => {
-  const rows: Array<MarkRow> = [];
+function* readMarkRows(raw: cf.SqlStorage, oids: ReadonlyArray<string>): Generator<MarkRow> {
   for (let at = 0; at < oids.length; at += 100) {
     const part = oids.slice(at, at + 100);
     // Any row, staged or not: a committed push's rows keep `staged_push`
     // until its deferred flip, and a ref can only point at committed ones.
-    for (const row of raw
-      .exec<MarkRow>(
-        `SELECT oid, type, location, zsize, CASE WHEN type = 3 THEN NULL ELSE zdata END AS zdata
+    yield* raw.exec<MarkRow>(
+      `SELECT oid, type, location, zsize, CASE WHEN type = 3 THEN NULL ELSE zdata END AS zdata
            FROM objects WHERE oid IN (${part.map(() => "?").join(", ")})`,
-        ...part,
-      )
-      .toArray())
-      rows.push(row);
+      ...part,
+    );
   }
-  return rows;
-};
+}
 
 /**
  * Marks everything reachable from the unmarked roots, synchronously, given
@@ -1141,6 +1138,7 @@ export const stepGc = (
     };
     // Also bounded by batches: workerd advances its clock only on I/O.
     for (let batch = 0; batch < GC_SLICE_BATCHES && options.now() < deadline; batch++) {
+      const phase = state.phase;
       switch (state.phase) {
         case "mark": {
           const more = yield* markBatch(options, state);
@@ -1254,6 +1252,13 @@ export const stepGc = (
           save();
           return { _tag: "finished" } as const;
         }
+      }
+      if (state.phase !== phase) {
+        save();
+        yield* options.sql.run(
+          `INSERT OR REPLACE INTO config (key, value) VALUES ('gc_state', ?)`,
+          JSON.stringify(state),
+        );
       }
       yield* yieldToRequests;
     }

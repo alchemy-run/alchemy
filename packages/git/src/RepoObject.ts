@@ -431,7 +431,6 @@ export interface ObjectStatsData {
   readonly bytes: number;
 }
 
-/** Patch accepted by {@link GitRepoShape.updateRepoMeta}. */
 /** `startGc` input (DESIGN §22.22). */
 export interface StartGcInput {
   /**
@@ -465,6 +464,7 @@ export interface GcStatusData {
   readonly lastFlush: { readonly at: number; readonly keys: number; readonly bytes: number } | null;
 }
 
+/** Patch accepted by {@link GitRepoShape.updateRepoMeta}. */
 export interface RepoMetaPatch {
   readonly description?: string | null | undefined;
   /** Must resolve to an existing branch. */
@@ -4102,7 +4102,13 @@ export const GitRepoLive = GitRepo.make(
               reason: next.reason,
               graceMs: next.graceMs,
             });
-            yield* setConfig("gc_next", "");
+            yield* sql.transactionSync((raw) => {
+              raw.exec(
+                `INSERT OR REPLACE INTO config (key, value) VALUES ('gc_state', ?)`,
+                JSON.stringify(state),
+              );
+              raw.exec(`DELETE FROM config WHERE key = 'gc_next'`);
+            });
           }
           let delay: number | undefined;
           if (state !== undefined) {
@@ -4465,7 +4471,10 @@ export const GitRepoLive = GitRepo.make(
             Effect.mapError((error) => StoreError.make({ reason: String(error) })),
             Effect.provide(RuntimeContext.phantom),
           ),
-          deleteAllStorage: state.storage.deleteAll().pipe(
+          deleteAllStorage: Effect.gen(function* () {
+            if (meta.forkOf !== null) yield* registryStub.removeRow(meta.repoId);
+            yield* state.storage.deleteAll();
+          }).pipe(
             Effect.mapError((error) => StoreError.make({ reason: String(error) })),
             Effect.provide(RuntimeContext.phantom),
           ),
@@ -5755,7 +5764,9 @@ export const GitRepoLive = GitRepo.make(
                     yield* runCompactAlarm;
                     return false;
                   case "prune":
-                    yield* runPruneAlarm(job);
+                    yield* runPruneAlarm(job).pipe(
+                      Effect.tapCause(() => armAlarmAt(Date.now() + 30_000)),
+                    );
                     return false;
                   case "bundle":
                     yield* runBundleAlarm;

@@ -2231,9 +2231,10 @@ repository (`fork_of`, until the fork's purge finishes), its GC deletes
 rows but no R2 key: the keys stay queued until it has none. A fork made
 before this fix is repaired once, in its next compaction or GC alarm:
 each pack id its rows name without a key, that its own prefix lacks and
-its parent's holds, gets the parent's key (`backfillForkPackKeys`). Forks
-of forks are not counted by the root: a grandchild's rows name the
-root's keys, and once the middle fork is purged nothing pins them.
+its parent's holds, gets the parent's key (`backfillForkPackKeys`). A
+deleted intermediate fork releases its public name immediately but retains
+its registry row under an empty owner until its last child is gone. That
+keeps the root's keys pinned for grandchildren that still read them.
 
 **Triggers.** A run starts only through `startGc` (REST `POST
 /repos/:owner/:repo/gc`, with `graceMs`, a `Maintain` operation for the
