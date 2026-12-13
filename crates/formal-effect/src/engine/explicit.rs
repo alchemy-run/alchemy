@@ -865,6 +865,9 @@ fn deliver(
             continue;
         }
         for (route, key) in routes(model, &view.key_of, &view.own, tag, origin, source, &routing)? {
+            // A key an event names is which row it is folded into: a field it comes from is
+            // tried with two values, as an instance's id is, so that two rows are reached.
+            crate::scope::addressed(view.name, &key);
             let keyed = reference(model, view.key, &key);
             let context = |more: Vec<(Sym, Value)>| {
                 let mut fields = vec![

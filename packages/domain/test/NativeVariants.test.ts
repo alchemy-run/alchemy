@@ -1,0 +1,173 @@
+import * as fs from "node:fs";
+import * as Native from "@alchemy.run/domain/Native";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { variants } from "./support/variants.ts";
+
+// Every fixture model, written a little otherwise several times over, and each of those
+// checked twice: once with proofs, once by a search alone. Nobody wrote these models, so
+// nothing here says how a rule of one should stand. What is held is that the two agree: a
+// rule a proof settles is one no search breaks. And how each rule stood is written down, so
+// a proof that is lost, or one that is newly had, is seen.
+
+const dir = new URL("./fixtures/", import.meta.url);
+const made = new URL("./fixtures/.variants/", import.meta.url);
+
+/**
+ * How many variants of each file. `VARIANTS=20` tries more of them: how those stand is not
+ * written down here, so only that a proof and a search agree is held, unless
+ * `VARIANTS_WRITTEN` names a file of its own to write them down in and hold them against.
+ */
+const EACH = Number(process.env.VARIANTS ?? 6);
+const written =
+  process.env.VARIANTS_WRITTEN ??
+  (process.env.VARIANTS === undefined
+    ? new URL("./fixtures/variants.json", import.meta.url)
+    : undefined);
+/** How far a search of one goes. */
+const LIMIT = 20_000;
+
+const seedOf = (name: string) => {
+  let hash = 2166136261;
+  for (const letter of name) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+  return hash >>> 0;
+};
+
+/** One letter for how a rule stands. */
+const letter: Record<string, string> = {
+  proved: "p",
+  checked: "c",
+  broken: "b",
+  reached: "r",
+  unreached: "u",
+  skipped: "s",
+};
+
+interface Loaded {
+  readonly models: ReadonlyArray<readonly [string, object, ReadonlyArray<unknown>]>;
+}
+
+/** The models a file exports that an Api serves, or why it could not be loaded. */
+const load = (path: string): Promise<Loaded | undefined> =>
+  import(path).then(
+    (module: Record<string, unknown>) => ({
+      models: Object.entries(module).flatMap(([name, model]) => {
+        if (
+          typeof model !== "function" ||
+          typeof (model as { modelName?: unknown }).modelName !== "string" ||
+          !Array.isArray((model as { aggregates?: unknown }).aggregates)
+        )
+          return [];
+        const apis = Object.values(module).filter(
+          (value) => typeof value === "function" && (value as { model?: unknown }).model === model,
+        );
+        return apis.length === 0 ? [] : [[name, model, apis] as const];
+      }),
+    }),
+    // A variant that is no model any more, as one whose events no command records.
+    () => undefined,
+  );
+
+it.effect(
+  "a proof and a search agree on every fixture model written a little otherwise",
+  () =>
+    Effect.gen(function* () {
+      fs.mkdirSync(made, { recursive: true });
+      const files = fs
+        .readdirSync(dir)
+        .filter((name) => name.endsWith(".ts"))
+        .sort();
+      const wrong: Array<string> = [];
+      const stands: Record<string, string> = {};
+      let proved = 0;
+      let broken = 0;
+      const judged = yield* Effect.forEach(
+        files,
+        (file) =>
+          Effect.gen(function* () {
+            const whole = yield* Effect.promise(() => load(new URL(file, dir).pathname));
+            if (whole === undefined || whole.models.length === 0) return [];
+            const source = fs.readFileSync(new URL(file, dir), "utf8");
+            const out: Array<readonly [string, string, ReadonlyArray<string>]> = [];
+            const all = variants(source, EACH, seedOf(file));
+            for (let at = 0; at < all.length; at++) {
+              const variant = all[at]!;
+              const name = file.replace(/\.ts$/, `.${at}.ts`);
+              const path = new URL(name, made);
+              // A file beside the fixtures is one directory further from what it imports.
+              fs.writeFileSync(path, variant.source.replaceAll(' from "./', ' from "../'));
+              const loaded = yield* Effect.promise(() => load(path.pathname));
+              for (const [model, value, apis] of loaded?.models ?? []) {
+                const check = (proofs: boolean) =>
+                  Native.check(value as never, {
+                    source: path,
+                    apis: apis as never,
+                    limit: LIMIT,
+                    proofs,
+                  }).pipe(
+                    Effect.catchTag("NativeError", (error) =>
+                      Effect.succeed({ failed: error.reason } as const),
+                    ),
+                  );
+                const proof = yield* check(true);
+                const search = yield* check(false);
+                const key = `${file} ${model} (${variant.what})`;
+                if ("failed" in proof || "failed" in search) {
+                  // What one refuses to read the other refuses too.
+                  out.push([
+                    key,
+                    "failed" in proof ? "not read" : "read",
+                    "failed" in proof === "failed" in search
+                      ? []
+                      : [`${key}: only one of the two runs reads it`],
+                  ]);
+                  continue;
+                }
+                const found = new Map(search.rules.map((rule) => [rule.name, rule]));
+                const disagree = proof.rules.flatMap((rule) => {
+                  const other = found.get(rule.name);
+                  return rule.standing === "proved" && other?.standing === "broken"
+                    ? [
+                        `${key} ${rule.name}: proved, and a search breaks it by ${(other.trace ?? []).map((step) => step.trim()).join(" ; ")}`,
+                      ]
+                    : [];
+                });
+                // A search cut short stops wherever its workers had got to: of one that did
+                // not end, only what was proved is the same every time.
+                const ended = proof.complete && search.complete;
+                out.push([
+                  key,
+                  proof.rules
+                    .map((rule) =>
+                      ended || rule.standing === "proved" ? letter[rule.standing] : ".",
+                    )
+                    .join(""),
+                  disagree,
+                ]);
+              }
+            }
+            return out;
+          }),
+        { concurrency: 4 },
+      );
+      for (const [key, stood, disagree] of judged.flat()) {
+        stands[key] = stood;
+        wrong.push(...disagree);
+        proved += stood.split("p").length - 1;
+        broken += stood.split("b").length - 1;
+      }
+      expect(wrong, "a proof says one thing and a search another").toEqual([]);
+      if (written !== undefined) {
+        if (process.env.UPDATE_STANDINGS === "1")
+          fs.writeFileSync(written, `${JSON.stringify(stands, null, 2)}\n`);
+        expect(stands, "set UPDATE_STANDINGS=1 to write down how the rules now stand").toEqual(
+          JSON.parse(fs.readFileSync(written, "utf8")),
+        );
+      }
+      // Enough of them are proved, and enough broken, for both to have been tried.
+      expect(proved).toBeGreaterThan(300);
+      expect(broken).toBeGreaterThan(300);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  1_800_000,
+);

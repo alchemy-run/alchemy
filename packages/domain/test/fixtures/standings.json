@@ -130,7 +130,7 @@
     "NoGarageIsKeptEmpty": "checked",
     "AFullGarageWasNoticed": "checked",
     "NoGarageHoldsTwo": "broken",
-    "models reached": 76
+    "models reached": 140
   },
   "Forget.Patrons": {
     "WhoAskedIsForgotten": "checked",
@@ -141,7 +141,7 @@
     "NoPatronIsLeftQueued": "checked",
     "NoHallSeatsTwo": "checked",
     "AHallThatHadPatronsSeatedOne": "broken",
-    "models reached": 42
+    "models reached": 111
   },
   "Funnel.Funnel": {
     "PurseNeverOverdrawn": "broken",
@@ -307,7 +307,7 @@
     "BestIsAtLeastNow": "checked",
     "EverySaleHasAReceipt": "checked",
     "TakingsNeverFall": "broken",
-    "models reached": 222
+    "models reached": 630
   },
   "Meter.Meters": {
     "NeverOverTheCapInAll": "broken",
@@ -620,6 +620,12 @@
     "CrateDrawsNoMoreThanFills": "proved",
     "CrateFilledNoMoreThanPurseDrawn": "checked"
   },
+  "Stalls.Stalls": {
+    "EveryHorseIsInEveryBarn": "broken",
+    "EveryBarnHoldsEveryHorse": "broken",
+    "NoBarnIsCountedBelowNothing": "proved",
+    "models reached": 37
+  },
   "Stride.Strides": {
     "Stride.NeverOnFive": "checked",
     "Stride.NeverBehind": "proved",
@@ -656,7 +662,7 @@
     "NoGuestIsLeftWaiting": "checked",
     "NoHallSeatsTwo": "checked",
     "AHallThatHadGuestsSeatedOne": "broken",
-    "models reached": 42
+    "models reached": 111
   },
   "Vault.Vault": {
     "ASlipForEveryDeposit": "proved",
