@@ -2,6 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import * as DomainEffectUI from "@alchemy.run/domain/EffectUI";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,6 +17,7 @@ import * as Redacted from "effect/Redacted";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
   Command,
@@ -212,6 +214,77 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
       );
       expect(yield* run(matched.effect)).toBe("failed:Rejected:page:3");
     }).pipe(Effect.provide(Client)),
+  );
+
+  it.live("reads call-time services from commands, queries, pages and view streams", () =>
+    Effect.gen(function* () {
+      const account = Context.Reference<string>("EffectUI/Account", {
+        defaultValue: () => "default",
+      });
+      const seen: Array<[string, string]> = [];
+      const headers = Layer.succeed(DomainEffectUI.CommandHeaders, {
+        get: (name) =>
+          Effect.map(account, (value) => {
+            seen.push([name, value]);
+            return { "x-account": value };
+          }),
+      });
+      const layer = Mixed.layer.pipe(
+        Layer.provide(Layer.merge(headers, Layer.succeed(account, "build"))),
+      );
+      const input = { counterId: target };
+      yield* mixed(
+        layer,
+        Effect.gen(function* () {
+          const count = yield* Mixed.Count;
+          const rows = yield* Mixed.Rows;
+          const total = yield* Mixed.Total;
+          yield* Mixed.Increment.make({ input: { ...input, amount: 1 } }).effect.pipe(
+            Effect.provideService(account, "command"),
+          );
+          yield* count({ input }).pipe(Effect.provideService(account, "query"));
+          yield* rows({ input }, Option.none()).pipe(Effect.provideService(account, "page"));
+          yield* total({ key: target }).pipe(
+            Stream.runHead,
+            Effect.provideService(account, "view"),
+          );
+          yield* count({ input });
+        }),
+      );
+      expect(seen).toEqual([
+        ["Increment", "command"],
+        ["Count", "query"],
+        ["Rows", "page"],
+        ["Total", "view"],
+        ["Count", "build"],
+      ]);
+    }),
+  );
+
+  it.live("never falls back to the closed command layer scope", () =>
+    Effect.gen(function* () {
+      const scopes: Array<Option.Option<Scope.Scope>> = [];
+      const headers = Layer.succeed(DomainEffectUI.CommandHeaders, {
+        get: () =>
+          Effect.map(Effect.serviceOption(Scope.Scope), (scope) => {
+            scopes.push(scope);
+            return {};
+          }),
+      });
+      const services = yield* Layer.build(Counter.layer.pipe(Layer.provide(headers))).pipe(
+        Effect.scoped,
+      );
+      const increment = Context.get(services, Counter.Increment);
+      const invoke = (context: Context.Context<never>) =>
+        increment({ input: { counterId: target, amount: 1 } }).pipe(
+          Effect.updateContext((_: Context.Context<never>) => context),
+        );
+      const scope = yield* Effect.scope;
+      yield* invoke(Context.empty());
+      yield* invoke(Context.make(Scope.Scope, scope));
+      expect(scopes[0]).toEqual(Option.none());
+      expect(Option.getOrThrow(scopes[1]!)).toBe(scope);
+    }).pipe(Effect.scoped, Effect.provide(Client)),
   );
 
   it.live("keeps transport uncertainty and reads headers on each call", () =>
