@@ -6733,6 +6733,71 @@ describe("binding changes across a cycle", { tags: ["unit", "local"] }, () => {
     }),
   );
 
+  // A provider that compares its bindings, as a Cloudflare Worker hashes them,
+  // must not be handed bindings it can't read yet: it would plan an update for
+  // a member that has none. And what it decides from them once they are read
+  // has to reach the members that read it.
+  const compared = (generation: string, string = "a") =>
+    Effect.gen(function* () {
+      const pool = yield* BindingTarget("Pool", { name: "pool", string, comparesBindings: true });
+      const host = yield* Function("Host", { name: "host", env: { GEN: pool.env.GEN } });
+      yield* pool.bind("Entity", { env: { GEN: generation, HOST: host.functionArn } });
+    });
+
+  test.provider("an unchanged cycle plans nothing when a member compares its bindings", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.deploy(compared("1"));
+      const plan = yield* stack.plan(compared("1"));
+      expect(plan.resources.Pool.action).toBe("noop");
+      expect(plan.resources.Host.action).toBe("noop");
+    }),
+  );
+
+  test.provider("a binding-only change updates a member that compares its bindings", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.deploy(compared("1"));
+      const plan = yield* stack.plan(compared("2"));
+      expect(plan.resources.Pool.action).toBe("update");
+      expect(plan.resources.Host.action).toBe("update");
+    }),
+  );
+
+  test.provider(
+    "a member updated by its props and its bindings at once hands on what its bindings change",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.deploy(compared("1", "a"));
+        const plan = yield* stack.plan(compared("2", "b"));
+        expect(plan.resources.Pool.action).toBe("update");
+        expect(plan.resources.Host.action).toBe("update");
+      }),
+  );
+
+  // Member reads Peer, and Peer binds what Member returns. Member's bindings
+  // ask for its replacement, which leaves what Peer binds, and so Member's own
+  // props, unknown: the replacement has to stand without them.
+  test.provider(
+    "a replacement a member's bindings ask for stands when its props can't be read",
+    (stack) =>
+      Effect.gen(function* () {
+        const program = (replace: string) =>
+          Effect.gen(function* () {
+            const peer = yield* BindingTarget("Peer", { name: "peer" });
+            const member = yield* BindingTarget("Member", {
+              name: "member",
+              string: peer.string,
+              replacesOnBound: "REPLACE",
+            });
+            yield* peer.bind("Member", { env: { MEMBER: member.string } });
+            yield* member.bind("Settings", { env: { REPLACE: replace } });
+          });
+        yield* stack.deploy(program("1"));
+        const plan = yield* stack.plan(program("2"));
+        expect(plan.resources.Member.action).toBe("replace");
+        expect(plan.resources.Peer.action).toBe("update");
+      }),
+  );
+
   test.provider("a binding-only change crosses every binding of the cycle", (stack) =>
     Effect.gen(function* () {
       const program = (generation: string) =>

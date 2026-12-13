@@ -899,8 +899,9 @@ const makePlan = <A>(
        */
       readonly extent: string;
       /**
-       * The persisted bindings of a settled resource, for comparing them once
-       * the peers of its cycle are known.
+       * The persisted bindings of a cycle member whose first pass couldn't
+       * read the data bound to it, for comparing them once the peers of its
+       * cycle are known.
        */
       readonly oldBindings?: ResourceBinding[];
       /** The replacement its provider asked for. */
@@ -945,12 +946,16 @@ const makePlan = <A>(
         // registration-order flips (or on legacy unsorted state).
         const oldBindings = dedupeBindings(oldState.bindings ?? []);
         const bindings = stack.bindings[resource.FQN] ?? [];
-        // A cycle member's bindings hold its peers' outputs: they stay
-        // unresolved, and are left out of the comparison, until those are known.
+        // A cycle member's bindings hold its peers' outputs, which its first
+        // pass can't read, and a provider can't tell unread bindings from
+        // changed ones. So that pass hands it the bindings it persisted, and
+        // compares its props alone; `settle` compares the bindings once the
+        // peers are known, and plans again a member whose bound data changed.
         const blind = peers !== undefined && peers.exposures === undefined;
-        const newBindings = dedupeBindings(
-          blind ? bindings : yield* resolveInput(bindings, undefined, peers),
-        );
+        const newBindings = blind
+          ? oldBindings
+          : dedupeBindings(yield* resolveInput(bindings, undefined, peers));
+        const unread = blind ? { oldBindings } : {};
 
         const diff = yield* provider.diff
           ? provider
@@ -986,16 +991,13 @@ const makePlan = <A>(
               nothing;
 
         if (diff == null) {
-          if (
-            havePropsChanged(oldProps, props) ||
-            (!blind && haveBindingsChanged(oldBindings, newBindings))
-          ) {
+          if (havePropsChanged(oldProps, props) || haveBindingsChanged(oldBindings, newBindings)) {
             // the props have changed but the provider did not provide any hints as to what is stable
             // so we must assume everything has changed
-            return surviving;
+            return { ...surviving, ...unread };
           }
         } else if (diff.action === "update") {
-          return surviving;
+          return { ...surviving, ...unread };
         } else if (diff.action === "replace") {
           return { ...nothing, replace: diff };
         }
@@ -1022,7 +1024,7 @@ const makePlan = <A>(
           oldState.status === "replaced"
         ) {
           // we can safely return the attributes if we know they have stabilized
-          return { value: oldState.attr, extent: "settled", oldBindings };
+          return { value: oldState.attr, extent: "settled", ...unread };
         } else {
           // we must assume the resource doesn't exist if it hasn't stabilized
           return nothing;
@@ -1059,14 +1061,17 @@ const makePlan = <A>(
      * The exposure of every member of a cycle.
      *
      * A member's first pass cannot see the data bound to it, since that holds
-     * its peers' outputs. So a member that settled is compared again with its
-     * peers known, and the ones that turn out to have changed stop exposing
-     * what they persisted, which may in turn change the members that read
-     * them, until nothing more does. Without this a pool whose bound env
-     * changed keeps handing the env it persisted to the host that runs it.
+     * its peers' outputs. So a member whose bound data differs from what it
+     * persisted is compared again with its peers known, and exposes what that
+     * comparison leaves of its attributes, which may in turn change the
+     * members that read it, until nothing more does. Without this a pool whose
+     * bound env changed keeps handing the env it persisted to the host that
+     * runs it.
      */
     interface Settled {
       readonly exposures: ReadonlyMap<string, unknown>;
+      /** The replacements members' providers asked for with their peers known. */
+      readonly replaces: ReadonlyMap<string, ReplaceDiff>;
       /** Actions whose first pass reused an output an input of which changed. */
       readonly reruns: ReadonlySet<string>;
     }
@@ -1094,6 +1099,7 @@ const makePlan = <A>(
               nodes.map((node, i) => [node.src.FQN, first[i].extent]),
             );
             const reruns = new Set<string>();
+            const replaces = new Map<string, ReplaceDiff>();
             const expose = (node: Output.ResourceExpr<any, any>) =>
               isAction(node.src)
                 ? Effect.map(planAction(node.src, peers), (plan) => exposeAction(node, plan))
@@ -1124,7 +1130,8 @@ const makePlan = <A>(
               const changing = new Set<string>();
               suspects.forEach((node, i) => {
                 const fqn: string = node.src.FQN;
-                const { extent } = exposed[i];
+                const { extent, replace } = exposed[i];
+                if (replace) replaces.set(fqn, replace);
                 if (extent === extents.get(fqn)) return;
                 extents.set(fqn, extent);
                 exposures.set(fqn, exposed[i].value);
@@ -1139,7 +1146,7 @@ const makePlan = <A>(
                   ),
               );
             }
-            return { exposures, reruns } satisfies Settled;
+            return { exposures, reruns, replaces } satisfies Settled;
           }),
         );
         settledCycles.set(members, settling);
@@ -2020,9 +2027,12 @@ const makePlan = <A>(
       // The props above hold what a cycle's members settle on, which a
       // member's own replacement can leave unresolved: the peers it reads
       // change because it does. A provider can't compare unresolved props, so
-      // the replacement it asked for over its peers' first pass stands.
-      const replace = combinedCycles.has(fqn)
-        ? (yield* firstPass(Output.of(resource) as Output.ResourceExpr<any, any>)).replace
+      // the replacement it asked for, with its peers at their first pass or
+      // once `settle` knew them, stands.
+      const cycle = combinedCycles.get(fqn);
+      const replace = cycle
+        ? ((yield* settle(cycle)).replaces.get(fqn) ??
+          (yield* firstPass(Output.of(resource) as Output.ResourceExpr<any, any>)).replace)
         : undefined;
 
       const diff = modeSwitched
