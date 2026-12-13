@@ -1056,6 +1056,40 @@ importers:
         specifier: 'catalog:'
         version: 8.3.8(@types/node@26.6.5)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.50.0)(tsx@4.23.15)(yaml@2.9.1)
 
+  demos/event-storming:
+    dependencies:
+      '@remotion/bundler':
+        specifier: 'catalog:'
+        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.34))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.34)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@remotion/cli':
+        specifier: 'catalog:'
+        version: 4.0.535(@swc/helpers@0.5.23)(cssnano@9.9.0(postcss@8.5.34))(csso@5.0.5)(lightningcss@1.33.0)(postcss@8.5.34)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(supports-color@10.2.2)(typescript@7.1.0-beta)
+      '@remotion/google-fonts':
+        specifier: 'catalog:'
+        version: 4.0.535(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@remotion/renderer':
+        specifier: 'catalog:'
+        version: 4.0.535(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
+      remotion:
+        specifier: 'catalog:'
+        version: 4.0.535(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      shiki:
+        specifier: 'catalog:'
+        version: 4.5.0
+    devDependencies:
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.0)
+
   examples/archil-sandbox:
     dependencies:
       '@alchemy.run/archil':
