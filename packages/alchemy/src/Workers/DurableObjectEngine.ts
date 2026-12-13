@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { type Callbacks, makeCallback } from "../Callback.ts";
+import { RpcCallError } from "../Rpc.ts";
 import type { RuntimeContext } from "../RuntimeContext.ts";
 import {
   CurrentActivity,
@@ -118,9 +119,11 @@ export const makeDurableObjectEngine = <Host, State>(
                   executionId: options.parent.executionId,
                 }
               : null;
-            const stub = yield* stubOf(workflow._tag, options.executionId);
+            const encodedPayload = JSON.stringify(payload);
+            const encodedParent = JSON.stringify(parent);
             const result = yield* call<string | null>(
-              stub.start(options.executionId, JSON.stringify(payload), JSON.stringify(parent)),
+              stubOf(workflow._tag, options.executionId),
+              (stub) => stub.start(options.executionId, encodedPayload, encodedParent),
             );
             if (options.discard) return undefined;
             return result === null
@@ -130,26 +133,23 @@ export const makeDurableObjectEngine = <Host, State>(
 
         poll: (workflow, executionId) =>
           Effect.gen(function* () {
-            const stub = yield* stubOf(workflow._tag, executionId);
             const polled = yield* call<{
               readonly started: boolean;
               readonly result: string | null;
-            }>(stub.poll());
+            }>(stubOf(workflow._tag, executionId), (stub) => stub.poll());
             if (!polled.started) return Option.none();
             if (polled.result === null) return Option.some(Workflow.Suspended.make({}));
             return Option.some(yield* decodeResult(workflow as AnyWorkflow, polled.result));
           }),
 
         interrupt: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) => call(stub.interrupt())),
+          call(stubOf(workflow._tag, executionId), (stub) => stub.interrupt()),
 
         interruptUnsafe: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) =>
-            call(stub.interruptUnsafe()),
-          ),
+          call(stubOf(workflow._tag, executionId), (stub) => stub.interruptUnsafe()),
 
         resume: (workflow, executionId) =>
-          Effect.flatMap(stubOf(workflow._tag, executionId), (stub) => call(stub.resume())),
+          call(stubOf(workflow._tag, executionId), (stub) => stub.resume()),
 
         // An activity's result is stored the first time it completes and
         // replayed on every run after that.
@@ -220,8 +220,9 @@ export const makeDurableObjectEngine = <Host, State>(
             ) {
               return yield* current.value.complete(options.deferredName, exit);
             }
-            const stub = yield* stubOf(options.workflowName, options.executionId);
-            yield* call(stub.deferredDone(options.deferredName, exit));
+            yield* call(stubOf(options.workflowName, options.executionId), (stub) =>
+              stub.deferredDone(options.deferredName, exit),
+            );
           }),
 
         // A clock keeps the due time it was first given, however many times
@@ -597,12 +598,20 @@ const reportDefects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /**
  * Call an execution's Durable Object. Every method is idempotent, so a call
  * that fails in transit (an instance resetting, or still running the previous
- * script during a deploy) is retried for about a minute.
+ * script during a deploy) is retried for about a minute. Acquire a fresh stub
+ * for each attempt: native exceptions can permanently break the previous one.
+ * Explicit native overloads must escape without sending more requests.
  */
-const call = <A = void>(effect: Effect.Effect<unknown, unknown>): Effect.Effect<A> =>
-  effect.pipe(
+const call = <A = void>(
+  stub: Effect.Effect<Stub>,
+  invoke: (stub: Stub) => Effect.Effect<unknown, unknown>,
+): Effect.Effect<A> =>
+  stub.pipe(
+    Effect.flatMap(invoke),
     Effect.catchDefect((defect) => Effect.fail(defect)),
     Effect.retry({
+      while: (error) =>
+        !isOverloaded(error) && !(error instanceof RpcCallError && isOverloaded(error.cause)),
       schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
       times: 35,
     }),
@@ -613,6 +622,8 @@ const call = <A = void>(effect: Effect.Effect<unknown, unknown>): Effect.Effect<
         : Effect.succeed(value as A),
     ),
   );
+
+const isOverloaded = Schema.is(Schema.Struct({ overloaded: Schema.Literal(true) }));
 
 interface Stub {
   readonly [method: string]: (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown, unknown>;
