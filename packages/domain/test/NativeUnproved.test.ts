@@ -221,6 +221,10 @@ it.effect(
         "the rules proved allow that state: it need not be one that is reached",
       ]);
 
+      // Each rule names the command that it is not shown to keep, not another rule's.
+      expect(why.NoOrderIsHeld?.[0]).toBe("Hold is not shown to keep it");
+      expect(why.OnlyBigOrdersAreHeld?.[0]).toBe("Hold is not shown to keep it");
+
       // An aggregate whose state a proof does not read names the field.
       const language = yield* Effect.promise(() => import("./fixtures/Language.model.ts"));
       const read = yield* Native.check(language.Language, {

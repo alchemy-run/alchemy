@@ -49,6 +49,7 @@ QUICK = [
     "test/NativeNumbers.test.ts",
     "test/NativeLanguage.test.ts",
     "test/NativeUnproved.test.ts",
+    "test/NativeMutants.test.ts",
 ]
 
 
