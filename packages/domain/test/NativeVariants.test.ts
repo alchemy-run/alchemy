@@ -3,10 +3,12 @@ import * as Native from "@alchemy.run/domain/Native";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { generate } from "../bench/corpus/gen.ts";
 import { variants } from "./support/variants.ts";
 
-// Every fixture model, written a little otherwise several times over, and each of those
-// checked twice: once with proofs, once by a search alone. Nobody wrote these models, so
+// Every fixture model, and a number of models written at random from a seed, each as it is
+// and written a little otherwise several times over, and each of those checked twice: once
+// with proofs, once by a search alone. Nobody wrote these models, so
 // nothing here says how a rule of one should stand. What is held is that the two agree: a
 // rule a proof settles is one no search breaks. And how each rule stood is written down, so
 // a proof that is lost, or one that is newly had, is seen.
@@ -27,6 +29,8 @@ const written =
     : undefined);
 /** How far a search of one goes. */
 const LIMIT = 20_000;
+/** How many models are written at random, beside the fixtures: seeds from one up. */
+const GENERATED = 20;
 
 const seedOf = (name: string) => {
   let hash = 2166136261;
@@ -74,23 +78,29 @@ it.effect(
   () =>
     Effect.gen(function* () {
       fs.mkdirSync(made, { recursive: true });
-      const files = fs
+      // Each file by its name: where it is, and what it says. A model written at random
+      // is nowhere until it is written beside the variants.
+      const files: Array<readonly [string, string, string | undefined]> = fs
         .readdirSync(dir)
         .filter((name) => name.endsWith(".ts"))
-        .sort();
+        .sort()
+        .map((name) => [name, fs.readFileSync(new URL(name, dir), "utf8"), "./"] as const);
+      for (let seed = 1; seed <= GENERATED; seed++) {
+        const { source, meta } = generate(seed);
+        files.push([`${meta.model}.model.ts`, source, undefined]);
+      }
       const wrong: Array<string> = [];
       const stands: Record<string, string> = {};
       let proved = 0;
       let broken = 0;
       const judged = yield* Effect.forEach(
         files,
-        (file) =>
+        ([file, source]) =>
           Effect.gen(function* () {
-            const whole = yield* Effect.promise(() => load(new URL(file, dir).pathname));
-            if (whole === undefined || whole.models.length === 0) return [];
-            const source = fs.readFileSync(new URL(file, dir), "utf8");
             const out: Array<readonly [string, string, ReadonlyArray<string>]> = [];
-            const all = variants(source, EACH, seedOf(file));
+            // The file as it was written comes first: a file with no model an Api serves
+            // has none written otherwise either.
+            const all = [{ what: "as written", source }, ...variants(source, EACH, seedOf(file))];
             for (let at = 0; at < all.length; at++) {
               const variant = all[at]!;
               const name = file.replace(/\.ts$/, `.${at}.ts`);
@@ -98,6 +108,7 @@ it.effect(
               // A file beside the fixtures is one directory further from what it imports.
               fs.writeFileSync(path, variant.source.replaceAll(' from "./', ' from "../'));
               const loaded = yield* Effect.promise(() => load(path.pathname));
+              if (at === 0 && (loaded?.models.length ?? 0) === 0) return out;
               for (const [model, value, apis] of loaded?.models ?? []) {
                 const check = (proofs: boolean) =>
                   Native.check(value as never, {
@@ -125,6 +136,8 @@ it.effect(
                   continue;
                 }
                 const found = new Map(search.rules.map((rule) => [rule.name, rule]));
+                // The engine looks at what it proved again, and says so where it was wrong.
+                const refuted = (proof.refuted ?? []).map((text) => `${key}: ${text}`);
                 const disagree = proof.rules.flatMap((rule) => {
                   const other = found.get(rule.name);
                   return rule.standing === "proved" && other?.standing === "broken"
@@ -143,7 +156,7 @@ it.effect(
                       ended || rule.standing === "proved" ? letter[rule.standing] : ".",
                     )
                     .join(""),
-                  disagree,
+                  [...refuted, ...disagree],
                 ]);
               }
             }

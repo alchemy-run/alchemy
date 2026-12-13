@@ -32,6 +32,7 @@ it.effect(
         proofs: true,
       });
       expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
       expect(said(report)).toEqual({
         "Basket.CountIsNotBelowNothing": "proved",
         "Basket.EveryItemIsAbove": "proved",
@@ -57,6 +58,7 @@ it.effect(
         proofs: true,
       });
       expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
       expect(said(report)).toEqual({
         "Face.StaysOnTheFace": "proved",
         "Face.LeftIsWithinFive": "proved",
@@ -81,6 +83,7 @@ it.effect(
         proofs: true,
       });
       expect(report.unread ?? []).toEqual([]);
+      expect(report.refuted ?? []).toEqual([]);
       expect(Object.fromEntries(report.rules.map((rule) => [rule.name, rule.standing]))).toEqual({
         // Each held of no horse and no barn, and the first horse stabled does not break it:
         // the second does. Taken as held of another horse that is not there, each was proved.

@@ -907,7 +907,7 @@ export interface Report {
   /** What the engine searched, for the rules no proof settled. */
   readonly search: Omit<
     Native.Report,
-    "rules" | "unread" | "left" | "tried" | "assumed" | "questions"
+    "rules" | "unread" | "left" | "tried" | "assumed" | "questions" | "refuted"
   >;
   /** Code the engine did not run: the report says nothing of it. */
   readonly unread: ReadonlyArray<string>;
@@ -946,6 +946,7 @@ export const report = (
       left,
       tried: _tried,
       assumed,
+      refuted,
       questions: _questions,
       ...search
     } = yield* Native.check(model, {
@@ -992,6 +993,8 @@ export const report = (
         // Code the engine did not run is code nothing was said of: a pass would say more
         // than was checked.
         ...(unread ?? []).map((what) => `not run: ${what}`),
+        // A proof a search broke: the rule stands broken, and the proof was the engine's fault.
+        ...(refuted ?? []),
         ...required(rules, require),
         ...unlocked.reasons,
       ],

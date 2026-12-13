@@ -44,8 +44,12 @@ interface Judged {
   readonly wrong: ReadonlyArray<string>;
   /** The rules left checked that do not say why they are not proved. */
   readonly silent?: ReadonlyArray<string>;
-  /** How each rule stands, and how many models a search that ended went through. */
-  readonly stands?: Record<string, string | number>;
+  /**
+   * Everything the engine says of the model that is the same every time: how each rule
+   * stands and why one is not proved, how many models a search that ended went through,
+   * and what it did not run, left out or took for granted.
+   */
+  readonly stands?: Record<string, string | number | ReadonlyArray<string>>;
   readonly judged: number;
   /** The sequences the engine reported that the real model was sent, and how each ended. */
   readonly replayed: ReadonlyArray<string>;
@@ -154,6 +158,7 @@ it.effect(
           }
           // What it searched through to the end, with nothing left unrun, is all its values reach.
           const whole = report.complete && (report.unread ?? []).length === 0;
+          const refuted = (report.refuted ?? []).map((text) => `${id}: ${text}`);
           const wrong = report.rules.flatMap((rule) => {
             const broke = real.broken.get(rule.name);
             if (broke && (rule.standing === "proved" || (rule.standing === "checked" && whole))) {
@@ -193,12 +198,34 @@ it.effect(
           const silent = report.rules
             .filter((rule) => rule.standing === "checked" && rule.unproved === undefined)
             .map((rule) => `${id} ${rule.name}`);
-          const stands: Record<string, string | number> = Object.fromEntries(
-            report.rules.map((rule) => [rule.name, rule.standing]),
-          );
+          // Why a rule is not proved is its first line: what follows is an example the
+          // solver picked, and another solver picks another.
+          const first = (text: string) => text.split("\n")[0]!;
+          const stands: Record<string, string | number | ReadonlyArray<string>> =
+            Object.fromEntries(
+              report.rules.map((rule) => [
+                rule.name,
+                rule.unproved === undefined
+                  ? rule.standing
+                  : `${rule.standing}: ${first(rule.unproved)}`,
+              ]),
+            );
           // A search cut short stops wherever its workers had got to: only one that ended is counted.
           if (report.complete) stands["models reached"] = report.states;
-          out.push({ model: id, wrong, silent, stands, judged: real.judged.size, replayed });
+          if ((report.unread ?? []).length > 0) stands["not run"] = [...report.unread!].sort();
+          if ((report.left ?? []).length > 0) stands["left out"] = [...report.left!].sort();
+          if ((report.assumed ?? []).length > 0)
+            stands["taken for granted"] = report
+              .assumed!.map((text) => first(text).split(", from ")[0]!)
+              .sort();
+          out.push({
+            model: id,
+            wrong: [...refuted, ...wrong],
+            silent,
+            stands,
+            judged: real.judged.size,
+            replayed,
+          });
         }
       }
       expect(

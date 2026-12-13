@@ -274,6 +274,13 @@ export interface Report {
    */
   readonly assumed?: ReadonlyArray<string>;
   /**
+   * The rules a proof settled that a search then broke. Every proved rule is
+   * looked at again by a short search of its own: one it breaks stands
+   * `broken`, with the commands that break it, and is named here. A proof
+   * that is right is never here, so anything here is a fault of the engine.
+   */
+  readonly refuted?: ReadonlyArray<string>;
+  /**
    * What a search sends: each command a caller can send, with the values tried
    * for each field of its input, and who sends them.
    */

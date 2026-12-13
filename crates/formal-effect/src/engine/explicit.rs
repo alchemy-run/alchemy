@@ -2382,6 +2382,7 @@ impl Engine for Explicit {
             },
             left: model.left.clone(),
             assumed: Vec::new(),
+            refuted: Vec::new(),
             questions: None,
             tried: serde_json::Value::Null,
         }

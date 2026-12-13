@@ -552,6 +552,9 @@ pub struct Report {
     /// What the proofs took for granted, where one leans on it and it is not shown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assumed: Vec<String>,
+    /// The rules a proof settled that a search then broke: each stands `broken`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refuted: Vec<String>,
     /// What a search sends: each command a caller can send with the values tried for each
     /// of its fields, and who sends them.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]

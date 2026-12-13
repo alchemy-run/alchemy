@@ -192,6 +192,31 @@ fn main() {
         }
         _ => engine.check(&model),
     };
+    // A proof is looked at again. A short search of its own is run for the rules a proof
+    // settled, which the search above was told not to look for: a proof that is right loses
+    // nothing by it, and one that is wrong is said to be, with the commands that break the
+    // rule. It is what a prover is held to by a model checker beside it.
+    let mut refuted = Vec::new();
+    if model.open && proved.iter().any(|held| *held) {
+        model.settled = proved.iter().map(|held| !*held).collect();
+        model.relevant = None;
+        model.limit = model.limit.min(SECOND_LOOK);
+        let again = engine::named(None).map(|explicit| explicit.check(&model)).ok();
+        lap("looked again");
+        for (at, found) in again.iter().flat_map(|again| again.rules.iter().enumerate()) {
+            if !proved.get(at).copied().unwrap_or(false) || found.standing != "broken" {
+                continue;
+            }
+            if let Some(rule) = report.rules.get_mut(at) {
+                rule.standing = "broken";
+                rule.trace = found.trace.clone();
+                refuted.push(format!(
+                    "{} was proved, and a search breaks it: the proof is wrong, and that is a fault of the engine to report",
+                    rule.name
+                ));
+            }
+        }
+    }
     for (rule, proved) in report.rules.iter_mut().zip(proved) {
         // A proof stands whatever a search could run: what it says of a rule it could not
         // run is not said of one that is proved.
@@ -252,6 +277,7 @@ fn main() {
         }
     }
     report.tried = tried;
+    report.refuted = refuted;
     report.assumed = assumed;
     if request.proofs {
         report.questions = Some(model::Questions {
@@ -262,6 +288,9 @@ fn main() {
     lap("done");
     println!("{}", serde_json::to_string(&report).unwrap());
 }
+
+/// How many models the search that looks at proved rules again holds, at most.
+const SECOND_LOOK: usize = 2_000;
 
 fn fail(reason: &str) -> ! {
     println!("{}", serde_json::json!({ "failed": reason }));

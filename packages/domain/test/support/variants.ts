@@ -21,6 +21,13 @@ const SWAPS: ReadonlyArray<readonly [string, string]> = [
   [".some(", ".every("],
   ["true", "false"],
   ["false", "true"],
+  // What a schema lets through: a whole number made any number, a bound made to take its end.
+  ["Schema.Int", "Schema.Number"],
+  ["Schema.Number", "Schema.Int"],
+  ["Schema.isGreaterThan(", "Schema.isGreaterThanOrEqualTo("],
+  ["Schema.isGreaterThanOrEqualTo(", "Schema.isGreaterThan("],
+  ["Schema.isLessThan(", "Schema.isLessThanOrEqualTo("],
+  ["Schema.isLessThanOrEqualTo(", "Schema.isLessThan("],
 ];
 
 /** The same numbers every run: a generator seeded with one number. */
@@ -63,7 +70,7 @@ const sites = (lines: ReadonlyArray<string>): Array<Site> => {
     if (said || trimmed.startsWith("import ") || trimmed === "") return;
     const code = line.split(" // ")[0]!;
     for (const [old, made] of SWAPS) {
-      const word = /^\w+$/.test(old);
+      const word = /^[\w.]+$/.test(old);
       for (let column = code.indexOf(old); column !== -1; column = code.indexOf(old, column + 1)) {
         if (quoted(code, column)) continue;
         if (
