@@ -183,6 +183,13 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
           expect(Option.isNone(yield* vault.open(Name, card!.name!))).toBe(true);
           // Another subject's key is untouched.
           expect(yield* api.WhoIs({ id: "c-2" })).toEqual({ name: "Alex" });
+
+          // A command that arrives after the shred is refused, and nothing of it is stored.
+          const late = yield* (yield* Customer)
+            .send(new Rename({ id: "c-1", name: Name.plain("c-1", "Sammy") }))
+            .pipe(Effect.exit);
+          expect((dieOf(late) as { readonly _tag?: string })?._tag).toBe("SubjectShredded");
+          expect(yield* storedText("c-1")).toBe(before);
         }).pipe(Effect.provide(peopleOn(platform))),
       );
 
@@ -288,7 +295,11 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
 
       yield* vault.shred("c-1");
       expect(yield* vault.open(Name, sealed)).toEqual(Option.none());
-      // A subject sealed for again gets a new key: what was shredded stays unreadable.
+      // Nothing is sealed for a shredded subject again.
+      const late = yield* vault.seal(Name, "c-1", "Sam").pipe(Effect.flip);
+      expect(late._tag).toBe("SubjectShredded");
+      // Shredded for reuse, it gets a new key: what was shredded stays unreadable.
+      yield* vault.shred("c-1", { reuse: true });
       const again = yield* vault.seal(Name, "c-1", "Sam");
       expect(yield* vault.open(Name, again)).toEqual(Option.some("Sam"));
       expect(yield* vault.open(Name, sealed)).toEqual(Option.none());
@@ -342,6 +353,24 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
         // The events are what they were.
         Story.state(sam, { name: Domain.sealedInTest(Name, sam.id, "Sam") }),
       ),
+    );
+
+    it.effect(
+      "the test Vault seals nothing for a shredded subject, until it is shredded for reuse",
+      () =>
+        Effect.gen(function* () {
+          const vault = yield* Domain.Vault;
+          const before = yield* vault.seal(Name, "c-1", "Sam");
+          expect(before).toEqual(Domain.sealedInTest(Name, "c-1", "Sam"));
+          yield* vault.shred("c-1");
+          expect((yield* vault.seal(Name, "c-1", "Sam").pipe(Effect.flip))._tag).toBe(
+            "SubjectShredded",
+          );
+          yield* vault.shred("c-1", { reuse: true });
+          const after = yield* vault.seal(Name, "c-1", "Sam");
+          expect(yield* vault.open(Name, after)).toEqual(Option.some("Sam"));
+          expect(yield* vault.open(Name, before)).toEqual(Option.none());
+        }).pipe(Effect.provide(Domain.VaultTest)),
     );
   });
 });
