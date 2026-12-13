@@ -77,7 +77,7 @@ const stopOf = (
 ): Extract<StopReason, "stop" | "length" | "toolUse"> =>
   reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
 
-/** Pi's system messages replayed: the prompt text and the tools in effect. */
+/** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
   const text: string[] = [];
   const sections = new Map<string, string>();
@@ -93,16 +93,11 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
       else sections.set(name, section);
     }
   }
-  // Pi's own replay: it writes a changed tool as a removal and an addition in
-  // one message, and applies the removal first.
-  return {
-    prompt: [...text, ...sections.values()].join("\n\n"),
-    tools: getCurrentTools(messages),
-  };
+  return [...text, ...sections.values()].join("\n\n");
 };
 
 const promptOf = (messages: ReadonlyArray<Message>): Prompt.RawInput => {
-  const { prompt } = systemOf(messages);
+  const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
   if (prompt.length > 0) out.push({ role: "system", content: prompt });
   for (const message of messages) {
@@ -305,7 +300,7 @@ const streamWith =
         }
       });
 
-    const { tools } = systemOf(context.messages);
+    const tools = getCurrentTools(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({
