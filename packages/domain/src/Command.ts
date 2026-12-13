@@ -245,8 +245,10 @@ const build = (tag: string, options: Options, rpc: Rpc.Any, annotations: Annotat
  *
  * ### Sending it once
  * Pass a `commandId`, and a resend with the same id returns the first
- * receipt instead of applying the command again. A resend with the same
- * id and another input fails with `CommandIdReused`, and applies nothing.
+ * receipt instead of applying the command again. A rejected command's
+ * resend gets the same rejection, even once the instance would accept it:
+ * send it under a new id to try again. A resend with the same id and
+ * another input fails with `CommandIdReused`, and applies nothing.
  *
  * **Example:** An idempotent send through an Api
  * ```typescript

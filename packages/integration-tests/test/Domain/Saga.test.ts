@@ -230,9 +230,45 @@ const DebitTwiceLive = DebitTwice.toLayer(
   }),
 );
 
+// A step that charges the first wallet that can pay: the second only when the
+// first rejects the debit. The first attempt fails after it charged, and the
+// first wallet is topped up before the step runs again.
+class ChargeEither extends Domain.Saga("ChargeEither", {
+  key: Schema.String,
+  input: { first: Schema.String, second: Schema.String, amount: Schema.Number },
+}) {}
+
+const ChargeEitherLive = ChargeEither.toLayer(
+  Effect.gen(function* () {
+    const wallets = yield* Wallet;
+    return Effect.fn(function* ({ key, first, second, amount }) {
+      yield* Activity.make({
+        name: "charge",
+        error: Flaky,
+        execute: Effect.gen(function* () {
+          yield* wallets.send(new Debit({ id: first, transfer: key, amount })).pipe(
+            Effect.catchTag("Insufficient", () =>
+              wallets.send(new Debit({ id: second, transfer: key, amount })),
+            ),
+            Effect.orDie,
+          );
+          if ((yield* Activity.CurrentAttempt) === 1) {
+            yield* wallets
+              .send(new Refund({ id: first, transfer: "top-up", amount: 100 }), {
+                commandId: "top-up",
+              })
+              .pipe(Effect.orDie);
+            return yield* new Flaky();
+          }
+        }),
+      }).pipe(Activity.retry({ times: 2 }), Effect.orDie);
+    });
+  }),
+);
+
 class Retries extends Domain.Model("Retries", {
   aggregates: [Wallet],
-  sagas: [DebitTwice],
+  sagas: [DebitTwice, ChargeEither],
 }) {}
 
 // A screening saga that asks an external system, and a saga whose step dies.
@@ -498,7 +534,34 @@ describe("Domain.Saga", { tags: ["unit", "local"] }, () => {
   });
 
   it.live("a step that runs again sends the same commands", () =>
-    debitTwice.pipe(Effect.provide(Retries.layer(DebitTwiceLive).pipe(Layer.provide(InMemory)))),
+    debitTwice.pipe(
+      Effect.provide(
+        Retries.layer(Layer.mergeAll(DebitTwiceLive, ChargeEitherLive)).pipe(
+          Layer.provide(InMemory),
+        ),
+      ),
+    ),
+  );
+
+  it.live("a step that runs again after a rejection takes the same branch", () =>
+    Effect.gen(function* () {
+      const wallets = yield* Wallet;
+      const charges = yield* ChargeEither;
+      yield* wallets.send(new Open({ id: "alice", balance: 10 }));
+      yield* wallets.send(new Open({ id: "bob", balance: 100 }));
+      const run = yield* charges.start("c-1", { first: "alice", second: "bob", amount: 40 });
+      yield* run.result;
+      // Charged once, to bob: the retry's debit of alice answers its first
+      // rejection, though alice could pay by then.
+      expect((yield* wallets.get(Wallet.ref("alice"))).balance).toBe(110);
+      expect((yield* wallets.get(Wallet.ref("bob"))).balance).toBe(60);
+    }).pipe(
+      Effect.provide(
+        Retries.layer(Layer.mergeAll(DebitTwiceLive, ChargeEitherLive)).pipe(
+          Layer.provide(InMemory),
+        ),
+      ),
+    ),
   );
 
   // Effect Cluster's own engine, on an in-memory cluster, as its host gives
@@ -506,7 +569,7 @@ describe("Domain.Saga", { tags: ["unit", "local"] }, () => {
   it.live("a step that runs again on Effect Cluster sends the same commands", () =>
     debitTwice.pipe(
       Effect.provide(
-        Retries.layer(DebitTwiceLive).pipe(
+        Retries.layer(Layer.mergeAll(DebitTwiceLive, ChargeEitherLive)).pipe(
           Layer.provide(
             Layer.effect(
               WorkflowEngine.WorkflowEngine,
