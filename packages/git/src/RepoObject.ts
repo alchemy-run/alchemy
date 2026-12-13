@@ -3948,6 +3948,7 @@ export const GitRepoLive = GitRepo.make(
        * it moved.
        */
       let gcSweeps = 0;
+      const gcClock = yield* Clock.Clock;
       type GcNext = { at: number; graceMs: number; reason: string };
       const readJson = <A>(key: string) =>
         getConfig(key).pipe(
@@ -3973,14 +3974,14 @@ export const GitRepoLive = GitRepo.make(
               // A push staging for longer than this has crashed (its rows
               // are reaped by the staging GC); the barrier does not wait.
               `SELECT MIN(started_at) AS at FROM pushes WHERE state = 'staging' AND started_at > ?`,
-              Date.now() - 30 * 60 * 1000,
+              gcClock.currentTimeMillisUnsafe() - 30 * 60 * 1000,
             )
             .pipe(Effect.map((row) => row?.at ?? undefined)),
         databaseSize: () => sql.raw.databaseSize,
         onDeleted: () => {
           gcSweeps++;
         },
-        now: () => Date.now(),
+        now: () => gcClock.currentTimeMillisUnsafe(),
       });
       /** Arms the GC job for `due` (keeps an earlier one). */
       const armGcJob = (due: number) =>
@@ -4072,7 +4073,7 @@ export const GitRepoLive = GitRepo.make(
        */
       const runPruneAlarm = (job: JobRow) =>
         Effect.gen(function* () {
-          const now = Date.now();
+          const now = yield* Clock.currentTimeMillis;
           const due = job.detail === null ? 0 : Number(job.detail);
           if (due > now) {
             yield* armAlarmAt(due);
@@ -4112,7 +4113,7 @@ export const GitRepoLive = GitRepo.make(
           }
           let delay: number | undefined;
           if (state !== undefined) {
-            const outcome = yield* stepGc(options, state, pending, Date.now() + GC_SLICE_MS);
+            const outcome = yield* stepGc(options, state, pending, options.now() + GC_SLICE_MS);
             if (outcome._tag === "continue") {
               yield* setConfig("gc_state", JSON.stringify(state));
               delay = outcome.delayMs;
@@ -4127,14 +4128,17 @@ export const GitRepoLive = GitRepo.make(
           // Due again: the next slice, the next queued delete (retried an
           // hour later while forks hold it), or the next run.
           const after = yield* readJson<GcNext>("gc_next");
-          const candidates = [
-            delay === undefined ? Infinity : Date.now() + delay,
-            ...pending.map((entry) =>
-              Math.max(entry.after, Date.now() + (entry.after <= now ? GC_DELETE_DELAY_MS : 0)),
-            ),
+          const end = yield* Clock.currentTimeMillis;
+          let nextDue = Math.min(
+            delay === undefined ? Infinity : end + delay,
             after?.at ?? Infinity,
-          ];
-          const nextDue = Math.min(...candidates);
+          );
+          for (const entry of pending) {
+            nextDue = Math.min(
+              nextDue,
+              entry.after <= now ? end + GC_DELETE_DELAY_MS : entry.after,
+            );
+          }
           if (nextDue === Infinity) {
             yield* sql.run(`DELETE FROM jobs WHERE kind = 'prune'`);
             return;
@@ -4149,7 +4153,7 @@ export const GitRepoLive = GitRepo.make(
        */
       const finishGcRun = (state: GcRunState) =>
         Effect.gen(function* () {
-          const now = Date.now();
+          const now = yield* Clock.currentTimeMillis;
           // Objects still unreachable but not yet past the grace period: the
           // run that can delete them is due when the oldest of them is. Ones
           // this run kept past their grace period (reached from recent ones,
@@ -4521,7 +4525,10 @@ export const GitRepoLive = GitRepo.make(
           yield* requireMeta;
           const graceMs = Math.max(0, Math.floor(input?.graceMs ?? GC_DEFAULT_GRACE_MS));
           if ((yield* readJson<GcRunState>("gc_state")) === undefined) {
-            yield* requestGcAt({ at: Date.now(), graceMs, reason: "requested" }, { replace: true });
+            yield* requestGcAt(
+              { at: yield* Clock.currentTimeMillis, graceMs, reason: "requested" },
+              { replace: true },
+            );
           }
           return yield* gcStatus;
         }),
@@ -5765,7 +5772,7 @@ export const GitRepoLive = GitRepo.make(
                     return false;
                   case "prune":
                     yield* runPruneAlarm(job).pipe(
-                      Effect.tapCause(() => armAlarmAt(Date.now() + 30_000)),
+                      Effect.tapCause(() => armAlarmAt(gcClock.currentTimeMillisUnsafe() + 30_000)),
                     );
                     return false;
                   case "bundle":

@@ -973,7 +973,9 @@ const reconcile = (
       )).map((row) => row.pack_id),
     );
     const listed = (prefix: string) =>
-      runR2(`gc list ${prefix}`)(Stream.runCollect(blobs.list(prefix))).pipe(
+      blobs.list(prefix).pipe(
+        Stream.runCollect,
+        runR2(`gc list ${prefix}`),
         Effect.map((chunk) => Array.from(chunk)),
       );
     const old = (uploaded: number | undefined) =>

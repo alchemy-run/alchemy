@@ -910,6 +910,23 @@ test(
     yield* mustFailGit(prunedClone, "cat-file", "-e", tip);
     expect(yield* fs.readFile(path.join(prunedClone, "blob.bin"))).toEqual(binary);
 
+    yield* fs.writeFileString(
+      path.join(prunedClone, "uncached.txt"),
+      "only read by the grandchild\n",
+    );
+    yield* mustGit(prunedClone, "add", "uncached.txt");
+    yield* mustGit(prunedClone, "commit", "-m", "uncached pack");
+    yield* mustGit(prunedClone, "push", "origin", "main");
+    yield* repo.client.repos.compact({ params });
+    const packed = yield* repo.client.repos.get({ params }).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced("500 millis"),
+        until: (result) => result.objects.packed > stats.packed,
+        times: 10,
+      }),
+    );
+    expect(packed.objects.packed).toBeGreaterThan(stats.packed);
+
     const fork = (source: string, targetName: string) =>
       Effect.gen(function* () {
         yield* repo.client.repos.fork({
@@ -943,6 +960,9 @@ test(
     yield* mustGit(tmp, "clone", remote, "grandchild");
     const grandchild = path.join(tmp, "grandchild");
     yield* mustGit(grandchild, "fsck", "--strict");
+    expect(yield* fs.readFileString(path.join(grandchild, "uncached.txt"))).toBe(
+      "only read by the grandchild\n",
+    );
     expect(yield* fs.readFile(path.join(grandchild, "blob.bin"))).toEqual(binary);
     yield* repo.client.repos.delete({ params: { owner: params.owner, repo: "packed-grandchild" } });
   }).pipe(logLevel),
