@@ -40,9 +40,20 @@ export interface BundleInput {
   readonly externalPackages?: ReadonlyArray<string>;
   /** The rule of convex 1.51.1 and later for an import of an external package. */
   readonly externalByRealPath?: boolean;
+  /**
+   * The folder whose `package.json` and `node_modules` name the external
+   * packages, when it is not `appDir`. With it a listed package that cannot
+   * be external stops the build.
+   */
+  readonly externalPackagesFrom?: string;
   readonly includeSourcesContent?: boolean;
   /** `false` makes one module for each entry point, with no shared chunks. */
   readonly splitting?: boolean;
+  /**
+   * More esbuild `define` entries. The CLI has none, so a bundle made with
+   * them is not the one that `convex deploy` makes.
+   */
+  readonly define?: Readonly<Record<string, string>>;
 }
 
 export interface BundleOutput {
@@ -91,7 +102,11 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
   const run: RunPromise = Effect.runPromiseWith(
     yield* Effect.context<FileSystem.FileSystem | Path.Path>(),
   );
-  const externalPackages = yield* findExternalPackages(input.appDir, input.externalPackages ?? []);
+  const externalPackages = yield* findExternalPackages(
+    input.externalPackagesFrom ?? input.appDir,
+    input.externalPackages ?? [],
+    input.externalPackagesFrom !== undefined,
+  );
   const imported = new Set<string>();
   const isolate = input.environment === "isolate";
 
@@ -123,7 +138,7 @@ export const bundleModules = Effect.fn(function* (input: BundleInput) {
     // The server reads the source maps by line, so the code keeps its lines.
     minifyWhitespace: false,
     keepNames: true,
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: { "process.env.NODE_ENV": '"production"', ...input.define },
     metafile: true,
     logLevel: "silent",
   });
@@ -165,7 +180,7 @@ const firstExisting = Effect.fn(function* (candidates: ReadonlyArray<string>) {
 
 /** Bundles `schema.ts` or `schema.js` of the functions folder `dir`, when there is one. */
 export const bundleSchema = Effect.fn(function* (
-  input: Pick<BundleInput, "esbuild" | "appDir" | "dir">,
+  input: Pick<BundleInput, "esbuild" | "appDir" | "dir" | "define">,
 ) {
   const path = yield* Path.Path;
   const schema = yield* firstExisting([

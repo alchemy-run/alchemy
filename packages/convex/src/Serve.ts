@@ -5,12 +5,7 @@
  */
 
 import type { ProviderCollectionLike } from "alchemy/Provider";
-import {
-  type BaseRuntimeContext,
-  RuntimeContext,
-  unpackEnvValue,
-  unwrapRedactedMarker,
-} from "alchemy/RuntimeContext";
+import { RuntimeContext } from "alchemy/RuntimeContext";
 import type { Stack } from "alchemy/Stack";
 import { StackContext } from "alchemy/StackContext";
 import { Stage } from "alchemy/Stage";
@@ -43,16 +38,20 @@ import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import {
+  ActionRunner,
   Auth,
   type FunctionDeclaration,
   type FunctionKind,
   type Handler,
+  MutationRunner,
+  QueryRunner,
   Reader,
   Runner,
   Scheduler,
   type ServicesOf,
   Writer,
 } from "./Function.ts";
+import { deploymentVariables, runtimeContext } from "./internal/runtime.ts";
 import { fields, validator } from "./Value.ts";
 
 type AnyCtx = GenericQueryCtx<any> &
@@ -68,39 +67,6 @@ const isolateScope = Scope.makeUnsafe();
  * timers. A fiber that yields resumes on a microtask instead of a timer.
  */
 const deterministic = new EffectScheduler.MixedScheduler("sync");
-
-/**
- * `Config` over the deployment's environment variables. Effect's default
- * provider reads `import.meta`, which Convex's runtime lacks, and lists
- * `process.env`, which Convex only answers by name. So each name is read
- * on its own: `Config.String("API_URL")` reads `process.env.API_URL`, with
- * a value `Convex.Functions` bound from a constructor's `Config` unwrapped.
- */
-const deploymentVariables = ConfigProvider.make((path) => {
-  const value = process.env[path.map(String).join("_")];
-  // A secret Alchemy set is marker-packed; Config reads the plain value.
-  return Effect.succeed(
-    value === undefined || value === ""
-      ? undefined
-      : ConfigProvider.makeValue(unwrapRedactedMarker(value)),
-  );
-});
-
-/**
- * What Alchemy bindings read at runtime: the variables `Convex.Functions`
- * set on the deployment when it ran the constructors at deploy.
- */
-const runtimeContext: BaseRuntimeContext = {
-  Type: "Convex.Functions",
-  id: "Convex.Functions",
-  env: {},
-  get: <T>(key: string) =>
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the raw value: Config would unwrap what unpackEnvValue decodes
-    Effect.sync(() => unpackEnvValue<T>(process.env[key])),
-  // `yield* output` sets, then gets. The value was set at deploy, so setting
-  // here only names the key.
-  set: (key) => Effect.succeed(key),
-};
 
 /**
  * What a constructor may require beyond its own Layers: the providers of the
@@ -132,7 +98,7 @@ const servicesOf = (
   kind: FunctionDeclaration["kind"],
   ctx: AnyCtx,
 ): Context.Context<ServicesOf<FunctionKind>> => {
-  const auth = Context.make(Auth, ctx.auth);
+  const auth = Context.make(Auth, ctx.auth).pipe(Context.add(QueryRunner, ctx.runQuery));
   switch (kind) {
     case "query":
       return Context.add(auth, Reader, ctx.db) as Context.Context<ServicesOf<FunctionKind>>;
@@ -141,10 +107,13 @@ const servicesOf = (
         Context.add(Reader, ctx.db),
         Context.add(Writer, ctx.db as GenericMutationCtx<any>["db"]),
         Context.add(Scheduler, ctx.scheduler!),
+        Context.add(MutationRunner, ctx.runMutation!),
       ) as Context.Context<ServicesOf<FunctionKind>>;
     case "action":
       return auth.pipe(
         Context.add(Scheduler, ctx.scheduler!),
+        Context.add(MutationRunner, ctx.runMutation!),
+        Context.add(ActionRunner, ctx.runAction!),
         Context.add(Runner, {
           runQuery: (reference, args) => ctx.runQuery!(reference, args),
           runMutation: (reference, args) => ctx.runMutation!(reference, args),

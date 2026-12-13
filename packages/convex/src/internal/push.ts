@@ -101,8 +101,10 @@ export const pushBody = (
  * the push fails and the deployment still runs the earlier code. It does not
  * run after a race or an uncertain commit. Either can leave another version live.
  */
-export const pushCode = <R>(input: {
+export const pushCode = <R, E2 = never, R2 = never>(input: {
   readonly rootDir: string;
+  /** A request built by other means than the bundler of `rootDir`, for an app without a `convex/` folder. */
+  readonly request?: Effect.Effect<PushRequest, E2, R2>;
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */
   readonly secrets: ReadonlyArray<string>;
@@ -141,7 +143,10 @@ export const pushCode = <R>(input: {
 
   // Nothing here is committed: startPush saves the schemas as pending.
   const prepare = Effect.gen(function* () {
-    const body = pushBody(adminKey, yield* buildPushRequest({ appDir: input.rootDir }));
+    const body = pushBody(
+      adminKey,
+      yield* input.request ?? buildPushRequest({ appDir: input.rootDir }),
+    );
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       // As in the CLI, a failed evaluation skips the backfill check and the
       // staged validator check. The deletion check then reads evaluatePush.
