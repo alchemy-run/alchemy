@@ -14,12 +14,6 @@ export class UnsupportedConvexVersion extends Data.TaggedError("UnsupportedConve
   readonly supported: string;
 }> {}
 
-/** The esbuild that the app's `convex` package depends on is missing or cannot load. */
-export class EsbuildNotFound extends Data.TaggedError("EsbuildNotFound")<{
-  readonly message: string;
-  readonly convexDir: string;
-}> {}
-
 /** A file or folder of the app breaks a rule of the Convex bundler. */
 export class InvalidConvexProject extends Data.TaggedError("InvalidConvexProject")<{
   readonly message: string;
@@ -32,7 +26,7 @@ export class GeneratedCodeMissing extends Data.TaggedError("GeneratedCodeMissing
   readonly errors: ReadonlyArray<string>;
 }> {}
 
-/** esbuild rejected the app's code. */
+/** The bundler rejected the app's code. */
 export class BundleFailed extends Data.TaggedError("BundleFailed")<{
   readonly message: string;
   readonly errors: ReadonlyArray<string>;

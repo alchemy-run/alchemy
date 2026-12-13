@@ -5,7 +5,7 @@ description: Push your Convex functions and schema on every deploy, with a key t
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
 
-A deployment runs the code last **pushed** to it. A push bundles your `convex/` folder, sends the functions and the schema, and Convex checks the existing documents against the new schema before it switches over. `Convex.Functions` bundles with the esbuild of your project's own `convex` package, as `convex deploy` does, and sends the push itself. It also sets the deployment's environment variables, since `auth.config.ts` may read them.
+`Convex.Functions` accepts an existing Convex project or a set of Effect modules. Alchemy bundles the code with Rolldown and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
 
 <Timeline
   end={10}
@@ -34,7 +34,24 @@ yield* Convex.Functions("Functions", {
 
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
 
+## Define the app in Alchemy
+
+For an app built with `Convex.Module`, pass the exported module classes and tables directly. For example, given a `MessagesModule` that implements `messages:list` and `messages:add` and a `Messages` table, use the module name as the key.
+
+```typescript title="alchemy.run.ts"
+yield* Convex.Functions("Functions", {
+  deployment,
+  rootDir: "./packages/backend",
+  modules: { messages: MessagesModule },
+  schema: [Messages],
+});
+```
+
+Alchemy creates the entry points in memory. It reads the source files and installed dependencies from disk. Keep `convex/` and `convex.json` out of this package so there is only one app definition. You can also supply `crons`, `http`, `auth`, `components`, `node` and `bundler` here.
+
 ## How it differs from `convex deploy`
+
+- The CLI uses esbuild. Expect different JavaScript, chunk names and source maps from Rolldown.
 
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
@@ -42,7 +59,7 @@ yield* Convex.Functions("Functions", {
 - A key of `convex.json` that the push doesn't know stops the deploy with `InvalidConvexProject`, where `convex deploy` warns and goes on.
 - All modules go in one plain JSON request.
 
-Your project needs `convex` 1.48.0 or a later 1.x version. Another version fails with `UnsupportedConvexVersion`. The push request was compared with the request of `convex deploy` for 1.48.0, 1.49.0 and 1.51.1. With a newer version the deploy logs a warning, because the request can differ.
+Install `convex` in your app for the runtime and package exports. The provider declares a peer dependency on `convex` ^1.49.0. Its project reader accepts 1.48.0 and later 1.x versions.
 
 ## The key it pushes with
 

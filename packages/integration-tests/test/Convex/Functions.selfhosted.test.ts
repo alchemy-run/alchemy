@@ -624,7 +624,7 @@ test.provider(
 );
 
 test.provider(
-  "a push leaves the same modules on a backend as `convex deploy`",
+  "a push exposes the same entry points and component behavior as `convex deploy`",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -679,17 +679,17 @@ test.provider(
       expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
       yield* stack.deploy(both(true));
 
-      // The whole answer: the functions folder, the Convex and Node.js versions,
-      // and the path, environment and hash of each module of the app. Only
-      // the order of the modules is not compared.
+      // Compare entry paths and runtime choices. Code hashes and private chunks
+      // depend on the bundler.
       const deployed = (backend: Backend) =>
         Push.getConfigHashes({ adminKey: backend.adminKey }).pipe(
           Effect.provide(fromDeployment({ url: backend.url })),
           Effect.map((answer) => ({
             ...answer,
-            moduleHashes: answer.moduleHashes.toSorted((a, b) =>
-              a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-            ),
+            moduleHashes: answer.moduleHashes
+              .filter((m) => !m.path.startsWith("_deps/"))
+              .map(({ path, environment }) => ({ path, environment }))
+              .sort((a, b) => a.path.localeCompare(b.path)),
           })),
         );
       const fromCli = yield* deployed(viaCli);

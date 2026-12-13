@@ -39,18 +39,15 @@ import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
-import { folderPushRequest } from "./internal/layers/folder.ts";
 import { moduleInputs } from "./internal/layers/memo.ts";
 import {
   type AppSpec,
   type BundlerOptions,
   type ComponentInput,
   describeModules,
-  folderOnly,
   implementedPaths,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
-import { rolldownPushRequest } from "./internal/layers/rolldown.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import type { AnyFunctionModule, FunctionPaths, ModulesByName } from "./Module.ts";
@@ -61,7 +58,6 @@ import type { Table } from "./Table.ts";
 export {
   BundleFailed,
   ConvexPackageNotFound,
-  EsbuildNotFound,
   GeneratedCodeMissing,
   InvalidConvexProject,
   UnsupportedConvexVersion,
@@ -149,16 +145,6 @@ export type FunctionsProps = FunctionsTarget & {
    * @internal
    */
   app?: AppSpec;
-  /**
-   * How the push request of an app without a `convex/` folder is made.
-   * `"rolldown"` bundles with Alchemy's bundler, from memory. `"folder"`
-   * writes the app to `<rootDir>/.alchemy/convex/<id>/app` and bundles that
-   * folder with Convex's bundler. An app with a component from a package or
-   * with `node.externalPackages` needs Convex's bundler: `"rolldown"` stops
-   * the deploy for it.
-   * @default "rolldown", and "folder" with a prop that needs Convex's bundler
-   */
-  via?: "folder" | "rolldown";
 };
 
 export interface FunctionsAttributes {
@@ -184,9 +170,8 @@ export type Functions = Resource<
  * Sets a deployment's environment variables, then bundles and pushes its
  * Convex functions. Skips the push when nothing changed.
  *
- * Needs `convex` installed in or above `rootDir`: the bundle is made with that
- * package's esbuild, as `convex deploy` makes it. No `convex` command runs.
- * Runs on the deploying machine.
+ * Alchemy bundles the installed `convex` runtime and the app with Rolldown.
+ * The deploy runs no Convex CLI command.
  *
  * @see https://docs.convex.dev/production/hosting
  *
@@ -216,9 +201,8 @@ export type Functions = Resource<
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
- * `UnsupportedConvexVersion`. The push request was compared with the request
- * of `convex deploy` for 1.48.0, 1.49.0 and 1.51.1. With a newer version the
- * deploy logs a warning, because the request can differ.
+ * `UnsupportedConvexVersion`. The app supplies the Convex runtime. The CLI
+ * uses esbuild, so chunk names, source maps and code bytes can differ.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
@@ -332,9 +316,9 @@ export type Functions = Resource<
  * `modules` takes the files of functions as classes made with
  * `Convex.Module`, each under the name of its Convex module. `schema`,
  * `crons`, `http`, `auth`, `components`, `node` and `bundler` stand for the
- * other files of the functions folder and for `convex.json`. Alchemy writes
- * the modules of the push from them, and one push takes them all. `rootDir`
- * must then hold no `convex/` folder: the deploy stops if it does.
+ * other files of the functions folder and for `convex.json`. Alchemy builds
+ * these entries in memory. It rejects a `rootDir` that also contains a
+ * `convex/` folder or a `convex.json` file.
  *
  * **Example:** Two modules, the schema and a scheduled job
  * ```typescript
@@ -386,11 +370,8 @@ export type Functions = Resource<
  * });
  * ```
  *
- * The modules are bundled with Alchemy's bundler. An app with a component
- * from a package or with `node.externalPackages` needs Convex's own bundler:
- * Alchemy writes the app to `<rootDir>/.alchemy/convex/<id>/app` and bundles
- * that folder, and the deploy logs a warning that says so. `via` picks the
- * way by hand.
+ * The same Rolldown build accepts existing Convex files or virtual entry points.
+ * Module declarations need no generated project directory.
  *
  * @resource
  * @product Functions
@@ -466,14 +447,12 @@ export type FunctionsDeclaration<
    * `convex.config.ts` of an app without a `convex/` folder: each component
    * that the app mounts, made with `Convex.Component`, under its name. A
    * component comes from a package, or the app defines it with `modules`,
-   * `schema` and `crons` of its own. An app with a component from a package
-   * is pushed through a generated folder and Convex's own bundler.
+   * `schema` and `crons` of its own.
    */
   components?: ComponentsByName<Components>;
   /**
    * The `node` object of `convex.json`, for an app without a `convex/`
-   * folder. With `externalPackages` the app is pushed through a generated
-   * folder and Convex's own bundler.
+   * folder. Convex installs the external packages imported by Node actions.
    */
   node?: NodeOptions;
   /** The `bundler` object of `convex.json`, for an app without a `convex/` folder. */
@@ -600,24 +579,9 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
           "There is no `Convex.Module` and no `http`, so no file says where the app is. Pass `rootDir`: the folder with the `package.json` that lists `convex`.",
       });
     }
-    // What only Convex's own bundler does goes through the generated folder.
-    const needsFolder = folderOnly(app);
-    if (rest.via === "rolldown" && needsFolder.length > 0) {
-      return yield* new InvalidConvexProject({
-        path: "via",
-        message: `\`via: "rolldown"\` cannot push ${needsFolder.join(" and ")}: only Convex's bundler does that. Remove \`via\`, and the push goes through a generated folder and Convex's bundler.`,
-      });
-    }
-    const via = rest.via ?? (needsFolder.length > 0 ? "folder" : "rolldown");
-    if (rest.via === undefined && via === "folder") {
-      yield* Effect.logWarning(
-        `${id}: ${needsFolder.join(" and ")} need Convex's bundler, so this push goes through a generated folder and not through Alchemy's bundler.`,
-      );
-    }
     return {
       ...built.props,
       rootDir,
-      via,
       // The values of `auth` can be outputs: they are resolved with the props.
       app: auth === undefined ? app : { ...app, auth },
     };
@@ -761,7 +725,7 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
           env: envHash(plain(props.env), Redacted.value(salt)),
           // Absent for a hand-written folder, whose files are hashed above.
           app,
-          via: props.via,
+          bundler: "rolldown",
         }),
       )
       .digest("hex"),
@@ -889,22 +853,9 @@ export const FunctionsProvider = () =>
               }
 
               yield* session.note("Pushing functions...");
-              const { app } = news;
               yield* pushCode({
                 rootDir: news.rootDir,
-                request: Effect.gen(function* () {
-                  if (app === undefined) return yield* buildPushRequest({ appDir: news.rootDir });
-                  // An app without a `convex/` folder: Alchemy writes its modules.
-                  const generated = {
-                    spec: app,
-                    rootDir: news.rootDir,
-                    // The folder of the output has the name of the resource.
-                    name: fqn.replaceAll(/[^A-Za-z0-9_-]+/g, "__"),
-                  };
-                  return news.via === "folder"
-                    ? yield* folderPushRequest(generated)
-                    : yield* rolldownPushRequest(generated);
-                }),
+                request: buildPushRequest({ appDir: news.rootDir, spec: news.app }),
                 target,
                 secrets: collectRedactedSecrets(news.env),
                 skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,

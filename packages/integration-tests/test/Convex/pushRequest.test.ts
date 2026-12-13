@@ -1,4 +1,7 @@
-import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
+import {
+  buildPushRequest,
+  type PushRequest,
+} from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
 import { pushCode } from "@alchemy.run/convex/internal/push";
 import { expect, layer } from "@alchemy.run/test";
@@ -8,78 +11,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import { addExternalPackage, CONVEX_CLI, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
+import { buildPushRequest as reference } from "./cli-reference/pushRequest.ts";
+import { ADMIN_KEY, requestFromCli } from "./cli-reference/requestFromCli.ts";
+import { addExternalPackage, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
 const unit = { tags: ["unit", "provider:convex", "local"] };
 const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
-
-/** Not a key: the CLI calls no server when it only writes the request. */
-const ADMIN_KEY = "push-request-test|not-a-key";
-
-/**
- * The request that the app's own CLI builds: `--write-push-request` makes
- * `convex deploy` write the request to a file and stop, and with
- * `--push-all-modules` it asks no server for the modules it already has.
- */
-const requestFromCli = Effect.fn(function* (appDir: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-request-" });
-  const file = path.join(dir, "request");
-  // No `CONVEX_*` variable of this machine may select another deployment.
-  const parent = yield* Effect.sync(() =>
-    Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] =>
-          entry[1] !== undefined && !entry[0].toUpperCase().startsWith("CONVEX_"),
-      ),
-    ),
-  );
-  const child = yield* spawner.spawn(
-    ChildProcess.make(
-      CONVEX_CLI,
-      [
-        "deploy",
-        "--typecheck",
-        "disable",
-        "--codegen",
-        "disable",
-        "--write-push-request",
-        file,
-        "--push-all-modules",
-      ],
-      {
-        cwd: appDir,
-        env: {
-          ...parent,
-          // No Sentry client, and a deployment address where nothing listens.
-          CI: "1",
-          CONVEX_SELF_HOSTED_URL: "http://127.0.0.1:9",
-          CONVEX_SELF_HOSTED_ADMIN_KEY: ADMIN_KEY,
-        },
-        extendEnv: false,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    ),
-  );
-  const [exitCode, stdout, stderr] = yield* Effect.all(
-    [
-      child.exitCode,
-      child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-      child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-    ],
-    { concurrency: "unbounded" },
-  );
-  expect(`${Number(exitCode)}\n${stdout}\n${stderr}`).toMatch(/^0\n/);
-  return yield* fs.readFileString(`${file}.json`);
-});
 
 /** `undefined` for equal texts, or where they first differ. A whole request is too long to print. */
 const firstDifference = (ours: string, theirs: string): string | undefined => {
@@ -91,14 +29,50 @@ const firstDifference = (ours: string, theirs: string): string | undefined => {
   return `lengths ${ours.length} and ${theirs.length}, first difference at ${offset}: builder ${around(ours)}, CLI ${around(theirs)}`;
 };
 
+// Byte equality applies to the esbuild reference. Different bundlers can split
+// shared chunks differently. Compare all public module paths and runtime choices.
+const layout = ({ appDefinition, componentDefinitions, ...rest }: PushRequest) => {
+  const entry = ({ path, environment }: { path: string; environment: string }) =>
+    environment + " " + path;
+  const entries = (list: PushRequest["appDefinition"]["changedModules"]) =>
+    list
+      .filter((m) => !m.path.startsWith("_deps/"))
+      .map(entry)
+      .sort();
+  return {
+    functions: rest.functions,
+    dryRun: rest.dryRun,
+    forCodegen: rest.forCodegen,
+    nodeVersion: rest.nodeVersion,
+    nodeDefaultMemoryMb: rest.nodeDefaultMemoryMb,
+    nodeDependencies: rest.nodeDependencies,
+    definition: entry(appDefinition.definition),
+    schema: appDefinition.schema && entry(appDefinition.schema),
+    udfServerVersion: appDefinition.udfServerVersion,
+    dependencies: appDefinition.dependencies,
+    modules: entries(appDefinition.changedModules),
+    components: Object.fromEntries(
+      componentDefinitions.map((c) => [
+        c.definitionPath,
+        {
+          definition: entry(c.definition),
+          dependencies: c.dependencies,
+          schema: c.schema && entry(c.schema),
+          modules: entries(c.functions),
+          udfServerVersion: c.udfServerVersion,
+        },
+      ]),
+    ),
+  };
+};
 const build = Effect.fn(function* (appDir: string) {
-  const request = yield* buildPushRequest({ appDir });
+  const request = yield* reference({ appDir });
   return { request, text: JSON.stringify({ adminKey: ADMIN_KEY, ...request }) };
 });
 
 layer(PlatformServices)("convex push request", (it) => {
   it.effect(
-    "builds the exact bytes of the CLI's request file",
+    "the test-only esbuild reference reproduces the CLI file byte for byte",
     () =>
       Effect.gen(function* () {
         const appDir = yield* scratchApp("push-request", PUSH_REQUEST_FIXTURE_DIR);
@@ -167,12 +141,14 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "preserves the CLI's module bytes and all fields through start_push serialization",
+    "preserves the Rolldown output through start_push serialization and matches the CLI layout",
     () =>
       Effect.gen(function* () {
         const rootDir = yield* scratchApp("push-request-http", PUSH_REQUEST_FIXTURE_DIR);
         yield* addExternalPackage(rootDir);
         const fromCli = yield* requestFromCli(rootDir);
+        const built = yield* buildPushRequest({ appDir: rootDir });
+        expect(layout(built)).toEqual(layout(JSON.parse(fromCli)));
         let sent: string | undefined;
         const http = HttpClient.make((request) => {
           if (request.url.endsWith("/start_push") && request.body._tag === "Uint8Array") {
@@ -198,13 +174,15 @@ layer(PlatformServices)("convex push request", (it) => {
         }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip);
         // The SDK writes fields in schema order. Only the JSON key order may differ.
         expect(sent).toBeDefined();
-        expect(JSON.parse(sent ?? "null")).toEqual(JSON.parse(fromCli));
+        expect(JSON.parse(sent ?? "null")).toEqual(
+          JSON.parse(JSON.stringify({ adminKey: ADMIN_KEY, ...built })),
+        );
       }),
     local,
   );
 
   it.effect(
-    "is byte-equal for an app without convex.json and convex.config, and for two builds at one time",
+    "builds concurrent plain and component projects with the CLI entry layout",
     () =>
       Effect.gen(function* () {
         const plain = yield* scratchApp("push-request-plain");
@@ -217,6 +195,12 @@ layer(PlatformServices)("convex push request", (it) => {
         const [plainBuilt, componentsBuilt] = yield* Effect.all([build(plain), build(components)], {
           concurrency: 2,
         });
+        const [plainOutput, componentsOutput] = yield* Effect.all(
+          [buildPushRequest({ appDir: plain }), buildPushRequest({ appDir: components })],
+          { concurrency: 2 },
+        );
+        expect(layout(plainOutput)).toEqual(layout(plainBuilt.request));
+        expect(layout(componentsOutput)).toEqual(layout(componentsBuilt.request));
         expect(firstDifference(plainBuilt.text, plainFromCli)).toBeUndefined();
         expect(firstDifference(componentsBuilt.text, componentsFromCli)).toBeUndefined();
         expect(plainBuilt.request.functions).toBe("convex/");
@@ -227,6 +211,23 @@ layer(PlatformServices)("convex push request", (it) => {
     local,
   );
 
+  it.effect(
+    "fails before push on an unresolved package",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-unresolved");
+        yield* fs.writeFileString(
+          path.join(appDir, "convex/missing.ts"),
+          'export { query } from "missing-convex-test-package";',
+        );
+        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
+        expect(error._tag).toBe("BundleFailed");
+        expect(error.message).toContain("missing-convex-test-package");
+      }),
+    local,
+  );
   it.effect(
     "fails with GeneratedCodeMissing when a module imports a _generated file that is absent",
     () =>
@@ -246,7 +247,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "fails with BundleFailed for code that esbuild rejects",
+    "fails with BundleFailed on an unresolved import",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

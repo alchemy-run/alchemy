@@ -7,7 +7,7 @@
  * file's code. The schema, the jobs, the auth config and the components are
  * data: their modules are written from it, and import no file of the app.
  * A component that the app defines holds `modules`, `schema` and `crons` of
- * its own, and gets a folder of generated modules as the app does.
+ * its own, and gets its own virtual entries.
  */
 import { existsSync, realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
@@ -107,7 +107,7 @@ export const isLocalSpec = (component: ComponentSpec): component is LocalCompone
 /**
  * The folder of a component that the app defines, seen from the functions
  * folder of the app. Convex names a component definition in a push by this
- * path, so both builders use it.
+ * path.
  */
 export const localDefinitionPath = (name: string) => `../components/${name}`;
 
@@ -150,14 +150,6 @@ export interface AppInput extends PartInput {
   readonly node?: NodeOptions | undefined;
   readonly bundler?: BundlerOptions | undefined;
 }
-
-/** The props that need Convex's own bundler, which the generated folder gets. */
-export const folderOnly = (spec: Pick<AppSpec, "components" | "node">) => [
-  ...((spec.components ?? []).some((component) => !isLocalSpec(component))
-    ? ["`components` from a package"]
-    : []),
-  ...((spec.node?.externalPackages ?? []).length > 0 ? ["`node.externalPackages`"] : []),
-];
 
 const KEY_PREFIX = "Convex.Function/";
 

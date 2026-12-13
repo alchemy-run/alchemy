@@ -1,22 +1,19 @@
-// Ported from convex 1.48.0, src/cli/lib/components.ts (startComponentsPushAndCodegen)
-// and src/cli/lib/components/definition/bundle.ts (bundleImplementations),
-// with `nodeDefaultMemoryMb` from 1.51.0.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import {
-  bundleDefinitions,
-  componentDirectory,
-  type ComponentDirectory,
-  definitionPathOf,
-  findComponents,
-} from "./components.ts";
-import { findEntryPoints } from "./entryPoints.ts";
+import { checkNodeOptions, refuseHandWritten } from "../layers/folder.ts";
+import { type AppSpec, glueOf, localDefinitionPath } from "../layers/modules.ts";
+import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
-import type { NodeDependency } from "./externalPackages.ts";
-import { bundleAuthConfig, bundleModules, bundleSchema, type Module } from "./modules.ts";
-import { readProjectConfig } from "./projectConfig.ts";
-import { resolveToolchain, type Toolchain } from "./toolchain.ts";
+import {
+  externalPackageVersions,
+  findExternalPackages,
+  type NodeDependency,
+} from "./externalPackages.ts";
+import type { Module } from "./modules.ts";
+import { readProjectConfig, type ProjectConfig } from "./projectConfig.ts";
+import { bundle, componentAddress, type Entry } from "./rolldown.ts";
+import { cliRulesOf, resolveConvexPackage } from "./toolchain.ts";
 
 export interface AppDefinition {
   readonly definition: Module;
@@ -36,11 +33,7 @@ export interface ComponentDefinition {
   readonly udfServerVersion: string;
 }
 
-/**
- * The body of `POST /api/deploy2/start_push` without its `adminKey`. The
- * caller sends `{ adminKey, ...request }`: with the key first, the JSON text
- * is the text that the app's `convex deploy --push-all-modules` sends.
- */
+/** The deploy2 request before the deployment credential is attached. */
 export interface PushRequest {
   readonly dryRun: false;
   readonly functions: string;
@@ -53,171 +46,141 @@ export interface PushRequest {
   readonly forCodegen: boolean;
 }
 
-export interface PushRequestInput {
-  /** The folder with the app's `package.json` and `convex.json`: where `convex deploy` runs. */
-  readonly appDir: string;
-  /**
-   * esbuild `define` entries for the code of the default runtime. With them
-   * the request is not the one that `convex deploy` builds.
-   */
-  readonly isolateDefine?: Readonly<Record<string, string>>;
-  /**
-   * The folder whose `package.json` and `node_modules` name the external
-   * packages of the Node.js bundle, for a generated app that has no
-   * dependencies of its own.
-   */
-  readonly externalPackagesFrom?: string;
-}
+const defaultDefinition: Entry = {
+  module: "convex.config",
+  node: false,
+  text: 'import { defineApp } from "convex/server";\nconst app = defineApp();\nexport default app;\n',
+};
+const special = new Set(["schema", "auth.config", "convex.config"]);
 
-interface Implementation {
-  readonly schema: Module | null;
-  readonly functions: ReadonlyArray<Module>;
-  readonly nodeDependencies: ReadonlyArray<NodeDependency>;
-}
-
-/** Bundles the schema and the functions of the app or of one component. */
-const bundleImplementation = Effect.fn(function* (input: {
-  readonly toolchain: Toolchain;
+/** Discover files or synthesize virtual entries, then compile one deployment. */
+export const buildPushRequest = Effect.fn(function* (input: {
   readonly appDir: string;
-  readonly directory: ComponentDirectory;
-  readonly externalPackages: ReadonlyArray<string>;
-  readonly includeSourcesContent: boolean;
-  readonly isolateDefine: Readonly<Record<string, string>> | undefined;
-  readonly externalPackagesFrom: string | undefined;
+  readonly spec?: AppSpec | undefined;
+  readonly pure?: ReadonlyArray<string>;
 }) {
-  const { esbuild } = input.toolchain;
-  const { appDir, includeSourcesContent } = input;
-  const dir = input.directory.path;
-  const define = input.isolateDefine === undefined ? {} : { define: input.isolateDefine };
-  const schema = yield* bundleSchema({ esbuild, appDir, dir, ...define });
-  const entryPoints = yield* findEntryPoints(dir);
-  const isolate = yield* bundleModules({
-    esbuild,
-    appDir,
-    dir,
-    entryPoints: entryPoints.isolate,
-    environment: "isolate",
-    includeSourcesContent,
-    ...define,
-  });
-  const functions = [...isolate.modules];
-  let nodeDependencies: ReadonlyArray<NodeDependency> = [];
-
-  if (input.directory.isRoot) {
-    const node = yield* bundleModules({
-      esbuild,
-      appDir,
-      dir,
-      entryPoints: entryPoints.node,
-      environment: "node",
-      externalPackages: input.externalPackages,
-      externalByRealPath: input.toolchain.rules.externalByRealPath,
-      includeSourcesContent,
-      ...(input.externalPackagesFrom === undefined
-        ? {}
-        : { externalPackagesFrom: input.externalPackagesFrom }),
-    });
-    const auth = yield* bundleAuthConfig({ esbuild, appDir, dir });
-    functions.push(...node.modules, ...(auth?.modules ?? []));
-    nodeDependencies = node.nodeDependencies;
-  } else if (entryPoints.node.length > 0) {
-    return yield* new InvalidConvexProject({
-      path: dir,
-      message: `The "use node" directive is not supported in components. Remove it from the component at ${dir}.`,
-    });
-  }
-  const implementation: Implementation = {
-    schema: schema?.modules[0] ?? null,
-    functions,
-    nodeDependencies,
-  };
-  return implementation;
-});
-
-/**
- * Builds the code push request of the Convex app in `appDir`, as the app's
- * own `convex deploy --push-all-modules` builds it. Nothing is written and
- * no server is called. The `_generated` files of the app and of its
- * components must exist: this function does not generate code and does not
- * check types.
- */
-export const buildPushRequest = Effect.fn(function* (input: PushRequestInput) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // esbuild reports real paths, and the CLI compares them with paths below its working directory.
-  const appDir = yield* fs.realPath(path.resolve(input.appDir));
-  const toolchain = yield* resolveToolchain(appDir);
-  const config = yield* readProjectConfig(appDir, toolchain.rules);
-  const functionsDir = path.resolve(appDir, config.functions);
-  if (!(yield* fs.exists(functionsDir))) {
-    return yield* new InvalidConvexProject({
-      path: functionsDir,
-      message: `The functions folder ${functionsDir} does not exist. Set "functions" in convex.json, or pass the folder that holds the app's package.json.`,
+  const { spec } = input;
+  const rootDir =
+    spec === undefined
+      ? yield* fs.realPath(path.resolve(input.appDir))
+      : yield* refuseHandWritten(input.appDir);
+  const { version } = yield* resolveConvexPackage(rootDir);
+  const rules = cliRulesOf(version);
+  const config: ProjectConfig =
+    spec === undefined
+      ? yield* readProjectConfig(rootDir, rules)
+      : {
+          functions: "convex/",
+          nodeVersion: spec.node?.nodeVersion,
+          nodeDefaultMemoryMb: spec.node?.defaultMemoryMb,
+          includeSourcesContent: spec.bundler?.includeSourcesContent ?? false,
+          externalPackages: spec.node?.externalPackages ?? [],
+        };
+  const functionsDir = path.resolve(rootDir, config.functions);
+  const pending = new Map<string, ReadonlyArray<Entry> | string>();
+  let entries: ReadonlyArray<Entry>;
+  if (spec === undefined) {
+    entries = yield* directoryEntries(functionsDir, true);
+  } else {
+    yield* checkNodeOptions(spec.node, version);
+    const glue = yield* glueOf(spec, {
+      file: (_, target) => target.split(path.sep).join("/"),
+      definition: (c) => componentAddress(localDefinitionPath(c.name)),
     });
+    entries = glue.app;
+    for (const component of glue.components)
+      pending.set(localDefinitionPath(component.name), component.modules);
   }
-  const components = { esbuild: toolchain.esbuild, appDir, functionsDir };
+  const local = [...pending.keys()];
+  const allowed = yield* findExternalPackages(rootDir, config.externalPackages, spec !== undefined);
+  const imported = new Set<string>();
+  const options = { rootDir, pure: input.pure ?? [] };
 
-  const rootResult = yield* componentDirectory(functionsDir, true);
-  if ("error" in rootResult) {
-    return yield* new InvalidConvexProject({
-      path: functionsDir,
-      message: `Invalid functions directory (${rootResult.error}): ${functionsDir}`,
-    });
-  }
-  const root = rootResult.component;
-  const graph = yield* findComponents(components, root);
-  const definitions = yield* bundleDefinitions(components, root, graph);
-
-  const implement = (directory: ComponentDirectory) =>
-    bundleImplementation({
-      toolchain,
-      appDir,
-      directory,
-      externalPackages: config.externalPackages,
-      includeSourcesContent: config.includeSourcesContent,
-      isolateDefine: input.isolateDefine,
-      externalPackagesFrom: input.externalPackagesFrom,
-    });
-  const app = yield* implement(root);
-  const implementations = new Map<string, Implementation>();
-  for (const directory of graph.components) {
-    if (directory.isRoot) continue;
-    implementations.set(definitionPathOf(path, root, directory), yield* implement(directory));
-  }
-
-  // The CLI stamps its own version on the app and on every component.
-  const udfServerVersion = toolchain.convexVersion;
-  const componentDefinitions: Array<ComponentDefinition> = [];
-  for (const definition of definitions.components) {
-    const implementation = implementations.get(definition.definitionPath);
-    if (implementation === undefined) {
-      return yield* new InvalidConvexProject({
-        path: definition.definitionPath,
-        message: `The component ${definition.definitionPath} has a definition but no functions folder.`,
+  // Compiling a definition discovers its direct imports. Each gets its own
+  // deployment slot, even when mounted more than once or by several parents.
+  const buildPart = Effect.fn(function* (modules: ReadonlyArray<Entry>, isRoot: boolean) {
+    const dependencies = new Set<string>(isRoot ? local : []);
+    const single = Effect.fn(function* (name: string) {
+      const entry =
+        modules.find((m) => m.module === name) ??
+        (name === "convex.config" ? defaultDefinition : undefined);
+      if (!entry) return undefined;
+      const files = yield* bundle({
+        ...options,
+        entries: [entry],
+        environment: "isolate",
+        sourcesContent: false,
+        ...(name === "convex.config"
+          ? {
+              component: (file: string) => {
+                const directory = path.dirname(file);
+                const key = path.relative(functionsDir, directory).split(path.sep).join("/");
+                if (!key) throw new Error("A component cannot import the root app.");
+                if (!pending.has(key)) pending.set(key, directory);
+                else if (pending.get(key) !== directory)
+                  throw new Error(`Conflicting definitions of component ${key}.`);
+                dependencies.add(key);
+                return key;
+              },
+            }
+          : {}),
       });
-    }
-    componentDefinitions.push({
-      ...definition,
-      schema: implementation.schema,
-      functions: implementation.functions,
-      udfServerVersion,
+      if (files.length !== 1)
+        return yield* new InvalidConvexProject({
+          path: name,
+          message: `Convex requires exactly one module for ${name}. Check for dynamic imports.`,
+        });
+      return files[0];
     });
-  }
+    const definition = yield* single("convex.config");
+    if (!definition)
+      return yield* new InvalidConvexProject({
+        path: rootDir,
+        message: "Missing Convex definition.",
+      });
+    const schema = yield* single("schema");
+    const auth = yield* single("auth.config");
+    const functions = modules.filter((m) => !special.has(m.module));
+    const isolate = yield* bundle({
+      ...options,
+      environment: "isolate",
+      entries: functions.filter((m) => !m.node),
+      sourcesContent: config.includeSourcesContent,
+    });
+    const node = yield* bundle({
+      ...options,
+      environment: "node",
+      entries: functions.filter((m) => m.node),
+      sourcesContent: config.includeSourcesContent,
+      externals: { allowed, imported, byRealPath: rules.externalByRealPath },
+    });
+    return {
+      definition,
+      dependencies: [...dependencies].sort(),
+      schema: schema ?? null,
+      functions: [...isolate, ...node, ...(auth ? [auth] : [])],
+      udfServerVersion: version,
+    };
+  });
 
-  // The key order is the CLI's, so that the JSON text is equal.
+  const { functions: changedModules, ...app } = yield* buildPart(entries, true);
+  const componentDefinitions: ComponentDefinition[] = [];
+  // Map iteration includes new components discovered while building parents.
+  for (const [definitionPath, source] of pending) {
+    const part = typeof source === "string" ? yield* directoryEntries(source, false) : source;
+    componentDefinitions.push({ definitionPath, ...(yield* buildPart(part, false)) });
+  }
+  componentDefinitions.sort((a, b) =>
+    a.definitionPath < b.definitionPath ? -1 : a.definitionPath > b.definitionPath ? 1 : 0,
+  );
   const request: PushRequest = {
     dryRun: false,
     functions: config.functions,
-    appDefinition: {
-      definition: definitions.app.definition,
-      dependencies: definitions.app.dependencies,
-      schema: app.schema,
-      changedModules: app.functions,
-      unchangedModuleHashes: [],
-      udfServerVersion,
-    },
+    appDefinition: { ...app, changedModules, unchangedModuleHashes: [] },
     componentDefinitions,
-    nodeDependencies: app.nodeDependencies,
+    nodeDependencies: yield* externalPackageVersions(allowed, new Set([...imported].sort())),
     ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
     ...(config.nodeDefaultMemoryMb === undefined
       ? {}

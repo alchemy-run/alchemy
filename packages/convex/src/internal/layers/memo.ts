@@ -7,7 +7,7 @@ import { type AppSpec, isLocalSpec } from "./modules.ts";
 /**
  * A class can live in a sibling package outside the directory the resource
  * hashes. Include its source in the decision to push. Keep checkout paths
- * out of the hash, while leaving the real paths available to both builders.
+ * out of the hash, while leaving the real paths available to the bundler.
  */
 export const moduleInputs = Effect.fn(function* (rootDir: string, app: AppSpec) {
   const fs = yield* FileSystem.FileSystem;

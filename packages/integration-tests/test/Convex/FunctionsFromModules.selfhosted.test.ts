@@ -18,7 +18,6 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -73,7 +72,6 @@ type Push = Pick<
   | "components"
   | "node"
   | "env"
-  | "via"
   | "memo"
   | "rootDir"
 >;
@@ -84,7 +82,7 @@ const APP = {
   schema: [Messages],
 } satisfies Push;
 
-const WAYS: ReadonlyArray<"rolldown" | "folder"> = ["rolldown", "folder"];
+const REVISIONS = ["first", "second"] as const;
 
 interface Backend {
   readonly url: string;
@@ -192,7 +190,7 @@ const exercise = (backend: Backend, channel: string) =>
   });
 
 test.provider(
-  "a default-runtime module and a Node.js module are pushed and answer the same with rolldown and with the generated folder",
+  "a default-runtime module and a Node.js module are pushed together from memory",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -200,19 +198,15 @@ test.provider(
       yield* stack.deploy(app("both", backend));
       yield* ready(backend);
 
-      // rolldown is the default for `modules`.
       yield* stack.deploy(app("both", backend, APP));
       const rolldown = yield* exercise(backend, "rolldown");
-      yield* stack.deploy(app("both", backend, { ...APP, via: "folder" }));
-      const folder = yield* exercise(backend, "folder");
-
       expect(rolldown).toEqual({
         bodies: ["hello"],
         // SHA-256 of "hello", made by `node:crypto` in the Node.js runtime.
         sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
         count: 1,
       });
-      expect(folder).toEqual(rolldown);
+
       yield* stack.destroy();
     }),
   options,
@@ -250,7 +244,7 @@ interface DeclaredRow {
 }
 
 test.provider(
-  "a module whose Layer reads Config in a constructor, schedules an internal mutation, runs functions from an action and fails with a typed error answers (rolldown and folder)",
+  "a module whose Layer reads Config in a constructor, schedules an internal mutation, runs functions from an action and fails with a typed error answers",
   (stack) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -264,24 +258,25 @@ test.provider(
           client.query(anyApi.messages!.list!, { channel }),
         );
 
-      for (const via of WAYS) {
-        // Each way has its own prefix and channel, so the second push must replace the first.
-        const prefix = `${via}> `;
+      for (const revision of REVISIONS) {
+        // Each revision has its own prefix and channel, so the second push must replace the first.
+        const prefix = `${revision}> `;
         yield* stack.deploy(
           app("declared", backend, {
             modules: { messages: DeclaredModule },
             schema: [DeclaredMessages],
             env: { MESSAGE_PREFIX: prefix },
-            via,
           }),
         );
         const id: string = yield* Effect.tryPromise(() =>
-          client.mutation(anyApi.messages!.add!, { channel: via, body: "hello" }),
+          client.mutation(anyApi.messages!.add!, { channel: revision, body: "hello" }),
         );
         // The constructor read MESSAGE_PREFIX from the deployment's variables.
-        expect(yield* list(via)).toMatchObject([{ _id: id, channel: via, body: `${prefix}hello` }]);
+        expect(yield* list(revision)).toMatchObject([
+          { _id: id, channel: revision, body: `${prefix}hello` },
+        ]);
         // `add` scheduled the internal `markDelivered`, which runs after the insert commits.
-        const delivered = yield* list(via).pipe(
+        const delivered = yield* list(revision).pipe(
           Effect.repeat({
             schedule: Schedule.spaced("500 millis"),
             until: (rows) => rows[0]?.delivered === true,
@@ -291,22 +286,19 @@ test.provider(
         expect(delivered[0]?.delivered).toBe(true);
         // The action runs the query and the mutation.
         const count: number = yield* Effect.tryPromise(() =>
-          client.action(anyApi.messages!.summarize!, { channel: via }),
+          client.action(anyApi.messages!.summarize!, { channel: revision }),
         );
         expect(count).toBe(1);
-        expect((yield* list(via)).map((row) => row.body)).toContain(`${prefix}1 messages`);
+        expect((yield* list(revision)).map((row) => row.body)).toContain(`${prefix}1 messages`);
         // A typed failure reaches the caller as a ConvexError with the encoded value.
         const failure = yield* Effect.tryPromise(() =>
           client.mutation(anyApi.messages!.add!, { channel: "", body: "x" }),
         ).pipe(Effect.flip);
         expect(String(failure.cause)).toContain("EmptyChannel");
       }
-      // The folder that was pushed stays on disk, and is a whole Convex app.
-      expect(
-        (yield* fs.readDirectory(
-          `${MODULES_DIR}/.alchemy/convex/Functions-declared/app/convex`,
-        )).toSorted(),
-      ).toEqual(["messages.ts", "schema.ts"]);
+      expect(yield* fs.exists(`${MODULES_DIR}/.alchemy/convex/Functions-declared/app/convex`)).toBe(
+        false,
+      );
       yield* stack.destroy();
     }),
   options,
@@ -369,25 +361,20 @@ test.provider(
       expect(yield* activeSchema(backend)).toBe(null);
 
       const withRaw = { ...APP, modules: { ...APP.modules, raw: RawModule } };
-      const views: Array<unknown> = [];
-      for (const via of WAYS) {
-        yield* stack.deploy(app("schema", backend, { ...withRaw, via }));
-        // The query of `messages:list` reads by the index `by_channel`.
-        expect((yield* exercise(backend, `schema-${via}`)).bodies).toEqual(["hello"]);
-        // The backend refuses a document that the schema does not allow.
-        const refused = yield* insertRaw(backend).pipe(Effect.flip);
-        yield* Effect.sync(() => console.log(`REFUSED ${via} ${JSON.stringify(refused)}`));
-        expect(refused).toContain("does not match the schema");
-        expect(refused).toContain("channel");
-        views.push(yield* activeSchema(backend));
-      }
+      yield* stack.deploy(app("schema", backend, withRaw));
+      // The query of `messages:list` reads by the index `by_channel`.
+      expect((yield* exercise(backend, "schema-modules")).bodies).toEqual(["hello"]);
+      // The backend refuses a document that the schema does not allow.
+      const refused = yield* insertRaw(backend).pipe(Effect.flip);
+      expect(refused).toContain("does not match the schema");
+      expect(refused).toContain("channel");
+      const fromModules = yield* activeSchema(backend);
 
       // The same table as a schema module that is bundled from code.
       yield* stack.deploy(app("schema", backend, yield* handWrittenSchema));
       const fromCode = yield* activeSchema(backend);
-      yield* Effect.sync(() => console.log(`ACTIVE SCHEMA ${JSON.stringify(fromCode)}`));
       expect(fromCode).not.toBe(null);
-      expect(views).toEqual([fromCode, fromCode]);
+      expect(fromModules).toEqual(fromCode);
 
       // Without a schema the same write passes. Then the schema comes back,
       // and the backend refuses the push for the document that is there.
@@ -396,9 +383,6 @@ test.provider(
       expect(yield* insertRaw(backend)).toBe(null);
       const exit = yield* stack.deploy(app("schema", backend, withRaw)).pipe(Effect.exit);
       const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      yield* Effect.sync(() =>
-        console.log(`PUSH REFUSED ${JSON.stringify(message.slice(0, 600))}`),
-      );
       expect(message).toContain("SchemaValidationFailed");
       yield* stack.destroy();
     }),
@@ -421,62 +405,56 @@ const CronJobs = Schema.Struct({
   ),
 });
 
-for (const via of WAYS) {
-  test.provider(
-    `a cron job runs a mutation, and HTTP routes read and write through functions (${via})`,
-    (stack) =>
-      Effect.gen(function* () {
-        yield* stack.destroy();
-        const backend = yield* makeBackend;
-        yield* stack.deploy(app(`special-${via}`, backend));
-        yield* ready(backend);
-        yield* stack.deploy(
-          app(`special-${via}`, backend, { ...APP, crons: AppCrons, http: AppHttp, via }),
-        );
+test.provider(
+  `a cron job runs a mutation, and HTTP routes read and write through functions`,
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* stack.deploy(app("special", backend));
+      yield* ready(backend);
+      yield* stack.deploy(app("special", backend, { ...APP, crons: AppCrons, http: AppHttp }));
 
-        // The job `tick` adds a message to the channel `cron` each second.
-        const ticks = yield* listed(backend, "cron").pipe(
-          Effect.flatMap((rows) =>
-            rows.length >= 2 ? Effect.succeed(rows) : Effect.fail(new Error(`${rows.length}`)),
-          ),
-          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
-        );
-        expect(ticks.every((row) => row.body === "tick")).toBe(true);
-        // The job `weekly` has not run. The backend read `0 9 * * MON` as
-        // Monday at 09:00 UTC: the dashboard's query gives the next time.
-        expect(yield* listed(backend, "weekly")).toEqual([]);
-        const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");
-        const { value: jobs } = yield* Schema.decodeUnknownEffect(CronJobs)(answer);
-        expect(jobs.map((job) => job.name).toSorted()).toEqual(["tick", "weekly"]);
-        const next = jobs.find((job) => job.name === "weekly")?.nextRun.nextTs ?? "0";
-        const monday = new Date(Number(BigInt(next) / 1_000_000n));
-        expect([monday.getUTCDay(), monday.getUTCHours(), monday.getUTCMinutes()]).toEqual([
-          1, 9, 0,
-        ]);
+      // The job `tick` adds a message to the channel `cron` each second.
+      const ticks = yield* listed(backend, "cron").pipe(
+        Effect.flatMap((rows) =>
+          rows.length >= 2 ? Effect.succeed(rows) : Effect.fail(new Error(`${rows.length}`)),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+      );
+      expect(ticks.every((row) => row.body === "tick")).toBe(true);
+      // The job `weekly` has not run. The backend read `0 9 * * MON` as
+      // Monday at 09:00 UTC: the dashboard's query gives the next time.
+      expect(yield* listed(backend, "weekly")).toEqual([]);
+      const answer = yield* adminQuery(backend, "_system/frontend/listCronJobs");
+      const { value: jobs } = yield* Schema.decodeUnknownEffect(CronJobs)(answer);
+      expect(jobs.map((job) => job.name).toSorted()).toEqual(["tick", "weekly"]);
+      const next = jobs.find((job) => job.name === "weekly")?.nextRun.nextTs ?? "0";
+      const monday = new Date(Number(BigInt(next) / 1_000_000n));
+      expect([monday.getUTCDay(), monday.getUTCHours(), monday.getUTCMinutes()]).toEqual([1, 9, 0]);
 
-        // Plain HTTP against the address where the backend serves HTTP actions.
-        const call = (path: string, init?: RequestInit) =>
-          Effect.tryPromise(async () => {
-            const response = await fetch(`${backend.siteUrl}${path}`, init);
-            return { status: response.status, body: await response.text() };
-          });
-        const posted = yield* call("/channels/web/messages", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ body: "from http" }),
+      // Plain HTTP against the address where the backend serves HTTP actions.
+      const call = (path: string, init?: RequestInit) =>
+        Effect.tryPromise(async () => {
+          const response = await fetch(`${backend.siteUrl}${path}`, init);
+          return { status: response.status, body: await response.text() };
         });
-        expect(posted.status).toBe(201);
-        expect(typeof JSON.parse(posted.body).id).toBe("string");
-        const got = yield* call("/channels/web/messages");
-        expect(got).toEqual({ status: 200, body: JSON.stringify(["from http"]) });
-        // The mutation behind the route wrote what the query of the app reads.
-        expect((yield* listed(backend, "web")).map((row) => row.body)).toEqual(["from http"]);
-        expect((yield* call("/no-such-route")).status).toBe(404);
-        yield* stack.destroy();
-      }),
-    options,
-  );
-}
+      const posted = yield* call("/channels/web/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body: "from http" }),
+      });
+      expect(posted.status).toBe(201);
+      expect(typeof JSON.parse(posted.body).id).toBe("string");
+      const got = yield* call("/channels/web/messages");
+      expect(got).toEqual({ status: 200, body: JSON.stringify(["from http"]) });
+      // The mutation behind the route wrote what the query of the app reads.
+      expect((yield* listed(backend, "web")).map((row) => row.body)).toEqual(["from http"]);
+      expect((yield* call("/no-such-route")).status).toBe(404);
+      yield* stack.destroy();
+    }),
+  options,
+);
 
 const NOWHERE = { url: "http://127.0.0.1:9", adminKey: Redacted.make("not-a-key") };
 
@@ -579,7 +557,7 @@ const whoami = (backend: Backend, token?: string) =>
 const AUDIENCE = "alchemy-test";
 
 test.provider(
-  "named props: a token of the custom JWT provider in `auth` gives the identity, and no token, another issuer or another key gives none (rolldown and folder)",
+  "named props: a token of the custom JWT provider in `auth` gives the identity, and no token, another issuer or another key gives none",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -589,7 +567,7 @@ test.provider(
       const keys = makeKeys("test-key");
       const stranger = makeKeys("test-key");
       const push =
-        (issuer: string, via: "rolldown" | "folder", env: Record<string, string>) =>
+        (issuer: string, env: Record<string, string>) =>
         (containerId: Output.Output<string>): Push => ({
           modules: { identity: IdentityModule },
           auth: {
@@ -606,23 +584,19 @@ test.provider(
             ],
           },
           env,
-          via,
         });
 
       // The backend evaluates `process.env.AUTH_JWKS`. Without the variable it refuses the push.
       const exit = yield* stack
-        .deploy(app("auth", backend, push("https://none.tokens.example.com", "rolldown", {})))
+        .deploy(app("auth", backend, push("https://none.tokens.example.com", {})))
         .pipe(Effect.exit);
       const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      yield* Effect.sync(() =>
-        console.log(`AUTH PUSH REFUSED ${JSON.stringify(message.slice(0, 500))}`),
-      );
       expect(message).toContain("AUTH_JWKS");
 
       // Each way gets an issuer of its own, so the second push must replace the first config.
-      for (const via of WAYS) {
-        const issuer = `https://${via}.tokens.example.com`;
-        yield* stack.deploy(app("auth", backend, push(issuer, via, { AUTH_JWKS: keys.jwks })));
+      for (const revision of REVISIONS) {
+        const issuer = `https://${revision}.tokens.example.com`;
+        yield* stack.deploy(app("auth", backend, push(issuer, { AUTH_JWKS: keys.jwks })));
         const answers = {
           noToken: yield* whoami(backend),
           signed: yield* whoami(backend, keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE })),
@@ -639,7 +613,6 @@ test.provider(
             keys.token({ iss: issuer, sub: "user-1", aud: "another-app" }),
           ),
         };
-        yield* Effect.sync(() => console.log(`WHOAMI ${via} ${JSON.stringify(answers)}`));
         expect(answers.noToken).toBe(null);
         expect(answers.signed).toEqual({ subject: "user-1", issuer });
         // The backend does not run the query without an identity: it refuses the call.
@@ -667,7 +640,6 @@ test.provider(
         }),
       );
 
-      // No `via`: the option needs Convex's bundler, so the push goes through the folder.
       yield* stack.deploy(
         app("external", backend, {
           modules: { names: NamesModule },
@@ -676,36 +648,8 @@ test.provider(
       );
       expect(yield* camelCase).toBe("externalPackagesWork");
 
-      // The Node.js version of `convex.json` reaches the backend with both builders.
-      for (const via of WAYS) {
-        const exit = yield* stack
-          .deploy(
-            app("external", backend, {
-              modules: { names: NamesModule },
-              node: { nodeVersion: "22" },
-              via,
-            }),
-          )
-          .pipe(Effect.exit);
-        const outcome = Exit.isFailure(exit)
-          ? Cause.pretty(exit.cause).slice(0, 500)
-          : yield* camelCase;
-        yield* Effect.sync(() => console.log(`NODE VERSION ${via} ${JSON.stringify(outcome)}`));
-      }
-
-      // Alchemy's bundler does not leave a package out, and says so.
-      const refused = yield* stack
-        .deploy(
-          app("external", backend, {
-            modules: { names: NamesModule },
-            node: { externalPackages: ["camelcase"] },
-            via: "rolldown",
-          }),
-        )
-        .pipe(Effect.exit);
-      expect(Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "").toContain(
-        '`via: "rolldown"` cannot push `node.externalPackages`: only Convex\'s bundler does that.',
-      );
+      yield* stack.deploy(app("external", backend, { modules: { names: NamesModule } }));
+      expect(yield* camelCase).toBe("externalPackagesWork");
       yield* stack.destroy();
     }),
   options,
@@ -719,7 +663,7 @@ test.provider(
       const backend = yield* makeBackend;
       yield* stack.deploy(app("components", backend));
       yield* ready(backend);
-      // No `via`: an app with components goes through the folder and Convex's bundler.
+
       yield* stack.deploy(
         app("components", backend, {
           modules: { hits: HitsModule },
@@ -743,14 +687,12 @@ test.provider(
       expect(yield* count("home")).toBe(2);
       // What the backend says it has mounted.
       const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
-      yield* Effect.sync(() => console.log(`COMPONENTS ${JSON.stringify(mounted)}`));
       expect(JSON.stringify(mounted)).toContain("shardedCounter");
 
       // A push without the component passes: no module says which components
       // it calls. The function then fails when it is called.
       yield* stack.deploy(app("components", backend, { modules: { hits: HitsModule } }));
       const unmounted = yield* hit("home").pipe(Effect.flip);
-      yield* Effect.sync(() => console.log(`WITHOUT COMPONENT ${JSON.stringify(unmounted)}`));
       expect(unmounted).toContain("shardedCounter");
       yield* stack.destroy();
     }),
@@ -788,7 +730,7 @@ const audited = (backend: Backend, client = new ConvexHttpClient(backend.url)) =
 });
 
 test.provider(
-  "a component that the app defines has its own table, and the app writes and reads it only through the declared functions of the component (rolldown and folder)",
+  "a component that the app defines has its own table, and the app writes and reads it only through the declared functions of the component",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -802,7 +744,7 @@ test.provider(
       const signedIn = new ConvexHttpClient(backend.url);
       signedIn.setAuth(token);
 
-      for (const [index, via] of WAYS.entries()) {
+      for (const [index, revision] of REVISIONS.entries()) {
         yield* stack.deploy(
           app("local-component", backend, {
             modules: { audited: AuditedModule, identity: IdentityModule },
@@ -818,30 +760,31 @@ test.provider(
                 },
               ],
             },
-            env: { AUDIT_PROBE: via, AUTH_JWKS: keys.jwks },
-            via,
+            env: { AUDIT_PROBE: revision, AUTH_JWKS: keys.jwks },
           }),
         );
         // A mutation of the app appends through the component, in its own transaction.
-        expect(yield* calls.record(via, "hello")).toBeNull();
+        expect(yield* calls.record(revision, "hello")).toBeNull();
         const entries = yield* calls.recent;
-        // The second push kept what the first one wrote: the component is the same one for both builders.
+        // The second push kept what the first one wrote: the component keeps its identity across revisions.
         expect(entries.map((entry) => entry.action).toSorted()).toEqual(
-          WAYS.slice(0, index + 1)
-            // Each earlier way also wrote one entry from its action, below.
-            .flatMap((way) => (way === via ? [way] : [way, "action"]))
+          REVISIONS.slice(0, index + 1)
+            // Each earlier revision also wrote one entry from its action, below.
+            .flatMap((way) => (way === revision ? [way] : [way, "action"]))
             .toSorted(),
         );
-        expect(entries.find((entry) => entry.action === via)).toMatchObject({ detail: "hello" });
+        expect(entries.find((entry) => entry.action === revision)).toMatchObject({
+          detail: "hello",
+        });
         // The app has no such table: the rows are in the database of the component.
         expect(yield* calls.direct).toBe(0);
         // A typed failure of the component reaches the caller of the app's function.
         expect(yield* calls.record("", "never stored").pipe(Effect.flip)).toContain("EmptyAction");
         expect((yield* calls.recent).length).toBe(entries.length);
         // An action of the app calls the mutation and the query of the component.
-        expect(yield* calls.fromAction(via)).toBe(entries.length + 1);
+        expect(yield* calls.fromAction(revision)).toBe(entries.length + 1);
         // A component gets no variable of the deployment.
-        expect(yield* calls.variables("AUDIT_PROBE")).toEqual({ app: via, component: null });
+        expect(yield* calls.variables("AUDIT_PROBE")).toEqual({ app: revision, component: null });
         // The component knows the caller of the app's function, as the app does.
         expect(yield* whoami(backend, token)).toMatchObject({ subject: "user-1" });
         expect(yield* audited(backend, signedIn).caller).toBe("user-1");
@@ -854,7 +797,6 @@ test.provider(
         expect(outside).toContain("log:latest");
         // What the backend says it has mounted.
         const mounted = yield* adminQuery(backend, "_system/frontend/components:list");
-        yield* Effect.sync(() => console.log(`LOCAL COMPONENT ${via} ${JSON.stringify(mounted)}`));
         expect(JSON.stringify(mounted)).toContain('"audit"');
       }
       yield* stack.destroy();
@@ -863,30 +805,19 @@ test.provider(
 );
 
 test.provider(
-  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together through the generated folder, with a warning",
+  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together by Rolldown",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const backend = yield* makeBackend;
       yield* stack.deploy(app("mixed-components", backend));
       yield* ready(backend);
-      const warnings: Array<string> = [];
-      const capture = Logger.make(({ logLevel, message }) => {
-        if (logLevel === "Warn") warnings.push(JSON.stringify(message));
-      });
-      // No `via`: the component from npm needs Convex's bundler.
-      yield* stack
-        .deploy(
-          app("mixed-components", backend, {
-            modules: { audited: AuditedModule, marks: MarksModule, hits: HitsModule },
-            components: { audit: Audit, auditWithJob: AuditWithJob, shardedCounter: Counter },
-          }),
-        )
-        .pipe(Effect.provide(Logger.layer([capture], { mergeWithExisting: true })));
-      expect(warnings.join("\n")).toContain(
-        "Functions-mixed-components: `components` from a package need Convex's bundler, so this push goes through a generated folder and not through Alchemy's bundler.",
+      yield* stack.deploy(
+        app("mixed-components", backend, {
+          modules: { audited: AuditedModule, marks: MarksModule, hits: HitsModule },
+          components: { audit: Audit, auditWithJob: AuditWithJob, shardedCounter: Counter },
+        }),
       );
-
       const client = new ConvexHttpClient(backend.url);
       const calls = audited(backend, client);
       // The component from npm and the one of the app answer in one deployment.

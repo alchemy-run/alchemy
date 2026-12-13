@@ -1,23 +1,12 @@
-import { pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ConvexPackageNotFound, EsbuildNotFound, UnsupportedConvexVersion } from "./errors.ts";
-import { type Esbuild, isEsbuild } from "./esbuild.ts";
+import { ConvexPackageNotFound, UnsupportedConvexVersion } from "./errors.ts";
 
-/**
- * The `convex` versions that this builder takes: 1.48.0, the oldest version
- * whose CLI request was compared with the builder's, and every later 1.x.
- * The bundle is made with the app's own esbuild. The request was compared
- * with the CLI's for 1.48.0, 1.49.0 and 1.51.1, and a test compares it for
- * the version that this repository installs.
- */
+/** The supported versions of the app runtime. */
 export const SUPPORTED_CONVEX_VERSIONS = ">=1.48.0 <2.0.0";
 const OLDEST_CONVEX_VERSION = "1.48.0";
-
-/** The newest `convex` version whose CLI request was compared with the builder's. */
-export const NEWEST_COMPARED_CONVEX_VERSION = "1.51.1";
 
 /** One number for the three numbers of a version. A prerelease counts as its release. */
 const rank = (version: string) => {
@@ -50,13 +39,6 @@ export const cliRulesOf = (version: string): CliRules => ({
   externalByRealPath: isAtLeast(version, "1.51.1"),
 });
 
-/** The app's own `convex` package and the esbuild that its CLI runs. */
-export interface Toolchain {
-  readonly convexVersion: string;
-  readonly rules: CliRules;
-  readonly esbuild: Esbuild;
-}
-
 const PackageJson = Schema.fromJsonString(
   Schema.Struct({ version: Schema.String, main: Schema.optional(Schema.String) }),
 );
@@ -79,7 +61,7 @@ export const findPackage = Effect.fn(function* (name: string, from: string) {
   }
 });
 
-const readPackageJson = Effect.fn(function* (packageDir: string) {
+export const readPackageJson = Effect.fn(function* (packageDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const text = yield* fs.readFileString(path.join(packageDir, "package.json"));
@@ -112,45 +94,4 @@ export const resolveConvexPackage = Effect.fn(function* (appDir: string) {
     });
   }
   return { convexDir, version };
-});
-
-const loadEsbuild = Effect.fn(function* (convexDir: string) {
-  const path = yield* Path.Path;
-  const notFound = (reason: string) =>
-    new EsbuildNotFound({
-      convexDir,
-      message: `Cannot load the esbuild that the convex package at ${convexDir} depends on: ${reason}. Install the project's dependencies again.`,
-    });
-  const esbuildDir = yield* findPackage("esbuild", convexDir);
-  if (esbuildDir === undefined) return yield* notFound("it is not installed");
-  const { main } = yield* readPackageJson(esbuildDir).pipe(
-    Effect.mapError(() => notFound(`${esbuildDir} has no readable package.json`)),
-  );
-  const entry = path.join(esbuildDir, main ?? "index.js");
-  const loaded: unknown = yield* Effect.tryPromise({
-    try: () => import(pathToFileURL(entry).href),
-    catch: (cause) => notFound(String(cause)),
-  });
-  if (isEsbuild(loaded)) return loaded;
-  if (typeof loaded === "object" && loaded !== null && "default" in loaded) {
-    if (isEsbuild(loaded.default)) return loaded.default;
-  }
-  return yield* notFound(`${entry} does not export the esbuild API`);
-});
-
-/**
- * Finds the app's `convex` package, checks its version, and loads the esbuild
- * that this package depends on. That is the esbuild that the app's own
- * `convex` CLI runs, so the bundles are the ones that CLI makes.
- */
-export const resolveToolchain = Effect.fn(function* (appDir: string) {
-  const { convexDir, version } = yield* resolveConvexPackage(appDir);
-  if (!isAtLeast(NEWEST_COMPARED_CONVEX_VERSION, version)) {
-    yield* Effect.logWarning(
-      `convex ${version} is installed in ${appDir}. The push request was compared with the CLI up to convex ${NEWEST_COMPARED_CONVEX_VERSION}, and not with this version, so it can differ from the request of \`convex deploy\`.`,
-    );
-  }
-  const esbuild = yield* loadEsbuild(convexDir);
-  const toolchain: Toolchain = { convexVersion: version, rules: cliRulesOf(version), esbuild };
-  return toolchain;
 });

@@ -1,10 +1,10 @@
+import { BundleFailed, GeneratedCodeMissing } from "@alchemy.run/convex/internal/bundle/errors";
 /**
  * The part of the esbuild API that the push request builder calls. The types
  * are written here because esbuild is not a dependency of this package: the
  * builder loads the copy that the app's own `convex` package depends on.
  */
 import * as Effect from "effect/Effect";
-import { BundleFailed, GeneratedCodeMissing } from "./errors.ts";
 
 export interface Location {
   readonly file: string;
