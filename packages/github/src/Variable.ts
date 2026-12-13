@@ -1,12 +1,14 @@
 import * as Actions from "@distilled.cloud/github/actions";
 import * as Repos from "@distilled.cloud/github/repos";
+import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { withBaseUrl, gitHubBaseUrlChanged } from "./BaseUrl.ts";
+import { effectiveGitHubBaseUrl, gitHubBaseUrlChanged, withBaseUrl } from "./BaseUrl.ts";
 import { type Environment, resolveEnvironmentName } from "./Environment.ts";
 import type * as GitHub from "./Providers.ts";
 
@@ -30,6 +32,9 @@ export interface VariableProps {
    * Variable value.
    */
   value: string;
+
+  /** Require explicit adoption if the variable already exists on the first deploy. */
+  requireAdoption?: boolean;
 
   /**
    * Optional environment. When set the variable is scoped to that GitHub
@@ -142,29 +147,66 @@ export interface Variable extends Resource<
  */
 export const Variable = Resource<Variable>("GitHub.Variable");
 
+type VariableLocation = Omit<VariableProps, "value" | "requireAdoption">;
+
+class VariableLocationUnresolved extends Data.TaggedError("VariableLocationUnresolved")<{
+  message: string;
+}> {}
+
+const variableEnvironmentKey = (environment: VariableProps["environment"]) =>
+  resolveEnvironmentName(environment)?.toLowerCase();
+
 export const VariableProvider = () =>
   Provider.succeed(Variable, {
+    replacementIdentity: Effect.fn(function* (props) {
+      if (!("owner" in props)) return;
+      const { owner, repository, name, environment, baseUrl } = props;
+      const location = { owner, repository, name, environment, baseUrl };
+      if (!isResolved<VariableLocation>(location)) return;
+      return JSON.stringify([
+        yield* effectiveGitHubBaseUrl(location.baseUrl),
+        location.owner.toLowerCase(),
+        location.repository.toLowerCase(),
+        variableEnvironmentKey(location.environment),
+        location.name.toLowerCase(),
+      ]);
+    }),
     // A variable's entire identity is (host, owner, repository, environment,
     // name) — GitHub has no rename/move API for variables, so changing any
     // of them replaces the resource: the engine creates the new variable
     // first, then `delete` removes the old one from its old location.
     // Replacement is safe here — a variable is declarative config that is
     // fully re-creatable from props.
-    diff: Effect.fn(function* ({ news, olds }) {
-      if (!isResolved(news)) return;
-      if (olds === undefined) return;
+    diff: Effect.fn(function* ({ id, news, olds }) {
+      if (olds === undefined || !("owner" in news)) return;
+      const { owner, repository, name, environment, baseUrl } = news;
+      const location = { owner, repository, name, environment, baseUrl };
+      if (!isResolved<VariableLocation>(location)) {
+        if (news.requireAdoption !== undefined && news.requireAdoption !== false) {
+          return yield* new VariableLocationUnresolved({
+            message: `GitHub variable '${id}' needs a location known at plan time to check adoption before replacing it.`,
+          });
+        }
+        return;
+      }
       if (
-        news.owner !== olds.owner ||
-        news.repository !== olds.repository ||
-        news.name !== olds.name ||
-        resolveEnvironmentName(news.environment) !== resolveEnvironmentName(olds.environment) ||
-        (yield* gitHubBaseUrlChanged(olds, news))
+        location.owner.toLowerCase() !== olds.owner?.toLowerCase() ||
+        location.repository.toLowerCase() !== olds.repository?.toLowerCase() ||
+        location.name.toLowerCase() !== olds.name?.toLowerCase() ||
+        variableEnvironmentKey(location.environment) !== variableEnvironmentKey(olds.environment) ||
+        (yield* gitHubBaseUrlChanged(olds, location))
       ) {
         return { action: "replace" };
       }
     }),
 
-    reconcile: Effect.fn(function* ({ news, olds }) {
+    read: Effect.fn(function* ({ olds, output }) {
+      if (output || !olds.requireAdoption) return output;
+      const observed = yield* getVariable(olds);
+      return observed && Unowned({ updatedAt: observed.updated_at });
+    }),
+
+    reconcile: Effect.fn(function* ({ id, news, olds, output }) {
       // A variable is keyed by its location (repo vs. environment). A
       // location change normally arrives as a replacement (see `diff`); this
       // guard is the safety net for the plan-time path where `news` contained
@@ -172,7 +214,7 @@ export const VariableProvider = () =>
       // variable from its old location before converging the new one.
       if (
         olds !== undefined &&
-        resolveEnvironmentName(olds.environment) !== resolveEnvironmentName(news.environment)
+        variableEnvironmentKey(olds.environment) !== variableEnvironmentKey(news.environment)
       ) {
         yield* deleteVariable(olds);
       }
@@ -186,6 +228,14 @@ export const VariableProvider = () =>
       if (observed === undefined) {
         yield* createVariable(news);
         return { updatedAt: DateTime.formatIso(yield* DateTime.now) };
+      }
+
+      if (news.requireAdoption && olds === undefined && output === undefined) {
+        return yield* new OwnedBySomeoneElse({
+          message: `GitHub variable '${news.owner}/${news.repository}:${news.name}' already exists. Re-run with --adopt to take it over.`,
+          resourceType: Variable.Type,
+          logicalId: id,
+        });
       }
 
       // Sync — PATCH the value if it drifted; skip the call when the

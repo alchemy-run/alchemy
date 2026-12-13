@@ -3874,25 +3874,45 @@ describe("from deleting state", { tags: ["unit", "local"] }, () => {
     }),
   );
 
-  test.provider("create when props trigger replacement", (stack) =>
+  test.provider("roll back a refused replacement after an interrupted deletion", (stack) =>
     Effect.gen(function* () {
-      // 1. Create initial resource
-      yield* Effect.gen(function* () {
-        yield* TestResource("A", { replaceString: "original" });
-      }).pipe(stack.deploy);
-      expect((yield* getState("A"))?.status).toEqual("created");
+      const deploy = (replaceString: string) =>
+        stack.deploy(
+          Effect.gen(function* () {
+            const resource = yield* TestResource("A", { replaceString });
+            return resource.replaceString;
+          }),
+        );
+      yield* deploy("original");
+      yield* stack.destroy().pipe(hook(failOn("A", "delete")));
+      const previous = yield* getState("A");
+      expect(previous?.status).toBe("deleting");
 
-      // 2. Try to delete but fail
-      yield* stack.destroy().pipe(hook({ delete: () => Effect.fail(new ResourceFailure()) }));
-      expect((yield* getState("A"))?.status).toEqual("deleting");
+      const refused = yield* deploy("new").pipe(
+        hook({ read: () => Effect.succeed(Unowned({ replaceString: "new" })) }),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({ _tag: "OwnedBySomeoneElse" });
+      expect(yield* getState("A")).toEqual(previous);
 
-      // 3. Re-apply with props that trigger replacement - should recreate
-      const output = yield* Effect.gen(function* () {
-        const A = yield* TestResource("A", { replaceString: "new" });
-        return A.replaceString;
-      }).pipe(stack.deploy);
-      expect((yield* getState("A"))?.status).toEqual("created");
-      expect(output).toEqual("new");
+      let deleted = false;
+      const rolledBack = yield* deploy("original").pipe(
+        hook({
+          delete: () =>
+            Effect.sync(() => {
+              deleted = true;
+            }),
+        }),
+      );
+      expect(rolledBack).toBe("original");
+      expect(deleted).toBe(false);
+      expect((yield* getState("A"))?.instanceId).toBe(previous?.instanceId);
+
+      yield* stack.destroy().pipe(hook(failOn("A", "delete")));
+      expect(yield* deploy("new")).toBe("new");
+      const current = yield* getState("A");
+      expect(current?.status).toBe("created");
+      expect(current?.instanceId).not.toBe(previous?.instanceId);
     }),
   );
 });
@@ -4151,6 +4171,55 @@ describe("dependent resources (A -> B)", { tags: ["unit", "local"] }, () => {
   });
 
   describe("failures during collectGarbage", () => {
+    test.provider(
+      "retry and roll back a failed update while replacement cleanup is pending",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.deploy(TestResource("A", { string: "original", replaceString: "initial" }));
+          const deploy = (string: string) =>
+            stack.deploy(TestResource("A", { string, replaceString: "replacement" }));
+          yield* deploy("applied").pipe(hook(failOn("A", "delete")));
+
+          const replaced = yield* getState<ReplacedResourceState>("A");
+          expect(replaced).toMatchObject({ status: "replaced", props: { string: "applied" } });
+          let rejectedUpdates = 0;
+          const rejected = deploy("rejected").pipe(
+            hook({
+              update: () =>
+                Effect.sync(() => {
+                  rejectedUpdates++;
+                }).pipe(Effect.andThen(new ResourceFailure())),
+            }),
+          );
+          yield* rejected;
+          expect(yield* getState("A")).toMatchObject({
+            status: "replaced",
+            props: { string: "applied" },
+            pendingUpdate: true,
+            old: replaced?.old,
+          });
+          yield* rejected;
+          expect(rejectedUpdates).toBe(2);
+
+          let rolledBack = false;
+          const output = yield* deploy("applied").pipe(
+            hook({
+              update: () =>
+                Effect.sync(() => {
+                  rolledBack = true;
+                }),
+            }),
+          );
+          expect(rolledBack).toBe(true);
+          expect(output.string).toBe("applied");
+          expect(yield* getState("A")).toMatchObject({
+            status: "created",
+            instanceId: replaced?.instanceId,
+            props: { string: "applied" },
+          });
+        }),
+    );
+
     test.provider("A replaced, B updated, old A delete fails - recovery cleans up", (stack) =>
       Effect.gen(function* () {
         yield* Effect.gen(function* () {
@@ -10610,12 +10679,55 @@ describe("resource selection apply barriers", { tags: ["unit", "local"] }, () =>
   }
 });
 
+describe("singleton targets", { tags: ["unit", "local"] }, () => {
+  const Singleton =
+    Resource<Resource<"Test.Singleton", { key: string }, { key: string }>>("Test.Singleton");
+  const writes: string[] = [];
+  const { test } = Test.make({
+    providers: Layer.mergeAll(
+      TestLayers(),
+      Provider.succeed(Singleton, {
+        uniqueKey: (props) =>
+          "key" in props && typeof props.key === "string" ? props.key : undefined,
+        reconcile: ({ id, news }) =>
+          Effect.sync(() => {
+            writes.push(id);
+            return news;
+          }),
+        delete: () => Effect.void,
+      }),
+    ),
+  });
+
+  test.provider("rejects known and late-bound duplicates before they can write", (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const duplicates = (late: boolean) =>
+        Effect.gen(function* () {
+          yield* Singleton("First", { key: "shared" });
+          const key = late ? (yield* TestResource("Key", { string: "shared" })).string : "shared";
+          yield* Singleton("Second", { key });
+        });
+
+      const known = yield* stack.deploy(duplicates(false)).pipe(Effect.flip);
+      expect(known._tag).toBe("DuplicateResourceTarget");
+      expect(writes).toEqual([]);
+
+      yield* stack.deploy(Singleton("First", { key: "shared" }));
+      const late = yield* stack.deploy(duplicates(true)).pipe(Effect.flip);
+      expect(late._tag).toBe("DuplicateResourceTarget");
+      expect(writes).toEqual(["First"]);
+      yield* stack.destroy();
+    }),
+  );
+});
+
 describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
   // A fake cloud keyed by physical name; each entry records which logical id owns it.
   interface Named extends Resource<
     "Test.Named",
     { name: string },
-    { name: string },
+    { name: string; description?: string },
     { self: string }
   > {}
   const Named = Resource<Named>("Test.Named");
@@ -10629,9 +10741,12 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       deleteFirst: boolean;
       /** Names whose reconcile succeeds in the cloud, then dies before returning. */
       crash: Set<string>;
+      /** Names deleted in the cloud before their delete response fails. */
+      lostDeletes: Set<string>;
     }
   >()("ReplacementAdmissionCloud") {}
   const providers = Provider.succeed(Named, {
+    replacementIdentity: { attribute: "name", prop: "name" },
     diff: Effect.fn(function* ({ olds, news }) {
       if (isResolved(news) && olds.name === news.name) return undefined;
       return { action: "replace" as const, deleteFirst: (yield* Cloud).deleteFirst };
@@ -10661,12 +10776,14 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       cloud.events.push(`reconcile ${news.name}`);
       cloud.owners.set(news.name, id);
       if (cloud.crash.has(news.name)) return yield* new ResourceFailure();
+      if (news.name === "old") return { name: news.name, description: "dev: preview workflow" };
       return { name: news.name };
     }),
     delete: Effect.fn(function* ({ output }) {
       const cloud = yield* Cloud;
       cloud.events.push(`delete ${output.name}`);
       cloud.owners.delete(output.name);
+      if (cloud.lostDeletes.has(output.name)) return yield* new ResourceFailure();
     }),
   }).pipe(
     Layer.provideMerge(
@@ -10678,6 +10795,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
           outputs: [],
           deleteFirst: false,
           crash: new Set<string>(),
+          lostDeletes: new Set<string>(),
         })),
       ),
     ),
@@ -10715,6 +10833,7 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
     yield* stack.destroy();
     cloud.owners.clear();
     cloud.crash.clear();
+    cloud.lostDeletes.clear();
     cloud.deleteFirst = false;
     yield* stack.deploy(resolvesDuringApply("old"));
     cloud.owners.set("target", "SomeoneElse");
@@ -10809,6 +10928,108 @@ describe("replacement ownership admission", { tags: ["unit", "local"] }, () => {
       expect(cloud.events).toEqual(["read target", "reconcile target", "delete old"]);
       expect(cloud.outputs).toEqual([{ name: "target" }]);
       expect(cloud.owners.get("target")).toBe("Subject");
+      yield* stack.destroy();
+    }),
+  );
+
+  test.provider("a failed replacement cannot adopt a generation awaiting cleanup", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* setup(stack);
+      cloud.crash.add("fresh");
+      const failed = yield* stack.deploy(resolvesDuringApply("fresh")).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ResourceFailure" });
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replacing",
+        attr: undefined,
+        old: { attr: { name: "old", description: "dev: preview workflow" } },
+      });
+
+      cloud.events.length = 0;
+      const rollback = yield* stack
+        .deploy(resolvesDuringApply("old").pipe(adopt(true)))
+        .pipe(Effect.flip);
+      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+      expect(cloud.events).toEqual(["read old"]);
+      expect(cloud.owners.get("old")).toBe("Subject");
+      expect(yield* getState("Subject")).toEqual(checkpoint);
+
+      cloud.crash.clear();
+      yield* stack.deploy(resolvesDuringApply("fresh"));
+      yield* stack.destroy();
+    }),
+  );
+
+  test.provider("cleanup must finish before recreating a retired key", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* setup(stack);
+      cloud.lostDeletes.add("old");
+      const failed = yield* stack.deploy(resolvesDuringApply("fresh")).pipe(Effect.flip);
+      expect(failed).toBeInstanceOf(DestroyError);
+      expect(cloud.owners.has("old")).toBe(false);
+      expect(cloud.owners.has("fresh")).toBe(true);
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replaced",
+        attr: { name: "fresh" },
+        old: { attr: { name: "old" } },
+      });
+
+      cloud.events.length = 0;
+      const rollback = yield* stack.deploy(resolvesDuringApply("old")).pipe(Effect.flip);
+      expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+      expect(cloud.events).toEqual(["read old"]);
+      expect(yield* getState("Subject")).toEqual(checkpoint);
+
+      cloud.lostDeletes.clear();
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          yield* TestResource("Name", { string: "fresh" });
+          return yield* named({ name: "fresh" });
+        }),
+      );
+      yield* stack.deploy(resolvesDuringApply("old"));
+      expect(cloud.owners.get("old")).toBe("Subject");
+      expect(cloud.owners.has("fresh")).toBe(false);
+      yield* stack.destroy();
+    }),
+  );
+
+  test.provider("cleanup can recover a retired key from props without saved output", (stack) =>
+    Effect.gen(function* () {
+      const cloud = yield* Cloud;
+      yield* stack.destroy();
+      const deploy = (name: string, retain = false) =>
+        stack.deploy(named({ name }).pipe(RemovalPolicy.retain(retain)));
+      yield* deploy("old");
+
+      cloud.crash.add("second");
+      expect(yield* deploy("second").pipe(Effect.flip)).toMatchObject({ _tag: "ResourceFailure" });
+      cloud.crash.delete("second");
+
+      cloud.lostDeletes.add("second");
+      expect(yield* deploy("fresh").pipe(Effect.flip)).toBeInstanceOf(DestroyError);
+      cloud.lostDeletes.delete("second");
+      expect(cloud.owners.has("second")).toBe(false);
+      const checkpoint = yield* getState("Subject");
+      expect(checkpoint).toMatchObject({
+        status: "replaced",
+        attr: { name: "fresh" },
+        old: { status: "replacing", props: { name: "second" }, attr: undefined },
+      });
+
+      for (const retain of [false, true]) {
+        cloud.events.length = 0;
+        const rollback = yield* deploy("second", retain).pipe(Effect.flip);
+        expect(rollback).toMatchObject({ _tag: "ReplacementIdentityPendingCleanup" });
+        expect(cloud.events).toEqual(["read second"]);
+        expect(yield* getState("Subject")).toEqual(checkpoint);
+      }
+
+      yield* deploy("fresh");
+      yield* deploy("second");
+      expect(cloud.owners.get("second")).toBe("Subject");
+      expect(cloud.owners.has("fresh")).toBe(false);
       yield* stack.destroy();
     }),
   );
@@ -11744,19 +11965,30 @@ describe("scoped identity admission", { tags: ["unit", "local"] }, () => {
       }),
   );
 
-  test.provider("a retry of a refused replacement checks the identity again", (stack) =>
+  test.provider("a refused cyclic replacement supports both retry and rollback", (stack) =>
     Effect.gen(function* () {
       const cloud = yield* deployed(stack);
+      const state = yield* yield* State;
+      const deleting = yield* state.set({
+        stack: stack.name,
+        stage: stack.stage,
+        fqn: "Subject",
+        value: { ...(yield* getState("Subject")), status: "deleting" },
+      });
+
       yield* stack.deploy(subject("tenant")).pipe(Effect.flip);
-      const replacing = yield* getState("Subject");
-      assert(replacing.status === "replacing");
-      expect(replacing.attr).toBeUndefined();
+      expect(yield* getState("Subject")).toEqual(deleting);
       cloud.events.length = 0;
       const error = yield* stack.deploy(subject("tenant")).pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "OwnedBySomeoneElse" });
       expect(cloud.events).not.toContain("reconcile tenant/api");
       expect(cloud.owners.get("tenant/api")).toBe("SomeoneElse");
+
+      cloud.events.length = 0;
+      yield* stack.deploy(subject("old", { late: "none", cycle: false, adopt: true }));
+      expect(cloud.events).not.toContain("delete old/api");
       expect(cloud.owners.get("old/api")).toBe("Subject");
+      expect((yield* getState("Subject")).instanceId).toBe(deleting.instanceId);
       yield* stack.destroy();
       expect(cloud.owners.has("old/api")).toBe(false);
     }),
@@ -12293,4 +12525,73 @@ describe("incomplete interrupted-create checkpoints", { tags: ["unit", "local"] 
       expect(yield* getState("Subject")).toBeUndefined();
     }),
   );
+});
+
+describe("reconcile output checkpoints", { tags: ["unit", "local"] }, () => {
+  const Named =
+    Resource<
+      Resource<
+        "Test.CheckpointedName",
+        { version: number; deleteFirst: boolean },
+        { key: string; remoteId: string }
+      >
+    >("Test.CheckpointedName");
+  class Remote extends Context.Service<Remote, Map<string, string>>()(
+    "Test.CheckpointedName.Remote",
+  ) {}
+  const providers = Provider.succeed(Named, {
+    diff: Effect.fn(function* ({ olds, news }) {
+      if (isResolved(news) && news.version !== olds.version)
+        return { action: "replace", deleteFirst: news.deleteFirst };
+    }),
+    reconcile: Effect.fn(function* ({ id, news, instanceId, output, checkpointOutput }) {
+      const remote = yield* Remote;
+      const key = news.deleteFirst ? id : instanceId;
+      if (output) {
+        expect(remote.get(key)).toBe(output.remoteId);
+        return output;
+      }
+      remote.set(key, instanceId);
+      expect(checkpointOutput).toBeDefined();
+      yield* checkpointOutput!({ key, remoteId: instanceId });
+      return yield* new ResourceFailure();
+    }),
+    delete: Effect.fn(function* ({ output }) {
+      const remote = yield* Remote;
+      remote.delete(output.key);
+    }),
+  }).pipe(Layer.provideMerge(Layer.sync(Remote, () => new Map<string, string>())));
+  const { test } = Test.make({ providers });
+
+  for (const deleteFirst of [false, true]) {
+    test.provider(
+      `resume an interrupted create or replacement with its acquired output (deleteFirst=${deleteFirst})`,
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const remote = yield* Remote;
+          const first = Named("Project", { version: 1, deleteFirst });
+          const second = Named("Project", { version: 2, deleteFirst });
+          expect((yield* stack.deploy(first).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+          const creating = yield* getState<CreatingResourceState>("Project");
+          expect(creating).toMatchObject({
+            status: "creating",
+            attr: { remoteId: creating.instanceId },
+          });
+          expect((yield* stack.deploy(first)).remoteId).toBe(creating.instanceId);
+
+          expect((yield* stack.deploy(second).pipe(Effect.flip))._tag).toBe("ResourceFailure");
+          const replacing = yield* getState<ReplacingResourceState>("Project");
+          expect(replacing).toMatchObject({
+            status: "replacing",
+            attr: { remoteId: replacing.instanceId },
+            old: { attr: { remoteId: creating.instanceId } },
+          });
+          expect((yield* stack.deploy(second)).remoteId).toBe(replacing.instanceId);
+          expect([...remote.values()]).toEqual([replacing.instanceId]);
+          yield* stack.destroy();
+          expect(remote.size).toBe(0);
+        }),
+    );
+  }
 });

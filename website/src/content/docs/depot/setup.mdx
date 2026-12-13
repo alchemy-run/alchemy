@@ -1,0 +1,28 @@
+---
+title: Set up Depot
+description: Configure Depot API credentials for an Alchemy stack.
+---
+
+Add `@alchemy.run/depot` to an Alchemy project. Create a Depot organization API token for the organization that will own the resources. Use a separate test organization when exercising lifecycle tests.
+
+Store the token in an Alchemy profile using `alchemy profile edit`. In CI, supply `DEPOT_TOKEN` through the secret store. You can also configure the organization ID in the profile or set `DEPOT_ORG_ID`. That sets Depot's organization header for APIs that use it.
+
+```typescript
+import * as Depot from "@alchemy.run/depot";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "DepotBuild",
+  {
+    providers: Depot.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const project = yield* Depot.Build.Project("Images", {});
+    return { projectId: project.projectId };
+  }),
+);
+```
+
+For trusted GitHub Actions builds, use the repository's OIDC identity and a `Depot.Build.TrustPolicy`. See [Depot authentication](https://depot.dev/docs/cli/authentication).

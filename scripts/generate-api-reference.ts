@@ -104,6 +104,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/convex/src",
   },
   {
+    srcRoot: "packages/depot/src",
+    providerPrefix: "Depot",
+    sourceDisplayPrefix: "packages/depot/src",
+  },
+  {
     srcRoot: "packages/daytona/src",
     providerPrefix: "Daytona",
     sourceDisplayPrefix: "packages/daytona/src",

@@ -156,7 +156,9 @@ export interface ReplacingResourceState extends BaseResourceState {
 
 export interface ReplacedResourceState extends BaseResourceState {
   status: "replaced";
-  /** Desired properties of the new resource (the replacement) */
+  /** An interrupted update may need to reconcile again before draining the old generation. */
+  pendingUpdate?: true;
+  /** Last applied properties of the new resource (the replacement) */
   props: Props;
   /** Output attributes of the new resource (the replacement) */
   attr: Attr;

@@ -12,6 +12,7 @@ import type { ActionLike } from "./Action.ts";
 import { makeResolveContext } from "./ActionRuntimeContext.ts";
 import {
   OwnedBySomeoneElse,
+  ReplacementIdentityPendingCleanup,
   stripUnowned,
   Unowned,
   Unresolved,
@@ -39,6 +40,7 @@ import * as Output from "./Output.ts";
 import { type ActionApply, type Apply, type Delete, type Plan } from "./Plan.ts";
 import {
   type DeleteInProgress,
+  type ProviderError,
   type ProviderService,
   findProviderByType,
   missingProviderError,
@@ -53,6 +55,7 @@ import { Stack } from "./Stack.ts";
 import { Stage } from "./Stage.ts";
 import {
   type ActionState,
+  type Attr,
   type CreatedResourceState,
   type CreatingResourceState,
   type DeletingResourceState,
@@ -64,8 +67,10 @@ import {
   type ReplacingResourceState,
   type ResourceState,
   type RunningActionState,
+  type StateService,
   type UpdatedResourceState,
   type UpdatingReourceState,
+  isActionState,
   isStoredInOldForm,
   State,
   StateStoreError,
@@ -196,6 +201,7 @@ const observeBeforePrecreate = Effect.fn(function* (
   logicalId: string,
   instanceId: string,
   previous?: any,
+  validateIdentity?: (observed: any) => Effect.Effect<void, ProviderError>,
 ) {
   if (node.provider.observe === undefined || node.deferredAdoption === undefined) {
     return "unchecked" as const;
@@ -204,6 +210,9 @@ const observeBeforePrecreate = Effect.fn(function* (
     .observe({ id: logicalId, fqn, instanceId, news, previous })
     .pipe(instrumentLifecycle("observe", fqn, node.resource.Type, logicalId, instanceId));
   if (observed === Unresolved) return "unresolved" as const;
+  if (observed !== undefined && validateIdentity) {
+    yield* validateIdentity(stripUnowned(observed));
+  }
   if (observed !== undefined && Unowned.is(observed) && !node.deferredAdoption.adopt) {
     return yield* new OwnedBySomeoneElse({
       message:
@@ -235,10 +244,19 @@ const observeResolved = Effect.fn(function* (
   logicalId: string,
   instanceId: string,
   previous?: any,
+  deleteFirst?: boolean,
 ) {
   if (node.provider.read) {
     return yield* node.provider
-      .read({ id: logicalId, fqn, instanceId, olds: news, output: undefined, previous })
+      .read({
+        id: logicalId,
+        fqn,
+        instanceId,
+        olds: news,
+        output: undefined,
+        previous,
+        deleteFirst,
+      })
       .pipe(instrumentLifecycle("read", fqn, node.resource.Type, logicalId, instanceId));
   }
   const observed = yield* node.provider.observe!({
@@ -258,6 +276,30 @@ const observeResolved = Effect.fn(function* (
   return observed;
 });
 
+export class DuplicateResourceTarget extends Data.TaggedError("DuplicateResourceTarget")<{
+  message: string;
+}> {}
+
+const makeTargetClaims = () => {
+  const owners = new Map<string, string>();
+  return (node: Apply, props: unknown) => {
+    const key = node.provider.uniqueKey?.(props);
+    if (key === undefined) return Effect.void;
+    const { Type, FQN } = node.resource;
+    const target = JSON.stringify([Type, node.mode, key]);
+    const owner = owners.get(target);
+    if (owner !== undefined && owner !== FQN) {
+      return Effect.fail(
+        new DuplicateResourceTarget({
+          message: `Resources '${owner}' and '${FQN}' both manage the same ${Type} target.`,
+        }),
+      );
+    }
+    owners.set(target, FQN);
+    return Effect.void;
+  };
+};
+
 export const apply = <P extends Plan>(
   plan: P,
 ): Effect.Effect<
@@ -266,6 +308,8 @@ export const apply = <P extends Plan>(
   | Output.MissingSourceError
   | StateStoreError
   | DestroyError
+  | ReplacementIdentityPendingCleanup
+  | DuplicateResourceTarget
   | CredentialsRequired
   | AuthError
   | NeedsReauth
@@ -317,6 +361,13 @@ export const apply = <P extends Plan>(
       }
     >();
 
+    // Reserve targets already known to the plan before any lifecycle runs.
+    // Claims for late-bound targets use the same map once their inputs resolve.
+    const claimTarget = makeTargetClaims();
+    for (const node of Object.values(plan.resources)) {
+      yield* claimTarget(node, node.action === "noop" ? node.state.props : node.props);
+    }
+
     // ── FQN migrations (renamedFrom) ──
     // Persist renames before any lifecycle operation runs: a node whose row
     // was found under a former FQN carries that row pre-remapped in
@@ -363,6 +414,7 @@ export const apply = <P extends Plan>(
       state,
       stackName,
       stage,
+      claimTarget,
     );
 
     // TODO(sam): support roll back to previous state if errors occur during expansion
@@ -371,7 +423,17 @@ export const apply = <P extends Plan>(
 
     yield* collectGarbage(plan, reportEvent);
 
-    yield* converge(plan, tracker, outputs, terminalStatuses, reportEvent, state, stackName, stage);
+    yield* converge(
+      plan,
+      tracker,
+      outputs,
+      terminalStatuses,
+      reportEvent,
+      state,
+      stackName,
+      stage,
+      claimTarget,
+    );
 
     // Cycle members hold their terminal status until `converge` settles
     // it; everything else announced it as it finished.
@@ -460,16 +522,10 @@ const executePlan = Effect.fn(function* (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends PersistedState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ) {
   // Resources and tasks share the same FQN namespace and DAG, so the
   // scheduler tracks them together. Each entry gets a single Deferred that
@@ -562,6 +618,7 @@ const executePlan = Effect.fn(function* (
             (fqns) => waitForDeps(fqn, fqns),
             failures,
             plan.cycles.get(fqn),
+            claimTarget,
           ),
     { concurrency: "unbounded" },
   );
@@ -581,6 +638,23 @@ interface LifecycleFailure {
   cause: Cause.Cause<unknown>;
 }
 
+const checkpointOutput =
+  (
+    state: Pick<StateService, "get" | "set">,
+    key: { stack: string; stage: string; fqn: string },
+    instanceId: string,
+  ) =>
+  (attr: Attr) =>
+    Effect.gen(function* () {
+      const current = yield* state.get(key);
+      if (!current || isActionState(current) || current.instanceId !== instanceId) {
+        return yield* new StateStoreError({
+          message: `Cannot checkpoint output for resource '${key.fqn}' without its current generation.`,
+        });
+      }
+      yield* state.set({ ...key, value: { ...current, attr } });
+    });
+
 const executeNode = (
   fqn: string,
   node: Apply,
@@ -599,20 +673,14 @@ const executeNode = (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends ResourceState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
   waitForDeps: (fqns: string[]) => Effect.Effect<void[], never, never>,
   failures: LifecycleFailure[],
   /** The members of this node's cycle, or `undefined` outside any cycle. */
   cyclePeers: ReadonlySet<string> | undefined,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ): Effect.Effect<void, never, never> =>
   Effect.gen(function* () {
     const inCycle = cyclePeers !== undefined;
@@ -841,23 +909,7 @@ const executeNode = (
           // generation. Only `restart` is allowed to mint a new instance id.
           return node.state.instanceId;
         }
-        const id = yield* generateInstanceId();
-        yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId: id,
-          downstream: node.downstream,
-          props: node.props,
-          providerVersion: node.provider.version ?? 0,
-          resourceType: node.resource.Type,
-          bindings: excludeDeletedBindings(node.bindings),
-          old: node.state,
-          deleteFirst: node.deleteFirst,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
-        });
-        return id;
+        return yield* generateInstanceId();
       } else if (node.state?.instanceId) {
         return node.state.instanceId;
       }
@@ -909,6 +961,7 @@ const executeNode = (
       // version propagates.
       if (inCycle && node.provider.precreate && attr === undefined) {
         const props = yield* resolvePrecreateProps;
+        yield* claimTarget(node, props);
         // Without `observe`, precreate and reconcile claim the identity unchecked.
         admitted =
           (yield* observeBeforePrecreate(node, props, fqn, logicalId, instanceId)) !== "unresolved";
@@ -957,6 +1010,7 @@ const executeNode = (
       yield* report("creating");
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
 
       const bindingOutputs = excludeDeletedBindings(yield* Output.evaluate(node.bindings, outputs));
 
@@ -1006,6 +1060,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: undefined,
@@ -1078,17 +1133,17 @@ const executeNode = (
       yield* waitForDeps(allUpstreamFqns());
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
       const adopting =
         node.adopting === true ||
         (node.state.status === "updating" && node.state.adopting === true);
 
       yield* node.state.status === "replaced"
         ? commit<ReplacedResourceState>({
-            // Keep the replacement wrapper intact while changing the live
-            // replacement props; GC still has older generations to delete.
+            // Keep the live generation's applied props and its cleanup
+            // backlog until reconcile confirms the update.
             ...node.state,
-            attr: node.state.attr,
-            props: news,
+            pendingUpdate: true,
             removalPolicy: node.resource.RemovalPolicy,
             providerMode: node.mode,
           })
@@ -1131,6 +1186,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: previousProps,
@@ -1140,10 +1196,11 @@ const executeNode = (
         .pipe(instrumentLifecycle("update", fqn, node.resource.Type, logicalId, instanceId));
 
       if (node.state.status === "replaced") {
+        const { pendingUpdate: _, ...replaced } = node.state;
         yield* commit<ReplacedResourceState>({
           // The live replacement changed, but cleanup of older generations still
           // has to continue afterwards.
-          ...node.state,
+          ...replaced,
           attr,
           props: news,
           // Resolved payload, not raw `node.bindings` — see create commit.
@@ -1221,30 +1278,32 @@ const executeNode = (
         return;
       }
 
-      let replState: ReplacingResourceState;
-      if (node.state.status !== "replacing" || node.restart) {
-        // `restart` deliberately nests the previous top-level replacement state
-        // into `old`, creating a new outer generation to replace it.
-        replState = yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId,
-          resourceType: node.resource.Type,
-          props: node.props,
-          bindings: excludeDeletedBindings(node.bindings),
-          attr: undefined,
-          providerVersion: node.provider.version ?? 0,
-          deleteFirst: node.deleteFirst,
-          old: node.state,
-          downstream: node.downstream,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
-        });
-      } else {
-        // Resume the same replacement generation after an interrupted apply.
-        replState = node.state;
-      }
+      const resumed = node.state.status === "replacing" && !node.restart ? node.state : undefined;
+      const replacement: Omit<ReplacingResourceState, "namespace"> = {
+        status: "replacing",
+        fqn,
+        logicalId,
+        instanceId,
+        resourceType: node.resource.Type,
+        props: node.props,
+        bindings: excludeDeletedBindings(node.bindings),
+        attr: resumed?.attr,
+        providerVersion: node.provider.version ?? 0,
+        deleteFirst: node.deleteFirst,
+        old: resumed?.old ?? node.state,
+        downstream: node.downstream,
+        removalPolicy: node.resource.RemovalPolicy,
+        providerMode: node.mode,
+      };
+      let checkpointed = resumed !== undefined;
+      const checkpointReplacement = Effect.fn(function* () {
+        // A refused admission must leave the previous generation available
+        // for rollback. Persist the replacement before its first mutation.
+        if (!checkpointed) {
+          yield* commit<ReplacingResourceState>(replacement);
+          checkpointed = true;
+        }
+      });
 
       // ── delete-first replacements ──
       //
@@ -1297,10 +1356,77 @@ const executeNode = (
         yield* scopedSession.note(
           "Deleting previous resource before creating its replacement (deleteFirst)...",
         );
-        yield* deleteOldGenerations(replState.old);
+        yield* deleteOldGenerations(replacement.old);
       });
 
-      let attr: any = replState.attr;
+      let attr: any = replacement.attr;
+
+      const identityConfig = node.provider.replacementIdentity;
+      const key =
+        typeof identityConfig === "object"
+          ? identityConfig.attribute
+          : typeof identityConfig === "string"
+            ? identityConfig
+            : undefined;
+      const identityFromProps =
+        typeof identityConfig === "function"
+          ? (props: Record<string, unknown>, generationId: string) =>
+              identityConfig(props).pipe(
+                provideLifecycleScope({
+                  logicalId,
+                  fqn,
+                  instanceId: generationId,
+                  type: node.resource.Type,
+                }),
+              )
+          : typeof identityConfig === "object"
+            ? (props: Record<string, unknown>) => Effect.succeed(props[identityConfig.prop])
+            : undefined;
+      const validateIdentity = Effect.fn(function* (identity: unknown) {
+        if (node.deleteFirst) return;
+        if ((typeof identity !== "string" && typeof identity !== "number") || identity === "") {
+          return;
+        }
+        let old = replacement.old;
+        for (;;) {
+          // Cleanup can recover an interrupted generation by its saved props.
+          // Reserve its key even under retain because a retry can change the policy.
+          if (node.mode === undefined || stampedMode(old) === node.mode) {
+            const recoverable =
+              node.provider.read !== undefined &&
+              old.adoptionBlocked !== "migrated-fqn" &&
+              !old.propsIncomplete;
+            let oldIdentity: unknown;
+            if (key !== undefined && old.attr !== undefined) {
+              oldIdentity = old.attr[key];
+            } else if (
+              identityFromProps !== undefined &&
+              old.props !== undefined &&
+              (old.attr !== undefined || recoverable)
+            ) {
+              oldIdentity = yield* identityFromProps(old.props, old.instanceId);
+            }
+            if (oldIdentity === identity) {
+              return yield* new ReplacementIdentityPendingCleanup({
+                message:
+                  `Cannot replace resource '${fqn}' (${node.resource.Type}): ` +
+                  "the destination's identity is queued for cleanup from an older generation. " +
+                  "Use a different destination or finish cleanup before reusing it.",
+                resourceType: node.resource.Type,
+                logicalId,
+              });
+            }
+          }
+          if (old.status !== "replacing" && old.status !== "replaced") return;
+          old = old.old;
+        }
+      });
+      const validateObservedIdentity = (observed: Record<string, unknown>) =>
+        key === undefined ? Effect.void : validateIdentity(observed[key]);
+      const validateRequestedIdentity = Effect.fn(function* (props: Record<string, unknown>) {
+        if (node.deleteFirst || identityFromProps === undefined) return;
+        yield* validateIdentity(yield* identityFromProps(props, instanceId));
+      });
 
       // ── replacement admission ──
       //
@@ -1319,8 +1445,12 @@ const executeNode = (
           fqn,
           logicalId,
           instanceId,
-          replState.old?.attr,
+          replacement.old?.attr,
+          node.deleteFirst,
         );
+        const observedAttr = observed === undefined ? undefined : stripUnowned(observed);
+        if (observedAttr !== undefined) yield* validateObservedIdentity(observedAttr);
+        yield* validateRequestedIdentity(props);
         if (observed === undefined) return;
         if (Unowned.is(observed) && !node.deferredAdoption?.adopt) {
           return yield* new OwnedBySomeoneElse({
@@ -1336,15 +1466,18 @@ const executeNode = (
         // A delete-first target may be the previous generation itself, which
         // is about to be deleted — never hand its attributes to reconcile.
         // Reconcile keeps a precreated stub as its output.
-        if (!node.deleteFirst) attr ??= stripUnowned(observed);
+        if (!node.deleteFirst) attr ??= observedAttr;
       });
 
       // A cycle precreates on the props its upstreams outside the cycle
       // determine; anything else waits for every upstream.
       const precreateProps = inCycle ? yield* resolvePrecreateProps : node.props;
+      if (inCycle) yield* claimTarget(node, precreateProps);
 
       if (!admitted && isResolved(precreateProps)) {
         yield* admit(precreateProps);
+      } else if (inCycle) {
+        yield* validateRequestedIdentity(precreateProps);
       }
 
       // A cycle precreates before its props resolve, so `observe` admits the
@@ -1358,7 +1491,8 @@ const executeNode = (
           fqn,
           logicalId,
           instanceId,
-          replState.old?.attr,
+          replacement.old?.attr,
+          validateObservedIdentity,
         );
         admitted = observation !== "unresolved";
         if (!admitted && node.deleteFirst && !node.deferredAdoption?.adopt) {
@@ -1380,8 +1514,11 @@ const executeNode = (
       // without `observe`; the check above refuses an unresolved one.
       // Otherwise the previous generation survives until reconcile is
       // about to run, so a failed upstream never leaves the resource missing.
-      let deletedFirst = false;
-      if (node.deleteFirst && inCycle) {
+      // Any persisted replacement output was acquired after delete-first succeeded.
+      // A repeated delete by name could otherwise remove the new generation.
+      let deletedFirst = node.deleteFirst && resumed?.attr !== undefined;
+      if (node.deleteFirst && inCycle && !deletedFirst) {
+        yield* checkpointReplacement();
         yield* deleteFirst();
         deletedFirst = true;
       }
@@ -1393,6 +1530,11 @@ const executeNode = (
       }
 
       if (inCycle && node.provider.precreate && attr === undefined) {
+        // An unresolved identity only produces a provisional output. Keep
+        // the old row until that identity is admitted and can be claimed.
+        if (admitted) {
+          yield* checkpointReplacement();
+        }
         yield* report("pre-creating");
         attr = yield* node.provider
           .precreate({
@@ -1404,24 +1546,9 @@ const executeNode = (
             bindings: excludeDeletedBindings(node.bindings),
           })
           .pipe(instrumentLifecycle("precreate", fqn, node.resource.Type, logicalId, instanceId));
-        yield* commit<ReplacingResourceState>({
-          status: "replacing",
-          fqn,
-          logicalId,
-          instanceId,
-          resourceType: node.resource.Type,
-          props: node.props,
-          // A stub for an unresolved identity claims nothing. Leave the
-          // checkpoint without it, so a retry checks the identity again.
-          attr: admitted ? attr : undefined,
-          providerVersion: node.provider.version ?? 0,
-          bindings: excludeDeletedBindings(node.bindings),
-          downstream: node.downstream,
-          old: replState.old,
-          deleteFirst: node.deleteFirst,
-          removalPolicy: node.resource.RemovalPolicy,
-          providerMode: node.mode,
-        });
+        if (admitted) {
+          yield* commit<ReplacingResourceState>({ ...replacement, attr });
+        }
         yield* storeAndSignal({ output: attr, props: {}, bindings: [], instanceId });
       }
 
@@ -1436,12 +1563,16 @@ const executeNode = (
       yield* report("creating replacement");
 
       const news = (yield* Output.evaluate(node.props, outputs)) as Record<string, any>;
+      yield* claimTarget(node, news);
 
       const bindingOutputs = excludeDeletedBindings(yield* Output.evaluate(node.bindings, outputs));
 
       if (!admitted) {
         yield* admit(news);
+      } else {
+        yield* validateRequestedIdentity(news);
       }
+      yield* checkpointReplacement();
       if (node.deleteFirst && !deletedFirst) {
         yield* deleteFirst();
       }
@@ -1452,6 +1583,7 @@ const executeNode = (
           fqn,
           news,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: bindingOutputs,
           session: scopedSession,
           olds: undefined,
@@ -1496,7 +1628,7 @@ const executeNode = (
           downstream: node.downstream,
           // Preserve the remaining backlog exactly as-is. GC is responsible for
           // popping one generation at a time until the chain is exhausted.
-          old: replState.old,
+          old: replacement.old,
           deleteFirst: node.deleteFirst,
           removalPolicy: node.resource.RemovalPolicy,
           providerMode: node.mode,
@@ -1758,16 +1890,10 @@ const converge = Effect.fn(function* (
     }
   >,
   reportEvent: Reporter,
-  state: {
-    set: <V extends PersistedState>(req: {
-      stack: string;
-      stage: string;
-      fqn: string;
-      value: V;
-    }) => Effect.Effect<V, StateStoreError, never>;
-  },
+  state: Pick<StateService, "get" | "set">,
   stackName: string,
   stage: string,
+  claimTarget: ReturnType<typeof makeTargetClaims>,
 ) {
   for (;;) {
     let anyUpdated = false;
@@ -1788,6 +1914,7 @@ const converge = Effect.fn(function* (
 
       if (!propsChanged && !bindingsChanged) continue;
 
+      yield* claimTarget(node, newProps);
       anyUpdated = true;
 
       const logicalId = node.resource.LogicalId;
@@ -1828,6 +1955,7 @@ const converge = Effect.fn(function* (
           fqn,
           news: newProps,
           instanceId,
+          checkpointOutput: checkpointOutput(state, { stack: stackName, stage, fqn }, instanceId),
           bindings: newBindings,
           session: scopedSession,
           olds: oldProps,

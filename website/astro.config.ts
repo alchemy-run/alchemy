@@ -54,6 +54,7 @@ function providersSidebarEntry() {
       { label: "Prisma", link: "/prisma" },
       { label: "Better Auth", link: "/better-auth" },
       { label: "Axiom", link: "/axiom" },
+      { label: "Depot", link: "/depot" },
       { label: "GitHub", link: "/github" },
       { label: "Stripe", link: "/stripe" },
       { label: "Polar", link: "/polar" },
@@ -2379,6 +2380,14 @@ export default defineConfig({
               ],
             },
             providerResourcesEntry("Axiom"),
+          ],
+        },
+        {
+          label: "Depot",
+          items: [
+            { label: "Overview", link: "/depot" },
+            { label: "Setup", link: "/depot/setup" },
+            providerResourcesEntry("Depot"),
           ],
         },
         {
