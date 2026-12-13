@@ -30,9 +30,9 @@ export type AnyComponentReference = {
  * A Convex component from a package that the app mounts: `app.use(...)` in a
  * hand-written `convex.config.ts`.
  */
-export interface Component<Name extends string = string, Api = AnyComponentReference> {
-  /** The name that the app mounts the component under. It is its key in `components`. */
-  readonly name: Name;
+export interface Component<Api = AnyComponentReference> {
+  /** The name the app uses to mount and call this component. */
+  readonly name: string;
   /** The import specifier of the component's definition, such as `@convex-dev/rate-limiter/convex.config`. */
   readonly from: string;
   /** References to the functions of the component, for `Convex.callQuery` and its siblings. */
@@ -61,17 +61,17 @@ export interface LocalComponentProps<Modules> {
   readonly modules: ModulesByName<Modules>;
   /** The tables of the component. Only its own functions read and write them. */
   readonly schema?: ReadonlyArray<Table<any, any, any>>;
-  /** The scheduled jobs of the component, each under its name. A job runs a function of the component. */
-  readonly crons?: Readonly<Record<string, CronJob<FunctionPaths<Modules>>>>;
+  /** The scheduled jobs of the component, each with its own name. A job runs a function of the component. */
+  readonly crons?: ReadonlyArray<CronJob<FunctionPaths<Modules>>>;
 }
 
 /** What `Convex.Functions` reads from a component that the app defines. */
-export interface AnyLocalComponent<Name extends string = string> {
-  /** The name that the app mounts the component under. It is its key in `components`. */
-  readonly name: Name;
+export interface AnyLocalComponent {
+  /** The name the app uses to mount and call this component. */
+  readonly name: string;
   readonly modules: Readonly<Record<string, AnyFunctionModule>>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
-  readonly crons?: Readonly<Record<string, CronJob>> | undefined;
+  readonly crons?: ReadonlyArray<CronJob> | undefined;
 }
 
 /** The service that runs a function of `Kind` by its reference. */
@@ -93,9 +93,8 @@ export type ComponentFunctions<Modules> = {
 
 /** A component that the app defines, made with {@link Component}. */
 export interface LocalComponent<
-  Name extends string = string,
   Modules = Record<string, AnyFunctionModule>,
-> extends AnyLocalComponent<Name> {
+> extends AnyLocalComponent {
   /**
    * Calls a function of the component from a function of the app, typed by
    * its declaration. The arguments, the result and a typed failure go through
@@ -110,22 +109,11 @@ export interface LocalComponent<
 }
 
 /** A component in `components` of `Convex.Functions`: from a package, or defined by the app. */
-export type AnyComponent<Name extends string = string> =
-  | Component<Name, unknown>
-  | AnyLocalComponent<Name>;
+export type AnyComponent = Component<unknown> | AnyLocalComponent;
 
 /** Whether a component is defined by the app, with `modules`. */
 export const isLocalComponent = (component: AnyComponent): component is AnyLocalComponent =>
   "modules" in component;
-
-/**
- * `components` of `Convex.Functions`: each component under the name that the
- * app mounts it under. The types refuse a component under another name than
- * its own.
- */
-export type ComponentsByName<Components> = {
-  readonly [Name in keyof Components]: AnyComponent<Name & string>;
-};
 
 /** A node of Convex's proxy of the mounted components: a reference, and the path to deeper ones. */
 type ComponentNode = AnyChildComponents[string][string];
@@ -146,10 +134,7 @@ const referenceIn = (component: string, path: string): ComponentNode => {
   return node;
 };
 
-const local = (
-  name: string,
-  props: LocalComponentProps<unknown>,
-): LocalComponent<string, never> => {
+const local = (name: string, props: LocalComponentProps<unknown>): LocalComponent<never> => {
   const modules: Readonly<Record<string, AnyFunctionModule>> = props.modules;
   const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
     const listed = Object.entries(modules).some(
@@ -186,7 +171,7 @@ const local = (
     schema: props.schema,
     crons: props.crons,
     // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
-    run: run as LocalComponent<string, never>["run"],
+    run: run as LocalComponent<never>["run"],
   };
 };
 
@@ -210,7 +195,7 @@ const local = (
  * ```typescript
  * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
  *
- * export const Counter = Convex.Component<ComponentApi>()("shardedCounter", {
+ * export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
  *   from: "@convex-dev/sharded-counter/convex.config",
  * });
  *
@@ -218,12 +203,12 @@ const local = (
  * yield* Convex.callMutation(Counter.api.public.add, { name: "hits", count: 1 });
  *
  * // In the stack:
- * components: { shardedCounter: Counter }
+ * components: [Counter]
  * ```
  *
  * **Example:** A component that the app defines
  * ```typescript
- * export const Audit = Convex.Component()("audit", {
+ * export const Audit = Convex.Component("audit", {
  *   schema: [Entries],
  *   modules: { log: LogModule },
  * });
@@ -232,30 +217,25 @@ const local = (
  * yield* Audit.run(Append, { action: "messages:add", detail: body });
  *
  * // In the stack:
- * components: { audit: Audit }
+ * components: [Audit]
  * ```
  */
-export const Component = <Api = AnyComponentReference>() => {
-  function component<const Name extends string>(
-    name: Name,
-    props: ComponentProps,
-  ): Component<Name, Api>;
-  function component<const Name extends string, const Modules>(
-    name: Name,
-    props: LocalComponentProps<Modules>,
-  ): LocalComponent<Name, Modules>;
-  function component(
-    name: string,
-    props: ComponentProps | LocalComponentProps<unknown>,
-  ): Component<string, Api> | LocalComponent<string, never> {
-    if (!("from" in props)) return local(name, props);
-    return {
-      name,
-      from: props.from,
-      // Convex's own proxy: it makes a reference for each path that is read. The
-      // type of the component's package says which paths exist.
-      api: componentsGeneric()[name] as Api,
-    };
-  }
-  return component;
-};
+export function Component<Api = AnyComponentReference>(
+  name: string,
+  props: ComponentProps,
+): Component<Api>;
+export function Component<const Modules>(
+  name: string,
+  props: LocalComponentProps<Modules>,
+): LocalComponent<Modules>;
+export function Component(
+  name: string,
+  props: ComponentProps | LocalComponentProps<unknown>,
+): AnyComponent {
+  if (!("from" in props)) return local(name, props);
+  return {
+    name,
+    from: props.from,
+    api: componentsGeneric()[name],
+  };
+}

@@ -81,7 +81,7 @@ const chunksOf = (request: PushRequest) =>
 /** The app as the props of `Convex.Functions` name it, without a check of the names by the types. */
 type App = Omit<AppInput, "modules" | "components"> & {
   readonly modules?: Readonly<Record<string, Convex.AnyFunctionModule>>;
-  readonly components?: Readonly<Record<string, Convex.AnyComponent>>;
+  readonly components?: ReadonlyArray<Convex.AnyComponent>;
 };
 
 const listed = (module: Convex.AnyFunctionModule) => module.functions.map((fn) => fn.path);
@@ -112,22 +112,18 @@ const specOf = (
   describeModules({
     ...app,
     modules: inputsOf(app.modules ?? {}, implemented),
-    components:
-      app.components === undefined
-        ? undefined
-        : Object.entries(app.components).map(([key, component]): ComponentInput =>
-            Convex.isLocalComponent(component)
-              ? {
-                  key,
-                  component,
-                  part: {
-                    modules: inputsOf(component.modules, implemented),
-                    schema: component.schema,
-                    crons: component.crons,
-                  },
-                }
-              : { key, component },
-          ),
+    components: app.components?.map((component): ComponentInput =>
+      Convex.isLocalComponent(component)
+        ? {
+            component,
+            part: {
+              modules: inputsOf(component.modules, implemented),
+              schema: component.schema,
+              crons: component.crons,
+            },
+          }
+        : { component },
+    ),
   });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
@@ -220,32 +216,29 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   Convex.Functions("JobForNoModule", {
     backend,
     modules: { messages: MessagesModule },
-    crons: {
-      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+    crons: [
+      Convex.cronJob("tick", Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
       // @ts-expect-error no module in `modules` lists "ghost:run"
-      haunt: Convex.cronJob(Duration.minutes(1), Ghost),
-    },
+      Convex.cronJob("haunt", Duration.minutes(1), Ghost),
+    ],
   }),
   Convex.Functions("JobWithoutModules", {
     backend,
-    crons: {
+    crons: [
       // @ts-expect-error there is no `modules`, so no module lists "messages:add"
-      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
-    },
+      Convex.cronJob("tick", Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+    ],
   }),
-  // A component under its own name, with the type of its package or without.
+  // Two mounts of the same package, with or without its API type.
   Convex.Functions("ValidComponents", {
     backend,
     modules: { hits: HitsModule },
-    components: { shardedCounter: Counter, untypedCounter: UntypedCounter },
+    components: [Counter, UntypedCounter] as const,
   }),
-  Convex.Functions("ComponentUnderAnotherName", {
+  Convex.Functions("InvalidComponent", {
     backend,
-    modules: { hits: HitsModule },
-    components: {
-      // @ts-expect-error the handlers call this component as "shardedCounter"
-      counter: Counter,
-    },
+    // @ts-expect-error a module cannot be mounted as a component
+    components: [MessagesModule],
   }),
   // The functions of a component have the types of its package.
   Convex.callMutation(Counter.api.public.add, { name: "hits", count: 1 }),
@@ -261,15 +254,13 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   Convex.Functions("ValidLocalComponent", {
     backend,
     modules: { audited: AuditedModule },
-    components: { audit: Audit, shardedCounter: Counter },
+    components: [Audit, Counter],
   }),
-  Convex.Functions("LocalComponentUnderAnotherName", {
+  Convex.Functions("InvalidJob", {
     backend,
-    modules: { audited: AuditedModule },
-    components: {
-      // @ts-expect-error the handlers call this component as "audit"
-      journal: Audit,
-    },
+    modules: { messages: MessagesModule },
+    // @ts-expect-error a declaration has no schedule or job name
+    crons: [AddMessage],
   }),
   // The app calls a function of such a component by its declaration.
   Audit.run(Append, { action: "messages:add", detail: "hello" }),
@@ -287,18 +278,18 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
       return [];
     }),
   ),
-  Convex.Component()("wrongName", {
+  Convex.Component("wrongName", {
     modules: {
       // @ts-expect-error the paths of the class start with "log:"
       journal: LogModule,
     },
   }),
-  Convex.Component()("wrongJob", {
+  Convex.Component("wrongJob", {
     modules: { log: LogModule },
-    crons: {
+    crons: [
       // @ts-expect-error no module of the component lists "messages:add"
-      tick: Convex.cronJob(Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
-    },
+      Convex.cronJob("tick", Duration.minutes(1), AddMessage, { channel: "cron", body: "tick" }),
+    ],
   }),
   Convex.Functions("AuthWithoutIssuer", {
     backend,
@@ -932,13 +923,64 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
   );
 
   it.effect(
+    "reordering components and scheduled jobs leaves the deployment spec unchanged",
+    () =>
+      Effect.gen(function* () {
+        const modules = { messages: MessagesModule };
+        const components = [AuditWithJob, Counter, UntypedCounter] as const;
+        const mark = Convex.cronJob("mark", Duration.hours(1), AddMessage, {
+          channel: "general",
+          body: "mark",
+        });
+        // The app and the component may both have a job called "mark".
+        const crons = [...AppCrons, mark] as const;
+        const spec = yield* specOf({ modules, components, crons });
+        expect(spec.components?.map((c) => c.name)).toEqual([
+          "auditWithJob",
+          "shardedCounter",
+          "untypedCounter",
+        ]);
+        expect(spec.crons?.jobs.map((job) => job.name)).toEqual(["mark", "tick", "weekly"]);
+        expect(
+          yield* specOf({
+            modules,
+            components: components.toReversed(),
+            crons: crons.toReversed(),
+          }),
+        ).toEqual(spec);
+      }),
+    local,
+  );
+
+  it.effect(
+    "an app rejects duplicate mount names and each component checks its own job names",
+    () =>
+      Effect.gen(function* () {
+        const modules = { messages: MessagesModule };
+        const sameName = Convex.Component("audit", { from: Counter.from });
+        expect(yield* refusal(specOf({ components: [Audit, sameName] }))).toContain(
+          'Two components have the mount name "audit"',
+        );
+        expect(yield* refusal(specOf({ modules, crons: [...AppCrons, ...AppCrons] }))).toContain(
+          "Cron identifier registered twice: tick",
+        );
+        const job = Convex.cronJob("mark", Duration.seconds(1), Mark, { detail: "job" });
+        const audit = Convex.Component("audit", { modules: { log: LogModule }, crons: [job, job] });
+        expect(yield* refusal(specOf({ components: [audit] }))).toContain(
+          "Cron identifier registered twice: mark",
+        );
+      }),
+    local,
+  );
+
+  it.effect(
     "the CLI reference and virtual module build both discover an npm component",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf({
           modules: { hits: HitsModule },
-          components: { shardedCounter: Counter },
+          components: [Counter],
         });
         expect(spec.components).toEqual([
           { name: "shardedCounter", from: "@convex-dev/sharded-counter/convex.config" },
@@ -978,17 +1020,11 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
           "public.js",
         );
         expect(modulesOf(virtual)).toEqual(["isolate hits.js"]);
-        // A component under another key. The types of `components` refuse it first.
-        expect(
-          yield* refused({ modules: { hits: HitsModule }, components: { counter: Counter } }),
-        ).toContain(
-          'InvalidConvexProject: `components` holds under "counter" the component "shardedCounter".',
-        );
         // A hand-written component in a folder of the app.
         expect(
           yield* refused({
             modules: { hits: HitsModule },
-            components: { local: Convex.Component()("local", { from: "./local/convex.config" }) },
+            components: [Convex.Component("local", { from: "./local/convex.config" })],
           }),
         ).toContain(
           "For a component of the app, pass `modules` and `schema` to `Convex.Component`.",
@@ -1004,7 +1040,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf({
           modules: { audited: AuditedModule },
-          components: { audit: Audit },
+          components: [Audit],
         });
         expect(spec.components).toEqual([
           {
@@ -1121,7 +1157,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         // A job of a component is a module of the component.
         const withJob = yield* specOf({
           modules: { audited: AuditedModule },
-          components: { auditWithJob: AuditWithJob },
+          components: [AuditWithJob],
         });
         for (const build of BUILDERS) {
           const request = yield* build({
@@ -1138,28 +1174,22 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
         const refused = (app: App) => refusal(specOf(app));
         expect(
           yield* refused({
-            components: {
-              names: Convex.Component()("names", { modules: { names: NamesModule } }),
-            },
+            components: [Convex.Component("names", { modules: { names: NamesModule } })],
           }),
         ).toContain(
           'the module "names" of the component "names" runs in Node.js, and Convex runs no Node.js code in a component.',
         );
         expect(
           yield* refused({
-            components: {
-              "audit-log": Convex.Component()("audit-log", { modules: { log: LogModule } }),
-            },
+            components: [Convex.Component("audit-log", { modules: { log: LogModule } })],
           }),
         ).toContain('"audit-log" cannot be the name of a component: use letters, digits and _.');
         expect(
-          yield* refused({ components: { empty: Convex.Component()("empty", { modules: {} }) } }),
+          yield* refused({ components: [Convex.Component("empty", { modules: {} })] }),
         ).toContain('The component "empty" has no module.');
         // The Layer of a module of the component implements less than the module lists.
         expect(
-          yield* refusal(
-            specOf({ components: { audit: Audit } }, (module) => listed(module).slice(1)),
-          ),
+          yield* refusal(specOf({ components: [Audit] }, (module) => listed(module).slice(1))),
         ).toContain(
           'The module "log" of the component "audit" lists functions that its Layer does not implement: log:append.',
         );

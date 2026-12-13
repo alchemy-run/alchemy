@@ -6,12 +6,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-export const Counter = Convex.Component<ComponentApi>()("shardedCounter", {
+export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 
 /** The same package without its type: every path is a reference, and nothing is checked. */
-export const UntypedCounter = Convex.Component()("untypedCounter", {
+export const UntypedCounter = Convex.Component("untypedCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 

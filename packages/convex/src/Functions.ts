@@ -27,7 +27,7 @@ import type * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { AuthConfig } from "./AuthConfig.ts";
-import { type AnyComponent, type ComponentsByName, isLocalComponent } from "./Component.ts";
+import { type AnyComponent, isLocalComponent } from "./Component.ts";
 import { fromDeployment } from "./Credentials.ts";
 import type { CronJob } from "./CronJob.ts";
 import type { AnyHttpModule } from "./HttpModule.ts";
@@ -327,9 +327,9 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  *   deployment,
  *   modules: { messages: MessagesModule, digest: DigestModule },
  *   schema: [Messages],
- *   crons: {
- *     tick: Convex.cronJob(Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
- *   },
+ *   crons: [
+ *     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
+ *   ],
  * });
  * ```
  *
@@ -348,8 +348,8 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ```
  *
  * ### Components
- * `components` takes each component under the name that the app mounts it
- * under. A component that the app defines has the props of the app:
+ * Each component in `components` declares its mount name. A component
+ * that the app defines has the props of the app:
  * `modules`, `schema` and `crons`. Its tables are its own, and the app calls
  * its functions with `run` and their declarations. A component from a
  * package has `from`, and the app calls its functions by reference.
@@ -360,11 +360,11 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ```typescript
  * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
  *
- * const Audit = Convex.Component()("audit", {
+ * const Audit = Convex.Component("audit", {
  *   schema: [Entries],
  *   modules: { log: LogModule },
  * });
- * const Counter = Convex.Component<ComponentApi>()("shardedCounter", {
+ * const Counter = Convex.Component<ComponentApi>("shardedCounter", {
  *   from: "@convex-dev/sharded-counter/convex.config",
  * });
  *
@@ -374,7 +374,7 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  *   schema: [Messages],
  *   crons: AppCrons,
  *   http: AppHttp,
- *   components: { audit: Audit, shardedCounter: Counter },
+ *   components: [Audit, Counter],
  * });
  * ```
  *
@@ -401,9 +401,9 @@ export const Functions = Object.assign((id: string, props: FunctionsDeclaration)
     (byName ? fromModules(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
   );
 }, FunctionsResource) as typeof FunctionsResource &
-  (<const Id extends string, const Modules, const Components>(
+  (<const Id extends string, const Modules>(
     id: Id,
-    props: FunctionsDeclaration<Modules, Components>,
+    props: FunctionsDeclaration<Modules>,
   ) => Effect.Effect<Functions, never, Providers>);
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
@@ -414,10 +414,10 @@ export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
  * an app that has a hand-written `convex/` folder (`functions`), or the parts
  * of an app without one (`modules` and its siblings).
  */
-export type FunctionsDeclaration<
-  Modules = Record<string, AnyFunctionModule>,
-  Components = Record<string, AnyComponent>,
-> = Omit<InputProps<FunctionsProps>, "rootDir" | "app"> & {
+export type FunctionsDeclaration<Modules = Record<string, AnyFunctionModule>> = Omit<
+  InputProps<FunctionsProps>,
+  "rootDir" | "app"
+> & {
   /**
    * Folder holding the app's `convex/` directory and a `package.json` listing
    * `convex`. An app without a `convex/` folder can omit it: it is then the
@@ -455,12 +455,12 @@ export type FunctionsDeclaration<
   schema?: ReadonlyArray<Table<any, any, any>>;
   /**
    * `crons.ts` of an app without a `convex/` folder: every scheduled job,
-   * made with `Convex.cronJob`, under its name. The function of a job is one
+   * made with `Convex.cronJob`. Give each job a unique name. Its function is one
    * that a class in `modules` lists. A job is data: its name, its schedule,
    * the path of its function and the encoded arguments are a part of this
    * resource's props, and so of the state.
    */
-  crons?: Readonly<Record<string, CronJob<FunctionPaths<Modules>>>>;
+  crons?: ReadonlyArray<CronJob<FunctionPaths<Modules>>>;
   /** `http.ts` of an app without a `convex/` folder: the class made with `Convex.HttpModule`. */
   http?: AnyHttpModule;
   /**
@@ -473,11 +473,11 @@ export type FunctionsDeclaration<
   auth?: Input<AuthConfig>;
   /**
    * `convex.config.ts` of an app without a `convex/` folder: each component
-   * that the app mounts, made with `Convex.Component`, under its name. A
+   * that the app mounts. Give each `Convex.Component` a unique name. A
    * component comes from a package, or the app defines it with `modules`,
    * `schema` and `crons` of its own.
    */
-  components?: ComponentsByName<Components>;
+  components?: ReadonlyArray<AnyComponent>;
   /**
    * The `node` object of `convex.json`, for an app without a `convex/`
    * folder. Convex installs the external packages imported by Node actions.
@@ -532,8 +532,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       });
     }
     // A component that the app defines has modules of its own, with their own Layers.
-    const mounted = Object.entries(components ?? {}).map(([key, component]) => ({
-      key,
+    const mounted = (components ?? []).map((component) => ({
       component,
       modules: isLocalComponent(component)
         ? Object.entries(component.modules).map(([name, module]) => ({ name, module }))
@@ -557,9 +556,9 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
     };
     const ofApp = modules.map(implemented);
     const componentInputs: Array<ComponentInput> = [];
-    for (const { key, component, modules: listed } of mounted) {
+    for (const { component, modules: listed } of mounted) {
       if (!isLocalComponent(component)) {
-        componentInputs.push({ key, component });
+        componentInputs.push({ component });
         continue;
       }
       const ofComponent = listed.map(implemented);
@@ -567,12 +566,11 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       const binding = ofComponent.find((module) => module.bound.length > 0);
       if (binding !== undefined) {
         return yield* new InvalidConvexProject({
-          path: `components.${key}.modules.${binding.name}`,
-          message: `The Layer of the module "${binding.name}" of the component "${key}" reads \`Config\` or binds a resource at deploy (${binding.bound.join(", ")}). Alchemy sets such a value as a variable of the deployment, and a component reads no variable of the deployment. Read it in a function of the app, and pass it to the component as an argument.`,
+          path: `components.${component.name}.modules.${binding.name}`,
+          message: `The Layer of the module "${binding.name}" of the component "${component.name}" reads \`Config\` or binds a resource at deploy (${binding.bound.join(", ")}). Alchemy sets such a value as a variable of the deployment, and a component reads no variable of the deployment. Read it in a function of the app, and pass it to the component as an argument.`,
         });
       }
       componentInputs.push({
-        key,
         component,
         part: { modules: ofComponent, schema: component.schema, crons: component.crons },
       });

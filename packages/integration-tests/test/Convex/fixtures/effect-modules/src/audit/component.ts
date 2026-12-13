@@ -6,14 +6,14 @@ import * as Duration from "effect/Duration";
 import { LogModule } from "./log.live.ts";
 import { Entries, Mark } from "./log.ts";
 
-export const Audit = Convex.Component()("audit", {
+export const Audit = Convex.Component("audit", {
   schema: [Entries],
   modules: { log: LogModule },
 });
 
 /** The same component under another name, with a job of its own. */
-export const AuditWithJob = Convex.Component()("auditWithJob", {
+export const AuditWithJob = Convex.Component("auditWithJob", {
   schema: [Entries],
   modules: { log: LogModule },
-  crons: { mark: Convex.cronJob(Duration.seconds(1), Mark, { detail: "job" }) },
+  crons: [Convex.cronJob("mark", Duration.seconds(1), Mark, { detail: "job" })],
 });

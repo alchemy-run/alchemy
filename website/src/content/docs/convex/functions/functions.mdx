@@ -59,21 +59,23 @@ import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/compon
 import { LogModule } from "./audit/log.live.ts";
 import { Entries } from "./audit/log.ts";
 
-export const Audit = Convex.Component()("audit", {
+export const Audit = Convex.Component("audit", {
   schema: [Entries],
   modules: { log: LogModule },
 });
 
-export const Counter = Convex.Component<ComponentApi>()("shardedCounter", {
+export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 ```
 
-Mount both components by name. Here the app also has a Node.js action, scheduled jobs and HTTP routes.
+Each component declares its mount name. Each scheduled job also has a name, unique within its app or component. You can reorder either list without changing these names.
 
 ```typescript title="alchemy.run.ts"
 import * as Convex from "@alchemy.run/convex";
+import * as Duration from "effect/Duration";
 import { Audit, Counter } from "./src/components.ts";
+import { AddMessage } from "./src/messages.ts";
 
 yield* Convex.Functions("Functions", {
   deployment,
@@ -84,9 +86,11 @@ yield* Convex.Functions("Functions", {
     hits: HitsModule,
   },
   schema: [Messages],
-  crons: AppCrons,
+  crons: [
+    Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
+  ],
   http: AppHttp,
-  components: { audit: Audit, shardedCounter: Counter },
+  components: [Audit, Counter],
 });
 ```
 

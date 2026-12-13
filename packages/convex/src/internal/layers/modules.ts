@@ -131,14 +131,13 @@ export interface ModuleInput {
 export interface PartInput {
   readonly modules: ReadonlyArray<ModuleInput>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
-  readonly crons?: Readonly<Record<string, CronJob>> | undefined;
+  readonly crons?: ReadonlyArray<CronJob> | undefined;
 }
 
-/** A component under its key in `components`, a local one with what its Layers implement. */
-export type ComponentInput = { readonly key: string } & (
-  | { readonly component: Component<string, unknown> }
-  | { readonly component: AnyLocalComponent; readonly part: PartInput }
-);
+/** A mounted component, including the functions its Layers implement for a local component. */
+export type ComponentInput =
+  | { readonly component: Component<unknown> }
+  | { readonly component: AnyLocalComponent; readonly part: PartInput };
 
 /** The app as `Convex.Functions` gets it. */
 export interface AppInput extends PartInput {
@@ -405,8 +404,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
 
     let crons: PartSpec["crons"];
     if (part.crons !== undefined) {
-      for (const [name, job] of Object.entries(part.crons)) {
-        const { path } = job.function;
+      for (const { name, function: fn } of part.crons) {
+        const { path } = fn;
         const kind = kindOf.get(path);
         // The types of `crons` say the same when `modules` is written next to it.
         if (kind === undefined) {
@@ -444,15 +443,16 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       : yield* place(app.http, "the HTTP module", false, (other) => other.kind === "http");
 
   const components: Array<ComponentSpec> = [];
+  const mountNames = new Set<string>();
   for (const input of app.components ?? []) {
-    const { key: name, component } = input;
-    // The types of `components` say the same. A value can reach it by another way.
-    if (component.name !== name) {
+    const { name } = input.component;
+    if (mountNames.has(name)) {
       return yield* invalid(
         "components",
-        `\`components\` holds under "${name}" the component "${component.name}". The key is the name that the app mounts the component under, and the handlers call it by the name of the value.`,
+        `Two components have the mount name "${name}". Give each component a unique name.`,
       );
     }
+    mountNames.add(name);
     if ("part" in input) {
       // Convex's rule for the name of a component. It is also the name of a folder.
       if (!COMPONENT_NAME.test(name)) {
@@ -485,6 +485,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     return yield* invalid("node", "`node.defaultMemoryMb` must be an integer.");
   }
 
+  // The mount name determines identity. Keep list order out of the deployment hash.
+  components.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const spec: AppSpec = {
     ...part,
     ...(http === undefined ? {} : { http }),

@@ -665,7 +665,7 @@ test.provider(
       yield* stack.deploy(
         app("components", backend, {
           modules: { hits: HitsModule },
-          components: { shardedCounter: Counter },
+          components: [Counter],
         }),
       );
       const client = new ConvexHttpClient(backend.url);
@@ -746,7 +746,7 @@ test.provider(
         yield* stack.deploy(
           app("local-component", backend, {
             modules: { audited: AuditedModule, identity: IdentityModule },
-            components: { audit: Audit },
+            components: [Audit],
             auth: {
               providers: [
                 {
@@ -822,7 +822,7 @@ test.provider(
             marks: MarksModule,
             hits: HitsModule,
           },
-          components: { audit: Audit, auditWithJob: AuditWithJob, shardedCounter: Counter },
+          components: [Audit, AuditWithJob, Counter],
         }),
       );
       const client = new ConvexHttpClient(backend.url);
@@ -857,7 +857,7 @@ test.provider(
       const plan = yield* stack.plan(
         app("mixed-components", backend, {
           modules: { hits: HitsModule },
-          components: { shardedCounter: Counter },
+          components: [Counter],
         }),
       );
       expect(
@@ -884,9 +884,7 @@ test.provider(
         .deploy(
           Convex.Functions("Functions-invalid-component", {
             backend: NOWHERE,
-            components: {
-              bound: Convex.Component()("bound", { modules: { messages: DeclaredModule } }),
-            },
+            components: [Convex.Component("bound", { modules: { messages: DeclaredModule } })],
           }),
         )
         .pipe(
@@ -904,9 +902,7 @@ test.provider(
         .deploy(
           Convex.Functions("Functions-invalid-component", {
             backend: NOWHERE,
-            components: {
-              names: Convex.Component()("names", { modules: { names: NamesModule } }),
-            },
+            components: [Convex.Component("names", { modules: { names: NamesModule } })],
           }),
         )
         .pipe(Effect.exit);
