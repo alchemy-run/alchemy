@@ -1,0 +1,645 @@
+{
+  "Board.Board": {
+    "Card.ACardKeepsItsAuthor": "broken",
+    "Tally.NeverOverThree": "proved",
+    "Tally.OnlyGoesUp": "proved",
+    "models reached": 3
+  },
+  "Booking.Booking": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 61
+  },
+  "Booth.Booth": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 61
+  },
+  "Chore.Chores": {
+    "EveryChoreIsDropped": "checked",
+    "models reached": 88
+  },
+  "Chore.Lingering": {
+    "EveryChoreIsDropped": "broken",
+    "models reached": 13
+  },
+  "Club.Club": {
+    "AMemberIsInTheirSeat": "proved",
+    "ATakenSeatHasItsMember": "proved",
+    "models reached": 1
+  },
+  "Club.Vague": {
+    "ASeatedMembersSeatIsTaken": "checked",
+    "models reached": 56
+  },
+  "Club.Careless": {
+    "AMemberIsInTheirSeat": "broken",
+    "models reached": 19
+  },
+  "Club.Park": {
+    "AMemberIsOnTheirBench": "broken",
+    "models reached": 19
+  },
+  "Courier.Courier": {
+    "VatNeverOverdrawn": "proved",
+    "VatClosedEmpty": "broken",
+    "VatHoldsWhatCameIn": "proved",
+    "VatClosedCount": "proved",
+    "NoTicketLeftAsked": "proved",
+    "TicketDoneAsksSomething": "proved",
+    "TicketDoneWasDrawn": "proved",
+    "TicketDoneIsWhatWasDrawn": "proved",
+    "TicketEndsOnce": "proved",
+    "TicketAskedOfAStore": "checked"
+  },
+  "Depot.Depots": {
+    "ACrateIsLoaded": "reached",
+    "AColdDepotOpens": "reached",
+    "Crate.HoldsNoMoreThanItsLimit": "broken",
+    "models reached": 90
+  },
+  "Dial.Dials": {
+    "NoDialSticks": "broken",
+    "models reached": 19
+  },
+  "Dial.Switches": {
+    "NoSwitchBreaks": "proved",
+    "models reached": 1
+  },
+  "Emptied.Emptied": {
+    "WhatIsKeptIsTheBalance": "checked",
+    "SomethingWasWithdrawn": "reached",
+    "Coffer.NeverOverdrawn": "checked",
+    "Coffer.CountsItsDeposits": "checked"
+  },
+  "Errand.Errands": {
+    "NoErrandIsLeftAsked": "checked",
+    "EveryErrandEnds": "checked"
+  },
+  "Errand.Careless": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 2123
+  },
+  "Errand.Echoing": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 1870
+  },
+  "Errand.Crowded": {
+    "NoErrandIsLeftAsked": "broken",
+    "models reached": 125
+  },
+  "Errand.Notes": {
+    "NoNoteStaysLapsed": "broken",
+    "models reached": 25
+  },
+  "Errands.Errands": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
+  "Errands.Stalled": {
+    "NoErrandLeftAsked": "broken",
+    "models reached": 109
+  },
+  "Errands.Handed": {
+    "NoErrandLeftAsked": "proved",
+    "models reached": 1
+  },
+  "Fleet.Fleet": {
+    "AGarageHoldsItsVans": "checked",
+    "NoGarageIsKeptEmpty": "checked",
+    "AFullGarageWasNoticed": "checked",
+    "NoGarageHoldsTwo": "broken",
+    "models reached": 76
+  },
+  "Forget.Patrons": {
+    "WhoAskedIsForgotten": "checked",
+    "SomeoneIsForgotten": "reached",
+    "Patron.ForgottenOnlyWhenAsked": "checked"
+  },
+  "Foyer.Foyer": {
+    "NoPatronIsLeftQueued": "checked",
+    "NoHallSeatsTwo": "checked",
+    "AHallThatHadPatronsSeatedOne": "broken",
+    "models reached": 42
+  },
+  "Funnel.Funnel": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseHoldsWhatCameIn": "proved",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "CrateNeverOverdrawn": "proved",
+    "CrateClosedEmpty": "broken",
+    "CrateHoldsWhatCameIn": "proved",
+    "CrateClosedCount": "proved",
+    "CrateDrawsNoMoreThanFills": "proved",
+    "CrateFilledNoMoreThanPurseDrawn": "proved",
+    "models reached": 560
+  },
+  "Gate.Gates": {
+    "NoGateFires": "checked",
+    "models reached": 4
+  },
+  "Jar.Pantry": {
+    "Jar.NeverBelowNothing": "broken",
+    "Jar.NeverOverThree": "broken",
+    "Jar.NeverLosesAny": "broken",
+    "Jar.ASealedJarKeepsWhatItHolds": "broken",
+    "Jar.SealedOnce": "broken",
+    "models reached": 132
+  },
+  "Judge.Race": {
+    "NobodyFinishesSecond": "broken",
+    "models reached": 239
+  },
+  "Kiosk.Kiosk": {
+    "SomethingIsSold": "reached",
+    "Shelf.NeverBelowZero": "proved",
+    "models reached": 16
+  },
+  "Kiosk.Shut": {
+    "SomethingIsSold": "unreached",
+    "Bare.NeverBelowZero": "proved"
+  },
+  "Kitty.Kitty": {
+    "PurseNeverOverdrawn": "proved",
+    "PurseClosedEmpty": "proved",
+    "PurseHoldsWhatCameIn": "proved",
+    "PurseClosedCount": "proved",
+    "PurseDrawsNoMoreThanFills": "proved",
+    "models reached": 1
+  },
+  "Ladder.Ladder": {
+    "NobodyReachesTheTop": "broken",
+    "models reached": 41
+  },
+  "Language.Language": {
+    "Page.AnEmptyTextIsFalse": "checked",
+    "Page.ATextOfNoughtIsTrue": "checked",
+    "Page.AnEmptyListIsTrue": "checked",
+    "Page.AnObjectIsTrue": "checked",
+    "Page.NothingIsFalse": "checked",
+    "Page.OrGivesTheFirstThatIsTrue": "checked",
+    "Page.OrGivesTheLastWhereNoneIs": "checked",
+    "Page.AndGivesTheFirstThatIsFalse": "checked",
+    "Page.AndGivesTheLastWhereAllAre": "checked",
+    "Page.CoalesceKeepsWhatIsFalse": "checked",
+    "Page.CoalesceLeavesNothing": "checked",
+    "Page.NotTurnsAround": "checked",
+    "Page.NothingIsNotWhatIsNotThere": "checked",
+    "Page.WhatIsNotThereIsItself": "checked",
+    "Page.AChainStopsAtNothing": "checked",
+    "Page.AConditionalPicksOne": "checked",
+    "Page.AnObjectKeepsTheOrderItWasWrittenIn": "checked",
+    "Page.AnObjectListsItsValuesInOrder": "checked",
+    "Page.AnObjectListsItsEntriesInOrder": "checked",
+    "Page.AnObjectHasAsManyKeysAsNames": "checked",
+    "Page.ALaterFieldWins": "checked",
+    "Page.AnEarlierSpreadLoses": "checked",
+    "Page.ASpreadKeepsTheRest": "checked",
+    "Page.AFieldThatIsNotThere": "checked",
+    "Page.AFieldByName": "checked",
+    "Page.AComputedName": "checked",
+    "Page.AShorthandField": "checked",
+    "Page.ANamedFieldAndTheRest": "checked",
+    "Page.AListSpreadsInPlace": "checked",
+    "Page.AListSpreadsInOrder": "checked",
+    "Page.AListJoinsAnother": "checked",
+    "Page.AListMaps": "checked",
+    "Page.AListKeeps": "checked",
+    "Page.AListFindsTheFirst": "checked",
+    "Page.AListFindsNothing": "checked",
+    "Page.AnEmptyListHasNoneAndAll": "checked",
+    "Page.AListFlattensOneLevel": "checked",
+    "Page.AListAddsUp": "checked",
+    "Page.AListOfTextHoldsOne": "checked",
+    "Page.TheMostOfAList": "checked",
+    "Page.AListTakenApart": "checked",
+    "Page.AShortListTakenApart": "checked",
+    "Page.ATextJoins": "checked",
+    "Page.ATextInATemplate": "checked",
+    "Page.ATextIsAsLongAsItIs": "checked",
+    "Page.ATextIsOrdered": "checked",
+    "Page.ASwitchRunsOnThroughTheNextCase": "checked",
+    "Page.ASwitchStopsAtABreak": "checked",
+    "Page.ASwitchFallsBackToDefaultAndRunsOn": "checked",
+    "Page.ASwitchMatchesAfterDefault": "checked",
+    "Page.ALoopStopsAtABreak": "checked",
+    "Page.ALoopSkipsAtAContinue": "checked",
+    "Page.ALoopCountsUp": "checked",
+    "Page.ALoopRunsWhileItHolds": "checked",
+    "Page.AnArgumentLeftOutTakesWhatItIsGiven": "checked",
+    "Page.AnArgumentThatIsNotThereTakesItToo": "checked",
+    "Page.TheRestOfTheArguments": "checked",
+    "Page.AFunctionKeepsWhatItWasMadeWith": "checked",
+    "Page.ATextIsText": "skipped",
+    "Page.AFunctionReturnsEarly": "checked",
+    "Blot.AnEmptyListIsFalse": "broken",
+    "Blot.OrGivesATruth": "broken",
+    "Blot.CoalesceDropsNought": "broken",
+    "Blot.AnObjectSortsItsKeys": "broken",
+    "Blot.AnEarlierFieldWins": "broken",
+    "Blot.ASwitchStopsAtEachCase": "broken",
+    "Blot.ADefaultRunsLast": "broken",
+    "Blot.ALoopRunsToItsEnd": "broken",
+    "Blot.AnArgumentLeftOutIsNothing": "broken",
+    "Blot.AListFindsTheLast": "broken",
+    "models reached": 11
+  },
+  "Language.Drafts": {
+    "Draft.HasFewMarks": "checked",
+    "models reached": 2
+  },
+  "Language.Sheaves": {
+    "Sheaf.IsNeverWeighed": "broken",
+    "models reached": 3
+  },
+  "Language.Stubs": {
+    "Stub.IsStampedByNobody": "checked",
+    "models reached": 2
+  },
+  "Language.Folios": {
+    "Folio.HoldsOnlyWhatItsSchemaSays": "checked",
+    "models reached": 8
+  },
+  "Lever.Levers": {
+    "Lever.NeverTripped": "broken",
+    "Lever.NeverBelowNothing": "broken",
+    "Lever.NeverRaisedByLessThanNothing": "proved",
+    "Lever.WhatWasRaisedStays": "proved",
+    "models reached": 54
+  },
+  "Mall.Mall": {
+    "TakingsAreTheSales": "checked",
+    "AShopWithASaleHasTakings": "checked",
+    "BestIsAtLeastNow": "checked",
+    "EverySaleHasAReceipt": "checked",
+    "TakingsNeverFall": "broken",
+    "models reached": 222
+  },
+  "Meter.Meters": {
+    "NeverOverTheCapInAll": "broken",
+    "Meter.NeverOverTheCapInADay": "proved",
+    "models reached": 80
+  },
+  "Numbers.Numbers": {
+    "Tab.WritesAHugeNumberWithAnExponent": "checked",
+    "Tab.WritesALongNumberInFull": "checked",
+    "Tab.WritesATinyNumberWithAnExponent": "checked",
+    "Tab.WritesASmallNumberInFull": "checked",
+    "Tab.WritesTheMostANumberIs": "checked",
+    "Tab.WritesTheLeastANumberIs": "checked",
+    "Tab.WritesNegativeZeroAsZero": "checked",
+    "Tab.WritesInfinity": "checked",
+    "Tab.WritesNegativeInfinity": "checked",
+    "Tab.WritesNotANumber": "checked",
+    "Tab.WritesASumAsItRounds": "checked",
+    "Tab.WritesAWholeNumberBare": "checked",
+    "Tab.WritesAFraction": "checked",
+    "Tab.WritesTheEdge": "checked",
+    "Tab.JoinsANumberToText": "checked",
+    "Tab.JoinsTextToANumber": "checked",
+    "Tab.JoinsNegativeZeroAsZero": "checked",
+    "Tab.JoinsATruth": "checked",
+    "Tab.JoinsNothing": "checked",
+    "Tab.ZeroIsNegativeZero": "checked",
+    "Tab.ZeroIsNotOtherThanNegativeZero": "checked",
+    "Tab.NotANumberIsNotItself": "checked",
+    "Tab.NotANumberIsNeverTheSame": "checked",
+    "Tab.InfinityIsItself": "checked",
+    "Tab.AListHoldsNegativeZeroAsZero": "checked",
+    "Tab.AListHoldsNotANumber": "checked",
+    "Tab.AListHoldsAWholeNumber": "checked",
+    "Tab.NothingIsLooselyUndefined": "checked",
+    "Tab.ANumberIsNotLooselyNothing": "checked",
+    "Tab.NotANumberIsNeitherSide": "checked",
+    "Tab.InfinityIsPastEverything": "checked",
+    "Tab.NegativeZeroIsNotBelowZero": "checked",
+    "Tab.TextIsOrderedByLetter": "checked",
+    "Tab.TextIsOrderedByHalves": "checked",
+    "Tab.NotANumberIsFalse": "checked",
+    "Tab.NegativeZeroIsFalse": "checked",
+    "Tab.InfinityIsTrue": "checked",
+    "Tab.ASumRounds": "checked",
+    "Tab.PastTheEdgeNothingIsAdded": "checked",
+    "Tab.ARemainderKeepsTheSignOfWhatIsDivided": "checked",
+    "Tab.ARemainderOfAFraction": "checked",
+    "Tab.ARemainderByZeroIsNotANumber": "checked",
+    "Tab.DividingByZeroIsInfinity": "checked",
+    "Tab.InfinityLessInfinityIsNotANumber": "checked",
+    "Tab.NegatingZeroIsNegativeZero": "checked",
+    "Tab.RoundsAHalfUp": "checked",
+    "Tab.RoundsANegativeHalfUp": "checked",
+    "Tab.RoundsJustUnderAHalfDown": "checked",
+    "Tab.RoundsAWholeNumberToItself": "checked",
+    "Tab.RoundsToNegativeZero": "checked",
+    "Tab.CeilsToNegativeZero": "checked",
+    "Tab.TruncatesToNegativeZero": "checked",
+    "Tab.FloorsBelowZero": "checked",
+    "Tab.RoundsWhatIsNoNumber": "checked",
+    "Tab.TheMostOfNotANumberIsNotANumber": "checked",
+    "Tab.TheMostOfTheZeroesIsZero": "checked",
+    "Tab.TheLeastOfTheZeroesIsNegativeZero": "checked",
+    "Tab.TheMostOfNothingIsNegativeInfinity": "checked",
+    "Tab.TheSizeOfNegativeInfinity": "checked",
+    "Tab.APlaceBeforeTheFirstHoldsNothing": "checked",
+    "Tab.APlaceBetweenTwoHoldsNothing": "checked",
+    "Tab.APlaceThatIsNoNumberHoldsNothing": "checked",
+    "Tab.APlacePastTheLastHoldsNothing": "checked",
+    "Tab.APlaceHoldsWhatIsThere": "checked",
+    "Tab.APlaceInAText": "checked",
+    "Tab.ATextIsAsLongAsItsHalves": "checked",
+    "Tab.AListIsAsLongAsItIs": "checked",
+    "Tab.AListHandsEachPlace": "checked",
+    "Tab.AListKeepsByPlace": "checked",
+    "Tab.AListAddsUpFromItsFirst": "checked",
+    "Tab.AListAddsUpItsPlaces": "checked",
+    "Smudge.WritesAHugeNumberInFull": "broken",
+    "Smudge.WritesNegativeZero": "broken",
+    "Smudge.WritesInfinityShort": "broken",
+    "Smudge.ZeroIsNotNegativeZero": "broken",
+    "Smudge.NotANumberIsItself": "broken",
+    "Smudge.NotANumberIsBelow": "broken",
+    "Smudge.RoundsAHalfDown": "broken",
+    "Smudge.APlaceBeforeTheFirstIsTheFirst": "broken",
+    "Smudge.ATextIsAsLongAsItsLetters": "broken",
+    "Smudge.ARemainderIsNeverNegative": "broken",
+    "Smudge.ASumIsExact": "broken",
+    "models reached": 11
+  },
+  "Numbers.Gauges": {
+    "Gauge.IsNeverBelowZero": "broken",
+    "Valve.IsNeverBelowZero": "proved",
+    "Tank.HoldsNoLessThanNothing": "broken",
+    "Stake.IsNeverOne": "broken",
+    "Notch.IsZeroOrAtLeastOne": "broken",
+    "Notch.IsNeverPastTen": "proved",
+    "Wheel.ARemainderIsNeverBelowZero": "broken",
+    "Wheel.IsWithinTen": "checked",
+    "models reached": 96
+  },
+  "Numbers.Sums": {
+    "ASumIsWorked": "reached",
+    "Sum.NothingIsWorkedOutWrong": "broken",
+    "models reached": 4
+  },
+  "Odometer.Garage": {
+    "Odometer.ADriveMoves": "proved",
+    "Trip.AHopMoves": "proved",
+    "models reached": 1
+  },
+  "Outlet.Outlet": {
+    "models reached": 1
+  },
+  "Pantry.Pantries": {
+    "ALabelSaysWhatItsTinHolds": "proved",
+    "NoLabelIsBelowNothing": "proved",
+    "TheStockroomHoldsEveryTin": "proved",
+    "models reached": 1
+  },
+  "Pantry.Smudged": {
+    "ALabelSaysWhatItsTinHolds": "broken",
+    "TheStockroomHoldsEveryTin": "broken",
+    "models reached": 180
+  },
+  "Pantry.Noted": {
+    "ASlipForEveryChange": "proved",
+    "models reached": 1
+  },
+  "Pantry.Unnoted": {
+    "ASlipForEveryChange": "broken",
+    "models reached": 90
+  },
+  "Pantry.Topped": {
+    "TheMostIsAtLeastNow": "checked",
+    "TheMostIsNow": "broken"
+  },
+  "Parcel.Post": {
+    "APrintedLabelHasAShippedParcel": "checked",
+    "APrintedLabelHasAParcelThatIsNotLost": "broken",
+    "EveryParcelButTwoIsShipped": "checked",
+    "models reached": 48
+  },
+  "Patient.Patient": {
+    "APlacedOrderIsHeld": "checked",
+    "models reached": 26
+  },
+  "Redo.Redo": {
+    "VatNeverOverdrawn": "proved",
+    "VatClosedEmpty": "broken",
+    "VatHoldsWhatCameIn": "proved",
+    "VatClosedCount": "proved",
+    "NoTicketLeftAsked": "broken",
+    "TicketDoneAsksSomething": "proved",
+    "TicketDoneWasDrawn": "proved",
+    "TicketDoneIsWhatWasDrawn": "proved",
+    "TicketEndsOnce": "proved",
+    "TicketAskedOfAStore": "checked"
+  },
+  "Relay.Solo": {
+    "NobodyIsLeftRunning": "proved",
+    "models reached": 1
+  },
+  "Relay.Relay": {
+    "NobodyIsLeftRunning": "proved",
+    "models reached": 1
+  },
+  "Relay.Spiteful": {
+    "NobodyIsLeftRunning": "broken",
+    "models reached": 91
+  },
+  "Remit.Remit": {
+    "NothingIsLost": "proved",
+    "NoRemittanceLeftMoving": "proved",
+    "EveryRemittanceEnds": "proved",
+    "models reached": 1
+  },
+  "Remit.Bare": {
+    "NothingIsLost": "broken",
+    "models reached": 213758
+  },
+  "Remit.Leaky": {
+    "NothingIsLost": "broken",
+    "models reached": 49362
+  },
+  "Remit.Stuck": {
+    "NothingIsLost": "broken",
+    "models reached": 100679
+  },
+  "Remit.Reopened": {
+    "NoRemittanceLeftMoving": "checked"
+  },
+  "Remit.Rushed": {
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 9061
+  },
+  "Remit.Unlapsed": {
+    "EveryRemittanceEnds": "broken",
+    "models reached": 465
+  },
+  "Remit.Hasty": {
+    "NoRemittanceLeftHeld": "broken",
+    "models reached": 1321
+  },
+  "Remit.Deaf": {
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 810
+  },
+  "Remit.Forgetful": {
+    "NothingIsLost": "proved",
+    "NoRemittanceLeftMoving": "broken",
+    "models reached": 333
+  },
+  "Rope.Ropes": {
+    "AnEarlySlackIsNeverPulledTaut": "broken",
+    "models reached": 321
+  },
+  "Roster.Roster": {
+    "SomeoneJoins": "reached",
+    "Member.TheNameIsTheirOwn": "proved",
+    "models reached": 6
+  },
+  "Rush.Rush": {
+    "CrateNeverOverdrawn": "proved",
+    "CrateHoldsWhatCameIn": "proved",
+    "DepotNeverOverdrawn": "proved",
+    "DepotClosedEmpty": "proved",
+    "DepotHoldsWhatCameIn": "proved",
+    "DepotClosedCount": "proved",
+    "DepotDrawsNoMoreThanFills": "proved",
+    "NoOrderLeftAsked": "proved",
+    "OrderDoneAsksSomething": "proved",
+    "OrderDoneWasDrawn": "broken",
+    "NoOrderDoneInAHurry": "broken",
+    "OrderDoneIsWhatWasDrawn": "broken",
+    "OrderEndsOnce": "proved",
+    "OrderAskedOfAStore": "broken",
+    "models reached": 13790
+  },
+  "Safe.Safe": {
+    "Coffer.NeverOverdrawn": "proved",
+    "Coffer.CountsItsDeposits": "proved",
+    "models reached": 1
+  },
+  "Safe.Mirrored": {
+    "AHoldingSaysTheBalance": "checked",
+    "ReservesAreTheBalances": "checked",
+    "Coffer.NeverOverdrawn": "broken",
+    "Coffer.CountsItsDeposits": "checked"
+  },
+  "Scale.Scale": {
+    "ThePansHoldWhatWasLoaded": "proved",
+    "TheRightPansHoldNothing": "broken",
+    "Loading.TheWholeWeightGoesOn": "proved",
+    "Loading.TheRightPanIsLeftAlone": "broken",
+    "models reached": 57
+  },
+  "Shop.Shop": {
+    "OnlyBigOrdersAreHeld": "checked",
+    "SpendIsTheTotal": "checked",
+    "NoOrderIsBig": "broken",
+    "NoOrderIsHeld": "broken",
+    "models reached": 194
+  },
+  "Shop.Hasty": {
+    "OnlyBigOrdersAreHeld": "broken",
+    "models reached": 49
+  },
+  "Sieve.Sieve": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseUnderItsCap": "broken",
+    "PurseHoldsWhatCameIn": "proved",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "models reached": 192
+  },
+  "Slips.Slips": {
+    "PaidIsWhatWasDrawn": "broken",
+    "models reached": 69391
+  },
+  "Split.Split": {
+    "PurseNeverOverdrawn": "proved",
+    "NoPurseHoldsTwo": "broken",
+    "CountedWithALoop": "skipped",
+    "models reached": 25
+  },
+  "Spout.Spout": {
+    "PurseNeverOverdrawn": "broken",
+    "PurseHoldsWhatCameIn": "proved",
+    "PurseDrawsNoMoreThanFills": "broken",
+    "CrateNeverOverdrawn": "proved",
+    "CrateClosedEmpty": "broken",
+    "CrateHoldsWhatCameIn": "proved",
+    "CrateClosedCount": "proved",
+    "CrateDrawsNoMoreThanFills": "proved",
+    "CrateFilledNoMoreThanPurseDrawn": "checked"
+  },
+  "Stride.Strides": {
+    "Stride.NeverOnFive": "checked",
+    "Stride.NeverBehind": "proved",
+    "Tag.NeverLong": "checked"
+  },
+  "Strongroom.Strongroom": {
+    "Coffer.NeverOverdrawn": "proved",
+    "Coffer.CountsItsDeposits": "proved",
+    "models reached": 1
+  },
+  "Strongroom.Burgled": {
+    "Coffer.NeverOverdrawn": "broken",
+    "Coffer.CountsItsDeposits": "checked"
+  },
+  "Tally.Tally": {
+    "AnOpenRoundScoresTwo": "broken",
+    "models reached": 21
+  },
+  "Ticket.Tickets": {
+    "OneTicketPerSeat": "broken",
+    "models reached": 25
+  },
+  "Till.Tills": {
+    "HoldsWhatWasStocked": "checked",
+    "Till.NeverNegative": "checked",
+    "Move.MoneyIsConserved": "checked"
+  },
+  "Till.Leaky": {
+    "HoldsWhatWasStocked": "broken",
+    "Till.NeverNegative": "checked",
+    "Skim.MoneyIsConserved": "broken"
+  },
+  "Usher.Theatre": {
+    "NoGuestIsLeftWaiting": "checked",
+    "NoHallSeatsTwo": "checked",
+    "AHallThatHadGuestsSeatedOne": "broken",
+    "models reached": 42
+  },
+  "Vault.Vault": {
+    "ASlipForEveryDeposit": "proved",
+    "HoldsWhatWasPaidIn": "proved",
+    "Coffer.NeverOverdrawn": "proved",
+    "Coffer.CountsItsDeposits": "proved",
+    "models reached": 1
+  },
+  "Vault.Forgetting": {
+    "ASlipForEveryDeposit": "proved",
+    "HoldsWhatWasPaidIn": "proved",
+    "Coffer.NeverOverdrawn": "proved",
+    "Coffer.CountsItsDeposits": "proved",
+    "models reached": 1
+  },
+  "Vote.Election": {
+    "CastBallotsAreCounted": "proved",
+    "WeightIsWhatWasCast": "proved",
+    "AtMostTwoBallots": "checked",
+    "NoBallotWeighsLessThanNothing": "proved",
+    "ACopyHoldsAtMostTwo": "checked",
+    "ALoopCountsAtMostTwo": "checked",
+    "ArrayFromHoldsAtMostTwo": "skipped",
+    "TheFirstBallotIsLight": "checked",
+    "Ballot.AnUncastBallotWeighsNothing": "proved"
+  },
+  "Wary.Wary": {
+    "APlacedOrderIsHeld": "checked",
+    "models reached": 26
+  },
+  "Wire.Wires": {
+    "NoMoneyIsLostInFlight": "proved",
+    "ThePursesHoldWhatWasPutIn": "broken",
+    "Purse.NeverNegative": "proved",
+    "models reached": 167
+  }
+}

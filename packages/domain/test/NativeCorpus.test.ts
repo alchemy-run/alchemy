@@ -11,6 +11,7 @@ import { type AnExternal, replay, walks } from "./support/real.ts";
 // model its values reach, is one no real run may break.
 
 const dir = new URL("./fixtures/", import.meta.url);
+const standings = new URL("./fixtures/standings.json", import.meta.url);
 
 /**
  * The models not run for real yet, and what each still needs. A model that leaves this list
@@ -43,6 +44,8 @@ interface Judged {
   readonly wrong: ReadonlyArray<string>;
   /** The rules left checked that do not say why they are not proved. */
   readonly silent?: ReadonlyArray<string>;
+  /** How each rule stands, and how many models a search that ended went through. */
+  readonly stands?: Record<string, string | number>;
   readonly judged: number;
   /** The sequences the engine reported that the real model was sent, and how each ended. */
   readonly replayed: ReadonlyArray<string>;
@@ -190,7 +193,12 @@ it.effect(
           const silent = report.rules
             .filter((rule) => rule.standing === "checked" && rule.unproved === undefined)
             .map((rule) => `${id} ${rule.name}`);
-          out.push({ model: id, wrong, silent, judged: real.judged.size, replayed });
+          const stands: Record<string, string | number> = Object.fromEntries(
+            report.rules.map((rule) => [rule.name, rule.standing]),
+          );
+          // A search cut short stops wherever its workers had got to: only one that ended is counted.
+          if (report.complete) stands["models reached"] = report.states;
+          out.push({ model: id, wrong, silent, stands, judged: real.judged.size, replayed });
         }
       }
       expect(
@@ -204,6 +212,16 @@ it.effect(
       expect(
         Object.fromEntries(out.flatMap((one) => (one.notRun ? [[one.model, one.notRun]] : []))),
       ).toEqual(notRun);
+      // How every rule of every fixture stands is written down: a rule that was proved and is
+      // now only checked is a proof lost, and nothing else here would say so.
+      const stands = Object.fromEntries(
+        out.flatMap((one) => (one.stands ? [[one.model, one.stands]] : [])),
+      );
+      if (process.env.UPDATE_STANDINGS === "1")
+        fs.writeFileSync(standings, `${JSON.stringify(stands, null, 2)}\n`);
+      expect(stands, "set UPDATE_STANDINGS=1 to write down how the rules now stand").toEqual(
+        JSON.parse(fs.readFileSync(standings, "utf8")),
+      );
       const replayed = out.flatMap((one) => one.replayed);
       expect(
         replayed.filter((one) => !one.endsWith(": confirmed") && !one.includes(": not replayed, ")),
