@@ -6,7 +6,7 @@ import { Counter, CounterLive } from "./counter.ts";
 import { WorkerA } from "./workerA.ts";
 
 // Tag — hosts `Counter`, so WorkerA can bind it with `Counter.from(WorkerB)`.
-export class WorkerB extends Cloudflare.Worker<WorkerB, {}, Counter>()("WorkerB") {}
+export class WorkerB extends Cloudflare.Worker<WorkerB>()("WorkerB", { objects: [Counter] }) {}
 
 // Layer — hosts `Counter` and binds WorkerA, closing the cycle.
 //

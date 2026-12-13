@@ -12,7 +12,7 @@ import { Network } from "./Network.ts";
 export { type ObjectStorage } from "../internal/ObjectStorage.ts";
 
 /** The engine release `RivetRailway.ServiceControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 const DATA_PATH = "/var/lib/rivet";
 const API_PORT = 6420;
@@ -41,7 +41,7 @@ export interface ServiceControlPlaneProps {
   limits?: Railway.ServiceLimits;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**

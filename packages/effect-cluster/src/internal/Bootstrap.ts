@@ -321,7 +321,9 @@ export const bootstrap = (
         ),
         ...shardGroupsConfig(),
       },
-    }).pipe(Layer.provide(clusterDatabase));
+      // Its client is what is launched beside the entities' too: an object
+      // host keeps its instances' storage through it.
+    }).pipe(Layer.provideMerge(clusterDatabase));
     // Singletons and crons run in this pool's shard group too, each with
     // the services its Construction phase had.
     const scheduled = hosted.flatMap((entry) =>

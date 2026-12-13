@@ -45,6 +45,7 @@ import { maybeQueueShim } from "../Queues/QueueShim.ts";
 import { isBucket } from "../R2/Bucket.ts";
 import { bindS3Credentials, isS3Credentials, resolveBucket } from "../R2/S3CredentialsBinding.ts";
 import { isSecret } from "../SecretsStore/Secret.ts";
+import { isMedia } from "../Stream/Media.ts";
 import { isStream } from "../Stream/Stream.ts";
 import { isIndex } from "../Vectorize/VectorizeIndex.ts";
 import { isVpcService } from "../VpcService/VpcService.ts";
@@ -616,6 +617,11 @@ const toBinding = (
   } else if (isStream(binding)) {
     return {
       type: "stream",
+      name: bindingName,
+    };
+  } else if (isMedia(binding)) {
+    return {
+      type: "media",
       name: bindingName,
     };
   } else if (isApp(binding)) {

@@ -1,4 +1,11 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 import { toOutputFile, type BuildOutput } from "../index.ts";
 import {
@@ -133,6 +140,57 @@ describe("makeNodeServeEntrySource", () => {
     expect(source).toContain('const isRoot = (urlPath === "/" || urlPath === "")');
     expect(source).toContain("existingFile(base, !isRoot)");
   });
+
+  it("sends every Set-Cookie header of a fetch handler's response", () =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "node-serve-" });
+          yield* fs.writeFileString(
+            path.join(root, "handler.mjs"),
+            `export const handler = () => {
+  const headers = new Headers({ location: "/" });
+  headers.append("set-cookie", "session=abc; Path=/");
+  headers.append("set-cookie", "state=; Max-Age=0; Path=/callback");
+  return new Response(null, { status: 302, headers });
+};`,
+          );
+          const servePath = path.join(root, NODE_SERVE_ENTRY_FILE_NAME);
+          yield* fs.writeFileString(
+            servePath,
+            makeNodeServeEntrySource({
+              handler: {
+                kind: "fetch",
+                imports: `import { handler } from "./handler.mjs";`,
+                expr: "handler",
+              },
+              printUrl: true,
+            }),
+          );
+          const spawner = yield* ChildProcessSpawner;
+          const node = yield* Effect.sync(() => process.execPath);
+          const child = yield* spawner.spawn(
+            ChildProcess.make(node, [servePath], {
+              env: { PORT: "0", HOST: "127.0.0.1" },
+              extendEnv: true,
+              stderr: "inherit",
+            }),
+          );
+          const url = Option.getOrThrow(
+            yield* child.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead),
+          );
+          const response = yield* Effect.tryPromise(() =>
+            fetch(`${url}/callback`, { redirect: "manual" }),
+          );
+          expect(response.headers.getSetCookie()).toEqual([
+            "session=abc; Path=/",
+            "state=; Max-Age=0; Path=/callback",
+          ]);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+    ));
 });
 
 describe("pinNodeServeModule", () => {

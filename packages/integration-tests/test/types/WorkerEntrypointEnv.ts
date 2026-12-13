@@ -25,7 +25,7 @@ export const Worker = Cloudflare.Worker("EntrypointEnvTypeProbe", {
     DIRECT_EFFECT: effectTarget,
     SELF: Cloudflare.Workers.Self,
     SELF_API: Cloudflare.WorkerEntrypoint<Api>("Api"),
-    SELF_DEFAULT: Cloudflare.WorkerEntrypoint(),
+    SELF_DEFAULT: Cloudflare.Workers.Self,
   },
 });
 

@@ -1,9 +1,7 @@
-import type * as runtime from "@cloudflare/workers-types";
 import * as Binding from "alchemy/Binding";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type { WriteQueueClient } from "alchemy/Workers/Workerd/Queues";
 import * as Effect from "effect/Effect";
 import type { Queue } from "./Queue.ts";
-import type { SendError, SendMessage, SendOptions } from "./QueueTypes.ts";
 
 /**
  * Binding service that turns a {@link Queue} resource into a typed
@@ -54,8 +52,4 @@ export interface WriteQueue extends Binding.Service<
 
 export const WriteQueue = Binding.Service<WriteQueue>("Cloudflare.Queues.WriteQueue");
 
-export interface WriteQueueClient {
-  raw: Effect.Effect<runtime.Queue<unknown>, never, RuntimeContext>;
-  send(body: unknown, options?: SendOptions): Effect.Effect<void, SendError, RuntimeContext>;
-  sendBatch(messages: ReadonlyArray<SendMessage>): Effect.Effect<void, SendError, RuntimeContext>;
-}
+export type { WriteQueueClient } from "alchemy/Workers/Workerd/Queues";

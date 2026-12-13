@@ -7,6 +7,7 @@ import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Drift from "alchemy/Drift";
 import { State } from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -17,6 +18,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -632,6 +634,221 @@ test.provider(
         "SELECT name FROM d1_migrations ORDER BY id;",
       );
       expect(frozen.map((r) => r.name)).toEqual(["0001_users.sql"]);
+
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(database.databaseId, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+test.provider(
+  "destroys an interrupted create whose migrations directory is gone",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-interrupted-" });
+      yield* fs.writeFileString(path.join(dir, "0001_broken.sql"), "CREATE TABLE (;");
+
+      yield* stack.destroy();
+
+      // The database is created, then its migration fails: the create is
+      // interrupted, its state row has props and no attributes. Only a
+      // MigrationError shows the database existed when the deploy failed.
+      const failed = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            return yield* Cloudflare.D1.Database("InterruptedCreateDb", { migrations: dir });
+          }),
+        )
+        .pipe(
+          Effect.as(""),
+          Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+        );
+      expect(failed).toContain("MigrationError");
+
+      // The directory goes away (a branch switch, a cleaned temp dir). The
+      // destroy finds the database by its props and deletes it all the same.
+      yield* fs.remove(dir, { recursive: true });
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+/** Whether a plan failed with `DrizzleV0LayoutError`: a typed failure, not a defect. */
+const refusedV0Layout = <E>(cause: Cause.Cause<E>): boolean =>
+  cause.reasons.some(
+    (reason) =>
+      Cause.isFailReason(reason) && Predicate.isTagged(reason.error, "DrizzleV0LayoutError"),
+  );
+
+/** A migrations directory in drizzle-kit 0.x's layout: flat files plus `meta/_journal.json`. */
+const writeDrizzleV0Journal = (dir: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.join(dir, "meta"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(dir, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "sqlite",
+        entries: [
+          { idx: 0, version: "6", when: 1735732800000, tag: "0000_init", breakpoints: true },
+        ],
+      }),
+    );
+  });
+
+test.provider(
+  "a plan refuses a drizzle-kit 0.x layout for a deployed database before anything deploys",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-d1-v0-update-" });
+      yield* fs.writeFileString(path.join(dir, "0000_init.sql"), "CREATE TABLE t (id INTEGER);");
+
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        return yield* Cloudflare.D1.Database("V0LayoutDeployedDb", { migrations: dir });
+      });
+      const database = yield* stack.deploy(program);
+
+      // The same files, now with drizzle-kit 0.x's journal beside them: the
+      // hashes are unchanged, so only the layout check can tell.
+      yield* writeDrizzleV0Journal(dir);
+      const refused = yield* stack.plan(program).pipe(
+        Effect.as(false),
+        Effect.catchCause((cause) => Effect.succeed(refusedV0Layout(cause))),
+      );
+      expect(refused).toBe(true);
+
+      yield* fs.remove(path.join(dir, "meta"), { recursive: true });
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(
+        database.databaseId,
+        (yield* yield* CloudflareEnvironment).accountId,
+      );
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+/**
+ * drizzle-kit 0.x's layout for two migrations (flat files, `meta/` journal
+ * and snapshots), as a team on wrangler and drizzle-kit 0.x has it, then
+ * `drizzle-kit up` run on it: each file moves to `<when>_<name>/migration.sql`.
+ */
+const drizzleKitUpFromV0 = (dir: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.join(dir, "meta"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(dir, "0000_init.sql"),
+      "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+    );
+    yield* fs.writeFileString(
+      path.join(dir, "0001_add_posts.sql"),
+      "CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT NOT NULL);",
+    );
+    const snapshot = (id: string, prevId: string) =>
+      JSON.stringify({
+        version: "6",
+        dialect: "sqlite",
+        id,
+        prevId,
+        tables: {},
+        views: {},
+        enums: {},
+        _meta: { schemas: {}, tables: {}, columns: {} },
+        internal: { indexes: {} },
+      });
+    yield* fs.writeFileString(
+      path.join(dir, "meta", "0000_snapshot.json"),
+      snapshot("11111111-1111-4111-8111-111111111111", "00000000-0000-0000-0000-000000000000"),
+    );
+    yield* fs.writeFileString(
+      path.join(dir, "meta", "0001_snapshot.json"),
+      snapshot("22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"),
+    );
+    yield* fs.writeFileString(
+      path.join(dir, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "sqlite",
+        entries: [
+          { idx: 0, version: "6", when: 1735732800000, tag: "0000_init", breakpoints: true },
+          { idx: 1, version: "6", when: 1735819200000, tag: "0001_add_posts", breakpoints: true },
+        ],
+      }),
+    );
+    const cli = yield* Effect.promise(() => import("drizzle-kit/cli"));
+    const result = yield* Effect.tryPromise(() => cli.up({ dialect: "sqlite", out: dir }));
+    expect(result.status).toBe("ok");
+  });
+
+test.provider(
+  "adopts a wrangler-migrated database after drizzle-kit up renamed its files",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const fs = yield* FileSystem.FileSystem;
+      const migrationsDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "alchemy-d1-wrangler-up-",
+      });
+
+      yield* stack.destroy();
+
+      // What `wrangler d1 migrations apply` left behind: the first file applied.
+      const seeded = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Cloudflare.D1.Database("WranglerUpAdoptionDb");
+        }),
+      );
+      yield* execSql(
+        accountId,
+        seeded.databaseId,
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+      );
+      yield* execSql(
+        accountId,
+        seeded.databaseId,
+        `CREATE TABLE d1_migrations(
+           id         INTEGER PRIMARY KEY AUTOINCREMENT,
+           name       TEXT UNIQUE,
+           applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+         );`,
+      );
+      yield* execSql(
+        accountId,
+        seeded.databaseId,
+        "INSERT INTO d1_migrations (name) VALUES ('0000_init.sql');",
+      );
+
+      // The team then follows DrizzleV0LayoutError's advice.
+      yield* drizzleKitUpFromV0(migrationsDir);
+
+      // The history follows the rename: 0000 is not re-run (its table exists),
+      // only 0001 is applied.
+      const database = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* Cloudflare.D1.Database("WranglerUpAdoptionDb", {
+            migrations: migrationsDir,
+          });
+        }),
+      );
+      const applied = yield* queryAll<{ name: string }>(
+        accountId,
+        database.databaseId,
+        "SELECT name FROM __alchemy_migrations ORDER BY id;",
+      );
+      expect(applied.map((r) => r.name)).toEqual([
+        "20250101120000_init",
+        "20250102120000_add_posts",
+      ]);
+      expect(yield* listTables(accountId, database.databaseId)).toContain("posts");
 
       yield* stack.destroy();
       yield* waitForDatabaseToBeDeleted(database.databaseId, accountId);

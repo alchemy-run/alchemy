@@ -8,7 +8,7 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, unpackEnvValue } from "../RuntimeContext.ts";
+import { packEnvValue, RuntimeContext, unpackEnvValue } from "../RuntimeContext.ts";
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
@@ -51,7 +51,7 @@ export const createHostRuntimeContext =
     const runners: Effect.Effect<void, never, any>[] = [];
     const env: Record<string, any> = {};
 
-    return {
+    const context: HostRuntimeContext = {
       Type: type,
       id,
       env,
@@ -70,7 +70,7 @@ export const createHostRuntimeContext =
         Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
       run: (effect: Effect.Effect<void, never, any>) =>
         Effect.sync(() => {
-          runners.push(effect);
+          runners.push(Effect.provideService(effect, RuntimeContext, context));
         }),
       serve: ((handler) =>
         Effect.sync(() => {
@@ -103,7 +103,8 @@ export const createHostRuntimeContext =
           }),
         ),
       })),
-    } satisfies HostRuntimeContext;
+    };
+    return context;
   };
 
 /**

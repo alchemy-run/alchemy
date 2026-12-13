@@ -397,3 +397,114 @@ test.provider.skipIf(!!process.env.FAST)(
     retry: 0,
   },
 );
+
+test.provider.skipIf(!runLifecycle)(
+  "manages backup location, query insights, maintenance window, password policy, and delete-backup settings",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const hardened = Effect.gen(function* () {
+        return yield* GCP.SQL.Instance("HardenedDb", {
+          region: "us-central1",
+          databaseVersion: "POSTGRES_17",
+          tier: "db-f1-micro",
+          deletionProtectionEnabled: false,
+          backup: { enabled: true, location: "us" },
+          insightsConfig: {
+            queryInsightsEnabled: true,
+            queryPlansPerMinute: 5,
+            queryStringLength: 1024,
+          },
+          maintenanceWindow: { day: 0, hour: 0, updateTrack: "stable" },
+          passwordValidationPolicy: {
+            enablePasswordPolicy: true,
+            minLength: 12,
+            complexity: "COMPLEXITY_DEFAULT",
+            disallowUsernameSubstring: true,
+          },
+          retainBackupsOnDelete: false,
+          finalBackupConfig: { enabled: false },
+        });
+      });
+
+      const created = yield* stack.deploy(hardened);
+      expect(created.backupLocation).toEqual("us");
+      expect(created.insightsConfig?.queryInsightsEnabled).toEqual(true);
+      expect(created.maintenanceWindow?.updateTrack).toEqual("stable");
+      expect(created.passwordValidationPolicy?.minLength).toEqual(12);
+      expect(created.retainBackupsOnDelete).toEqual(false);
+
+      const first = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(first.settings?.backupConfiguration?.location).toEqual("us");
+      expect(first.settings?.insightsConfig).toMatchObject({
+        queryInsightsEnabled: true,
+        queryPlansPerMinute: 5,
+        queryStringLength: 1024,
+      });
+      expect(first.settings?.maintenanceWindow?.updateTrack).toEqual("stable");
+      expect(first.settings?.passwordValidationPolicy).toMatchObject({
+        enablePasswordPolicy: true,
+        minLength: 12,
+        complexity: "COMPLEXITY_DEFAULT",
+        disallowUsernameSubstring: true,
+      });
+
+      // Redeploying identical props patches nothing.
+      yield* stack.deploy(hardened);
+      const unchanged = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(unchanged.settings?.settingsVersion).toEqual(first.settings?.settingsVersion);
+
+      // Change one field per struct and leave the others out: the fields
+      // left out keep their observed values.
+      const updated = yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.SQL.Instance("HardenedDb", {
+            region: "us-central1",
+            databaseVersion: "POSTGRES_17",
+            tier: "db-f1-micro",
+            deletionProtectionEnabled: false,
+            insightsConfig: { queryStringLength: 2048 },
+            maintenanceWindow: { hour: 3 },
+            passwordValidationPolicy: { minLength: 16 },
+          });
+        }),
+      );
+      expect(updated.passwordValidationPolicy?.minLength).toEqual(16);
+      const patched = yield* sqladmin.getInstances({
+        project: created.project,
+        instance: created.instanceName,
+      });
+      expect(patched.settings?.backupConfiguration?.location).toEqual("us");
+      expect(patched.settings?.insightsConfig).toMatchObject({
+        queryInsightsEnabled: true,
+        queryPlansPerMinute: 5,
+        queryStringLength: 2048,
+      });
+      expect(patched.settings?.maintenanceWindow).toMatchObject({
+        hour: 3,
+        updateTrack: "stable",
+      });
+      expect(patched.settings?.passwordValidationPolicy).toMatchObject({
+        enablePasswordPolicy: true,
+        minLength: 16,
+        complexity: "COMPLEXITY_DEFAULT",
+        disallowUsernameSubstring: true,
+      });
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.project, created.instanceName);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: ["provider:gcp", "provider:gcp:sql", "live"],
+    timeout: 2_400_000,
+    retry: 0,
+  },
+);

@@ -339,6 +339,10 @@ export default class ArchilWorker extends Cloudflare.Worker<ArchilWorker>()(
             const result = yield* mounts.getByName("default").read(q("key"));
             return HttpServerResponse.text(result.body, { status: result.status });
           }
+          case "/mount-exclusive": {
+            const result = yield* mounts.getByName("default").exclusive();
+            return HttpServerResponse.text(result.body, { status: result.status });
+          }
           default:
             return HttpServerResponse.text("not found", { status: 404 });
         }

@@ -208,7 +208,7 @@ export const WorkgroupProvider = () =>
       const toName = (id: string, props: Partial<WorkgroupProps>) =>
         props.workgroupName
           ? Effect.succeed(props.workgroupName)
-          : createPhysicalName({ id, maxLength: 64 });
+          : createPhysicalName({ id, maxLength: 63, lowercase: true });
 
       const readWorkgroup = Effect.fn(function* (name: string) {
         const response = yield* redshiftserverless

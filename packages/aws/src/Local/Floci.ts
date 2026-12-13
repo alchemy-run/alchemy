@@ -46,7 +46,7 @@ import * as Semaphore from "effect/Semaphore";
  * workflow. Bumping this pin (with a new `x.y.z-alchemy.N` tag) is how an
  * emulator change reaches users.
  */
-export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.6";
+export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.7";
 
 /** Default gateway port (LocalStack-compatible). */
 export { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";

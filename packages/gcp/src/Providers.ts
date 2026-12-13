@@ -1507,6 +1507,10 @@ import { HostServiceAccount, HostServiceAccountProvider } from "./IAM/HostServic
 import { Member as IamMember, MemberProvider as IamMemberProvider } from "./IAM/Member.ts";
 import { Policy as IamPolicy, PolicyProvider as IamPolicyProvider } from "./IAM/Policy.ts";
 import {
+  ProjectAuditConfig as IamProjectAuditConfig,
+  ProjectAuditConfigProvider as IamProjectAuditConfigProvider,
+} from "./IAM/ProjectAuditConfig.ts";
+import {
   ServiceAccount as IamServiceAccount,
   ServiceAccountProvider as IamServiceAccountProvider,
 } from "./IAM/ServiceAccount.ts";
@@ -3572,6 +3576,7 @@ const makeProviders = () =>
           IamPolicy,
           HostServiceAccount,
           IamMember,
+          IamProjectAuditConfig,
         ]) as unknown as Effect.Effect<{ providers: Record<string, any> }, never, never>).providers,
       );
       Object.assign(
@@ -4697,6 +4702,7 @@ const makeProviders = () =>
                 IamPolicyProvider(),
                 HostServiceAccountProvider(),
                 IamMemberProvider(),
+                IamProjectAuditConfigProvider(),
                 IamServiceAccountProvider(),
                 IamServiceAccountKeyProvider(),
                 WorkloadIdentityPoolProvider(),

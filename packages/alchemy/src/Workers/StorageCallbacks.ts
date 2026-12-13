@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,6 +25,13 @@ export interface CallbackStorage {
 export interface Alarm {
   readonly set: (at: number) => Effect.Effect<void>;
   readonly get: Effect.Effect<number | null>;
+  /**
+   * Whether a handler died of the storage itself and not of its own work
+   * (another copy of the instance wrote first). Such a run is not counted
+   * as a failed attempt: the pass stops and dies with the cause, the job
+   * stays as it was, and the host decides when to run it again.
+   */
+  readonly storageFailed?: (cause: Cause.Cause<never>) => boolean;
 }
 
 /** A pending callback job, stored under {@link jobKey}. */
@@ -55,7 +63,8 @@ const HOUR = 60 * 60 * 1000;
  * (Rivet, Effect Cluster, Domain's Durable Object hosts). Jobs are rows in the instance's storage; the alarm
  * is set for the soonest, and `fire` (the instance's alarm handler) runs the
  * due ones. A job whose handler dies is redelivered from 2 seconds doubling,
- * then hourly, and never dropped. Delivery is at least once.
+ * then hourly, and never dropped. A run cut off by an interrupt is no failed
+ * attempt: the job stays due. Delivery is at least once.
  *
  * Handlers run in Node processes here, not workerd, so `fire` keeps an
  * in-memory flag to run one pass at a time.
@@ -139,6 +148,16 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       // Not registered by this code: keep it for code that registers it.
       if (handler === undefined) continue;
       const exit = yield* Effect.exit(handler.run(job.payload));
+      // Cut off (the instance shutting down interrupts it) or refused by the
+      // storage: no failed attempt. The job stays as it was, due now, for
+      // the next pass, or the next instance, to run at once.
+      if (
+        exit._tag === "Failure" &&
+        (Cause.hasInterruptsOnly(exit.cause) ||
+          alarm.storageFailed?.(exit.cause as Cause.Cause<never>))
+      ) {
+        return yield* Effect.failCause(exit.cause as Cause.Cause<never>);
+      }
       const after = yield* storage.get<CallbackJob>(key);
       // Scheduled again (or cancelled) while it ran: that stands.
       if (after?.token !== job.token) continue;
@@ -187,5 +206,20 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
       ),
     );
   });
-  return { callbacks: Layer.succeed(Callbacks, { make }), fire };
+  /**
+   * When the soonest stored job this code can run is due; `undefined` when
+   * there is none. A job no handler is registered for waits for code that
+   * registers one.
+   */
+  const next: Effect.Effect<number | undefined> = Effect.map(
+    storage.list<CallbackJob>({ prefix: JOB_PREFIX }),
+    (jobs) => {
+      let soonest = Infinity;
+      for (const [key, job] of jobs) {
+        if (handlers.has(jobName(key))) soonest = Math.min(soonest, job.due);
+      }
+      return Number.isFinite(soonest) ? soonest : undefined;
+    },
+  );
+  return { callbacks: Layer.succeed(Callbacks, { make }), fire, next };
 };
