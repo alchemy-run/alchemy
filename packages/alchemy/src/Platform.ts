@@ -386,6 +386,19 @@ export const Platform = <
      * wherever the props effect is, including inside deployed bundles.
      */
     transformProps?: (id: string, props: any) => Effect.Effect<any, TransformE, TransformR>;
+    /**
+     * Lets the tag form take options beside its id, which are not props
+     * (`Worker<Api>()("Api", { entrypoints: [Gateway] })`). `is` tells them
+     * from props, and `wrap` builds the program `make` runs from them.
+     */
+    tagOptions?: {
+      is: (value: unknown) => boolean;
+      wrap: (
+        id: string,
+        options: any,
+        impl: Effect.Effect<unknown>,
+      ) => Effect.Effect<unknown, never, unknown>;
+    };
   },
   methods?: { [key: string]: any },
 ): any => {
@@ -425,6 +438,18 @@ export const Platform = <
       //
       // export const SandboxLive = Sandbox.make(..)
       return (id: string, props?: any, impl?: Impl) => constructor(id, props, impl, true);
+    } else if (!impl && isTag && hooks.tagOptions?.is(props) === true) {
+      // A tag declared with options: the bare tag, whose `make` runs the
+      // program the options build around the implementation.
+      const tag = constructor(id, undefined, undefined, true);
+      const make = tag.make as (
+        props: Props,
+        impl: Effect.Effect<unknown, never, unknown>,
+      ) => unknown;
+      return Object.assign(tag, {
+        make: (makeProps: Props, impl: Impl) =>
+          make(makeProps, hooks.tagOptions!.wrap(id, props, impl)),
+      });
     } else if (!impl) {
       const cls = makeClass(id);
       // A resource declared without an inline impl is "external": there is

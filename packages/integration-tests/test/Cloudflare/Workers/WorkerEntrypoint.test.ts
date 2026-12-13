@@ -7,6 +7,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectUrlContains } from "../Utils/Http.ts";
 import PropsStack from "./fixtures/entrypoint-props/stack.ts";
+import TaggedStack from "./fixtures/tagged-entrypoint/stack.ts";
 import Stack from "./fixtures/worker-entrypoint-binding/stack.ts";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
@@ -19,6 +20,10 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(Stack));
 // ctx.props / ctx.exports: an Effect Worker and an async Worker, each with a Durable Object.
 const propsStack = beforeAll(deploy(PropsStack));
 afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(PropsStack));
+
+// An Effect Worker exporting entrypoints as class tags, and an Effect Worker binding them.
+const taggedStack = beforeAll(deploy(TaggedStack));
+afterAll.skipIf(!!process.env.NO_DESTROY)(destroy(TaggedStack));
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -62,6 +67,40 @@ test(
 );
 
 test(
+  "an Effect worker reaches a NAMED entrypoint through bindWorker(target, { entrypoint })",
+  Effect.gen(function* () {
+    const { effectCallerUrl } = yield* stack;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+    // The target's default export has no `greet`: the greeting proves the
+    // binding carried `entrypoint: "Api"`.
+    const res = yield* client.get(`${effectCallerUrl}/greet?name=carol`).pipe(coldStartRetry);
+    expect(yield* res.text).toBe("hello carol from Api");
+  }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 180_000,
+  },
+);
+
+test(
+  "an Effect worker binds a second NAMED entrypoint of the same target",
+  Effect.gen(function* () {
+    const { effectCallerUrl } = yield* stack;
+    const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+
+    // `Admin` beside `Api`: each entrypoint is its own binding, so neither
+    // replaces the other.
+    const res = yield* client.get(`${effectCallerUrl}/whoami`).pipe(coldStartRetry);
+    expect(yield* res.text).toBe("Admin");
+  }),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"],
+    timeout: 180_000,
+  },
+);
+
+test(
   "a worker reaches its own NAMED entrypoint through WorkerEntrypoint(name)",
   Effect.gen(function* () {
     const { targetUrl } = yield* stack;
@@ -79,7 +118,7 @@ test(
 );
 
 test(
-  "a worker reaches its own default export through WorkerEntrypoint()",
+  "a worker reaches its own default export through Workers.Self",
   Effect.gen(function* () {
     const { targetUrl } = yield* stack;
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
@@ -129,16 +168,12 @@ const routes = (variant: "effect" | "async") => [
     path: "/mint-do",
     expected: `via-do:${TENANT}`,
   },
-  // Effect Workers export only `default`; a named entrypoint is a native class.
-  ...(variant === "async"
-    ? [
-        {
-          name: "a Worker handler mints a named entrypoint stub with props",
-          path: "/mint-named",
-          expected: `via-named:${TENANT}`,
-        },
-      ]
-    : []),
+  // The Effect Worker's `Api` is a `Cloudflare.WorkerEntrypoint` declaration; the async one's a native class.
+  {
+    name: "a Worker handler mints a named entrypoint stub with props",
+    path: "/mint-named",
+    expected: `via-named:${TENANT}`,
+  },
   {
     name: "an entrypoint the Worker does not export is unavailable",
     path: "/missing",
@@ -167,3 +202,111 @@ for (const variant of ["effect", "async"] as const) {
     },
   );
 }
+
+// A plain Worker bound to the Effect Worker's named entrypoint by name.
+describe(
+  "Effect named entrypoint through a service binding",
+  { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
+  () => {
+    const routes = [
+      {
+        name: "an RPC method on the Effect entrypoint answers",
+        path: "/greet?name=alice",
+        expected: "hello alice from Effect Api",
+      },
+      {
+        name: "the Effect entrypoint calls a Durable Object its init resolved",
+        path: "/via-do",
+        expected: TENANT,
+      },
+      {
+        name: "the Effect entrypoint's fetch handler answers",
+        path: "/fetch",
+        expected: "via-fetch:props=",
+      },
+    ];
+    for (const route of routes) {
+      test(
+        route.name,
+        Effect.gen(function* () {
+          const { callerUrl } = yield* propsStack;
+          yield* expectUrlContains(`${callerUrl}${route.path}`, route.expected, {
+            label: `caller ${route.path}`,
+          });
+        }).pipe(logLevel),
+        { timeout: 180_000 },
+      );
+    }
+  },
+);
+
+// An Effect Worker binds another Effect Worker's entrypoints with `.from(worker)`.
+describe(
+  "Effect named entrypoints through Entrypoint.from(worker)",
+  { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"] },
+  () => {
+    const routes = [
+      {
+        name: "an entrypoint implemented by a Layer answers",
+        path: "/greet?name=bob",
+        expected: "hello bob from Gateway",
+      },
+      {
+        name: "the Layer's entrypoint calls a Durable Object it resolved",
+        path: "/count",
+        expected: /^\d+$/,
+      },
+      {
+        name: "an entrypoint declared with its implementation answers without being yielded",
+        path: "/whoami",
+        expected: "Admin",
+      },
+      {
+        name: "another Worker's entrypoint receives the props of each call",
+        path: "/scoped?tenant=acme",
+        expected: "acme",
+      },
+      {
+        name: "an entrypoint implemented by a Layer answers without being yielded",
+        path: "/echo?text=hi",
+        expected: "echo:hi",
+      },
+    ];
+    for (const route of routes) {
+      test(
+        route.name,
+        Effect.gen(function* () {
+          const { callerUrl } = yield* taggedStack;
+          const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+          const res = yield* client.get(`${callerUrl}${route.path}`).pipe(coldStartRetry);
+          const text = yield* res.text;
+          if (typeof route.expected === "string") expect(text).toBe(route.expected);
+          else expect(text).toMatch(route.expected);
+        }).pipe(logLevel),
+        { timeout: 180_000 },
+      );
+    }
+
+    test(
+      "the host Worker calls its own entrypoint with typed props",
+      Effect.gen(function* () {
+        const { hostUrl } = yield* taggedStack;
+        const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+        const res = yield* client.get(`${hostUrl}/self-scoped?tenant=acme`).pipe(coldStartRetry);
+        expect(yield* res.text).toBe("via-self:acme");
+      }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+
+    test(
+      "the host Worker calls its own entrypoint through the yielded client",
+      Effect.gen(function* () {
+        const { hostUrl } = yield* taggedStack;
+        const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+        const res = yield* client.get(`${hostUrl}/self-greet`).pipe(coldStartRetry);
+        expect(yield* res.text).toBe("via-self:hello self from Gateway");
+      }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+  },
+);

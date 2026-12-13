@@ -1,0 +1,63 @@
+---
+title: Seats and teams
+description: Sell per-seat plans with Polar — team customers, assigning and revoking seats, invitations, and how benefits reach members.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+A **per-seat** product sells a number of seats to one customer, who assigns them to people. The buyer becomes a **team** customer, and each person who claims a seat becomes a **member**. Benefits go to members, not to the team: a member gets the product's benefits when they claim their seat, and loses them when it's revoked.
+
+A seat is `pending` until claimed, then `claimed`, and `revoked` when you take it back. The subscription bills for the seats it holds, whether or not they're assigned.
+
+<Tree
+  nodes={[
+    { id: "api", label: "Api", type: "your Worker", icon: "square-function" },
+    { id: "team", label: "acme-co", type: "Customer · team", areas: ["sub sub sub", "ana sam invite"], phoneAreas: ["sub sub sub", "ana sam invite"] },
+    { id: "sub", label: "Team plan", type: "subscription", parent: "team", specs: [["seats", "5"]] },
+    { id: "ana", label: "ana", type: "claimed", parent: "team", icon: "circle-user-round" },
+    { id: "sam", label: "sam", type: "claimed", parent: "team", icon: "circle-user-round" },
+    { id: "invite", label: "lee@…", type: "pending", parent: "team", dashed: true, icon: "circle-user-round" },
+  ]}
+  areas={["api team"]}
+  phoneAreas={["team", "api"]}
+  colGap={4}
+  links={[{ from: "api", to: "invite", label: "assigns" }]}
+  caption="acme-co pays for 5 seats. Ana and Sam claimed theirs and have the plan's benefits; Lee has an invitation and gets them on claiming it. Two seats are paid for and unassigned."
+/>
+
+## A per-seat product
+
+```typescript
+const team = yield* Polar.Product("Team", {
+  recurringInterval: "month",
+  prices: [
+    {
+      amountType: "seat_based",
+      tiers: { type: "volume", tiers: [{ bound: 10, unitAmount: 1000 }, { unitAmount: 800 }] },
+    },
+  ],
+  benefits: [sso.id],
+});
+```
+
+A checkout session sets how many seats the buyer starts with (`seats`, or a range with `min_seats` and `max_seats`). The first per-seat purchase makes the customer a team for good.
+
+## Assign a seat
+
+`Polar.AssignSeat` invites someone to a seat on a subscription (or a one-time order), by email or by your user id:
+
+```typescript
+const assignSeat = yield* Polar.AssignSeat();
+
+yield* assignSeat({ subscription_id: subscriptionId, email: "lee@example.com" });
+```
+
+Polar emails an invitation link that's valid for 24 hours; `Polar.ResendSeatInvitation` sends another. With `immediate_claim: true` the seat is claimed at once, with no email, for people your app has already signed in. Seats are assigned one at a time.
+
+## Revoke a seat
+
+`Polar.RevokeSeat` takes a seat back and the member loses its benefits. It doesn't lower the bill: the subscription keeps its seats until you change their number with `Polar.UpdateSubscription`, which can't go below the seats assigned.
+
+## Members
+
+`Polar.ListSeats` lists a subscription's seats, and `Polar.ListCustomerMembers` a team's members. Identify a member in webhooks by `member`, not by the customer id, because the customer is the team.

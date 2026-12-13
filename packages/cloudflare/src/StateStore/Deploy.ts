@@ -13,9 +13,10 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitForSecretActive } from "../SecretsStore/Secret.ts";
 import { getCompatibility } from "../Workers/Compatibility.ts";
+import { contentTypeForModule } from "../Workers/ModuleContentType.ts";
 import { WorkerBundle } from "../Workers/Sources/Rolldown.ts";
 import type { WorkerObservability } from "../Workers/Worker.ts";
-import { contentTypeForModule, putWorkerScript } from "../Workers/WorkerProvider.ts";
+import { putWorkerScript } from "../Workers/WorkerProvider.ts";
 import { resolveZoneId } from "../Zone/lookup.ts";
 import { API_MAIN, STATE_STORE_VERSION } from "./Api.ts";
 import {

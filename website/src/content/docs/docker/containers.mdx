@@ -90,6 +90,47 @@ const hostPort = api.ports["3000/tcp"];
 
 `external: 0` lets Docker choose a free host port, and `ports` reports the one it chose, keyed by container port and protocol. Add `protocol: "udp"` for UDP.
 
+### Bind to one address
+
+`hostIp` publishes a port on one host address instead of every interface:
+
+```typescript
+const api = yield* Docker.Container("api", {
+  image: "ghcr.io/acme/api:latest",
+  ports: [
+    { external: 0, internal: 3000, hostIp: "127.0.0.1" }, // IPv4 loopback only
+    { external: 0, internal: 3001, hostIp: "::1" }, // IPv6, no brackets
+  ],
+  start: true,
+});
+```
+
+Without `hostIp`, Docker binds all interfaces. The `host` and `none` network modes can't publish ports.
+
+### Pick from a host range
+
+With `hostIp`, a host range lets Docker choose any free port in it:
+
+```typescript
+const api = yield* Docker.Container("api", {
+  image: "ghcr.io/acme/api:latest",
+  ports: [{ external: "9000-9002", internal: 3000, hostIp: "127.0.0.1" }],
+  start: true,
+});
+```
+
+`api.ports["3000/tcp"]` reports the chosen port once the container starts. To map a container range one-to-one, give two ranges of the same size:
+
+```typescript
+const api = yield* Docker.Container("api", {
+  image: "ghcr.io/acme/api:latest",
+  ports: [{ external: "9003-9004", internal: "8083-8084", hostIp: "127.0.0.1" }],
+  start: true,
+});
+```
+
+Loopback only keeps a port private on Docker Engine 28.0.0 or newer; older engines can expose it to peers on the same network segment. See [Docker's port publishing guide](https://docs.docker.com/engine/network/port-publishing/).
+
 ## Pass secrets in the environment
 
 `environment` takes plain strings and `Redacted` values:

@@ -73,6 +73,7 @@ export const TAB_ICONS: Record<string, string | undefined> = {
   GitHub: b("github"),
   Git: b("git"),
   Stripe: b("stripe"),
+  Polar: b("polar"),
   Docker: b("docker"),
   Kubernetes: b("kubernetes"),
   Rivet: b("rivet"),
@@ -207,6 +208,7 @@ const GROUP_ICONS: Record<string, string | undefined> = {
   Migrations: l("list-ordered"),
   Command: l("square-terminal"),
   Stripe: b("stripe"),
+  Polar: b("polar"),
   ACME: l("shield-check"),
 };
 
