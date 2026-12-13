@@ -119,6 +119,94 @@ test.provider(
 );
 
 test.provider(
+  "create and delete mcp_portal and mcp applications for an MCP server portal",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const hostname = `${testName("alchemy-test-mcp-app")}.${zoneName}`;
+      const program = Effect.gen(function* () {
+        yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
+        const policy = yield* Cloudflare.Access.Policy("McpAllowDomain", {
+          name: testName("Allow example.com"),
+          decision: "allow",
+          include: [{ emailDomain: { domain: "example.com" } }],
+        });
+        const portal = yield* Cloudflare.Access.McpPortal("McpAppPortal", {
+          portalId: testName("alc-mcp-app-portal"),
+          hostname,
+        });
+        const portalApp = yield* Cloudflare.Access.Application("McpPortalApp", {
+          type: "mcp_portal",
+          destinations: [{ type: "public", uri: portal.hostname }],
+          policies: [policy.policyId],
+          oauthConfiguration: {
+            enabled: true,
+            dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+          },
+        });
+        const server = yield* Cloudflare.Access.McpServer("McpAppServer", {
+          serverId: testName("alc-mcp-app-server"),
+          hostname: "https://docs.mcp.cloudflare.com/mcp",
+          authType: "unauthenticated",
+        });
+        const serverApp = yield* Cloudflare.Access.Application("McpServerApp", {
+          type: "mcp",
+          destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+          policies: [policy.policyId],
+        });
+        return { policy, server, portalApp, serverApp };
+      });
+      const { policy, server, portalApp, serverApp } = yield* stack.deploy(program);
+
+      expect(portalApp.type).toEqual("mcp_portal");
+      expect(portalApp.oauthConfiguration?.dynamicClientRegistration?.enabled).toBe(true);
+      expect(serverApp.type).toEqual("mcp");
+
+      const expectedDestinations = [
+        [portalApp, { type: "public", uri: hostname }],
+        [serverApp, { type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+      ] as const;
+      for (const [app, destination] of expectedDestinations) {
+        const live = (yield* zeroTrust.getAccessApplicationForAccount({
+          accountId,
+          appId: app.applicationId,
+        })) as unknown as {
+          type?: string | null;
+          destinations?: ReadonlyArray<Record<string, unknown>> | null;
+          policies?: ReadonlyArray<{ id?: string | null }> | null;
+        };
+        expect(live.type).toEqual(app.type);
+        expect(live.destinations).toContainEqual(expect.objectContaining(destination));
+        expect((live.policies ?? []).map((p) => p.id)).toContain(policy.policyId);
+      }
+
+      // An unchanged redeploy converges: nothing to update on either app.
+      const plan = yield* stack.plan(program);
+      expect(plan.resources.McpPortalApp?.action).toEqual("noop");
+      expect(plan.resources.McpServerApp?.action).toEqual("noop");
+
+      yield* stack.destroy();
+
+      for (const app of [portalApp, serverApp]) {
+        const gone = yield* zeroTrust
+          .getAccessApplicationForAccount({ accountId, appId: app.applicationId })
+          .pipe(
+            Effect.map(() => false),
+            Effect.catchTag("AccessApplicationNotFound", () => Effect.succeed(true)),
+          );
+        expect(gone).toBe(true);
+      }
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:access", "provider:cloudflare:zone", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
   "create and delete a warp device-enrollment application",
   (stack) =>
     Effect.gen(function* () {

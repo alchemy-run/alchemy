@@ -7,6 +7,7 @@ import * as d1 from "@distilled.cloud/cloudflare/d1";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Drift from "alchemy/Drift";
 import { State } from "alchemy/State";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
@@ -17,6 +18,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -635,6 +637,100 @@ test.provider(
 
       yield* stack.destroy();
       yield* waitForDatabaseToBeDeleted(database.databaseId, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+test.provider(
+  "destroys an interrupted create whose migrations directory is gone",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectory({ prefix: "alchemy-d1-interrupted-" });
+      yield* fs.writeFileString(path.join(dir, "0001_broken.sql"), "CREATE TABLE (;");
+
+      yield* stack.destroy();
+
+      // The database is created, then its migration fails: the create is
+      // interrupted, its state row has props and no attributes. Only a
+      // MigrationError shows the database existed when the deploy failed.
+      const failed = yield* stack
+        .deploy(
+          Effect.gen(function* () {
+            return yield* Cloudflare.D1.Database("InterruptedCreateDb", { migrations: dir });
+          }),
+        )
+        .pipe(
+          Effect.as(""),
+          Effect.catchCause((cause) => Effect.succeed(Cause.pretty(cause))),
+        );
+      expect(failed).toContain("MigrationError");
+
+      // The directory goes away (a branch switch, a cleaned temp dir). The
+      // destroy finds the database by its props and deletes it all the same.
+      yield* fs.remove(dir, { recursive: true });
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
+);
+
+/** Whether a plan failed with `DrizzleV0LayoutError`: a typed failure, not a defect. */
+const refusedV0Layout = <E>(cause: Cause.Cause<E>): boolean =>
+  cause.reasons.some(
+    (reason) =>
+      Cause.isFailReason(reason) && Predicate.isTagged(reason.error, "DrizzleV0LayoutError"),
+  );
+
+/** A migrations directory in drizzle-kit 0.x's layout: flat files plus `meta/_journal.json`. */
+const writeDrizzleV0Journal = (dir: string) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(path.join(dir, "meta"), { recursive: true });
+    yield* fs.writeFileString(
+      path.join(dir, "meta", "_journal.json"),
+      JSON.stringify({
+        version: "7",
+        dialect: "sqlite",
+        entries: [
+          { idx: 0, version: "6", when: 1735732800000, tag: "0000_init", breakpoints: true },
+        ],
+      }),
+    );
+  });
+
+test.provider(
+  "a plan refuses a drizzle-kit 0.x layout for a deployed database before anything deploys",
+  (stack) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-d1-v0-update-" });
+      yield* fs.writeFileString(path.join(dir, "0000_init.sql"), "CREATE TABLE t (id INTEGER);");
+
+      yield* stack.destroy();
+
+      const program = Effect.gen(function* () {
+        return yield* Cloudflare.D1.Database("V0LayoutDeployedDb", { migrations: dir });
+      });
+      const database = yield* stack.deploy(program);
+
+      // The same files, now with drizzle-kit 0.x's journal beside them: the
+      // hashes are unchanged, so only the layout check can tell.
+      yield* writeDrizzleV0Journal(dir);
+      const refused = yield* stack.plan(program).pipe(
+        Effect.as(false),
+        Effect.catchCause((cause) => Effect.succeed(refusedV0Layout(cause))),
+      );
+      expect(refused).toBe(true);
+
+      yield* fs.remove(path.join(dir, "meta"), { recursive: true });
+      yield* stack.destroy();
+      yield* waitForDatabaseToBeDeleted(
+        database.databaseId,
+        (yield* yield* CloudflareEnvironment).accountId,
+      );
     }).pipe(logLevel),
   { tags: ["provider:cloudflare", "provider:cloudflare:d1", "live"] },
 );

@@ -1,28 +1,25 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { authorizeWith } from "../HttpClientUtils.ts";
-import { makeHttpBucketBinding, type R2Auth } from "./BucketHttp.ts";
+import type { R2Auth } from "./BucketHttp.ts";
+import { makeS3BucketBinding, makeReadS3Client, makeWriteS3Client } from "./internal/S3Bucket.ts";
 import { makeReadR2HttpClient } from "./ReadBucketHttp.ts";
 import { ReadWriteBucket, type ReadWriteBucketClient } from "./ReadWriteBucket.ts";
 import { makeWriteR2HttpClient } from "./WriteBucketHttp.ts";
 
 /**
- * HTTP-backed implementation of the {@link ReadWriteBucket} binding.
+ * HTTP-backed implementation of the {@link ReadWriteBucket} binding, over R2's S3 API.
  *
- * It creates a scoped {@link AccountApiToken} with the `Workers R2 Storage Read` and `Workers R2 Storage Write` permissions.
+ * It mints an {@link AccountApiToken} granted `Workers R2 Storage Bucket Item Read` and
+ * `Workers R2 Storage Bucket Item Write` on this bucket
+ * only, and signs each request with the S3 credentials R2 derives from it.
  */
 export const ReadWriteBucketHttp = Layer.effect(
   ReadWriteBucket,
   Effect.suspend(() =>
-    makeHttpBucketBinding({
-      permissionGroups: ["Workers R2 Storage Read", "Workers R2 Storage Write"],
-      makeClient: (token, bucketName, jurisdiction) =>
-        makeReadWriteR2HttpClient(
-          { authorize: authorizeWith(token), accountId: token.accountId },
-          bucketName,
-          jurisdiction,
-        ),
-    }),
+    makeS3BucketBinding("read-write", (credentials) => ({
+      ...makeReadS3Client(credentials),
+      ...makeWriteS3Client(credentials),
+    })),
   ),
 );
 

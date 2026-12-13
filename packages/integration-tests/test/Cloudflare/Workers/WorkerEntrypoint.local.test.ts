@@ -1,14 +1,22 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
 import EntrypointPropsWorker from "./fixtures/entrypoint-props/effect-worker.ts";
-import { AsyncEntrypointPropsWorker } from "./fixtures/entrypoint-props/stack.ts";
+import {
+  AsyncEntrypointPropsWorker,
+  EffectEntrypointCaller,
+} from "./fixtures/entrypoint-props/stack.ts";
+import GatewayCaller from "./fixtures/tagged-entrypoint/caller.ts";
+import GatewayHostLive from "./fixtures/tagged-entrypoint/host.ts";
+import UnimplementedLive, { Unimplemented } from "./fixtures/tagged-entrypoint/unimplemented.ts";
 import type { Api } from "./fixtures/worker-entrypoint-binding/entrypoint-target-worker.ts";
 
 // `dev: true` runs local providers behind the RPC sidecar proxy by default,
@@ -140,6 +148,7 @@ test.provider(
       const tenant = `props=${JSON.stringify({ tenant: "acme" })}`;
       expect(yield* getTextReady(`${deployed.url}/props`)).toBe("props={}");
       expect(yield* getTextReady(`${deployed.url}/mint`)).toBe(`via-worker:${tenant}`);
+      expect(yield* getTextReady(`${deployed.url}/mint-named`)).toBe(`via-named:${tenant}`);
       expect(yield* getTextReady(`${deployed.url}/mint-do`)).toBe(`via-do:${tenant}`);
       expect(yield* getTextReady(`${deployed.url}/missing`)).toBe(
         "EntrypointUnavailableError:Missing",
@@ -154,6 +163,98 @@ test.provider(
       expect(yield* getTextReady(`${asyncDeployed.url}/mint-named`)).toBe(`via-named:${tenant}`);
       expect(yield* getTextReady(`${asyncDeployed.url}/mint-do`)).toBe(`via-do:${tenant}`);
       expect(yield* getTextReady(`${asyncDeployed.url}/missing`)).toBe("undefined:Missing");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/**
+ * A plain Worker binds the Effect Worker's named entrypoint by name.
+ * Local workerd delivers the binding's `props`, so the entrypoint's
+ * `ctx.props` is checked end to end here.
+ */
+test.provider(
+  "local service binding reaches an Effect named entrypoint with its props",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(
+        Effect.gen(function* () {
+          const target = yield* EntrypointPropsWorker;
+          return yield* EffectEntrypointCaller(target);
+        }),
+      );
+      expect(deployed.url).toMatch(/^http:\/\/localhost:\d+$/);
+
+      expect(yield* getTextReady(`${deployed.url}/greet?name=alice`)).toBe(
+        "hello alice from Effect Api",
+      );
+      expect(yield* getTextReady(`${deployed.url}/props`)).toBe(
+        JSON.stringify({ tenant: "caller" }),
+      );
+      expect(yield* getTextReady(`${deployed.url}/fetch`)).toBe(
+        `via-fetch:props=${JSON.stringify({ tenant: "caller" })}`,
+      );
+      expect(yield* getTextReady(`${deployed.url}/via-do`)).toBe(
+        `props=${JSON.stringify({ tenant: "acme" })}`,
+      );
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/**
+ * An Effect Worker binds another Effect Worker's entrypoints with
+ * `Entrypoint.from(worker)`, and passes props with each call.
+ */
+test.provider(
+  "local Entrypoint.from(worker) reaches Effect named entrypoints with props",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deployed = yield* stack.deploy(GatewayCaller.pipe(Effect.provide(GatewayHostLive)));
+      expect(deployed.url).toMatch(/^http:\/\/localhost:\d+$/);
+
+      expect(yield* getTextReady(`${deployed.url}/greet?name=bob`)).toBe("hello bob from Gateway");
+      expect(yield* getTextReady(`${deployed.url}/whoami`)).toBe("Admin");
+      expect(yield* getTextReady(`${deployed.url}/echo?text=hi`)).toBe("echo:hi");
+      // Declared props, passed with each call and decoded by `Scoped.props`.
+      expect(yield* getTextReady(`${deployed.url}/scoped?tenant=bob`)).toBe("bob");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:worker", "local"],
+    timeout: 180_000,
+  },
+);
+
+/** A Worker that lists an entrypoint no Layer implements names it in the failure. */
+test.provider(
+  "a listed entrypoint without its Layer fails the deploy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const exit = yield* stack
+        .deploy(Unimplemented.pipe(Effect.provide(UnimplementedLive)))
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        expect(Cause.pretty(exit.cause)).toContain(
+          'Worker "Unimplemented" lists "Gateway" but nothing implements it',
+        );
+      }
 
       yield* stack.destroy();
     }).pipe(logLevel),

@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Schedule from "effect/Schedule";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
 import type { Providers } from "../Providers.ts";
 import { listAllZones } from "../Zone/lookup.ts";
@@ -165,6 +166,19 @@ export const FallbackOriginProvider = () =>
       yield* customHostnames
         .deleteFallbackOrigin({ zoneId: output.zoneId })
         .pipe(Effect.catchTag("FallbackOriginNotFound", () => Effect.void));
+      // Deletion is asynchronous (`pending_deletion`, gone within a few
+      // seconds, measured), and until it finishes Cloudflare refuses to
+      // delete the origin's DNS record: "This has been configured as a
+      // fallback origin server for SSL for SaaS". That record is what the
+      // engine deletes next, so confirm the origin is gone first. Bounded: if
+      // it never clears, the record's delete fails with that refusal.
+      yield* observeFallbackOrigin(output.zoneId).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("2 seconds"),
+          until: (observed) => observed === undefined,
+          times: 10,
+        }),
+      );
     }),
 
     read: Effect.fn(function* ({ output, olds }) {

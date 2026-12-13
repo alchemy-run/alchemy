@@ -1,0 +1,62 @@
+---
+title: Metrics
+description: Read Polar's revenue, subscription, churn, cost and margin metrics from a Worker or Lambda, and how cost data from usage events feeds them.
+---
+
+import Tree from "../../../components/diagrams/Tree.astro";
+
+Polar computes **metrics** from everything that goes through it: revenue and orders from payments, recurring revenue and churn from subscriptions, conversion from checkouts. If your [events](/polar/usage/events) carry a `_cost`, it also computes what serving each customer costs you, and so your margin.
+
+<Tree
+  nodes={[
+    { id: "orders", label: "orders", type: "what customers paid", icon: "receipt" },
+    { id: "events", label: "usage events", type: "with _cost", icon: "activity" },
+    { id: "metrics", label: "acme metrics", type: "per period", icon: "chart-line", specs: [["revenue", "$4,120"], ["costs", "$1,380"], ["gross margin", "66%"]] },
+  ]}
+  areas={["orders metrics", "events metrics"]}
+  phoneAreas={["orders events", "metrics metrics"]}
+  colGap={4}
+  links={[
+    { from: "orders", to: "metrics", label: "revenue" },
+    { from: "events", to: "metrics", label: "costs" },
+  ]}
+  caption="Revenue comes from orders, costs from the _cost on usage events; together they give the margin."
+/>
+
+## Read metrics
+
+`Polar.GetMetrics` returns each metric per period, plus totals, for a date range:
+
+```typescript
+const getMetrics = yield* Polar.GetMetrics();
+
+const report = yield* getMetrics({
+  start_date: "2026-12-01",
+  end_date: "2026-12-31",
+  interval: "day",
+  metrics: ["revenue", "monthly_recurring_revenue", "gross_margin"],
+});
+// report.periods, report.totals
+```
+
+`interval` is `hour`, `day`, `week`, `month` or `year`. Leave out `metrics` to get every one. `product_id`, `customer_id` and `billing_type` (`one_time` or `recurring`) narrow the report. Amounts are in cents, and percentages are fractions.
+
+## What's available
+
+Metrics cover revenue and net revenue, orders, monthly and annual recurring revenue, active and new subscriptions, checkouts and conversion, cancellations by reason, churn rate, lifetime value, seats, and, with costs, costs, cost per user and gross margin.
+
+## Record costs
+
+Add `_cost` to the events that cost you money, in cents of USD:
+
+```typescript
+yield* ingest({
+  events: [
+    {
+      name: "ai_usage",
+      external_customer_id: userId,
+      metadata: { total_tokens: 1204, _cost: { amount: 0.42, currency: "usd" } },
+    },
+  ],
+});
+```
