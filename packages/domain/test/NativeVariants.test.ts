@@ -119,9 +119,9 @@ it.effect(
                   Native.check(value as never, {
                     source: path,
                     apis: apis as never,
-                    // A way of proving tried alone is only looked at again: the search
-                    // for the rest was had already.
-                    limit: passes === undefined ? LIMIT : 2_000,
+                    // A way of proving tried alone is searched for nothing: what it proves
+                    // is held against the search already had.
+                    limit: passes === undefined ? LIMIT : 1,
                     proofs,
                     ...(passes === undefined ? {} : { passes }),
                   }).pipe(
