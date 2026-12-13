@@ -6,9 +6,18 @@ import { createHostRuntimeContext } from "@/Runtime/Process.ts";
 import { RuntimeContext } from "@/RuntimeContext.ts";
 import { type CallbackStorage, storageCallbacks } from "@/Workers/StorageCallbacks.ts";
 
-/** An instance's storage, in memory, and the time its one alarm is set for. */
-const makeInstance = () => {
-  const rows = new Map<string, unknown>();
+/**
+ * An instance's storage, in memory, and the time its one alarm is set for.
+ * A new instance of the same object passes the last one's `rows` and `alarm`.
+ */
+const makeInstance = (
+  options: {
+    readonly transactional?: boolean;
+    readonly rows?: Map<string, unknown>;
+    readonly alarm?: { at: number | null };
+  } = {},
+) => {
+  const rows = options.rows ?? new Map<string, unknown>();
   const storage: CallbackStorage = {
     get: <T>(key: string) => Effect.sync(() => rows.get(key) as T | undefined),
     put: (key, value) => Effect.sync(() => void rows.set(key, value)),
@@ -19,16 +28,22 @@ const makeInstance = () => {
           new Map([...rows].filter(([key]) => key.startsWith(prefix))) as unknown as Map<string, T>,
       ),
   };
-  const alarm = { at: null as number | null };
+  const alarm = options.alarm ?? { at: null as number | null };
   const callbacks = storageCallbacks(storage, {
     set: (at) => Effect.sync(() => void (alarm.at = at)),
     get: Effect.sync(() => alarm.at),
+    transactional: options.transactional,
+  });
+  /** The alarm going off: it is cleared as its handler starts. */
+  const ring = Effect.suspend(() => {
+    alarm.at = null;
+    return callbacks.fire;
   });
   const jobs = () =>
     [...rows].flatMap(([key, job]) =>
       key.startsWith("cb:") ? [job as { readonly attempts: number; readonly due: number }] : [],
     );
-  return { callbacks, jobs };
+  return { callbacks, jobs, alarm, rows, ring };
 };
 
 // A job is scheduled where a deployed runtime would schedule it.
@@ -63,6 +78,90 @@ describe("storageCallbacks", { tags: ["unit", "local"] }, () => {
       yield* callbacks.fire;
       expect(runs).toBe(2);
       expect(jobs()).toEqual([]);
+    }),
+  );
+
+  it.live(
+    "a wake runs its handler on the alarm, with no job, where the alarm is transactional",
+    () =>
+      Effect.gen(function* () {
+        const plain = makeInstance();
+        expect(
+          (yield* Effect.provide(Callbacks, plain.callbacks.callbacks)).makeWake,
+        ).toBeUndefined();
+
+        const { callbacks, jobs, alarm, ring } = makeInstance({ transactional: true });
+        let runs = 0;
+        const wake = yield* Effect.flatMap(Callbacks, (factory) =>
+          factory.makeWake!(
+            "drain",
+            Effect.sync(() => void (runs += 1)),
+          ),
+        ).pipe(Effect.provide(callbacks.callbacks));
+        const before = Date.now();
+        yield* wake.wake.pipe(inRuntime);
+        expect(jobs()).toEqual([]);
+        expect(alarm.at).toBeGreaterThanOrEqual(before);
+        expect(alarm.at).toBeLessThanOrEqual(Date.now());
+
+        yield* ring;
+        expect(runs).toBe(1);
+        expect(alarm.at).toBeNull();
+      }),
+  );
+
+  it.live("a wake asked for while the wakes run sets the alarm at once, ahead of a later job", () =>
+    Effect.gen(function* () {
+      const { callbacks, alarm, ring } = makeInstance({ transactional: true });
+      let runs = 0;
+      let again: Effect.Effect<void, unknown, never> = Effect.void;
+      const { wake, later } = yield* Effect.gen(function* () {
+        const factory = yield* Callbacks;
+        const later = yield* factory.make("later", () => Effect.void);
+        const wake = yield* factory.makeWake!(
+          "drain",
+          Effect.suspend(() => {
+            runs += 1;
+            // The first run sees a commit that wakes it again.
+            return runs === 1 ? again : Effect.void;
+          }),
+        );
+        return { wake, later };
+      }).pipe(Effect.provide(callbacks.callbacks));
+      again = Effect.ignore(wake.wake.pipe(inRuntime));
+      yield* later.schedule("job", { after: "1 hour", payload: {} }).pipe(inRuntime);
+      yield* wake.wake.pipe(inRuntime);
+
+      const before = Date.now();
+      yield* ring;
+      expect(runs).toBe(1);
+      // Not the job's hour: the wake asked for during the pass runs next.
+      expect(alarm.at).toBeLessThanOrEqual(Date.now());
+      expect(alarm.at).toBeGreaterThanOrEqual(before);
+      yield* ring;
+      expect(runs).toBe(2);
+    }),
+  );
+
+  it.live("an alarm a wake set on an earlier instance runs the wakes on the next", () =>
+    Effect.gen(function* () {
+      const first = makeInstance({ transactional: true });
+      const wake = yield* Effect.flatMap(Callbacks, (factory) =>
+        factory.makeWake!("drain", Effect.void),
+      ).pipe(Effect.provide(first.callbacks.callbacks));
+      yield* wake.wake.pipe(inRuntime);
+
+      // The instance is gone; the next one has the same storage and alarm.
+      const next = makeInstance({ transactional: true, rows: first.rows, alarm: first.alarm });
+      let runs = 0;
+      yield* Effect.flatMap(Callbacks, (factory) =>
+        factory.makeWake!(
+          "drain",
+          Effect.sync(() => void (runs += 1)),
+        ),
+      ).pipe(Effect.provide(next.callbacks.callbacks));
+      yield* next.ring;
+      expect(runs).toBe(1);
     }),
   );
 
