@@ -87,7 +87,3 @@ type _AMentionedBindingIsRequired = Assert<
     AI.Harness | AI.DefaultModel | GitHub.PushRepository | AI.Sandboxes
   >
 >;
-
-export const BundledEval: Layer.Layer<AI.Eval> = AI.EvalQuickJS({
-  workerUrl: new URL("./worker.js", import.meta.url),
-});
