@@ -46,11 +46,11 @@ export class Mumbled extends Domain.View("Mumbled", {
   events: [CountChanged],
   emit: {
     Dropped: (_, { after }) =>
-      after === undefined
-        ? undefined
-        : after.amount > 2
+      after
+        ? after.amount > 2
           ? ("many" as never)
-          : new CountChanged({ amount: after.amount }),
+          : new CountChanged({ amount: after.amount })
+        : undefined,
   },
 }) {}
 
