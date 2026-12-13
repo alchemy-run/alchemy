@@ -2,6 +2,7 @@ import * as Docker from "@alchemy.run/docker";
 import * as Ontology from "@alchemy.run/ontology";
 import * as Lake from "@alchemy.run/ontology/Lake";
 import * as OntologySql from "@alchemy.run/ontology/Sql";
+import { compile } from "@alchemy.run/ontology/SqlCompile";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { LibsqlClient } from "@effect/sql-libsql";
@@ -145,6 +146,48 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
       /^SELECT m\d+\.id AS id FROM \(SELECT DISTINCT p0\.subject AS id FROM .* p0 WHERE p0\.value = 'sam'\) m\d+ WHERE /,
     );
   });
+
+  it.effect("many writes are one statement for each table they change", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient;
+      const executor = OntologySql.executorOf(sql, "sqlite");
+      const ran: Array<string> = [];
+      const store = yield* OntologySql.make(
+        compile(Bank, "sqlite"),
+        {
+          ...executor,
+          run: (text) =>
+            Effect.andThen(
+              Effect.sync(() => ran.push(text)),
+              executor.run(text),
+            ),
+        },
+        true,
+      );
+      // The first read makes the tables.
+      yield* store.values(Balance, account("a-0"));
+      ran.length = 0;
+      // A hundred accounts opened: who holds each, and its balance.
+      yield* store.apply(
+        Array.from(
+          { length: 100 },
+          (_, i) =>
+            [
+              {
+                _tag: "Assert",
+                property: HeldBy,
+                subject: account(`a-${i}`),
+                value: customer("sam"),
+              },
+              { _tag: "Assert", property: Balance, subject: account(`a-${i}`), value: i },
+            ] as const,
+        ).flat(),
+      );
+      expect(ran.length).toBe(1);
+      expect((yield* store.members(Ontology.value(HeldBy, customer("sam")))).length).toBe(100);
+      expect(yield* store.values(Balance, account("a-42"))).toEqual([42]);
+    }).pipe(Effect.provide(Sqlite)),
+  );
 
   it.effect("a check SQL cannot state fails the read, and names it", () => {
     const Even = Cents.check(

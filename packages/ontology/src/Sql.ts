@@ -36,7 +36,13 @@ import {
   statements,
   type ValueType,
 } from "./SqlCompile.ts";
-import { NotListable, ofTerms, type Store as OntologyStore, StoreError } from "./Store.ts";
+import {
+  type Change,
+  NotListable,
+  ofTerms,
+  type Store as OntologyStore,
+  StoreError,
+} from "./Store.ts";
 import type { Ontology, StoreKey, Terms } from "./Vocabulary.ts";
 
 export type { Dialect } from "./SqlCompile.ts";
@@ -387,12 +393,12 @@ export const make = Effect.fn(function* (
   // Spanner says it before the table: INSERT OR UPDATE, INSERT OR IGNORE.
   const insertInto = (taken: "UPDATE" | "IGNORE") =>
     dialect === "spanner" ? `INSERT OR ${taken} INTO` : "INSERT INTO";
-  const orUpdate = (key: string, column: string, to?: string) =>
+  const orUpdate = (key: string, columns: ReadonlyArray<string>) =>
     dialect === "spanner"
       ? ""
       : dialect === "mysql"
-        ? `ON DUPLICATE KEY UPDATE ${column} = ${to ?? `VALUES(${column})`}`
-        : `ON CONFLICT (${key}) DO UPDATE SET ${column} = ${to ?? `excluded.${column}`}`;
+        ? `ON DUPLICATE KEY UPDATE ${columns.map((column) => `${column} = VALUES(${column})`).join(", ")}`
+        : `ON CONFLICT (${key}) DO UPDATE SET ${columns.map((column) => `${column} = excluded.${column}`).join(", ")}`;
   const orNothing = (key: string, column: string) =>
     dialect === "spanner"
       ? ""
@@ -400,75 +406,221 @@ export const make = Effect.fn(function* (
         ? `ON DUPLICATE KEY UPDATE ${column} = ${column}`
         : `ON CONFLICT (${key}) DO NOTHING`;
 
-  const assert = Effect.fn(function* (property: NamedProperty, subject: unknown, value: unknown) {
-    const storage = compiled.storageOf(property);
-    if (storage._tag === "Column") {
-      const column = quoted(storage.column.name);
-      const id = yield* literal(subject, storage.id);
-      const v = yield* literal(value, storage.column.type);
-      yield* run(
-        `${insertInto("UPDATE")} ${quoted(storage.table)} ("id", ${column}) VALUES (${id}, ${v}) ${orUpdate(`"id"`, column)}`,
+  /**
+   * The statements that make many writes, with the outcome of making them
+   * in order: each table's rows are written by one statement.
+   */
+  const written = Effect.fn(function* (changes: ReadonlyArray<Change>) {
+    // What is known of a column of a row once the writes are made.
+    type Cell =
+      | { readonly _tag: "Set"; readonly to: string }
+      | { readonly _tag: "Cleared" }
+      | { readonly _tag: "ClearedIf"; readonly among: Set<string> };
+    interface Columns {
+      readonly table: string;
+      /** A row's cells by column, by the row's id. */
+      readonly rows: Map<string, Map<string, Cell>>;
+      /** What a column holds when it has no value. */
+      readonly empty: Map<string, string>;
+    }
+    interface Pairs {
+      readonly table: string;
+      /** By subject: whether its pairs were all taken back, and the pairs stated or taken back since. */
+      readonly subjects: Map<string, { cleared: boolean; readonly values: Map<string, boolean> }>;
+    }
+    const columns = new Map<string, Columns>();
+    const pairs = new Map<string, Pairs>();
+    const declared = new Map<
+      string,
+      { readonly table: string; readonly ids: Map<string, boolean> }
+    >();
+    const of = <K, V>(map: Map<K, V>, key: K, make: () => V): V => {
+      let found = map.get(key);
+      if (found === undefined) map.set(key, (found = make()));
+      return found;
+    };
+    const cellsOf = (table: string, id: string, column: string, empty: string) => {
+      const kept = of(columns, table, () => ({ table, rows: new Map(), empty: new Map() }));
+      kept.empty.set(column, empty);
+      return of(kept.rows, id, () => new Map<string, Cell>());
+    };
+
+    for (const change of changes) {
+      if (change._tag === "Declare" || change._tag === "Undeclare") {
+        const where = compiled.declaredIn(change.class);
+        if (where === undefined) {
+          return yield* new StoreError({
+            message: `${change.class.name} is computed from an expression: nothing can be said to be of it.`,
+          });
+        }
+        const id = yield* literal(change.individual, where.id);
+        const said = change._tag === "Declare";
+        if (where._tag === "Kind") {
+          cellsOf(quoted(where.table), id, `"_declared"`, "0").set(
+            `"_declared"`,
+            said ? { _tag: "Set", to: "1" } : { _tag: "Cleared" },
+          );
+        } else {
+          const table = quoted(where.table);
+          of(declared, table, () => ({ table, ids: new Map() })).ids.set(id, said);
+        }
+        continue;
+      }
+      const storage = compiled.storageOf(change.property);
+      if (storage._tag === "Column") {
+        const column = quoted(storage.column.name);
+        const id = yield* literal(change.subject, storage.id);
+        const cells = cellsOf(quoted(storage.table), id, column, "NULL");
+        if (change._tag === "Assert") {
+          cells.set(column, { _tag: "Set", to: yield* literal(change.value, storage.column.type) });
+        } else if (change.value === undefined) {
+          cells.set(column, { _tag: "Cleared" });
+        } else {
+          const value = yield* literal(change.value, storage.column.type);
+          const cell = cells.get(column);
+          if (cell === undefined) cells.set(column, { _tag: "ClearedIf", among: new Set([value]) });
+          else if (cell._tag === "ClearedIf") cell.among.add(value);
+          else if (cell._tag === "Set" && cell.to === value) cells.set(column, { _tag: "Cleared" });
+        }
+        continue;
+      }
+      const table = quoted(storage.table.table);
+      const subject = yield* literal(change.subject, storage.table.subject);
+      const kept = of(
+        of(pairs, table, () => ({ table, subjects: new Map() })).subjects,
+        subject,
+        () => ({ cleared: false, values: new Map<string, boolean>() }),
       );
-      return;
+      if (change._tag === "Retract" && change.value === undefined) {
+        kept.cleared = true;
+        kept.values.clear();
+        continue;
+      }
+      const value = yield* literal(change.value, storage.table.value);
+      if (change._tag === "Assert") {
+        // A functional property kept as pairs has one value: the new one replaces the rest.
+        if (change.property.characteristics.includes("Functional")) {
+          kept.cleared = true;
+          kept.values.clear();
+        }
+        kept.values.set(value, true);
+      } else if (kept.cleared) kept.values.delete(value);
+      else kept.values.set(value, false);
     }
-    const table = quoted(storage.table.table);
-    const s = yield* literal(subject, storage.table.subject);
-    const v = yield* literal(value, storage.table.value);
-    const insert = run(
-      `${insertInto("IGNORE")} ${table} (subject, value) VALUES (${s}, ${v}) ${orNothing("subject, value", "subject")}`,
-    );
-    // A functional property kept as pairs has one value: the new one replaces the rest.
-    // It is written first, so where the two statements are not one, a value is never missing.
-    yield* property.characteristics.includes("Functional")
-      ? sql.transaction(
-          Effect.andThen(
-            insert,
-            run(`DELETE FROM ${table} WHERE subject = ${s} AND value <> ${v}`),
-          ),
-        )
-      : insert;
+
+    const out: Array<string> = [];
+    /** One statement for as many rows as fit a statement a database takes. */
+    const each = (
+      rows: ReadonlyArray<string>,
+      statement: (rows: ReadonlyArray<string>) => string,
+    ) => {
+      let from = 0;
+      let size = 0;
+      for (let i = 0; i < rows.length; i++) {
+        size += rows[i]!.length;
+        if (size > 48_000 || i - from === 500) {
+          out.push(statement(rows.slice(from, i)));
+          from = i;
+          size = rows[i]!.length;
+        }
+      }
+      if (from < rows.length) out.push(statement(rows.slice(from)));
+    };
+
+    for (const { table, rows, empty } of columns.values()) {
+      // Rows that set the same columns are written together.
+      const sets = new Map<
+        string,
+        { readonly columns: ReadonlyArray<string>; readonly rows: Array<string> }
+      >();
+      const cleared = new Map<string, Array<string>>();
+      const clearedIf = new Map<string, Array<string>>();
+      for (const [id, cells] of rows) {
+        const set: Array<readonly [string, string]> = [];
+        for (const [column, cell] of cells) {
+          if (cell._tag === "Set") set.push([column, cell.to]);
+          else if (cell._tag === "Cleared") of(cleared, column, () => []).push(id);
+          else {
+            of(clearedIf, column, () => []).push(
+              `("id" = ${id} AND ${column} IN (${[...cell.among].join(", ")}))`,
+            );
+          }
+        }
+        if (set.length === 0) continue;
+        set.sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0));
+        const names = set.map(([column]) => column);
+        of(sets, names.join(", "), () => ({ columns: names, rows: [] })).rows.push(
+          `(${[id, ...set.map(([, value]) => value)].join(", ")})`,
+        );
+      }
+      for (const group of sets.values()) {
+        each(
+          group.rows,
+          (some) =>
+            `${insertInto("UPDATE")} ${table} ("id", ${group.columns.join(", ")}) VALUES ${some.join(", ")} ${orUpdate(`"id"`, group.columns)}`,
+        );
+      }
+      for (const [column, ids] of cleared) {
+        each(
+          ids,
+          (some) =>
+            `UPDATE ${table} SET ${column} = ${empty.get(column)} WHERE "id" IN (${some.join(", ")})`,
+        );
+      }
+      for (const [column, conditions] of clearedIf) {
+        each(
+          conditions,
+          (some) => `UPDATE ${table} SET ${column} = NULL WHERE ${some.join(" OR ")}`,
+        );
+      }
+    }
+
+    for (const { table, subjects } of pairs.values()) {
+      const stated: Array<string> = [];
+      const whole: Array<string> = [];
+      const some: Array<string> = [];
+      for (const [subject, { cleared, values }] of subjects) {
+        const present: Array<string> = [];
+        const absent: Array<string> = [];
+        for (const [value, held] of values) (held ? present : absent).push(value);
+        for (const value of present) stated.push(`(${subject}, ${value})`);
+        if (cleared && present.length === 0) whole.push(subject);
+        else if (cleared) {
+          some.push(`(subject = ${subject} AND value NOT IN (${present.join(", ")}))`);
+        } else if (absent.length > 0) {
+          some.push(`(subject = ${subject} AND value IN (${absent.join(", ")}))`);
+        }
+      }
+      // What is stated is written first, so where the statements are not one, a value is never missing.
+      each(
+        stated,
+        (rows) =>
+          `${insertInto("IGNORE")} ${table} (subject, value) VALUES ${rows.join(", ")} ${orNothing("subject, value", "subject")}`,
+      );
+      each(whole, (rows) => `DELETE FROM ${table} WHERE subject IN (${rows.join(", ")})`);
+      each(some, (rows) => `DELETE FROM ${table} WHERE ${rows.join(" OR ")}`);
+    }
+
+    for (const { table, ids } of declared.values()) {
+      const said = [...ids].filter(([, held]) => held).map(([id]) => id);
+      const unsaid = [...ids].filter(([, held]) => !held).map(([id]) => id);
+      each(
+        said.map((id) => `(${id})`),
+        (rows) =>
+          `${insertInto("IGNORE")} ${table} ("id") VALUES ${rows.join(", ")} ${orNothing(`"id"`, `"id"`)}`,
+      );
+      each(unsaid, (rows) => `DELETE FROM ${table} WHERE "id" IN (${rows.join(", ")})`);
+    }
+    return out;
   });
 
-  const retract = Effect.fn(function* (property: NamedProperty, subject: unknown, value?: unknown) {
-    const storage = compiled.storageOf(property);
-    if (storage._tag === "Column") {
-      const column = quoted(storage.column.name);
-      const id = yield* literal(subject, storage.id);
-      const only =
-        value === undefined ? "" : ` AND ${column} = ${yield* literal(value, storage.column.type)}`;
-      yield* run(`UPDATE ${quoted(storage.table)} SET ${column} = NULL WHERE "id" = ${id}${only}`);
-      return;
+  const apply = Effect.fn(function* (changes: ReadonlyArray<Change>) {
+    const texts = yield* written(changes);
+    if (texts.length === 1) yield* run(texts[0]!);
+    else if (texts.length > 1) {
+      yield* sql.transaction(Effect.forEach(texts, run, { discard: true }));
     }
-    const s = yield* literal(subject, storage.table.subject);
-    const only =
-      value === undefined ? "" : ` AND value = ${yield* literal(value, storage.table.value)}`;
-    yield* run(`DELETE FROM ${quoted(storage.table.table)} WHERE subject = ${s}${only}`);
   });
-
-  const declare = (said: boolean) =>
-    Effect.fn(function* (cls: Parameters<OntologyStore["declare"]>[0], individual: unknown) {
-      const where = compiled.declaredIn(cls);
-      if (where === undefined) {
-        return yield* new StoreError({
-          message: `${cls.name} is computed from an expression: nothing can be said to be of it.`,
-        });
-      }
-      const id = yield* literal(individual, where.id);
-      const table = quoted(where.table);
-      if (where._tag === "Kind") {
-        yield* run(
-          said
-            ? `${insertInto("UPDATE")} ${table} ("id", "_declared") VALUES (${id}, 1) ${orUpdate(`"id"`, `"_declared"`, "1")}`
-            : `UPDATE ${table} SET "_declared" = 0 WHERE "id" = ${id}`,
-        );
-      } else {
-        yield* run(
-          said
-            ? `${insertInto("IGNORE")} ${table} ("id") VALUES (${id}) ${orNothing(`"id"`, `"id"`)}`
-            : `DELETE FROM ${table} WHERE "id" = ${id}`,
-        );
-      }
-    });
 
   const members = Effect.fn(function* (expression: ClassExpression) {
     const query = compiled.members(expression);
@@ -584,17 +736,25 @@ export const make = Effect.fn(function* (
     return found as ReadonlyArray<Violation>;
   });
 
-  const writes: Writes = keeping?.writes({ run, literal }) ?? {
-    assert,
-    retract,
-    declare: declare(true),
-    undeclare: declare(false),
-  };
-  const store: OntologyStore = {
-    assert: (property, subject, value) => ready(writes.assert(property, subject, value)),
-    retract: (property, subject, value) => ready(writes.retract(property, subject, value)),
-    declare: (cls, individual) => ready(writes.declare(cls, individual)),
-    undeclare: (cls, individual) => ready(writes.undeclare(cls, individual)),
+  const kept = keeping?.writes({ run, literal });
+  const store: Parameters<typeof ofTerms>[0] = {
+    ...(kept !== undefined
+      ? {
+          assert: (property, subject, value) => ready(kept.assert(property, subject, value)),
+          retract: (property, subject, value) => ready(kept.retract(property, subject, value)),
+          declare: (cls, individual) => ready(kept.declare(cls, individual)),
+          undeclare: (cls, individual) => ready(kept.undeclare(cls, individual)),
+        }
+      : {
+          apply: (changes) => ready(apply(changes)),
+          assert: (property, subject, value) =>
+            ready(apply([{ _tag: "Assert", property, subject, value }])),
+          retract: (property, subject, value) =>
+            ready(apply([{ _tag: "Retract", property, subject, value }])),
+          declare: (cls, individual) => ready(apply([{ _tag: "Declare", class: cls, individual }])),
+          undeclare: (cls, individual) =>
+            ready(apply([{ _tag: "Undeclare", class: cls, individual }])),
+        }),
     members: (expression) => {
       const asked = members(expression);
       return ready(asked);

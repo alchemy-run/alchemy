@@ -21,6 +21,7 @@ import {
   type RetractedBy as TakenBack,
   withSource,
 } from "./Property.ts";
+import type { Change } from "./Store.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
 /** A property's value is stated by an event of the aggregate it is a property of (`Ontology.on`). */
@@ -217,6 +218,7 @@ export const toLayer = <
           readonly state: unknown;
         }>,
       ) {
+        const changes: Array<Change> = [];
         for (const { key, event, state } of batch) {
           // An aggregate key is a ref; a schema key is the value itself.
           const subject =
@@ -224,14 +226,11 @@ export const toLayer = <
           for (const { property, source } of sources) {
             const said = saidBy(source, event, state);
             if (said === undefined) continue;
-            // The store is this projection's own: a write it refuses is a defect, and is retried.
-            yield* (
-              said._tag === "Assert"
-                ? store.assert(property, subject, said.value)
-                : store.retract(property, subject, said.value)
-            ).pipe(Effect.orDie);
+            changes.push({ _tag: said._tag, property, subject, value: said.value });
           }
         }
+        // The store is this projection's own: a write it refuses is a defect, and is retried.
+        if (changes.length > 0) yield* store.apply(changes).pipe(Effect.orDie);
       }) as never;
     }),
   ) as import("effect/Layer").Layer<DomainProjection.Identifier<P>, never, StoreKey<Name>>;

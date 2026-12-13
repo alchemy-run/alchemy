@@ -62,7 +62,7 @@ export {
   transitive,
 } from "./Property.ts";
 export { has, members, NotReadable, subjects, values } from "./Read.ts";
-export { MemoryStore, NotListable, StoreError, type Store } from "./Store.ts";
+export { type Change, MemoryStore, NotListable, StoreError, type Store } from "./Store.ts";
 export {
   iriOf,
   make as Graph,
