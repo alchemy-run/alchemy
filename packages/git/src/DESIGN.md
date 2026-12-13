@@ -2153,8 +2153,8 @@ yield between batches so pushes and fetches interleave):
    packs (§22.5) shed the push's trees, commits and deltas this way too.
    Rows are repointed from offsets recomputed page by page (no per-row
    list in memory), after checking the rows are still the ones written.
-7. **Reconcile**: lists `packs/`, `incoming/` and `objects/` under the
-   prefix and queues blobs no row references and older than a day (a
+7. **Reconcile**: streams `packs/`, `incoming/` and `objects/` under the
+   prefix in batches of 100 and queues unreferenced blobs older than a day (a
    crash between a pack's write and its row flip, an aborted push's
    spill). Never `lfs/` or `bundles/`.
 8. **Finish**: candidates found reachable again are dropped, the mark
@@ -2165,9 +2165,13 @@ yield between batches so pushes and fetches interleave):
    A run that deleted anything re-cuts the clone bundle if it covers refs
    that are gone.
 
-R2 keys queued by a run are deleted an hour later (in-flight fetches and
-bundle builds planned spans in them), only after re-checking that no row
-references them again, and only while the repository has no forks.
+Sweeps record loose keys in `gc_pending_delete` and affected packs in
+`gc_repack` in the same SQLite transaction that removes the rows. Repack
+and compaction queue old keys when they repoint the last rows. A restart
+therefore cannot lose the work between a row change and a GC checkpoint.
+Swept and rewritten keys wait an hour for in-flight fetches and bundle
+builds. Each alarm drains at most 1,000 due keys, rechecking references
+and forks first. Failed deletes stay queued for retry.
 The packs a compaction merge replaces go through the same queue (they
 were deleted a minute later whatever forks still read them). An
 oversize object's key was its oid's, so a push could write a key GC had

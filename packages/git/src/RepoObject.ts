@@ -74,7 +74,7 @@ import {
 import {
   beginGcRun,
   flushPendingDeletes,
-  pendingPackDeletes,
+  queueDeleteSync,
   GC_DEFAULT_GRACE_MS,
   GC_DELETE_DELAY_MS,
   GC_MIN_SPACING_MS,
@@ -84,7 +84,6 @@ import {
   type GcRunState,
   type GcRunSummary,
   type GcStats,
-  type PendingDelete,
 } from "./Jobs/Gc.ts";
 import { runImport, type ImportSource } from "./Jobs/Import.ts";
 import { runPurgeJob } from "./Jobs/Purge.ts";
@@ -139,7 +138,7 @@ import { RegistryStore, ulid } from "./RegistryObject.ts";
 import { computeClosure } from "./Store/Closure.ts";
 import { encodeHeadSnapshot, type HeadSnapshot } from "./Store/HeadSnapshot.ts";
 import { SPILL_PART_BYTES } from "./Store/IncomingBody.ts";
-import { headKey, packKeyOf } from "./Store/Keys.ts";
+import { headKey, packIdOfKey, packKeyOf } from "./Store/Keys.ts";
 import {
   makeObjectStore,
   MAX_OBJECT_SIZE,
@@ -3911,8 +3910,14 @@ export const GitRepoLive = GitRepo.make(
         const pendingRaw = yield* getConfig("packs_pending_delete");
         if (pendingRaw !== undefined && pendingRaw !== "") {
           const legacy = JSON.parse(pendingRaw) as { keys: Array<string>; at: number };
-          yield* queueGcDeletes(meta.repoId, legacy.keys, legacy.at + 60_000);
-          yield* setConfig("packs_pending_delete", "");
+          yield* sql.transactionSync((raw) => {
+            for (const key of legacy.keys) {
+              const packId = packIdOfKey(meta.repoId, key);
+              if (packId !== undefined)
+                queueDeleteSync(raw, { key, packId, due: legacy.at + 60_000, size: 0 });
+            }
+            raw.exec(`DELETE FROM config WHERE key = 'packs_pending_delete'`);
+          });
         }
         const outcome = yield* runCompactJob({
           repoId: meta.repoId,
@@ -3926,13 +3931,8 @@ export const GitRepoLive = GitRepo.make(
           sql,
           blobs,
         });
-        if (merge.pendingDelete.length > 0) {
-          yield* queueGcDeletes(
-            meta.repoId,
-            merge.pendingDelete,
-            (yield* Clock.currentTimeMillis) + 60_000,
-          );
-        }
+        const due = yield* nextDeleteDue;
+        if (due != null) yield* armGcJob(due);
         if (outcome.more || merge.more) {
           yield* armAlarmAt((yield* Clock.currentTimeMillis) + 1_000);
           return;
@@ -3956,9 +3956,9 @@ export const GitRepoLive = GitRepo.make(
             value === undefined || value === "" ? undefined : (JSON.parse(value) as A),
           ),
         );
-      const readGcPending = readJson<Array<PendingDelete>>("gc_pending_delete").pipe(
-        Effect.map((pending) => pending ?? []),
-      );
+      const nextDeleteDue = sql
+        .first<{ due: number | null }>(`SELECT MIN(due) AS due FROM gc_pending_delete`)
+        .pipe(Effect.map((row) => row?.due));
       const gcOptions = (repoId: string): GcJobOptions => ({
         repoId,
         sql,
@@ -3997,29 +3997,6 @@ export const GitRepoLive = GitRepo.make(
           yield* upsertJob("prune", String(due));
           yield* armAlarmAt(due);
         });
-      /**
-       * Queues R2 pack keys for GC's delayed, re-checked deletion
-       * ({@link flushPendingDeletes}): not before `after`, not while a row
-       * names the pack, not while the repository has forks.
-       */
-      const queueGcDeletes = (repoId: string, keys: ReadonlyArray<string>, after: number) =>
-        Effect.gen(function* () {
-          const pending = yield* readGcPending;
-          const queued = new Set(pending.map((entry) => entry.key));
-          const sized: Array<{ key: string; size: number }> = [];
-          for (const key of keys) {
-            if (queued.has(key)) continue;
-            queued.add(key);
-            const head = yield* blobs.head(key).pipe(Effect.option);
-            sized.push({
-              key,
-              size: head._tag === "Some" && head.value !== null ? head.value.size : 0,
-            });
-          }
-          pending.push(...pendingPackDeletes(repoId, sized, after));
-          yield* setConfig("gc_pending_delete", JSON.stringify(pending));
-          yield* armGcJob(after);
-        });
       /** {@link backfillForkPackKeys}, once per repository. */
       const backfillForkPackKeysOnce = (repoId: string) =>
         Effect.gen(function* () {
@@ -4030,20 +4007,11 @@ export const GitRepoLive = GitRepo.make(
           }
           yield* setConfig("fork_pack_keys", "1");
         });
-      /** Sets when the next full run is due (an earlier one already set wins). */
-      const requestGcAt = (next: GcNext, options?: { readonly replace?: boolean }) =>
-        Effect.gen(function* () {
-          const current = yield* readJson<GcNext>("gc_next");
-          if (options?.replace !== true && current !== undefined && current.at <= next.at) {
-            yield* armGcJob(current.at);
-            return;
-          }
-          yield* setConfig("gc_next", JSON.stringify(next));
-          yield* armGcJob(next.at);
-        });
       const gcStatus = Effect.gen(function* () {
         const state = yield* readJson<GcRunState>("gc_state");
-        const pending = yield* readGcPending;
+        const pending = yield* sql.first<{ keys: number; bytes: number }>(
+          `SELECT COUNT(*) AS keys, COALESCE(SUM(size), 0) AS bytes FROM gc_pending_delete`,
+        );
         return {
           running:
             state === undefined
@@ -4059,8 +4027,8 @@ export const GitRepoLive = GitRepo.make(
           last: (yield* readJson<GcRunSummary>("gc_last")) ?? null,
           next: (yield* readJson<GcNext>("gc_next")) ?? null,
           pendingDelete: {
-            keys: pending.length,
-            bytes: pending.reduce((sum, entry) => sum + entry.size, 0),
+            keys: pending?.keys ?? 0,
+            bytes: pending?.bytes ?? 0,
           },
           lastFlush:
             (yield* readJson<{ at: number; keys: number; bytes: number }>("gc_flushed")) ?? null,
@@ -4087,8 +4055,7 @@ export const GitRepoLive = GitRepo.make(
           }
           yield* backfillForkPackKeysOnce(meta.repoId).pipe(Effect.ignore);
           const options = gcOptions(meta.repoId);
-          const flushed = yield* flushPendingDeletes(options, yield* readGcPending);
-          const pending = flushed.kept;
+          const flushed = yield* flushPendingDeletes(options);
           if (flushed.deleted > 0) {
             yield* setConfig(
               "gc_flushed",
@@ -4113,7 +4080,7 @@ export const GitRepoLive = GitRepo.make(
           }
           let delay: number | undefined;
           if (state !== undefined) {
-            const outcome = yield* stepGc(options, state, pending, options.now() + GC_SLICE_MS);
+            const outcome = yield* stepGc(options, state, options.now() + GC_SLICE_MS);
             if (outcome._tag === "continue") {
               yield* setConfig("gc_state", JSON.stringify(state));
               delay = outcome.delayMs;
@@ -4121,24 +4088,16 @@ export const GitRepoLive = GitRepo.make(
               yield* finishGcRun(state);
             }
           }
-          yield* setConfig(
-            "gc_pending_delete",
-            pending.length === 0 ? "" : JSON.stringify(pending),
-          );
           // Due again: the next slice, the next queued delete (retried an
           // hour later while forks hold it), or the next run.
           const after = yield* readJson<GcNext>("gc_next");
           const end = yield* Clock.currentTimeMillis;
-          let nextDue = Math.min(
+          const deletion = yield* nextDeleteDue;
+          const nextDue = Math.min(
             delay === undefined ? Infinity : end + delay,
             after?.at ?? Infinity,
+            flushed.blocked ? end + GC_DELETE_DELAY_MS : (deletion ?? Infinity),
           );
-          for (const entry of pending) {
-            nextDue = Math.min(
-              nextDue,
-              entry.after <= now ? end + GC_DELETE_DELAY_MS : entry.after,
-            );
-          }
           if (nextDue === Infinity) {
             yield* sql.run(`DELETE FROM jobs WHERE kind = 'prune'`);
             return;
@@ -4525,10 +4484,13 @@ export const GitRepoLive = GitRepo.make(
           yield* requireMeta;
           const graceMs = Math.max(0, Math.floor(input?.graceMs ?? GC_DEFAULT_GRACE_MS));
           if ((yield* readJson<GcRunState>("gc_state")) === undefined) {
-            yield* requestGcAt(
-              { at: yield* Clock.currentTimeMillis, graceMs, reason: "requested" },
-              { replace: true },
-            );
+            const next: GcNext = {
+              at: yield* Clock.currentTimeMillis,
+              graceMs,
+              reason: "requested",
+            };
+            yield* setConfig("gc_next", JSON.stringify(next));
+            yield* armGcJob(next.at);
           }
           return yield* gcStatus;
         }),

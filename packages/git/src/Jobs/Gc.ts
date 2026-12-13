@@ -108,7 +108,6 @@ import {
   packIdOfKey,
   packKeyOf,
   packsPrefix,
-  WIRE_PACK_PREFIX,
 } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { SqlClient } from "../Store/Sql.ts";
@@ -221,8 +220,6 @@ export interface GcRunState {
   cutoff?: number;
   /** Keyset cursor of the candidate scan. */
   cursor?: string;
-  /** Packs to consider for rewriting, and how far the repack has got. */
-  packs?: Array<string>;
   /** After an async catch-up mark, go straight back to the sweep. */
   resumeSweep?: boolean;
   stats: GcStats;
@@ -240,19 +237,30 @@ export interface GcRunSummary {
   readonly nextAt: number | null;
 }
 
-/** One R2 key queued for deletion (config `gc_pending_delete`). */
-export interface PendingDelete {
-  readonly key: string;
-  /** Not deleted before this time. */
-  readonly after: number;
-  /** Bytes it frees (reported, not used for decisions). */
-  readonly size: number;
-  /** `pack` keys are re-checked by pack id, `object` keys by oid before deletion. */
-  readonly ref:
-    | { readonly kind: "pack"; readonly packId: string }
-    | { readonly kind: "object"; readonly oid: string }
-    | { readonly kind: "orphan" };
-}
+export const queueDeleteSync = (
+  raw: cf.SqlStorage,
+  entry: {
+    readonly key: string;
+    readonly due: number;
+    readonly size: number;
+    readonly packId?: string;
+    readonly oid?: string;
+  },
+): boolean =>
+  raw.exec(
+    `INSERT OR IGNORE INTO gc_pending_delete (key, due, size, pack_id, oid)
+   SELECT ?, ?, ?, ?, ?
+   WHERE NOT EXISTS (SELECT 1 FROM objects WHERE pack_id = ? AND r2_key IS NULL)
+     AND NOT EXISTS (SELECT 1 FROM objects WHERE oid = ? AND r2_key = ?)`,
+    entry.key,
+    entry.due,
+    entry.size,
+    entry.packId ?? null,
+    entry.oid ?? null,
+    entry.packId ?? null,
+    entry.oid ?? null,
+    entry.key,
+  ).rowsWritten > 0;
 
 export const emptyStats = (databaseBytes: number): GcStats => ({
   marked: 0,
@@ -515,6 +523,7 @@ export const beginGcRun = (
     raw.exec(`DELETE FROM gc_mark`);
     raw.exec(`DELETE FROM gc_keep`);
     raw.exec(`DELETE FROM gc_queue`);
+    raw.exec(`DELETE FROM gc_repack`);
     raw.exec(`DELETE FROM config WHERE key = ?`, GC_SWEEP_CUTOFF_KEY);
     raw.exec(
       `INSERT OR IGNORE INTO gc_queue (oid)
@@ -672,8 +681,6 @@ interface Victim extends Record<string, string | number | null> {
 const sweepBatch = (
   options: GcJobOptions,
   state: GcRunState,
-  pending: Array<PendingDelete>,
-  dirtyPacks: Set<string>,
 ): Effect.Effect<"mark" | "done" | "more", StoreError> =>
   options.sql.transactionSync((raw) => {
     if (raw.exec(`SELECT 1 FROM gc_queue LIMIT 1`).toArray().length > 0) return "mark" as const;
@@ -722,16 +729,16 @@ const sweepBatch = (
         // Only this repository's own keys: a fork's row may point into its
         // parent's prefix, and the parent owns those bytes.
         if (victim.r2_key.startsWith(own)) {
-          pending.push({
+          queueDeleteSync(raw, {
             key: victim.r2_key,
-            after: now + GC_DELETE_DELAY_MS,
+            due: now + GC_DELETE_DELAY_MS,
             size: victim.zsize,
-            ref: { kind: "object", oid: victim.oid },
+            oid: victim.oid,
           });
           state.stats.r2BytesFreed += victim.zsize;
         }
       } else if (victim.location === "pack" && victim.pack_id !== null && victim.r2_key === null) {
-        dirtyPacks.add(victim.pack_id);
+        raw.exec(`INSERT OR IGNORE INTO gc_repack (pack_id) VALUES (?)`, victim.pack_id);
       }
     }
     options.onDeleted?.();
@@ -755,7 +762,6 @@ interface PackRow extends Record<string, string | number | null> {
 const rewritePack = (
   options: GcJobOptions,
   packId: string,
-  pending: Array<PendingDelete>,
 ): Effect.Effect<number | undefined, StoreError> =>
   Effect.gen(function* () {
     const { sql, blobs, repoId } = options;
@@ -770,14 +776,15 @@ const rewritePack = (
     );
     // A pack an in-flight push is still staging into stays as it is.
     if (totals === undefined || totals.staged > 0) return undefined;
-    const now = options.now();
-    if (totals.n === 0) {
-      pending.push({
+    const queueOldPack = (raw: cf.SqlStorage) =>
+      queueDeleteSync(raw, {
         key: oldKey,
-        after: now + GC_DELETE_DELAY_MS,
+        due: options.now() + GC_DELETE_DELAY_MS,
         size: meta.size,
-        ref: { kind: "pack", packId },
+        packId,
       });
+    if (totals.n === 0) {
+      yield* sql.transactionSync(queueOldPack);
       return meta.size;
     }
     // The new pack's length and id, from the rows alone (pages, bounded heap).
@@ -936,184 +943,82 @@ const rewritePack = (
           );
           offset += row.zsize;
         }
+        if (offset === length - 20) queueOldPack(raw);
       });
       moved = page[page.length - 1]!.pack_offset;
       yield* yieldToRequests;
     }
-    pending.push({
-      key: oldKey,
-      after: options.now() + GC_DELETE_DELAY_MS,
-      size: meta.size,
-      ref: { kind: "pack", packId },
-    });
     return meta.size - length;
   });
 
-/** Every pack this repository's rows point at (its own, not a parent's). */
-const ownPacks = (options: GcJobOptions): Effect.Effect<Array<string>, StoreError> =>
-  options.sql
-    .all<{ pack_id: string }>(
-      `SELECT DISTINCT pack_id FROM objects WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL`,
-    )
-    .pipe(Effect.map((rows) => rows.map((row) => row.pack_id)));
-
 /** Queues the repository's R2 blobs no row references (crashes, aborted pushes). */
-const reconcile = (
-  options: GcJobOptions,
-  state: GcRunState,
-  pending: Array<PendingDelete>,
-): Effect.Effect<void, StoreError> =>
+const reconcile = (options: GcJobOptions, state: GcRunState) =>
   Effect.gen(function* () {
     const { sql, blobs, repoId } = options;
     const now = options.now();
-    const queued = new Set(pending.map((entry) => entry.key));
-    const packIds = new Set(
-      (yield* sql.all<{ pack_id: string }>(
-        `SELECT DISTINCT pack_id FROM objects WHERE pack_id IS NOT NULL`,
-      )).map((row) => row.pack_id),
-    );
-    const listed = (prefix: string) =>
-      blobs.list(prefix).pipe(
-        Stream.runCollect,
-        runR2(`gc list ${prefix}`),
-        Effect.map((chunk) => Array.from(chunk)),
+    for (const prefix of [packsPrefix(repoId), incomingPrefix(repoId), objectsPrefix(repoId)]) {
+      yield* blobs.list(prefix).pipe(
+        Stream.mapError((error) =>
+          StoreError.make({ reason: `gc list ${prefix}: ${error.reason}` }),
+        ),
+        Stream.grouped(100),
+        Stream.runForEach((page) =>
+          sql.transactionSync((raw) => {
+            for (const blob of page) {
+              if (blob.uploaded === undefined || now - blob.uploaded < GC_RECONCILE_MIN_AGE_MS)
+                continue;
+              const ref =
+                prefix === objectsPrefix(repoId)
+                  ? oidOfObjectKey(blob.key)
+                  : packIdOfKey(repoId, blob.key);
+              if (ref === undefined) continue;
+              if (
+                queueDeleteSync(raw, {
+                  key: blob.key,
+                  size: blob.size,
+                  due: now,
+                  ...(prefix === objectsPrefix(repoId) ? { oid: ref } : { packId: ref }),
+                })
+              ) {
+                state.stats.orphanBlobs += 1;
+                state.stats.r2BytesFreed += blob.size;
+              }
+            }
+          }),
+        ),
+        Effect.provide(RuntimeContext.phantom),
       );
-    const old = (uploaded: number | undefined) =>
-      uploaded !== undefined && now - uploaded >= GC_RECONCILE_MIN_AGE_MS;
-    for (const blob of yield* listed(packsPrefix(repoId))) {
-      const match = /\/packs\/pack-([0-9a-f]+)\.pack$/.exec(blob.key);
-      if (match === null || packIds.has(match[1]!) || queued.has(blob.key) || !old(blob.uploaded))
-        continue;
-      pending.push({
-        key: blob.key,
-        after: now,
-        size: blob.size,
-        ref: { kind: "pack", packId: match[1]! },
-      });
-      state.stats.orphanBlobs += 1;
-      state.stats.r2BytesFreed += blob.size;
-    }
-    for (const blob of yield* listed(incomingPrefix(repoId))) {
-      const match = /\/incoming\/([^/]+)\.pack$/.exec(blob.key);
-      if (match === null) continue;
-      const packId = `${WIRE_PACK_PREFIX}${match[1]!}`;
-      if (packIds.has(packId) || queued.has(blob.key) || !old(blob.uploaded)) continue;
-      pending.push({ key: blob.key, after: now, size: blob.size, ref: { kind: "pack", packId } });
-      state.stats.orphanBlobs += 1;
-      state.stats.r2BytesFreed += blob.size;
-    }
-    const objects = (yield* listed(objectsPrefix(repoId))).filter(
-      (blob) => !queued.has(blob.key) && old(blob.uploaded),
-    );
-    for (let at = 0; at < objects.length; at += 100) {
-      const slice = objects.slice(at, at + 100).flatMap((blob) => {
-        const oid = oidOfObjectKey(blob.key);
-        return oid === undefined ? [] : [{ blob, oid }];
-      });
-      if (slice.length === 0) continue;
-      // A key is used when a row names it (each write of an object has a
-      // key of its own, so another copy's row does not keep it).
-      const used = new Set(
-        (yield* sql.all<{ r2_key: string | null }>(
-          `SELECT r2_key FROM objects WHERE oid IN (${slice.map(() => "?").join(", ")})`,
-          ...slice.map((entry) => entry.oid),
-        )).map((row) => row.r2_key),
-      );
-      slice.forEach(({ blob, oid }) => {
-        if (used.has(blob.key)) return;
-        pending.push({ key: blob.key, after: now, size: blob.size, ref: { kind: "object", oid } });
-        state.stats.orphanBlobs += 1;
-        state.stats.r2BytesFreed += blob.size;
-      });
     }
   });
 
-/**
- * Deletes the queued R2 keys that are due, unless the repository has forks
- * (they may read them) or a row references them again. Returns what is
- * still queued.
- */
+/** Drains one batch, rechecking ownership before deletion and acknowledging only successful IO. */
 export const flushPendingDeletes = (
   options: Pick<GcJobOptions, "sql" | "blobs" | "forkCount" | "now">,
-  pending: ReadonlyArray<PendingDelete>,
-): Effect.Effect<
-  { readonly kept: Array<PendingDelete>; readonly deleted: number; readonly bytes: number },
-  StoreError
-> =>
+) =>
   Effect.gen(function* () {
+    const { sql } = options;
     const now = options.now();
-    const due = pending.filter((entry) => entry.after <= now);
-    const kept = pending.filter((entry) => entry.after > now);
-    if (due.length === 0) return { kept, deleted: 0, bytes: 0 };
-    if ((yield* options.forkCount) > 0) return { kept: [...pending], deleted: 0, bytes: 0 };
-    const packIds = due.flatMap((entry) => (entry.ref.kind === "pack" ? [entry.ref.packId] : []));
-    const oids = due.flatMap((entry) => (entry.ref.kind === "object" ? [entry.ref.oid] : []));
-    // The row check is one synchronous step. Pack keys are written only by
-    // this repository's alarm jobs, which never run during a flush.
-    const deletable = yield* options.sql.transactionSync((raw) => {
-      const stillPacks = new Set<string>();
-      for (let at = 0; at < packIds.length; at += 100) {
-        const part = packIds.slice(at, at + 100);
-        for (const row of raw
-          .exec<{ pack_id: string }>(
-            `SELECT DISTINCT pack_id FROM objects WHERE pack_id IN (${part.map(() => "?").join(", ")})`,
-            ...part,
-          )
-          .toArray())
-          stillPacks.add(row.pack_id);
-      }
-      // An object's key is kept while a row names it. Every write has a key
-      // of its own (Keys.ts `objectWriteKey`), so no later write can reuse a
-      // key queued here; a row of the older oid-only form still names it.
-      const stillKeys = new Set<string>();
-      for (let at = 0; at < oids.length; at += 100) {
-        const part = oids.slice(at, at + 100);
-        for (const row of raw
-          .exec<{ r2_key: string | null }>(
-            `SELECT r2_key FROM objects WHERE oid IN (${part.map(() => "?").join(", ")})`,
-            ...part,
-          )
-          .toArray())
-          if (row.r2_key !== null) stillKeys.add(row.r2_key);
-      }
-      return due.filter((entry) =>
-        entry.ref.kind === "pack"
-          ? !stillPacks.has(entry.ref.packId)
-          : entry.ref.kind === "object"
-            ? !stillKeys.has(entry.key)
-            : true,
-      );
-    });
-    for (let at = 0; at < deletable.length; at += 1000) {
-      yield* runR2("gc delete")(
-        options.blobs.delete(deletable.slice(at, at + 1000).map((entry) => entry.key)),
-      );
+    const due = yield* sql.first(`SELECT 1 FROM gc_pending_delete WHERE due <= ? LIMIT 1`, now);
+    if (due === undefined) return { blocked: false, deleted: 0, bytes: 0 };
+    if ((yield* options.forkCount) > 0) return { blocked: true, deleted: 0, bytes: 0 };
+    const batch = yield* sql.all<{ key: string; size: number; referenced: number }>(
+      `SELECT key, size,
+         EXISTS (SELECT 1 FROM objects WHERE pack_id = pending.pack_id AND r2_key IS NULL)
+         OR EXISTS (SELECT 1 FROM objects WHERE oid = pending.oid AND r2_key = pending.key) AS referenced
+       FROM gc_pending_delete pending WHERE due <= ? ORDER BY due LIMIT 1000`,
+      now,
+    );
+    const deletable = batch.filter((entry) => !entry.referenced);
+    if (deletable.length > 0) {
+      yield* runR2("gc delete")(options.blobs.delete(deletable.map((entry) => entry.key)));
     }
+    yield* sql.transactionSync((raw) => {
+      for (const entry of batch) raw.exec(`DELETE FROM gc_pending_delete WHERE key = ?`, entry.key);
+    });
     return {
-      kept,
+      blocked: false,
       deleted: deletable.length,
       bytes: deletable.reduce((sum, entry) => sum + entry.size, 0),
-    };
-  });
-
-/**
- * Queue entries for pack keys another job unreferenced (a geometric
- * merge's inputs): deleted by {@link flushPendingDeletes} like GC's own, so
- * only once no row names the pack and the repository has no forks (a
- * fork's rows name its parent's packs by key).
- */
-export const pendingPackDeletes = (
-  repoId: string,
-  keys: ReadonlyArray<{ readonly key: string; readonly size: number }>,
-  after: number,
-): Array<PendingDelete> =>
-  keys.map(({ key, size }) => {
-    const packId = packIdOfKey(repoId, key);
-    return {
-      key,
-      after,
-      size,
-      ref: packId === undefined ? { kind: "orphan" as const } : { kind: "pack" as const, packId },
     };
   });
 
@@ -1123,21 +1028,15 @@ export type GcStepOutcome =
   | { readonly _tag: "finished" };
 
 /**
- * Advances a run until `deadline` (epoch ms) or its end. Mutates `state`
- * and `pending`; the caller persists both after every call (and may call
- * again immediately, or re-arm the alarm `delayMs` later).
+ * Advances a run until `deadline` (epoch ms) or its end. The caller persists
+ * the updated state and re-arms the alarm when more work remains.
  */
 export const stepGc = (
   options: GcJobOptions,
   state: GcRunState,
-  pending: Array<PendingDelete>,
   deadline: number,
 ): Effect.Effect<GcStepOutcome, StoreError> =>
   Effect.gen(function* () {
-    const dirty = new Set(state.packs ?? []);
-    const save = () => {
-      state.packs = Array.from(dirty);
-    };
     // Also bounded by batches: workerd advances its clock only on I/O.
     for (let batch = 0; batch < GC_SLICE_BATCHES && options.now() < deadline; batch++) {
       const phase = state.phase;
@@ -1199,33 +1098,35 @@ export const stepGc = (
         case "barrier": {
           const oldest = yield* options.stagingSince();
           if (oldest !== undefined && oldest <= (state.candidatesAt ?? 0)) {
-            save();
             return { _tag: "continue", delayMs: 1_000 } as const;
           }
           state.phase = "sweep";
           break;
         }
         case "sweep": {
-          const outcome = yield* sweepBatch(options, state, pending, dirty);
+          const outcome = yield* sweepBatch(options, state);
           if (outcome === "mark") {
             state.phase = "mark";
             state.resumeSweep = true;
           } else if (outcome === "done") {
             // Every pack is a repack candidate: wire packs carry the push's
             // trees and deltas, which no row points at.
-            for (const id of yield* ownPacks(options)) dirty.add(id);
+            yield* options.sql.run(`INSERT OR IGNORE INTO gc_repack (pack_id)
+              SELECT DISTINCT pack_id FROM objects WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL`);
             state.phase = "repack";
           }
           break;
         }
         case "repack": {
-          const next = Array.from(dirty).sort()[0];
+          const next = yield* options.sql.first<{ pack_id: string }>(
+            `SELECT pack_id FROM gc_repack LIMIT 1`,
+          );
           if (next === undefined) {
             state.phase = "reconcile";
             break;
           }
-          const freed = yield* rewritePack(options, next, pending);
-          dirty.delete(next);
+          const freed = yield* rewritePack(options, next.pack_id);
+          yield* options.sql.run(`DELETE FROM gc_repack WHERE pack_id = ?`, next.pack_id);
           if (freed !== undefined) {
             state.stats.packsRewritten += 1;
             state.stats.r2BytesFreed += freed;
@@ -1235,7 +1136,7 @@ export const stepGc = (
         case "reconcile": {
           // Keys under the prefix may be read by forks through their copied
           // rows: only reconcile a repository without forks.
-          if ((yield* options.forkCount) === 0) yield* reconcile(options, state, pending);
+          if ((yield* options.forkCount) === 0) yield* reconcile(options, state);
           state.stats.deferred = yield* options.sql.transactionSync((raw) => {
             // Candidates a catch-up found reachable again are not candidates.
             raw.exec(
@@ -1251,12 +1152,10 @@ export const stepGc = (
             );
           });
           state.stats.databaseBytesAfter = options.databaseSize();
-          save();
           return { _tag: "finished" } as const;
         }
       }
       if (state.phase !== phase) {
-        save();
         yield* options.sql.run(
           `INSERT OR REPLACE INTO config (key, value) VALUES ('gc_state', ?)`,
           JSON.stringify(state),
@@ -1264,6 +1163,5 @@ export const stepGc = (
       }
       yield* yieldToRequests;
     }
-    save();
     return { _tag: "continue", delayMs: 500 } as const;
   });

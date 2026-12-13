@@ -1,4 +1,5 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 /**
  * The compaction alarm job (DESIGN.md §12.1) — the v2 storage plane.
@@ -41,6 +42,7 @@ import { StoreError } from "../Protocol/Store.ts";
 import { packKey, isWirePackId, packKeyOf } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
 import type { SqlClient } from "../Store/Sql.ts";
+import { queueDeleteSync } from "./Gc.ts";
 
 /** Objects moved per alarm run. */
 export const MAX_OBJECTS_PER_RUN = 2_000;
@@ -282,11 +284,7 @@ export interface MergeOutcome {
   /** Bytes of merged pack written. */
   readonly bytes: number;
   readonly packId: string | undefined;
-  /**
-   * R2 keys of the source packs, now unreferenced. NOT deleted here: an
-   * in-flight read planned before the row flip may still hold spans into
-   * them, so the caller deletes these on a LATER run (grace period).
-   */
+  /** Source pack keys queued for delayed deletion in the row flip. */
   readonly pendingDelete: ReadonlyArray<string>;
   /** More merging remains (input cap hit); re-arm the alarm. */
   readonly more: boolean;
@@ -314,8 +312,7 @@ const noMerge: MergeOutcome = {
  *
  * Ordering matches {@link runCompactJob}: the merged pack is written
  * before the row flip (a crash between leaves an unreferenced,
- * content-addressed, GC-able pack), and source packs are only deleted by
- * the caller on a later run.
+ * content-addressed, GC-able pack), and GC deletes the source packs later.
  */
 export const runGeometricMergeJob = (options: {
   readonly repoId: string;
@@ -467,7 +464,7 @@ export const runGeometricMergeJob = (options: {
 
     // One additive UPDATE per source: new_offset = old_offset + delta
     // (old header and new header are both 12 bytes, so they cancel).
-    let moved = 0;
+    const due = (yield* Clock.currentTimeMillis) + 60_000;
     yield* options.sql
       .transactionSync((raw) => {
         for (const { id, delta } of deltas) {
@@ -488,9 +485,17 @@ export const runGeometricMergeJob = (options: {
             oid,
           );
         }
+        for (const source of sources) {
+          queueDeleteSync(raw, {
+            key: packKeyOf(options.repoId, source.id),
+            packId: source.id,
+            size: source.size,
+            due,
+          });
+        }
       })
       .pipe(Effect.asVoid);
-    moved = sources.reduce((sum, source) => sum + source.count, 0);
+    const moved = sources.reduce((sum, source) => sum + source.count, 0);
 
     return {
       packs: sources.length,

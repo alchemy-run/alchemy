@@ -66,6 +66,7 @@ export const REPO_DDL: ReadonlyArray<string> = [
   staged_push TEXT
 ) WITHOUT ROWID`,
   `CREATE INDEX IF NOT EXISTS idx_objects_staged ON objects(staged_push) WHERE staged_push IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS idx_objects_pack ON objects(pack_id, pack_offset) WHERE pack_id IS NOT NULL`,
   // Pushes that staged a row another push owns (`objects.staged_push`, not
   // yet committed): the row goes live when any of its pushes commits, and
   // is deleted only when the last of them aborts (ObjectStore.ts
@@ -125,6 +126,15 @@ export const REPO_DDL: ReadonlyArray<string> = [
   // of any size marks in bounded memory; both are emptied when a run ends.
   `CREATE TABLE IF NOT EXISTS gc_mark (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
   `CREATE TABLE IF NOT EXISTS gc_queue (oid TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_repack (pack_id TEXT PRIMARY KEY) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS gc_pending_delete (
+  key TEXT PRIMARY KEY,
+  due INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  pack_id TEXT,
+  oid TEXT
+) WITHOUT ROWID`,
+  `CREATE INDEX IF NOT EXISTS idx_gc_delete_due ON gc_pending_delete(due)`,
   // Everything reachable from recent unreachable objects (candidates not
   // yet due): kept by this run, but not reachable, so candidates in it
   // keep their first-seen times.
@@ -486,6 +496,14 @@ export const initRepoSchema = Effect.fn(function* (sql: SqlClient) {
     // is the success case on every run after the first.
     yield* sql.run(statement).pipe(Effect.ignore);
   }
+  yield* sql.transactionSync((raw) => {
+    raw.exec(`INSERT OR IGNORE INTO gc_pending_delete (key, due, size, pack_id, oid)
+      SELECT json_extract(entry.value, '$.key'), json_extract(entry.value, '$.after'),
+             json_extract(entry.value, '$.size'), json_extract(entry.value, '$.ref.packId'),
+             json_extract(entry.value, '$.ref.oid')
+      FROM config, json_each(NULLIF(config.value, '')) entry WHERE config.key = 'gc_pending_delete'`);
+    raw.exec(`DELETE FROM config WHERE key = 'gc_pending_delete'`);
+  });
   yield* sql.run(
     `INSERT INTO config (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING`,
     SCHEMA_VERSION_KEY,

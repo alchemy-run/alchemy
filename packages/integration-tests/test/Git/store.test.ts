@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
+import { BlobStoreError } from "@alchemy.run/git/BlobStore";
 import {
   runCompactJob,
   runGeometricMergeJob,
@@ -16,11 +17,9 @@ import {
   childrenOfContent,
   flushPendingDeletes,
   GC_SWEEP_CUTOFF_KEY,
-  pendingPackDeletes,
   stepGc,
   type GcJobOptions,
   type GcRunState,
-  type PendingDelete,
 } from "@alchemy.run/git/Jobs/Gc";
 /**
  * Object store unit tests (packages/git/src/Store/ObjectStore.ts, Jobs/Compact.ts)
@@ -49,7 +48,7 @@ import {
   WINDOW_BYTES,
   WINDOW_CACHE_BYTES,
 } from "@alchemy.run/git/Store/ObjectStore";
-import type { SqlClient } from "@alchemy.run/git/Store/Sql";
+import { initRepoSchema, type SqlClient } from "@alchemy.run/git/Store/Sql";
 import { describe, expect, test } from "@alchemy.run/test";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -576,6 +575,8 @@ describe("promoted wire packs (DESIGN §22.5)", { tags: ["unit", "local"] }, () 
         expect(p1.moved + p2.moved).toBe(30);
         const merge = yield* runGeometricMergeJob({ repoId: REPO, sql, blobs });
         expect(merge.packs).toBe(3);
+        const queued = yield* sql.all<{ key: string }>(`SELECT key FROM gc_pending_delete`);
+        expect(queued.map((row) => row.key).sort()).toEqual([...merge.pendingDelete].sort());
         expect(merge.pendingDelete).toContain(packKeyOf(REPO, packId));
         const packs = yield* sql.all<{ pack_id: string; n: number }>(
           `SELECT pack_id, COUNT(*) AS n FROM objects WHERE location = 'pack' GROUP BY pack_id`,
@@ -898,7 +899,6 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 const gcRun = async (
   s: Setup,
   graceMs: number,
-  pending: Array<PendingDelete> = [],
   at?: { readonly phase: string; readonly then: () => Promise<void> },
 ): Promise<GcRunState> => {
   const state = await run(beginGcRun(s.options, { runId: "r", reason: "test", graceMs }));
@@ -908,7 +908,7 @@ const gcRun = async (
       fired = true;
       await at.then();
     }
-    const outcome = await run(stepGc(s.options, state, pending, s.clock.now + 1));
+    const outcome = await run(stepGc(s.options, state, s.clock.now + 1));
     if (outcome._tag === "finished") {
       expect(at === undefined || fired).toBe(true);
       return state;
@@ -940,8 +940,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       git(s.repo, "tag", "-d", "v-feature");
       git(s.repo, "reset", "-q", "--hard", "main~1");
       const tips = await run(setRefs(s.sql, s.repo));
-      const pending: Array<PendingDelete> = [];
-      const state = await gcRun(s, 0, pending);
+      const state = await gcRun(s, 0);
 
       const keep = await s.assertIntact(tips);
       expect([...(await s.presentOids())].sort()).toEqual([...keep].sort());
@@ -957,11 +956,12 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       for (const key of packsBefore) expect(s.blobs.objects.has(key)).toBe(true);
       s.control.forks = 1;
       s.clock.now += 2 * HOUR;
-      let flushed = await run(flushPendingDeletes(s.options, pending));
+      let flushed = await run(flushPendingDeletes(s.options));
       expect(flushed.deleted).toBe(0);
       s.control.forks = 0;
-      flushed = await run(flushPendingDeletes(s.options, flushed.kept));
-      expect(flushed.kept).toEqual([]);
+      flushed = await run(flushPendingDeletes(s.options));
+      expect(flushed.deleted).toBeGreaterThan(0);
+      expect(await run(s.sql.all(`SELECT key FROM gc_pending_delete`))).toEqual([]);
       expect(s.blobs.objects.has(bigKey)).toBe(false);
 
       // R2 holds exactly the referenced packs, each a valid pack.
@@ -1023,7 +1023,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       git(s.repo, "branch", "-q", "-D", "feature");
       git(s.repo, "tag", "-d", "v-feature");
       await run(setRefs(s.sql, s.repo));
-      await gcRun(s, 0, [], {
+      await gcRun(s, 0, {
         phase: "sweep",
         then: () =>
           run(
@@ -1045,7 +1045,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       const tips = await run(setRefs(s.sql, s.repo));
       const keep = reachable(s.repo, tips);
       const reused = s.all.find((o) => !keep.has(o.oid) && o.type === 3)!;
-      await gcRun(s, 0, [], {
+      await gcRun(s, 0, {
         phase: "sweep",
         then: async () => {
           // The connectivity check of a push whose trees point at `reused`.
@@ -1080,7 +1080,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       const state = await run(beginGcRun(s.options, { runId: "r", reason: "t", graceMs: 0 }));
       let waits = 0;
       for (let i = 0; i < 1000 && state.phase !== "sweep"; i++) {
-        const outcome = await run(stepGc(s.options, state, [], s.clock.now + 1));
+        const outcome = await run(stepGc(s.options, state, s.clock.now + 1));
         if (outcome._tag === "continue" && outcome.delayMs === 1_000 && ++waits === 3)
           s.control.staging = undefined;
       }
@@ -1090,6 +1090,80 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
     } finally {
       s.cleanup();
     }
+  });
+
+  test("resumes after registry failure without losing a swept R2 key", async () => {
+    const s = await setup();
+    try {
+      const oid = "a".repeat(40);
+      const key = `repo1/objects/${oid}.1234`;
+      await run(s.blobs.put(key, new Uint8Array(50)));
+      await run(
+        s.sql.run(
+          `INSERT INTO objects(oid,type,size,zsize,location,r2_key) VALUES (?,3,50,50,'r2',?)`,
+          oid,
+          key,
+        ),
+      );
+      const options = {
+        ...s.options,
+        now: () => s.clock.now,
+        forkCount: Effect.fail(StoreError.make({ reason: "registry unavailable" })),
+      };
+      const state = await run(
+        beginGcRun(options, { runId: "restart", reason: "test", graceMs: 0 }),
+      );
+      const deadline = s.clock.now + 5000;
+      const exit = await Effect.runPromiseExit(stepGc(options, state, deadline));
+      expect(exit._tag).toBe("Failure");
+      expect((await s.presentOids()).has(oid)).toBe(false);
+      const saved = await run(
+        s.sql.first<{ value: string }>(`SELECT value FROM config WHERE key = 'gc_state'`),
+      );
+      const restored = JSON.parse(saved!.value) as GcRunState;
+      expect(restored.phase).toBe("reconcile");
+      expect((await run(stepGc(s.options, restored, deadline)))._tag).toBe("finished");
+      await run(flushPendingDeletes(s.options));
+      expect(s.blobs.objects.has(key)).toBe(true);
+      s.clock.now += HOUR;
+      await run(flushPendingDeletes(s.options));
+      expect(s.blobs.objects.has(key)).toBe(false);
+    } finally {
+      s.cleanup();
+    }
+  });
+
+  test("migrates pending deletes once and retries failed deletes in bounded batches", async () => {
+    const sql = makeTestSqlClient();
+    const blobs = makeMemoryBlobStore();
+    const entries = Array.from({ length: 1001 }, (_, index) => ({
+      key: `repo1/incoming/${index}.pack`,
+      size: 1,
+      after: 1,
+      ref: { kind: "pack", packId: `wire-${index}` },
+    }));
+    await run(
+      sql.run(
+        `INSERT INTO config (key,value) VALUES ('gc_pending_delete',?)`,
+        JSON.stringify(entries),
+      ),
+    );
+    await run(initRepoSchema(sql));
+    const options = { sql, blobs, now: () => 2, forkCount: Effect.succeed(0) };
+    const failed = await Effect.runPromiseExit(
+      flushPendingDeletes({
+        ...options,
+        blobs: {
+          ...blobs,
+          delete: () => Effect.fail(new BlobStoreError({ reason: "unavailable" })),
+        },
+      }),
+    );
+    expect(failed._tag).toBe("Failure");
+    expect((await run(flushPendingDeletes(options))).deleted).toBe(1000);
+    await run(initRepoSchema(sql));
+    expect((await run(flushPendingDeletes(options))).deleted).toBe(1);
+    expect((await run(flushPendingDeletes(options))).deleted).toBe(0);
   });
 
   test("queues unreferenced blobs older than a day, never LFS", async () => {
@@ -1102,10 +1176,9 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       await put("repo1/lfs/abc");
       expect((await gcRun(s, 0)).stats.orphanBlobs).toBe(0);
       s.clock.now += 25 * HOUR;
-      const pending: Array<PendingDelete> = [];
-      expect((await gcRun(s, 0, pending)).stats.orphanBlobs).toBe(3);
+      expect((await gcRun(s, 0)).stats.orphanBlobs).toBe(3);
       s.clock.now += 2 * HOUR;
-      await run(flushPendingDeletes(s.options, pending));
+      await run(flushPendingDeletes(s.options));
       expect(s.blobs.objects.has("repo1/packs/pack-deadbeef.pack")).toBe(false);
       expect(s.blobs.objects.has("repo1/lfs/abc")).toBe(true);
     } finally {
@@ -1180,7 +1253,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       );
       for (let i = 0; i < 10_000; i++) {
         const state = JSON.parse(saved) as GcRunState;
-        const exit = await Effect.runPromiseExit(stepGc(options, state, [], s.clock.now + 1));
+        const exit = await Effect.runPromiseExit(stepGc(options, state, s.clock.now + 1));
         if (exit._tag === "Failure") continue;
         saved = JSON.stringify(state);
         if (exit.value._tag === "finished") break;
@@ -1291,7 +1364,7 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       await gcRun(s, HOUR);
       s.clock.now += 2 * HOUR;
       const byOid = new Map(s.all.map((object) => [object.oid, object]));
-      await gcRun(s, HOUR, [], {
+      await gcRun(s, HOUR, {
         phase: "sweep",
         then: async () => {
           // An earlier sweep batch deleted a blob under the feature tip's tree, not yet the tree.
@@ -1386,9 +1459,17 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
       const key = `repo1/objects/${oid}`;
       // An earlier copy GC deleted: its row is gone, its key queued and due.
       await run(s.blobs.put(key, zdata));
-      const pending: Array<PendingDelete> = [
-        { key, after: s.clock.now - 1, size: zdata.length, ref: { kind: "object", oid } },
-      ];
+      const queue = () =>
+        run(
+          s.sql.run(
+            `INSERT INTO gc_pending_delete (key, due, size, oid) VALUES (?, ?, ?, ?)`,
+            key,
+            s.clock.now,
+            zdata.length,
+            oid,
+          ),
+        );
+      await queue();
       // The push writes a key of its own, so the queued delete (whenever it lands, even after
       // a restart) cannot remove the new copy.
       await run(
@@ -1400,13 +1481,14 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
         s.sql.all<{ r2_key: string }>(`SELECT r2_key FROM objects WHERE oid = ?`, oid),
       );
       expect(row!.r2_key).not.toBe(key);
-      expect((await run(flushPendingDeletes(s.options, pending))).deleted).toBe(1);
+      expect((await run(flushPendingDeletes(s.options))).deleted).toBe(1);
       expect(s.blobs.objects.has(key)).toBe(false);
       expect(s.blobs.objects.has(row!.r2_key)).toBe(true);
       // A row of the older oid-only form keeps its key.
+      await queue();
       await run(s.sql.run(`UPDATE objects SET r2_key = ? WHERE oid = ?`, key, oid));
       await run(s.blobs.put(key, zdata));
-      expect((await run(flushPendingDeletes(s.options, pending))).deleted).toBe(0);
+      expect((await run(flushPendingDeletes(s.options))).deleted).toBe(0);
       expect(s.blobs.objects.has(key)).toBe(true);
     } finally {
       s.cleanup();
@@ -1422,23 +1504,29 @@ describe("garbage collection", { tags: ["unit", "local"] }, () => {
         ),
       );
       const key = `repo1/packs/pack-${pack!.pack_id}.pack`;
-      const pending = pendingPackDeletes("repo1", [{ key, size: 1 }], s.clock.now - 1);
-      expect(pending[0]!.ref).toEqual({ kind: "pack", packId: pack!.pack_id });
-      expect(
-        pendingPackDeletes("repo1", [{ key: "repo1/incoming/01XYZ.pack", size: 1 }], 0)[0]!.ref,
-      ).toEqual({ kind: "pack", packId: "wire-01XYZ" });
-      let flushed = await run(flushPendingDeletes(s.options, pending));
+      const queue = () =>
+        run(
+          s.sql.run(
+            `INSERT INTO gc_pending_delete (key, due, size, pack_id) VALUES (?, ?, 1, ?)`,
+            key,
+            s.clock.now,
+            pack!.pack_id,
+          ),
+        );
+      await queue();
+      let flushed = await run(flushPendingDeletes(s.options));
       expect(flushed.deleted).toBe(0);
       expect(s.blobs.objects.has(key)).toBe(true);
       // The merge's row flip.
+      await queue();
       await run(
         s.sql.run(`UPDATE objects SET pack_id = 'merged' WHERE pack_id = ?`, pack!.pack_id),
       );
       s.control.forks = 1;
-      flushed = await run(flushPendingDeletes(s.options, pending));
+      flushed = await run(flushPendingDeletes(s.options));
       expect(flushed.deleted).toBe(0);
       s.control.forks = 0;
-      flushed = await run(flushPendingDeletes(s.options, flushed.kept));
+      flushed = await run(flushPendingDeletes(s.options));
       expect(flushed.deleted).toBe(1);
       expect(s.blobs.objects.has(key)).toBe(false);
     } finally {
