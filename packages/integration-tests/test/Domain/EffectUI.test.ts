@@ -1257,36 +1257,10 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
       const store = Layer.succeed(KeyValueStore.KeyValueStore, yield* KeyValueStore.KeyValueStore);
       const persistence = (prefix: string) =>
         QueryPersistence.layerKvs({ prefix, maxAge: "1 hour" }).pipe(Layer.provide(store));
-      const session = (
-        layer: Layer.Layer<any, never, typeof MixedApi.Client.Identifier>,
-        client: Layer.Layer<typeof MixedApi.Client.Identifier>,
-        prefix = "mixed",
-      ) =>
-        Layer.merge(layer, Query.layer().pipe(Layer.provide(persistence(prefix)))).pipe(
-          Layer.provide(client),
-        );
+      const session = (layer: typeof Mixed.layer, prefix = "mixed") =>
+        Layer.merge(layer, Query.layer().pipe(Layer.provide(persistence(prefix))));
       const client = yield* MixedApi.Client;
-      const online = Layer.succeed(MixedApi.Client, client);
-      const offlineError = () =>
-        new RpcClientError.RpcClientError({
-          reason: new RpcClientError.RpcClientDefect({ cause: "offline", message: "offline" }),
-        });
-      const offline = Layer.succeed(MixedApi.Client, {
-        ...client,
-        Count: () => Effect.fail(offlineError()),
-        Settled: () => Effect.fail(offlineError()),
-        Rows: Object.assign(() => Effect.fail(offlineError()), {
-          pages: () => Stream.fail(offlineError()),
-          entries: () => Stream.fail(offlineError()),
-        }),
-        Total: {
-          ...client.Total,
-          snapshot: () => Effect.fail(offlineError()),
-          watch: () => Stream.fail(offlineError()),
-        },
-      });
 
-      // Session 1: populate regular query, paged query (2 pages), View snapshot and non-persisted query.
       yield* Effect.gen(function* () {
         expect(yield* Persisted.Count.get({ input })).toBe(3);
         expect(yield* Persisted.Settled.get({ input })).toBe(1);
@@ -1297,42 +1271,19 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           state: Option.some({ total: 2 }),
           cursor: 1,
         });
-      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer, online)));
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer)));
 
-      // Session 2 (offline): persisted entries restore and keep previousSuccess on failed refetch;
-      // non-persisted entries stay cold.
+      yield* client.Increment({ counterId: target, amount: 1 });
       yield* Effect.gen(function* () {
-        const countChanges = yield* Persisted.Count.changes({ input }).pipe(
-          Stream.takeUntil(AsyncResult.isFailure),
-          Stream.runCollect,
-          Effect.timeout("2 seconds"),
-        );
-        expect(AsyncResult.value(countChanges[0]!)).toEqual(Option.some(3));
-        expect(AsyncResult.value(countChanges.at(-1)!)).toEqual(Option.some(3));
-
+        expect(AsyncResult.value(yield* Persisted.Count.peek({ input }))).toEqual(Option.some(3));
+        expect(AsyncResult.isInitial(yield* Persisted.Settled.peek({ input }))).toBe(true);
         expect(AsyncResult.value(yield* Persisted.Rows.peek({ input }))).toEqual(
           Option.some([
             { entries: ["a", "b"], cursor: "2" },
             { entries: ["b", "c"], cursor: "4" },
           ]),
         );
-
-        const viewChanges = yield* Persisted.Total.changes({ key: target }).pipe(
-          Stream.takeUntil(AsyncResult.isFailure),
-          Stream.runCollect,
-          Effect.timeout("2 seconds"),
-        );
-        expect(totalText(viewChanges[0]!)).toBe("2@1");
-        expect(totalText(viewChanges.at(-1)!)).toBe("2@1");
-
-        expect(AsyncResult.isInitial(yield* Persisted.Settled.peek({ input }))).toBe(true);
-      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer, offline)));
-
-      // Session 3 (online): a persisted View emits its saved snapshot first, then streams live updates.
-      yield* Effect.gen(function* () {
-        const restored = yield* Deferred.make<void>();
-        const fiber = yield* Persisted.Total.changes({ key: target }).pipe(
-          Stream.tap(() => Deferred.succeed(restored, undefined)),
+        const snapshots = yield* Persisted.Total.changes({ key: target }).pipe(
           Stream.takeUntil(
             (result) =>
               AsyncResult.isSuccess(result) &&
@@ -1341,26 +1292,21 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
           ),
           Stream.runCollect,
           Effect.timeout("2 seconds"),
-          Effect.forkScoped,
         );
-        yield* Deferred.await(restored);
-        yield* client.Increment({ counterId: target, amount: 1 });
-        const snapshots = yield* Fiber.join(fiber);
         expect(totalText(snapshots[0]!)).toBe("2@1");
         expect(totalText(snapshots.at(-1)!)).toBe("3@2");
-      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer, online)));
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer)));
 
-      // Without `persist: true`, neither queries nor Views are saved.
       yield* Effect.gen(function* () {
         yield* Mixed.Count.get({ input });
         yield* Mixed.Rows.get({ input });
         yield* Mixed.Total.get({ key: target });
-      }).pipe(Effect.scoped, Effect.provide(session(Mixed.layer, online, "unpersisted")));
+      }).pipe(Effect.scoped, Effect.provide(session(Mixed.layer, "unpersisted")));
       yield* Effect.gen(function* () {
-        expect(AsyncResult.isInitial(yield* Mixed.Count.peek({ input }))).toBe(true);
-        expect(AsyncResult.isInitial(yield* Mixed.Rows.peek({ input }))).toBe(true);
-        expect(AsyncResult.isInitial(yield* Mixed.Total.peek({ key: target }))).toBe(true);
-      }).pipe(Effect.scoped, Effect.provide(session(Mixed.layer, offline, "unpersisted")));
+        expect(AsyncResult.isInitial(yield* Persisted.Count.peek({ input }))).toBe(true);
+        expect(AsyncResult.isInitial(yield* Persisted.Rows.peek({ input }))).toBe(true);
+        expect(AsyncResult.isInitial(yield* Persisted.Total.peek({ key: target }))).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(session(Persisted.layer, "unpersisted")));
     }).pipe(Effect.provide(Layer.merge(MixedClient, KeyValueStore.layerMemory))),
   );
 

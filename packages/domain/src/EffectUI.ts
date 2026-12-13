@@ -348,8 +348,9 @@ export interface QueryConfig<Q extends DomainQuery.Any> {
   /** Entries per page, capped by the query Layer's `take.max`. */
   readonly take?: number | undefined;
   /**
-   * Save successes to `QueryPersistence.layerKvs` and restore them across reloads. Does nothing
-   * without `QueryPersistence.layerKvs`.
+   * Restore successful results, including loaded pages, across reloads when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
    */
   readonly persist?: boolean | undefined;
 }
@@ -362,8 +363,9 @@ export interface ViewConfig {
    */
   readonly idleTimeToLive?: Duration.Input | undefined;
   /**
-   * Save snapshots to `QueryPersistence.layerKvs` and restore them across reloads. Does nothing
-   * without `QueryPersistence.layerKvs`.
+   * Restore the last snapshot before the live stream catches up when the app provides
+   * `QueryPersistence.layerKvs`.
+   * @default false
    */
   readonly persist?: boolean | undefined;
 }
@@ -904,6 +906,16 @@ const readClient = (api: Api.Any, entry: ReadEntry, name: string) => ({
  * other query: a query without `waitsFor` refetches only when a command's `invalidates` names it.
  * A View's stream query is never invalidated by default: its open stream pushes the change. Its
  * optimistic patch reopens it once the run succeeds (see `viewQuery`).
+ *
+ * ### Restoring cached data across reloads
+ * **Example:** Save ledger pages and the latest account snapshot
+ * ```typescript
+ * const Bank = DomainEffectUI.make(CustomerApi, {
+ *   queries: { AccountLedger: { take: 20, persist: true } },
+ *   views: { AccountSummary: { persist: true } },
+ * });
+ * ```
+ * Provide `QueryPersistence.layerKvs` at mount with a separate prefix per signed-in user.
  */
 export function make<A extends Api.Any>(
   api: A & ("layer" extends keyof Api.ClientOf<A> ? never : unknown),
