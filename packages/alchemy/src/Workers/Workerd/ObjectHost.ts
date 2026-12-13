@@ -8,7 +8,7 @@
  */
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type * as Layer from "effect/Layer";
+import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type { Callbacks } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
@@ -73,10 +73,14 @@ export const makeWorkerdObjectHost = <I, State extends WorkerdDurableObjectState
         const state = yield* Effect.service(engine.state);
         const runtime = yield* RuntimeContext;
         return yield* impl.pipe(
-          Effect.provideService(ObjectState, hostObjectState(state, runtime)),
-          // The storage refuses a stale instance's writes: leases in memory.
-          Effect.provideService(WorkLeases, exclusiveWorkLeases(WORK_LEASE_MS)),
-          Effect.provide(engine.callbacks),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.succeed(ObjectState, hostObjectState(state, runtime)),
+              // The storage refuses a stale instance's writes: leases in memory.
+              Layer.succeed(WorkLeases, exclusiveWorkLeases(WORK_LEASE_MS)),
+              engine.callbacks,
+            ),
+          ),
         );
       }),
     ) as WorkerdObjectImpl<I>;
