@@ -51,7 +51,7 @@ const { test } = Test.make({
 
 const options = {
   tags: ["local", "provider:convex", "provider:convex:functions"],
-  timeout: 300_000,
+  timeout: 120_000,
 };
 
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
@@ -116,8 +116,7 @@ const app = (
   push?: Push | ((containerId: Output.Output<string>) => Push),
 ) =>
   Effect.gen(function* () {
-    const container = yield* Docker.Container("Backend", {
-      name: `alchemy-test-convex-push-modules-${suffix}`,
+    const container = yield* Docker.Container(`Backend-${suffix}`, {
       image: BACKEND_IMAGE,
       environment: {
         INSTANCE_NAME,
@@ -143,12 +142,9 @@ const app = (
 const ready = (backend: Backend) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
-    yield* client.get(`${backend.url}/version`).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    );
+    yield* HttpClient.filterStatusOk(client)
+      .get(`${backend.url}/version`)
+      .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
   });
 
 /** The answer of a query of the dashboard, which only the admin key may call. */
@@ -417,11 +413,13 @@ test.provider(
 
       // The job `tick` adds a message to the channel `cron` each second.
       const ticks = yield* listed(backend, "cron").pipe(
-        Effect.flatMap((rows) =>
-          rows.length >= 2 ? Effect.succeed(rows) : Effect.fail(new Error(`${rows.length}`)),
-        ),
-        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+        Effect.repeat({
+          until: (rows) => rows.length >= 2,
+          schedule: Schedule.spaced("1 second"),
+          times: 10,
+        }),
       );
+      expect(ticks.length).toBeGreaterThanOrEqual(2);
       expect(ticks.every((row) => row.body === "tick")).toBe(true);
       // The job `weekly` has not run. The backend read `0 9 * * MON` as
       // Monday at 09:00 UTC: the dashboard's query gives the next time.
@@ -784,7 +782,7 @@ test.provider(
         // An action of the app calls the mutation and the query of the component.
         expect(yield* calls.fromAction(revision)).toBe(entries.length + 1);
         // A component gets no variable of the deployment.
-        expect(yield* calls.variables("AUDIT_PROBE")).toEqual({ app: revision, component: null });
+        expect(yield* calls.variables("AUDIT-PROBE")).toEqual({ app: revision, component: null });
         // The component knows the caller of the app's function, as the app does.
         expect(yield* whoami(backend, token)).toMatchObject({ subject: "user-1" });
         expect(yield* audited(backend, signedIn).caller).toBe("user-1");
@@ -814,7 +812,16 @@ test.provider(
       yield* ready(backend);
       yield* stack.deploy(
         app("mixed-components", backend, {
-          modules: { audited: AuditedModule, marks: MarksModule, hits: HitsModule },
+          schema: [Messages],
+          crons: AppCrons,
+          http: AppHttp,
+          modules: {
+            messages: MessagesModule,
+            digest: DigestModule,
+            audited: AuditedModule,
+            marks: MarksModule,
+            hits: HitsModule,
+          },
           components: { audit: Audit, auditWithJob: AuditWithJob, shardedCounter: Counter },
         }),
       );
@@ -832,10 +839,11 @@ test.provider(
       const marks = yield* Effect.tryPromise((): Promise<number> =>
         client.query(anyApi.marks!.count!, {}),
       ).pipe(
-        Effect.flatMap((count) =>
-          count >= 2 ? Effect.succeed(count) : Effect.fail(new Error(`${count}`)),
-        ),
-        Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+        Effect.repeat({
+          until: (count) => count >= 2,
+          schedule: Schedule.spaced("1 second"),
+          times: 10,
+        }),
       );
       expect(marks).toBeGreaterThanOrEqual(2);
       // The two mounts of one definition do not share rows.
@@ -846,6 +854,21 @@ test.provider(
       for (const name of ["audit", "auditWithJob", "shardedCounter"]) {
         expect(mounted).toContain(`"${name}"`);
       }
+      const plan = yield* stack.plan(
+        app("mixed-components", backend, {
+          modules: { hits: HitsModule },
+          components: { shardedCounter: Counter },
+        }),
+      );
+      expect(
+        Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions"),
+      ).toMatchObject({
+        action: "update",
+        deletes: [
+          { name: "component audit", type: "Convex.Component" },
+          { name: "component auditWithJob", type: "Convex.Component" },
+        ],
+      });
       yield* stack.destroy();
     }),
   options,

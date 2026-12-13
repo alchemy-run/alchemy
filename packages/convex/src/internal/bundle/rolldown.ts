@@ -1,5 +1,7 @@
 import { isBuiltin } from "node:module";
 import * as Bundle from "alchemy/Bundle/Bundle";
+import { ResourceContext } from "alchemy/ResourceContext";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -179,6 +181,12 @@ export const bundle = Effect.fn(function* (input: Options) {
     },
     { pure: { packages: input.pure } },
   ).pipe(
+    // A push combines several builds. The default resource output directory
+    // would be cleared by each one and change the relative paths in the maps.
+    // Use the same in-memory output as a standalone Bundle.build call.
+    Effect.updateContext((context: Context.Context<never>) =>
+      Context.omit(ResourceContext)(context),
+    ),
     Effect.mapError(({ message }) =>
       /_generated[\\/]/.test(message)
         ? new GeneratedCodeMissing({

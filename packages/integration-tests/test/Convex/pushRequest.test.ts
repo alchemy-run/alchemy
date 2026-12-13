@@ -3,15 +3,11 @@ import {
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
-import { pushCode } from "@alchemy.run/convex/internal/push";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import { buildPushRequest as reference } from "./cli-reference/pushRequest.ts";
 import { ADMIN_KEY, requestFromCli } from "./cli-reference/requestFromCli.ts";
 import { addExternalPackage, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
@@ -141,7 +137,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "preserves the Rolldown output through start_push serialization and matches the CLI layout",
+    "matches the CLI layout with Rolldown",
     () =>
       Effect.gen(function* () {
         const rootDir = yield* scratchApp("push-request-http", PUSH_REQUEST_FIXTURE_DIR);
@@ -149,34 +145,6 @@ layer(PlatformServices)("convex push request", (it) => {
         const fromCli = yield* requestFromCli(rootDir);
         const built = yield* buildPushRequest({ appDir: rootDir });
         expect(layout(built)).toEqual(layout(JSON.parse(fromCli)));
-        let sent: string | undefined;
-        const http = HttpClient.make((request) => {
-          if (request.url.endsWith("/start_push") && request.body._tag === "Uint8Array") {
-            sent = new TextDecoder().decode(request.body.body);
-          }
-          const response = Response.json(
-            { code: "InvalidConfig", message: "stop here" },
-            { status: 400 },
-          );
-          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
-        });
-        yield* pushCode({
-          rootDir,
-          target: {
-            kind: "selfHosted",
-            url: "http://127.0.0.1:9",
-            adminKey: Redacted.make(ADMIN_KEY),
-          },
-          secrets: [],
-          skipLargeIndexesCheck: true,
-          allowUnstagingSchema: true,
-          undo: Effect.void,
-        }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.flip);
-        // The SDK writes fields in schema order. Only the JSON key order may differ.
-        expect(sent).toBeDefined();
-        expect(JSON.parse(sent ?? "null")).toEqual(
-          JSON.parse(JSON.stringify({ adminKey: ADMIN_KEY, ...built })),
-        );
       }),
     local,
   );

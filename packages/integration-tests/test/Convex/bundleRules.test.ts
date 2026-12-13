@@ -163,15 +163,8 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         yield* fs.symlink(path.join(dir, "a.ts"), path.join(dir, "link.ts"));
         const { isolate, node } = yield* findEntryPoints(dir);
         const relative = (file: string) => path.relative(dir, file).split(path.sep).join("/");
-        // Only `convex.config.ts` marks a component folder: the CLI does not look for the `.js` name.
-        expect(isolate.map(relative)).toEqual([
-          "Z.ts",
-          "_private.ts",
-          "a/z.ts",
-          "a.ts",
-          "b.ts",
-          "jsWidget/inside.ts",
-        ]);
+        // Both definition extensions must keep component functions out of the parent app.
+        expect(isolate.map(relative)).toEqual(["Z.ts", "_private.ts", "a/z.ts", "a.ts", "b.ts"]);
         expect(node.map(relative)).toEqual(["node.ts"]);
       }),
     { tags },

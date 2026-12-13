@@ -1,4 +1,3 @@
-import { join } from "node:path";
 // The push request of an app that `Convex.Functions` gets by name: `modules`
 // with `Convex.Module` classes, one of them a Node.js module, and `schema`,
 // `crons`, `http`, `auth`, `components`, `node` and `bundler`. No backend is
@@ -14,6 +13,7 @@ import {
   type AppSpec,
   type ComponentInput,
   describeModules,
+  packageDirOf,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
@@ -65,9 +65,9 @@ import { StackedModule } from "./fixtures/effect-modules/src/variants/stack.ts";
 import { TwoDefault, TwoNode } from "./fixtures/effect-modules/src/variants/two.ts";
 import { EFFECT_FIXTURE_DIR } from "./support.ts";
 
-const local = { tags: ["provider:convex", "local"], timeout: 180_000 };
+const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
-const MODULES_DIR = join(import.meta.dirname, "fixtures", "effect-modules");
+const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
 
 /** The request as the text that `convex deploy` writes. */
 const textOf = (request: PushRequest) => JSON.stringify({ adminKey: ADMIN_KEY, ...request });
@@ -391,6 +391,22 @@ const EXPORTED_SCHEMA = {
 
 layer(PlatformServices)("convex push request from module classes", (it) => {
   it.effect(
+    "requires a package above the module before inferring a root directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const file = path.join(dir, "src", "module.ts");
+        const error = yield* packageDirOf(file).pipe(Effect.flip);
+        expect(error._tag).toBe("InvalidConvexProject");
+        yield* fs.writeFileString(path.join(dir, "package.json"), "{}");
+        expect(yield* packageDirOf(file)).toBe(dir);
+      }),
+    local,
+  );
+
+  it.effect(
     "a sibling source edit changes the push inputs and moving the checkout does not",
     () =>
       Effect.gen(function* () {
@@ -441,7 +457,10 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
             },
           ],
         });
-        expect(spec.http).toEqual({ main: join(MODULES_DIR, "src", "http.ts"), name: "AppHttp" });
+        expect(spec.http).toEqual({
+          main: (yield* Path.Path).join(MODULES_DIR, "src", "http.ts"),
+          name: "AppHttp",
+        });
         const input = { spec, rootDir: MODULES_DIR, name: "request-modules" };
         const appDir = yield* writeGeneratedApp(input);
         const text = (file: string) => fs.readFileString(`${appDir}/convex/${file}`);
@@ -615,7 +634,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
           modules: [
             {
               module: "two_default",
-              main: join(MODULES_DIR, "src", "variants/two.ts"),
+              main: (yield* Path.Path).join(MODULES_DIR, "src", "variants/two.ts"),
               name: "TwoDefault",
               node: false,
               functions: [{ path: "two_default:echo", kind: "query" }],
@@ -993,7 +1012,7 @@ layer(PlatformServices)("convex push request from module classes", (it) => {
             modules: [
               {
                 module: "log",
-                main: join(MODULES_DIR, "src", "audit/log.live.ts"),
+                main: (yield* Path.Path).join(MODULES_DIR, "src", "audit/log.live.ts"),
                 name: "LogModule",
                 node: false,
                 functions: [

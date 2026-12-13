@@ -1,7 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, join, resolve as resolvePath } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as deployment from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
@@ -38,7 +35,7 @@ import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
-import { type EnvChange, envHash, planEnvSync } from "./internal/env.ts";
+import { type EnvChange, envHash, planEnvSync, removedEnvNames } from "./internal/env.ts";
 import { moduleInputs } from "./internal/layers/memo.ts";
 import {
   type AppSpec,
@@ -46,6 +43,7 @@ import {
   type ComponentInput,
   describeModules,
   implementedPaths,
+  packageDirOf,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
@@ -166,6 +164,8 @@ export type Functions = Resource<
   Providers
 >;
 
+const FunctionsResource = Resource<Functions>("Convex.Functions");
+
 /**
  * Sets a deployment's environment variables, then bundles and pushes its
  * Convex functions. Skips the push when nothing changed.
@@ -175,7 +175,7 @@ export type Functions = Resource<
  *
  * @see https://docs.convex.dev/production/hosting
  *
- * ### Pushing Functions
+ * ### Push a Convex Project
  * **Example:** Push to a Convex Cloud deployment
  * ```typescript
  * yield* Convex.Functions("Functions", {
@@ -208,7 +208,8 @@ export type Functions = Resource<
  * New and changed values are set before the push, because `auth.config.ts`
  * may read them. A name you remove is deleted after the push succeeds, so one
  * deploy can stop reading a variable and drop it. If Convex refuses the push, Alchemy restores the
- * previous values unless another writer raced the push.
+ * previous values only where the deployment still holds the values Alchemy wrote.
+ * The check and the restore are separate requests. Avoid concurrent deploys to the same target.
  *
  * **Example:** Pass a secret
  * ```typescript
@@ -312,7 +313,7 @@ export type Functions = Resource<
  * });
  * ```
  *
- * ### An App Without a `convex/` Folder
+ * ### Effect Modules
  * `modules` takes the files of functions as classes made with
  * `Convex.Module`, each under the name of its Convex module. `schema`,
  * `crons`, `http`, `auth`, `components`, `node` and `bundler` stand for the
@@ -353,8 +354,12 @@ export type Functions = Resource<
  * its functions with `run` and their declarations. A component from a
  * package has `from`, and the app calls its functions by reference.
  *
- * **Example:** A component of the app, and one from a package
+ * **Example:** Mount a local audit log and an npm counter
+ * Use `@alchemy.run/convex/Server` in handler files and `@alchemy.run/convex` in the stack.
+ * `Entries` and `LogModule` define the local component.
  * ```typescript
+ * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
+ *
  * const Audit = Convex.Component()("audit", {
  *   schema: [Entries],
  *   modules: { log: LogModule },
@@ -365,9 +370,18 @@ export type Functions = Resource<
  *
  * yield* Convex.Functions("Functions", {
  *   deployment,
- *   modules: { messages: MessagesModule },
+ *   modules: { messages: MessagesModule, digest: DigestModule, audited: AuditedModule, hits: HitsModule },
+ *   schema: [Messages],
+ *   crons: AppCrons,
+ *   http: AppHttp,
  *   components: { audit: Audit, shardedCounter: Counter },
  * });
+ * ```
+ *
+ * **Example:** Call both components inside a mutation handler
+ * ```typescript
+ * yield* Audit.run(Append, { action: "page.view", detail: "home" });
+ * yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
  * ```
  *
  * The same Rolldown build accepts existing Convex files or virtual entry points.
@@ -376,7 +390,21 @@ export type Functions = Resource<
  * @resource
  * @product Functions
  */
-const FunctionsResource = Resource<Functions>("Convex.Functions");
+export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
+  const { modules, schema, crons, http, auth, components, node, bundler } = props;
+  const byName = [modules, schema, crons, http, auth, components, node, bundler].some(
+    (prop) => prop !== undefined,
+  );
+  return FunctionsResource(
+    id,
+    // A declaration's Layer never reaches state: only its bound variables do.
+    (byName ? fromModules(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
+  );
+}, FunctionsResource) as typeof FunctionsResource &
+  (<const Id extends string, const Modules, const Components>(
+    id: Id,
+    props: FunctionsDeclaration<Modules, Components>,
+  ) => Effect.Effect<Functions, never, Providers>);
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
@@ -458,15 +486,6 @@ export type FunctionsDeclaration<
   /** The `bundler` object of `convex.json`, for an app without a `convex/` folder. */
   bundler?: BundlerOptions;
 };
-
-/** The folder of the nearest `package.json` above the file `main`, a path or a `file:` URL. */
-const packageDirOf = (main: string) =>
-  Effect.sync(() => {
-    const file = realpathSync(main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main));
-    let dir = dirname(file);
-    while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
-    return dir;
-  });
 
 /**
  * The props for an app without a `convex/` folder. Builds the Layer of each
@@ -569,7 +588,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       bundler,
     });
     // The folder of the app comes from a class, which names its file.
-    const anchor = modules[0]?.module ?? http;
+    const anchor = app.modules[0] ?? app.http;
     const rootDir =
       rest.rootDir ?? (anchor === undefined ? undefined : yield* packageDirOf(anchor.main));
     if (rootDir === undefined) {
@@ -678,22 +697,6 @@ const fromFolder = (id: string, props: FunctionsDeclaration) => {
     : constructed(id, rest, [functions]).pipe(Effect.map((built) => built.props));
 };
 
-export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
-  const { modules, schema, crons, http, auth, components, node, bundler } = props;
-  const byName = [modules, schema, crons, http, auth, components, node, bundler].some(
-    (prop) => prop !== undefined,
-  );
-  return FunctionsResource(
-    id,
-    // A declaration's Layer never reaches state: only its bound variables do.
-    (byName ? fromModules(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
-  );
-}, FunctionsResource) as typeof FunctionsResource &
-  (<const Id extends string, const Modules, const Components>(
-    id: Id,
-    props: FunctionsDeclaration<Modules, Components>,
-  ) => Effect.Effect<Functions, never, Providers>);
-
 const plain = (env: FunctionsProps["env"]) =>
   Object.fromEntries(
     Object.entries(env ?? {}).map(([name, value]) => [
@@ -793,12 +796,30 @@ export const FunctionsProvider = () =>
           : use({ kind: "selfHosted", url: props.backend.url, adminKey: props.backend.adminKey });
 
       return {
-        diff: Effect.fn(function* ({ news, output }) {
-          if (output === undefined || !isResolved(news)) return undefined;
+        diff: Effect.fn(function* ({ news, olds, output }) {
+          if (output === undefined) return undefined;
+          const props = "rootDir" in news ? news : undefined;
+          // Names are known even when another property (e.g. the target URL)
+          // is an Output. Never inspect the keys of an unresolved env object.
+          const removed =
+            props && isResolved(props.env) ? removedEnvNames(output.envNames, props.env ?? {}) : [];
+          const deletes = removed.map((name) => ({
+            name: "environment variable " + name,
+            type: "Convex.EnvironmentVariable",
+          }));
+          if (olds?.app && props && isResolved(props.app) && props.app) {
+            const names = new Set(props.app.components?.map((c) => c.name));
+            for (const { name } of olds.app.components ?? []) {
+              if (!names.has(name))
+                deletes.push({ name: "component " + name, type: "Convex.Component" });
+            }
+          }
+          const update = { action: "update" as const, ...(deletes.length ? { deletes } : {}) };
+          if (!isResolved(news)) return deletes.length ? update : undefined;
           // Another deployment or backend: a new resource there, and the old
           // one removes its variables from the old target.
           if (originOf(urlOf(news)) !== output.url) return { action: "replace" } as const;
-          if (news.memo === false) return { action: "update" } as const;
+          if (news.memo === false || deletes.length) return update;
           const hash = yield* contentHash(news, output.salt).pipe(Effect.provide(services));
           return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
@@ -865,7 +886,15 @@ export const FunctionsProvider = () =>
                 undo:
                   plan.restore.length === 0
                     ? Effect.void
-                    : write(plan.restore).pipe(
+                    : on(deployment.listEnvironmentVariables({})).pipe(
+                        Effect.flatMap(({ environmentVariables: current }) => {
+                          // Convex has no compare-and-swap. Never restore a value
+                          // that another writer has already changed or deleted.
+                          const safe = plan.restore.filter(
+                            ({ name }) => current[name] === desired[name],
+                          );
+                          return safe.length === 0 ? Effect.void : write(safe);
+                        }),
                         Effect.catch((error) =>
                           Effect.logWarning(
                             `Could not put the environment variables of ${target.url} back after the failed push (${error.message}). Deploy again.`,

@@ -1,6 +1,7 @@
 // The Layer and the module class of the component's file of functions.
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,8 +38,7 @@ const LogLive = Layer.mergeAll(
   Layer.succeed(
     Variable,
     Effect.fn(function* ({ name }) {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the test asks what the runtime of a component gives
-      return yield* Effect.sync(() => process.env[name] ?? null);
+      return Option.getOrNull(yield* Config.option(Config.String(name)).pipe(Effect.orDie));
     }),
   ),
   Layer.succeed(

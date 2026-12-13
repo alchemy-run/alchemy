@@ -1,5 +1,6 @@
 import {
   type BaseRuntimeContext,
+  sanitizeKey,
   unpackEnvValue,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
@@ -14,7 +15,7 @@ import * as Effect from "effect/Effect";
  * a value `Convex.Functions` bound from a constructor's `Config` unwrapped.
  */
 export const deploymentVariables = ConfigProvider.make((path) => {
-  const value = process.env[path.map(String).join("_")];
+  const value = process.env[sanitizeKey(path.map(String).join("_"))];
   // A secret Alchemy set is marker-packed; Config reads the plain value.
   return Effect.succeed(
     value === undefined || value === ""

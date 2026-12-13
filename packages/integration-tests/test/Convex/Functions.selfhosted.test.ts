@@ -15,6 +15,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -39,7 +40,7 @@ const { test } = Test.make({
 
 const options = {
   tags: ["local", "provider:convex", "provider:convex:functions"],
-  timeout: 300_000,
+  timeout: 120_000,
 };
 
 const INSTANCE_NAME = "alchemy-push-test";
@@ -77,8 +78,7 @@ const app = (
   },
 ) =>
   Effect.gen(function* () {
-    const container = yield* Docker.Container("Backend", {
-      name: `alchemy-test-convex-push-${suffix}`,
+    const container = yield* Docker.Container(`Backend-${suffix}`, {
       image: BACKEND_IMAGE,
       environment: { INSTANCE_NAME, INSTANCE_SECRET },
       ports: [{ external: backend.port, internal: 3210 }],
@@ -103,12 +103,9 @@ const app = (
 const ready = (backend: Backend) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
-    yield* client.get(`${backend.url}/version`).pipe(
-      Effect.flatMap((response) =>
-        response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-      ),
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-    );
+    yield* HttpClient.filterStatusOk(client)
+      .get(`${backend.url}/version`)
+      .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
   });
 
 /** Deploys the container alone, and waits for the backend to answer. */
@@ -144,20 +141,25 @@ const breakApp = Effect.fn(function* (rootDir: string) {
   );
 });
 
+const START_PUSH = "/api/deploy2/start_push";
 const FINISH_PUSH = "/api/deploy2/finish_push";
 const EVALUATE_SCHEMA = "/api/deploy2/evaluate_schema";
 
 /**
- * A proxy in front of the backend. After `loseCommitAnswer`, it still passes
- * the commit of a push on, but answers 502 in place of the backend's answer.
- * After `changeVariableBeforeCommit`, it sets a variable on the backend
- * before it passes the commit on, as another deploy could. After
- * `refuseSchemaEvaluation`, it answers 404 to a schema evaluation, as a
- * backend without that route does.
+ * Forward pushes to a real backend. Tests can interrupt the reply after a
+ * commit, route evaluation to a missing endpoint or interleave another writer.
  */
-const lossyProxy = (backend: Backend) =>
+const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
   Effect.gen(function* () {
+    const editMode = deployments
+      .updateEnvironmentVariables({ changes: [{ name: "MODE", value: "theirs" }] })
+      .pipe(
+        Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })),
+        Effect.provide(FetchHttpClient.layer),
+      );
+    let startBody: string | undefined;
     const state = {
+      changeVariableBeforeStart: false,
       loseCommitAnswer: false,
       changeVariableBeforeCommit: false,
       refuseSchemaEvaluation: false,
@@ -169,32 +171,30 @@ const lossyProxy = (backend: Backend) =>
           hostname: "127.0.0.1",
           fetch: async (request) => {
             const { pathname, search } = new URL(request.url);
-            if (state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA) {
-              return new Response("not found", { status: 404 });
-            }
+            const route =
+              state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA
+                ? "/api/deploy2/missing"
+                : pathname;
+            if (pathname === "/api/deploy2/wait_for_schema") await beforeWait?.();
             const headers = new Headers();
             for (const name of ["content-type", "authorization"]) {
               const value = request.headers.get(name);
               if (value !== null) headers.set(name, value);
             }
-            if (state.changeVariableBeforeCommit && pathname === FINISH_PUSH) {
-              await fetch(`${backend.url}/api/v1/update_environment_variables`, {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  authorization: `Convex ${Redacted.value(backend.adminKey)}`,
-                },
-                body: JSON.stringify({ changes: [{ name: "MODE", value: "theirs" }] }),
-              });
-            }
-            const answer = await fetch(`${backend.url}${pathname}${search}`, {
+            if (pathname === START_PUSH) startBody = await request.clone().text();
+            if (
+              (state.changeVariableBeforeStart && pathname === START_PUSH) ||
+              (state.changeVariableBeforeCommit && pathname === FINISH_PUSH)
+            )
+              await Effect.runPromise(editMode);
+            const answer = await fetch(`${backend.url}${route}${search}`, {
               method: request.method,
               headers,
               body: request.method === "GET" ? undefined : await request.arrayBuffer(),
             });
             const body = await answer.arrayBuffer();
             return state.loseCommitAnswer && pathname === FINISH_PUSH && answer.ok
-              ? new Response("bad gateway", { status: 502 })
+              ? Response.error()
               : new Response(body, {
                   status: answer.status,
                   headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
@@ -206,6 +206,10 @@ const lossyProxy = (backend: Backend) =>
     );
     return {
       url: `http://127.0.0.1:${server.port}`,
+      readStart: Effect.sync(() => startBody),
+      changeVariableBeforeStart: Effect.sync(() => {
+        state.changeVariableBeforeStart = true;
+      }),
       loseCommitAnswer: Effect.sync(() => {
         state.loseCommitAnswer = true;
       }),
@@ -273,6 +277,13 @@ test.provider(
       );
 
       yield* fs.writeFileString(authConfig, "export default { providers: [] };\n");
+      const plan = yield* stack.plan(app("drop", backend, { rootDir }));
+      expect(
+        Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions"),
+      ).toMatchObject({
+        action: "update",
+        deletes: [{ name: "environment variable AUTH_DOMAIN", type: "Convex.EnvironmentVariable" }],
+      });
       yield* stack.deploy(app("drop", backend, { rootDir }));
       expect(yield* variables(backend)).not.toHaveProperty("AUTH_DOMAIN");
       yield* stack.destroy();
@@ -288,13 +299,17 @@ test.provider(
       const backend = yield* makeBackend;
       const rootDir = yield* scratchApp("selfhosted-rollback");
       yield* startBackend(stack, "rollback", backend);
-      yield* stack.deploy(app("rollback", backend, { rootDir, env: { MODE: "one" } }));
+      const proxy = yield* lossyProxy(backend);
+      yield* stack.deploy(
+        app("rollback", backend, { url: proxy.url, rootDir, env: { MODE: "one" } }),
+      );
 
       yield* breakApp(rootDir);
       const secret = "123456";
       const failed = yield* stack
         .deploy(
           app("rollback", backend, {
+            url: proxy.url,
             rootDir,
             env: { MODE: "two", TOKEN: Redacted.make(secret) },
           }),
@@ -309,6 +324,20 @@ test.provider(
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
+      yield* proxy.changeVariableBeforeStart;
+      const concurrent = yield* stack
+        .deploy(
+          app("rollback", backend, {
+            url: proxy.url,
+            rootDir,
+            env: { MODE: "two", TOKEN: Redacted.make(secret) },
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(concurrent).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
+      const current = yield* variables(backend);
+      expect(current.MODE).toBe("theirs");
+      expect(current).not.toHaveProperty("TOKEN");
       yield* stack.destroy();
     }),
   options,
@@ -421,6 +450,35 @@ export default defineSchema({ messages: ${table} });
 `;
 
 const MESSAGES = `defineTable({ body: v.string(), tag: v.optional(v.string()) })`;
+
+test.provider(
+  "another push replaces a pending schema before validation finishes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      yield* startBackend(stack, "schema-race", backend);
+      const rootDir = yield* scratchApp("selfhosted-schema-race");
+      const other = yield* scratchApp("selfhosted-schema-other");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.writeFileString(path.join(other, "convex/schema.ts"), schemaOf(MESSAGES));
+      const competing = Push.startPush(
+        pushBody(backend.adminKey, yield* buildPushRequest({ appDir: other })),
+      ).pipe(
+        Effect.provide(fromDeployment({ url: backend.url })),
+        Effect.provide(FetchHttpClient.layer),
+      );
+      const proxy = yield* lossyProxy(backend, () => Effect.runPromise(competing));
+      const failed = yield* stack
+        .deploy(app("schema-race", backend, { rootDir, url: proxy.url, env: { MODE: "two" } }))
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect((yield* variables(backend)).MODE).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
 
 test.provider(
   "the checks before a push find a dropped and an added index of a table with documents",
@@ -636,17 +694,16 @@ test.provider(
       const rootDir = yield* scratchApp("selfhosted-parity", PUSH_REQUEST_FIXTURE_DIR);
       yield* addExternalPackage(cliDir);
       yield* addExternalPackage(rootDir);
+      const proxy = yield* lossyProxy(viaResource);
       const both = (push: boolean) =>
         Effect.gen(function* () {
           yield* Docker.Container("BackendA", {
-            name: "alchemy-test-convex-push-parity-a",
             image: BACKEND_IMAGE,
             environment: { INSTANCE_NAME, INSTANCE_SECRET },
             ports: [{ external: viaCli.port, internal: 3210 }],
             start: true,
           });
           const container = yield* Docker.Container("BackendB", {
-            name: "alchemy-test-convex-push-parity-b",
             image: BACKEND_IMAGE,
             environment: { INSTANCE_NAME, INSTANCE_SECRET },
             ports: [{ external: viaResource.port, internal: 3210 }],
@@ -655,7 +712,7 @@ test.provider(
           if (!push) return;
           yield* Convex.Functions("Functions", {
             backend: {
-              url: Output.map(container.id, () => viaResource.url),
+              url: Output.map(container.id, () => proxy.url),
               adminKey: viaResource.adminKey,
             },
             rootDir,
@@ -678,6 +735,11 @@ test.provider(
       );
       expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
       yield* stack.deploy(both(true));
+      const { adminKey, ...sent } = JSON.parse((yield* proxy.readStart) ?? "{}");
+      expect(adminKey === Redacted.value(viaResource.adminKey)).toBe(true);
+      const built = yield* buildPushRequest({ appDir: rootDir });
+      // Only JSON key order may change when the SDK encodes the request.
+      expect(sent).toEqual(JSON.parse(JSON.stringify(built)));
 
       // Compare entry paths and runtime choices. Code hashes and private chunks
       // depend on the bundler.
@@ -768,7 +830,7 @@ test.provider(
       yield* stack.deploy(app("memo", backend, { rootDir, env: { MODE: "one" } }));
       const plan = yield* stack.plan(app("memo", backend, { rootDir, env: { MODE: "one" } }));
       const action = Object.values(plan.resources).find(
-        (entry: any) => entry.resource.Type === "Convex.Functions",
+        (entry) => entry.resource.Type === "Convex.Functions",
       )?.action;
       expect(action).toBe("noop");
       yield* stack.destroy();
@@ -787,14 +849,12 @@ test.provider(
       const both = (target: Backend, env?: Record<string, string>, adopting?: boolean) =>
         Effect.gen(function* () {
           const a = yield* Docker.Container("BackendA", {
-            name: "alchemy-test-convex-push-switch-a",
             image: BACKEND_IMAGE,
             environment: { INSTANCE_NAME, INSTANCE_SECRET },
             ports: [{ external: first.port, internal: 3210 }],
             start: true,
           });
           const b = yield* Docker.Container("BackendB", {
-            name: "alchemy-test-convex-push-switch-b",
             image: BACKEND_IMAGE,
             environment: { INSTANCE_NAME, INSTANCE_SECRET },
             ports: [{ external: second.port, internal: 3210 }],
@@ -814,12 +874,9 @@ test.provider(
       yield* stack.deploy(both(first));
       for (const backend of [first, second]) {
         const client = yield* HttpClient.HttpClient;
-        yield* client.get(`${backend.url}/version`).pipe(
-          Effect.flatMap((response) =>
-            response.status === 200 ? Effect.void : Effect.fail(new Error(`${response.status}`)),
-          ),
-          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 60 }),
-        );
+        yield* HttpClient.filterStatusOk(client)
+          .get(`${backend.url}/version`)
+          .pipe(Effect.retry({ schedule: Schedule.spaced("2 seconds"), times: 10 }));
       }
       yield* stack.deploy(both(first, { SHARED: "mine", ONLY_A: "a" }));
       yield* deployments

@@ -31,6 +31,12 @@ export interface EnvChange {
   readonly value: string | null;
 }
 
+/** Only names managed by this resource can be removed. */
+export const removedEnvNames = (
+  managed: ReadonlyArray<string>,
+  desired: Readonly<Record<string, unknown>>,
+) => managed.filter((name) => !Object.hasOwn(desired, name));
+
 /** The variable writes around one push. */
 export interface EnvSyncPlan {
   /** Written before the push: new names and changed values. */
@@ -62,8 +68,8 @@ export const planEnvSync = (
   const changed = Object.entries(desired).filter(([name, value]) => observed[name] !== value);
   return {
     before: changed.map(([name, value]) => ({ name, value })).toSorted(byName),
-    after: managed
-      .filter((name) => !(name in desired) && observed[name] !== undefined)
+    after: removedEnvNames(managed, desired)
+      .filter((name) => observed[name] !== undefined)
       .map((name) => ({ name, value: null }))
       .toSorted(byName),
     restore: changed.map(([name]) => ({ name, value: observed[name] ?? null })).toSorted(byName),

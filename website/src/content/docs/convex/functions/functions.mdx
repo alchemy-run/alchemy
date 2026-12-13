@@ -49,10 +49,57 @@ yield* Convex.Functions("Functions", {
 
 Alchemy creates the entry points in memory. It reads the source files and installed dependencies from disk. Keep `convex/` and `convex.json` out of this package so there is only one app definition. You can also supply `crons`, `http`, `auth`, `components`, `node` and `bundler` here.
 
+## Mount a local component and an npm component
+
+The audit log owns its entries. Its `LogModule` implements the mutations and queries that can access them. Install `@convex-dev/sharded-counter` in the app package to use a second component from npm.
+
+```typescript title="src/components.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
+import { LogModule } from "./audit/log.live.ts";
+import { Entries } from "./audit/log.ts";
+
+export const Audit = Convex.Component()("audit", {
+  schema: [Entries],
+  modules: { log: LogModule },
+});
+
+export const Counter = Convex.Component<ComponentApi>()("shardedCounter", {
+  from: "@convex-dev/sharded-counter/convex.config",
+});
+```
+
+Mount both components by name. Here the app also has a Node.js action, scheduled jobs and HTTP routes.
+
+```typescript title="alchemy.run.ts"
+import * as Convex from "@alchemy.run/convex";
+import { Audit, Counter } from "./src/components.ts";
+
+yield* Convex.Functions("Functions", {
+  deployment,
+  modules: {
+    messages: MessagesModule,
+    digest: DigestModule,
+    audited: AuditedModule,
+    hits: HitsModule,
+  },
+  schema: [Messages],
+  crons: AppCrons,
+  http: AppHttp,
+  components: { audit: Audit, shardedCounter: Counter },
+});
+```
+
+Inside a mutation, call the local component with its function declaration and the npm component with its typed reference.
+
+```typescript
+yield* Audit.run(Append, { action: "page.view", detail: "home" });
+yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
+```
+
 ## How it differs from `convex deploy`
 
 - The CLI uses esbuild. Expect different JavaScript, chunk names and source maps from Rolldown.
-
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
 - No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.
@@ -83,7 +130,7 @@ The push goes to the URL of the `deployment` or `backend` you pass, and nowhere 
 
 ## Handle a failed push
 
-Convex makes the new code live in one last request. Alchemy restores its environment changes when a build or validation fails. A race or an uncertain commit needs separate handling.
+Convex makes the new code live in one last request. If a build or validation fails, Alchemy checks the variables again. It restores only values that still match what it wrote. Another deployment can change a value between that check and the restore, so run one deployment at a time per target.
 
 - `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
 - `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.

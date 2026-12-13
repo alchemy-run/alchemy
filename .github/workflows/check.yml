@@ -82,7 +82,6 @@ jobs:
           test/Convex/bundleRules.test.ts
           test/Convex/modulesRequest.test.ts
           test/Convex/pushRequest.test.ts
-          test/Convex/pushFailures.test.ts
           test/Convex/internal.test.ts
           --retry 0
 

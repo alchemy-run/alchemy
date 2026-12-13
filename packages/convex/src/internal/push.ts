@@ -5,6 +5,7 @@ import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
 import { buildPushRequest, type PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
@@ -183,8 +184,24 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
       onTarget,
       Effect.mapError(failed("waitForSchema")),
     );
-    let schema = yield* wait;
-    while (schema.type === "inProgress") schema = yield* wait;
+    // Bound the entire validation, including slow or stalled long polls.
+    // Leave time to undo environment writes before the two-hour key expires.
+    const schema = yield* wait.pipe(
+      Effect.repeat({
+        while: (result) => result.type === "inProgress",
+        schedule: Schedule.spaced("1 second"),
+      }),
+      Effect.timeoutOrElse({
+        duration: "90 minutes",
+        orElse: () =>
+          Effect.fail(
+            failed("waitForSchema")({
+              _tag: "SchemaTimeout",
+              message: "Schema validation did not complete within 90 minutes.",
+            }),
+          ),
+      }),
+    );
     const status: string = schema.type;
     if (schema.type === "complete") return started;
     if (schema.type === "failed") {

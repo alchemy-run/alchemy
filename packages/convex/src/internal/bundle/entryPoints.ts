@@ -62,7 +62,7 @@ export const environmentOf = (
 
 /**
  * The files below `dir`, each folder in character code order. A folder with a
- * `convex.config.ts` is a component and is left out. Symbolic links are left
+ * TypeScript or JavaScript component definition is left out. Symbolic links are left
  * out, as in the CLI.
  */
 const walk: (
@@ -81,7 +81,9 @@ const walk: (
         files.push(child);
       } else if (entry.type === "Directory") {
         if (yield* fs.exists(path.join(child, "convex.config.ts"))) continue;
-        files.push(...(yield* walk(child)));
+        if (yield* fs.exists(path.join(child, "convex.config.js"))) continue;
+        const nested = yield* walk(child);
+        files.push(...nested);
       }
     }
     return files;

@@ -1,8 +1,10 @@
 // A module of the app whose functions call the component that the app
 // defines. A call names the declaration of the component's function.
 import * as Convex from "@alchemy.run/convex/Server";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Audit } from "./audit/component.ts";
 import { Append, Caller, EmptyAction, Entries, Latest, Variable } from "./audit/log.ts";
@@ -75,8 +77,7 @@ const AuditedLive = Layer.mergeAll(
     Variables,
     Effect.fn(function* ({ name }) {
       return {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the test compares it with what the component reads
-        app: yield* Effect.sync(() => process.env[name] ?? null),
+        app: Option.getOrNull(yield* Config.option(Config.String(name)).pipe(Effect.orDie)),
         component: yield* Audit.run(Variable, { name }),
       };
     }),

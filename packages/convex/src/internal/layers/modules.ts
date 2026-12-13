@@ -9,10 +9,9 @@
  * A component that the app defines holds `modules`, `schema` and `crons` of
  * its own, and gets its own virtual entries.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { type AuthConfig, type AuthValue, isEnvironmentVariable } from "../../AuthConfig.ts";
 import type { AnyLocalComponent, Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
@@ -176,8 +175,20 @@ export const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): str
   return exported;
 };
 
-const fileOf = (main: string) =>
-  main.startsWith("file:") ? fileURLToPath(main) : resolvePath(main);
+/** Find the declaring package without walking into or hashing an unrelated root. */
+export const packageDirOf = Effect.fn(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let dir = path.dirname(file);
+  while (path.dirname(dir) !== dir) {
+    if (yield* fs.exists(path.join(dir, "package.json"))) return dir;
+    dir = path.dirname(dir);
+  }
+  return yield* new InvalidConvexProject({
+    path: file,
+    message: "Cannot find a package.json above " + file + ". Pass rootDir explicitly.",
+  });
+});
 
 /** What tells one module of functions from another: the paths that it lists. */
 const pathsOf = (module: AnyFunctionModule) =>
@@ -218,14 +229,21 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     same: (other: AnyModule) => boolean,
   ) {
     const { main } = module;
-    const file = fileOf(main);
-    if (!existsSync(file)) {
-      return yield* invalid(
+    const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
+    const missing = () =>
+      invalid(
         main,
-        `\`main\` of ${label} is ${main}, which is not a file. Pass \`main: import.meta.url\` in the file that exports the class.`,
+        `The main entry of ${label} is ${main}, which is not a file. Pass main: import.meta.url in the file that exports the class.`,
       );
-    }
-    const real = realpathSync(file);
+    const url = main.startsWith("file:")
+      ? URL.parse(main)
+      : yield* path.toFileUrl(path.resolve(main)).pipe(Effect.mapError(missing));
+    if (!url) return yield* missing();
+    const file = yield* path.fromFileUrl(url).pipe(Effect.mapError(missing));
+    const real = yield* fs.realPath(file).pipe(Effect.mapError(missing));
+    const stat = yield* fs.stat(real).pipe(Effect.mapError(missing));
+    if (stat.type !== "File") return yield* missing();
     const sibling = placed.find((other) => other.file === real && other.node !== node);
     if (sibling !== undefined) {
       return yield* invalid(
@@ -234,9 +252,14 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       );
     }
     placed.push({ label, file: real, node });
-    const exports: Readonly<Record<string, unknown>> = yield* Effect.promise(
-      () => import(main.startsWith("file:") ? main : pathToFileURL(file).href),
-    );
+    const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
+      try: () => import(url.href),
+      catch: () =>
+        invalid(
+          main,
+          `Cannot import ${file} to discover the export of ${label}. Check its imports and module initialization.`,
+        ),
+    });
     const names = Object.entries(exports).flatMap(([exportName, value]) =>
       isAnyModule(value) && same(value) ? [exportName] : [],
     );

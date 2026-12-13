@@ -75,6 +75,7 @@
     "alchemy": "workspace:*",
     "convex": "1.49.0",
     "effect": "catalog:",
+    "rolldown": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {

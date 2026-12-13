@@ -1,4 +1,5 @@
 import { expect } from "@alchemy.run/test";
+import { getEnv } from "alchemy/Auth/Env";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,14 +23,20 @@ export const requestFromCli = Effect.fn(function* (appDir: string) {
   const dir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-convex-push-request-" });
   const file = path.join(dir, "request");
   // No `CONVEX_*` variable of this machine may select another deployment.
-  const parent = yield* Effect.sync(() =>
-    Object.fromEntries(
-      Object.entries(process.env).filter(
-        (entry): entry is [string, string] =>
-          entry[1] !== undefined && !entry[0].toUpperCase().startsWith("CONVEX_"),
-      ),
-    ),
-  );
+  const parent: Record<string, string> = {};
+  for (const key of [
+    "PATH",
+    "SystemRoot",
+    "PATHEXT",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "COMSPEC",
+    "LOCALAPPDATA",
+  ]) {
+    const value = yield* getEnv(key);
+    if (value !== undefined) parent[key] = value;
+  }
   const child = yield* spawner.spawn(
     ChildProcess.make(
       CONVEX_CLI,
@@ -47,6 +54,8 @@ export const requestFromCli = Effect.fn(function* (appDir: string) {
         cwd: appDir,
         env: {
           ...parent,
+          HOME: dir,
+          USERPROFILE: dir,
           // No Sentry client, and a deployment address where nothing listens.
           CI: "1",
           CONVEX_SELF_HOSTED_URL: "http://127.0.0.1:9",
