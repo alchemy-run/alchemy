@@ -12742,6 +12742,9 @@ importers:
       '@alchemy.run/workerd':
         specifier: workspace:*
         version: link:../workerd
+      '@alchemy.run/workos':
+        specifier: workspace:*
+        version: link:../workos
       '@cloudflare/containers':
         specifier: 'catalog:'
         version: 0.3.7
@@ -12841,6 +12844,9 @@ importers:
       '@distilled.cloud/turso':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/turso
+      '@distilled.cloud/workos':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/workos
       '@distilled.cloud/zerossl':
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/zerossl
@@ -13762,6 +13768,28 @@ importers:
       workerd:
         specifier: 1.20261117.1
         version: 1.20261117.1
+
+  packages/workos:
+    dependencies:
+      '@distilled.cloud/core':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/core
+      '@distilled.cloud/workos':
+        specifier: workspace:*
+        version: link:../../submodules/distilled/packages/workos
+    devDependencies:
+      '@types/bun':
+        specifier: 'catalog:'
+        version: 1.4.3
+      alchemy:
+        specifier: workspace:*
+        version: link:../alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.0-beta
 
   scripts:
     devDependencies:

@@ -198,6 +198,11 @@ const sourceRoots: SourceRoot[] = [
     sourceDisplayPrefix: "packages/workerd/src",
   },
   {
+    srcRoot: "packages/workos/src",
+    providerPrefix: "WorkOS",
+    sourceDisplayPrefix: "packages/workos/src",
+  },
+  {
     srcRoot: "packages/effect-cluster/src",
     providerPrefix: "Cluster",
     sourceDisplayPrefix: "packages/effect-cluster/src",
