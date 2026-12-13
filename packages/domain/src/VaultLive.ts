@@ -8,6 +8,7 @@ import {
   fromBase64,
   importAes,
   KeyWrap,
+  receiptMac,
   type WrappedKey,
 } from "./KeyWrap.ts";
 import { AES, SubjectShredded, Vault, vaultOver } from "./Vault.ts";
@@ -81,6 +82,9 @@ export const VaultLive: Layer.Layer<Vault, never, KeyStore | KeyWrap> = Layer.ef
       return theirs.key;
     });
     return vaultOver({
+      mac: Effect.fn(function* (subject, message) {
+        return yield* receiptMac(subject, yield* keyFor(subject), message);
+      }),
       seal: Effect.fn(function* (subject, plain) {
         const key = yield* importAes(subject, fromBase64(yield* keyFor(subject)));
         return AES + (yield* encryptFor(subject, key, encoder.encode(plain)));

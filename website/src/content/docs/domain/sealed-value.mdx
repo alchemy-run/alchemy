@@ -92,6 +92,14 @@ export const join = Effect.fn(function* (memberId: string, name: string) {
 
 A value made with `plain` is never stored. Code that builds an event itself seals the value first, with `vault.seal(Name, memberId, "Sam")`.
 
+## Retry a command
+
+When you supply a `commandId` for an aggregate command, retrying the same input returns the first receipt even though encryption produces fresh ciphertext. Changing a `plain` value under the same subject and command ID fails with `CommandIdReused`.
+
+The receipt includes a hash of keyed digests, one per subject. Each digest covers the model, aggregate, instance, command ID and that subject’s plain fields. The Vault derives a separate HMAC key from the subject’s encryption key using HKDF. This costs an extra key lookup per subject. Someone with only the receipts can’t compare the sealed text across commands or test guesses after the key is shredded. If you shred with `reuse: true`, use a fresh command ID when the subject returns. The new key produces different digests even for identical text.
+
+Older receipts with only a command hash and commands carrying only pre-sealed boxes compare sealed fields by subject alone. Receipts that predate fingerprints still answer any retry. For commands mixing plain and pre-sealed values, only the plain fields contribute to the keyed digest. Retry with the same fields in plain form to keep that digest stable.
+
 ## Open it
 
 A [query](/domain/query), a [policy](/domain/policy), a [saga](/domain/saga) step or a [projection](/domain/projection) opens a sealed value with `Domain.Vault`.

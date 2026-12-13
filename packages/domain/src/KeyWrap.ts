@@ -61,6 +61,32 @@ export const importAes = (subject: string, key: Uint8Array<ArrayBuffer>) =>
     catch: failed(subject, "its key is not an AES key"),
   });
 
+/** Derive a separate signing key without retaining it past the send. @internal */
+export const receiptMac = (subject: string, key: string, message: string) =>
+  Effect.tryPromise({
+    try: async () => {
+      const material = await crypto.subtle.importKey("raw", fromBase64(key), "HKDF", false, [
+        "deriveKey",
+      ]);
+      const signing = await crypto.subtle.deriveKey(
+        {
+          name: "HKDF",
+          hash: "SHA-256",
+          salt: encoder.encode(subject),
+          info: encoder.encode("alchemy/domain/command-receipt/v1"),
+        },
+        material,
+        { name: "HMAC", hash: "SHA-256", length: 256 },
+        false,
+        ["sign"],
+      );
+      return toBase64(
+        new Uint8Array(await crypto.subtle.sign("HMAC", signing, encoder.encode(message))),
+      );
+    },
+    catch: failed(subject, "the command fingerprint could not be computed"),
+  });
+
 /** Encrypt `plain` for `subject` under `key`: `<iv>.<ciphertext>`, bound to the subject. */
 /** @internal */
 export const encryptFor = Effect.fn(function* (
