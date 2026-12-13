@@ -66,12 +66,12 @@ The push goes to the URL of the `deployment` or `backend` you pass, and nowhere 
 
 ## Handle a failed push
 
-Convex makes the new code live in one last request. A failure before that request leaves the earlier code running, and variables the deploy changed go back to their earlier values:
+Convex makes the new code live in one last request. Alchemy restores its environment changes when a build or validation fails. A race or an uncertain commit needs separate handling.
 
 - `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
 - `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
-- `ConcurrentPush`: another push, or a change of a variable, ran at the same time. Deploy again.
+- `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 
 If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
 

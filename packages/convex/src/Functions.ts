@@ -14,6 +14,7 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
+import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -179,8 +180,8 @@ export type Functions = Resource<
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
  * may read them. A name you remove is deleted after the push succeeds, so one
- * deploy can stop reading a variable and drop it. If the push fails, the
- * variables go back to their earlier values.
+ * deploy can stop reading a variable and drop it. If Convex refuses the push, Alchemy restores the
+ * previous values unless another writer raced the push.
  *
  * **Example:** Pass a secret
  * ```typescript
@@ -195,8 +196,9 @@ export type Functions = Resource<
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
  * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
- * match the new schema, or `ConcurrentPush` when another push ran at the
- * same time, leaves the earlier code running and puts the variables back.
+ * match the new schema, leaves the earlier code running and puts the variables back.
+ * On `ConcurrentPush`, another writer may have changed the variables.
+ * Alchemy leaves them in place. Check them before deploying again.
  * If that last request gets no clear answer, the deploy fails with
  * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
  * they are. Deploy again.
@@ -379,11 +381,6 @@ const plain = (env: FunctionsProps["env"]) =>
     ]),
   );
 
-const secretsOf = (env: FunctionsProps["env"]) =>
-  Object.values(env ?? {}).flatMap((value) =>
-    Redacted.isRedacted(value) ? [Redacted.value(value)] : [],
-  );
-
 const urlOf = (props: FunctionsProps) =>
   props.deployment !== undefined ? props.deployment.url : props.backend.url;
 
@@ -534,7 +531,7 @@ export const FunctionsProvider = () =>
               yield* pushCode({
                 rootDir: news.rootDir,
                 target,
-                secrets: secretsOf(news.env),
+                secrets: collectRedactedSecrets(news.env),
                 skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
                 allowUnstagingSchema: news.allowUnstagingSchema ?? false,
                 // Keep the deployment in step with state: the push error is
