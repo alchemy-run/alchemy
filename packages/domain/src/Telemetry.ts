@@ -37,13 +37,16 @@ export const TraceJson = Schema.Struct({
 export type TraceJson = typeof TraceJson.Type;
 
 /** The current span, as JSON, if any. @internal */
-export const currentTrace: Effect.Effect<TraceJson | undefined> = Effect.currentParentSpan.pipe(
-  Effect.map((span): TraceJson => ({
-    traceId: span.traceId,
-    spanId: span.spanId,
-    sampled: span.sampled,
-  })),
-  Effect.orElseSucceed(() => undefined),
+export const currentTrace: Effect.Effect<TraceJson | undefined> = Effect.map(
+  Effect.serviceOption(Tracer.ParentSpan),
+  (span): TraceJson | undefined =>
+    Option.isSome(span)
+      ? {
+          traceId: span.value.traceId,
+          spanId: span.value.spanId,
+          sampled: span.value.sampled,
+        }
+      : undefined,
 );
 
 /** A stored trace, as a parent or link target. @internal */
@@ -147,12 +150,61 @@ export const externalCalls = Metric.counter("domain.external.calls", {
   incremental: true,
 });
 
+interface CachedMetric {
+  readonly tagged: Metric.Metric<number, any>;
+  readonly unit: Effect.Effect<void>;
+}
+
+const metricCache = new WeakMap<object, Map<string, CachedMetric>>();
+
+/**
+ * Wrap `effect` in an internal Domain span without capturing a JS stack trace.
+ * Short-circuits when no custom `Tracer` is installed (default `nativeTracer`)
+ * to avoid `NativeSpan` Map allocations and `makeFiberContextCache` misses on
+ * untraced paths (such as Story tests), and uses data-first `Effect.withSpan`
+ * so `captureStackTrace: false` is honored when a tracer is installed.
+ *
+ * @internal
+ */
+export const withSpan =
+  (name: string, options?: Tracer.SpanOptions) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.withFiber((fiber) =>
+      Context.getOrUndefined(fiber.context, Tracer.Tracer) === undefined
+        ? effect
+        : Effect.withSpan(
+            effect,
+            name,
+            options === undefined
+              ? { captureStackTrace: false }
+              : { ...options, captureStackTrace: false },
+          ),
+    );
+
 /** @internal */
 export const record = <M extends Metric.Metric<number, any>>(
   metric: M,
   attributes: Record<string, string>,
   value = 1,
-) => Metric.update(Metric.withAttributes(metric, attributes), value);
+): Effect.Effect<void> => {
+  let byKey = metricCache.get(metric);
+  if (byKey === undefined) {
+    byKey = new Map();
+    metricCache.set(metric, byKey);
+  }
+  let key = "";
+  for (const k in attributes) {
+    key += `${k}=${attributes[k]}\0`;
+  }
+  let entry = byKey.get(key);
+  if (entry === undefined) {
+    if (byKey.size >= 1024) byKey.clear();
+    const tagged = Metric.withAttributes(metric, attributes);
+    entry = { tagged, unit: Metric.update(tagged, 1) };
+    byKey.set(key, entry);
+  }
+  return value === 1 ? entry.unit : Metric.update(entry.tagged, value);
+};
 
 /** The outcome of an exit, for metrics and spans: ok, the failure's tag, or defect. @internal */
 export const outcomeOf = (failure: unknown): string =>

@@ -865,7 +865,7 @@ const observeProjection =
           });
         }),
       ),
-      Effect.withSpan(`Domain.projection ${name}`, {
+      Telemetry.withSpan(`Domain.projection ${name}`, {
         kind: "consumer",
         root: true,
         links,
@@ -1135,7 +1135,7 @@ const build = <A, E, R>(
       const validate = implementation.value.validate as Read.AnyValidate;
       validators.set(name, (request, state) =>
         validate(request, state).pipe(
-          Effect.withSpan(`Domain.validate ${name}`, {
+          Telemetry.withSpan(`Domain.validate ${name}`, {
             attributes: { "domain.read": name, "domain.mode": request.mode },
           }),
         ),
@@ -1187,7 +1187,7 @@ const build = <A, E, R>(
               events,
             } as never) as Effect.Effect<void>;
           }).pipe(
-            Effect.withSpan(`Domain.compaction ${compaction.compactionName}`, {
+            Telemetry.withSpan(`Domain.compaction ${compaction.compactionName}`, {
               attributes: {
                 "domain.aggregate": aggregate,
                 "domain.id": id,
@@ -1460,7 +1460,9 @@ const rewriteSettled = (
       concurrency: "unbounded",
       discard: true,
     });
-  }).pipe(Effect.withSpan("Domain.rewritten", { attributes: { "domain.stream": receipt.stream } }));
+  }).pipe(
+    Telemetry.withSpan("Domain.rewritten", { attributes: { "domain.stream": receipt.stream } }),
+  );
 
 /** Seals what waits to be sealed in an encoded command; dies when it can't. */
 type Settle = <A>(json: A) => Effect.Effect<A>;
@@ -1502,6 +1504,7 @@ const aggregateClient = (
     });
   const spanOptions = (target: unknown) => ({
     kind: "client" as const,
+    captureStackTrace: false,
     attributes: {
       "domain.aggregate": aggregate.aggregateName,
       "domain.id": Aggregate.targetId(target),
@@ -1530,13 +1533,16 @@ const aggregateClient = (
         const result = yield* Effect.gen(function* () {
           const { id, meta } = yield* metaFor(target, command, options, false);
           const unsealed = yield* kernel.encodeCommand(aggregate, command);
+          const hasSealed = kernel.commandMayContainSealed(aggregate, command._tag);
           // A caller that names the id gets its input checked. Fingerprint
           // before sealing (a fresh IV per send), counting sealed values by subject.
           const fingerprint =
             options?.commandId !== undefined
-              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
+              ? yield* sha256Object(
+                  (hasSealed ? Vault.withoutSealed(unsealed) : unsealed) as object,
+                )
               : undefined;
-          const encoded = yield* settle(unsealed);
+          const encoded = hasSealed ? yield* settle(unsealed) : unsealed;
           const result = yield* store.send(
             id,
             encoded,
@@ -1552,7 +1558,7 @@ const aggregateClient = (
           );
           return result;
         }).pipe(
-          Effect.withSpan(
+          Telemetry.withSpan(
             `Domain.send ${aggregate.aggregateName}.${command._tag}`,
             spanOptions(target),
           ),
@@ -1573,10 +1579,14 @@ const aggregateClient = (
         // arms the name again even after its command ran.
         const { id, meta } = yield* metaFor(target, command, undefined, true);
         const name = options.commandId ?? meta.commandId;
+        const unsealed = yield* kernel.encodeCommand(aggregate, command);
+        const encoded = kernel.commandMayContainSealed(aggregate, command._tag)
+          ? yield* settle(unsealed)
+          : unsealed;
         const at = yield* store.schedule(
           id,
           name,
-          yield* settle(yield* kernel.encodeCommand(aggregate, command)),
+          encoded,
           meta,
           options.at !== undefined
             ? { at: DateTime.toEpochMillis(options.at) }
@@ -1584,14 +1594,14 @@ const aggregateClient = (
         );
         return { commandId: name, at: DateTime.makeUnsafe(at) };
       }).pipe(
-        Effect.withSpan(`Domain.schedule ${aggregate.aggregateName}.${command._tag}`, {
+        Telemetry.withSpan(`Domain.schedule ${aggregate.aggregateName}.${command._tag}`, {
           kind: "client",
           attributes: { "domain.aggregate": aggregate.aggregateName },
         }),
       ),
     unschedule: (target, commandId) =>
       store.unschedule(Aggregate.targetId(target), commandId).pipe(
-        Effect.withSpan(`Domain.unschedule ${aggregate.aggregateName}`, {
+        Telemetry.withSpan(`Domain.unschedule ${aggregate.aggregateName}`, {
           ...spanOptions(target),
           attributes: { ...spanOptions(target).attributes, "domain.command_id": commandId },
         }),
@@ -1647,7 +1657,7 @@ const aggregateClient = (
           commits: [{ stream: result.receipt.stream, version: result.receipt.version }],
         };
       }).pipe(
-        Effect.withSpan(`Domain.import ${aggregate.aggregateName}`, {
+        Telemetry.withSpan(`Domain.import ${aggregate.aggregateName}`, {
           ...spanOptions(target),
           attributes: {
             ...spanOptions(target).attributes,
@@ -1690,7 +1700,7 @@ const aggregateClient = (
         }
         return { stream: `${aggregate.aggregateName}/${id}`, rewriteId, changed: result.changed };
       }).pipe(
-        Effect.withSpan(
+        Telemetry.withSpan(
           `Domain.rewrite ${aggregate.aggregateName}.${rewrite._tag}`,
           spanOptions(target),
         ),
@@ -1719,7 +1729,7 @@ const aggregateClient = (
           compacted: result.compacted,
         };
       }).pipe(
-        Effect.withSpan(
+        Telemetry.withSpan(
           `Domain.compact ${aggregate.aggregateName}.${compaction.compactionName}`,
           spanOptions(target),
         ),
@@ -1746,7 +1756,10 @@ const decisionClient = (
           "domain.correlation_id": correlationId,
         });
         const trace = yield* Telemetry.currentTrace;
-        const encoded = yield* settle(yield* kernel.encodeDecisionCommand(decision, command));
+        const unsealed = yield* kernel.encodeDecisionCommand(decision, command);
+        const encoded = kernel.decisionMayContainSealed(decision)
+          ? yield* settle(unsealed)
+          : unsealed;
         const result = yield* store.send(encoded, {
           commandId,
           context,
@@ -1761,7 +1774,7 @@ const decisionClient = (
         );
         return result;
       }).pipe(
-        Effect.withSpan(`Domain.send ${decision.decisionName}`, {
+        Telemetry.withSpan(`Domain.send ${decision.decisionName}`, {
           kind: "client",
           attributes: { "domain.decision": decision.decisionName },
         }),
@@ -2482,7 +2495,9 @@ const viewsApplied = (
         }),
         { concurrency: "unbounded", discard: true },
       );
-    }).pipe(Effect.withSpan("Domain.applied", { attributes: { "domain.stream": receipt.stream } }));
+    }).pipe(
+      Telemetry.withSpan("Domain.applied", { attributes: { "domain.stream": receipt.stream } }),
+    );
 };
 
 /**

@@ -884,9 +884,19 @@ export const refClass = <A extends Any>(ref: Ref<A>): A => ref[RefClass];
  */
 export const makeRef = <A extends Any>(aggregate: A, id: IdOf<A>): Ref<A> => {
   const ref = { aggregate: aggregate.aggregateName, id } as Ref<A>;
-  Object.defineProperty(ref, RefClass, { value: aggregate, enumerable: false });
+  Object.defineProperty(ref, RefClass, { value: aggregate });
   return ref;
 };
+
+/**
+ * Lightweight ref for internal runtime dispatch (`source` / `key` passed to
+ * handlers), skipping `Object.defineProperty(RefClass)` when `refClass()` is
+ * not needed.
+ *
+ * @internal
+ */
+export const makeFastRef = <A extends Any>(aggregate: A, id: IdOf<A>): Ref<A> =>
+  ({ aggregate: aggregate.aggregateName, id }) as Ref<A>;
 
 /** The stream id of a ref, e.g. `Account/a-1`. */
 export const streamOf = (ref: { readonly aggregate: string; readonly id: string }) =>
@@ -1016,16 +1026,27 @@ export type Decides<C extends ReadonlyArray<Command.Any>> = [C[number]] extends 
   ? unknown
   : { readonly commands: C; readonly keyOf: Function; readonly decide: object };
 
+const commandTagsCache = new WeakMap<Any, ReadonlySet<string>>();
+
 /**
  * The id of the instance a command is for, from the aggregate's `keyOf`;
  * `undefined` when the aggregate doesn't handle the command.
  *
  * @internal
  */
-export const targetOf = (aggregate: Any, command: { readonly _tag: string }): string | undefined =>
-  aggregate.definition.commands.some((cls) => cls.tag === command._tag)
+export const targetOf = (
+  aggregate: Any,
+  command: { readonly _tag: string },
+): string | undefined => {
+  let tags = commandTagsCache.get(aggregate);
+  if (tags === undefined) {
+    tags = new Set(aggregate.definition.commands.map((cls) => cls.tag));
+    commandTagsCache.set(aggregate, tags);
+  }
+  return tags.has(command._tag)
     ? (aggregate.definition.keyOf as ((command: unknown) => string) | undefined)?.(command)
     : undefined;
+};
 
 /** A definition with its events collected from its commands. */
 export type Resolved<

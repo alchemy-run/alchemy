@@ -34,7 +34,7 @@ export const isAggregate = (key: Any): key is Aggregate.Any =>
 
 /** Address the instance `id` of a key. @internal */
 export const refOf = (key: Any, id: string): RefOf<Any> =>
-  isAggregate(key) ? Aggregate.makeRef(key, id) : id;
+  isAggregate(key) ? Aggregate.makeFastRef(key, id) : id;
 
 /** The Schema of a key's ids: an aggregate's id schema, or the Schema key itself. @internal */
 export const idSchemaOf = (key: Any): Schema =>

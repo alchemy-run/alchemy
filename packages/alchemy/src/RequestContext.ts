@@ -9,7 +9,6 @@
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /** The JSON form of a request's context, by service key. */
@@ -116,18 +115,23 @@ export const make =
     return cls as unknown as RequestContextClass<Self, Key, S>;
   };
 
+const EMPTY_JSON: Json = Object.freeze({});
+
 /**
  * Encode every request context service present in the current fiber.
  *
  * @internal
  */
-export const capture: Effect.Effect<Json> = Effect.gen(function* () {
-  const captured: Record<string, unknown> = {};
+export const capture: Effect.Effect<Json> = Effect.map(Effect.context<never>(), (context) => {
+  if (registry.size === 0 || context.mapUnsafe.size === 0) return EMPTY_JSON;
+  let captured: Record<string, unknown> | undefined;
   for (const [key, entry] of registry) {
-    const value = yield* Effect.serviceOption(entry.tag);
-    if (Option.isSome(value)) captured[key] = entry.encode(value.value);
+    if (context.mapUnsafe.has(key)) {
+      if (captured === undefined) captured = {};
+      captured[key] = entry.encode(context.mapUnsafe.get(key));
+    }
   }
-  return captured;
+  return captured ?? EMPTY_JSON;
 });
 
 /**
@@ -135,16 +139,22 @@ export const capture: Effect.Effect<Json> = Effect.gen(function* () {
  *
  * @internal
  */
-export const restore = Effect.fn(function* (json: Json) {
-  let context = Context.empty() as Context.Context<unknown>;
-  for (const [key, value] of Object.entries(json)) {
-    const entry = registry.get(key);
-    if (!entry) return yield* new RequestContextError({ key, reason: "unknown" });
-    const decoded = yield* Effect.try({
-      try: () => entry.decode(value),
-      catch: (cause) => new RequestContextError({ key, reason: "invalid", cause }),
-    });
-    context = Context.add(context, entry.tag, decoded);
-  }
-  return context as Context.Context<never>;
-});
+export const restore = (json: Json): Effect.Effect<Context.Context<never>, RequestContextError> => {
+  if (json === EMPTY_JSON) return Effect.succeed(Context.empty());
+  return Effect.suspend(() => {
+    let context = Context.empty() as Context.Context<unknown>;
+    for (const key in json) {
+      if (!Object.prototype.hasOwnProperty.call(json, key)) continue;
+      const entry = registry.get(key);
+      if (!entry) return Effect.fail(new RequestContextError({ key, reason: "unknown" }));
+      let decoded: unknown;
+      try {
+        decoded = entry.decode(json[key]);
+      } catch (cause) {
+        return Effect.fail(new RequestContextError({ key, reason: "invalid", cause }));
+      }
+      context = Context.add(context, entry.tag, decoded);
+    }
+    return Effect.succeed(context as Context.Context<never>);
+  });
+};
