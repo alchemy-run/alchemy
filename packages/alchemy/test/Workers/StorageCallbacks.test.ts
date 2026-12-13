@@ -114,7 +114,7 @@ describe("storageCallbacks", { tags: ["unit", "local"] }, () => {
     Effect.gen(function* () {
       const { callbacks, alarm, ring } = makeInstance({ transactional: true });
       let runs = 0;
-      let again: Effect.Effect<void, unknown, never> = Effect.void;
+      let again: Effect.Effect<void> = Effect.void;
       const { wake, later } = yield* Effect.gen(function* () {
         const factory = yield* Callbacks;
         const later = yield* factory.make("later", () => Effect.void);
