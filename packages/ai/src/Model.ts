@@ -18,6 +18,12 @@ export interface ModelOptions {
   readonly maxTokens?: number;
   /** Whether the model accepts images. @default false */
   readonly images?: boolean;
+  /**
+   * The LLM's id at its provider (`claude-opus-5-5`). A harness that has the
+   * provider run the model, instead of calling the `LanguageModel` itself,
+   * names the model by it. A provider's Layer sets it.
+   */
+  readonly id?: string;
 }
 
 /**

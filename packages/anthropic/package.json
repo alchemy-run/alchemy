@@ -29,6 +29,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./AI": "./src/AI/index.ts",
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
@@ -39,6 +40,12 @@
         "bun": "./src/index.ts",
         "worker": "./src/index.ts",
         "default": "./lib/index.js"
+      },
+      "./AI": {
+        "types": "./lib/AI/index.d.ts",
+        "bun": "./src/AI/index.ts",
+        "worker": "./src/AI/index.ts",
+        "default": "./lib/AI/index.js"
       },
       "./internal/*": null,
       "./*": {
@@ -60,14 +67,21 @@
     "@distilled.cloud/core": "workspace:*"
   },
   "devDependencies": {
+    "@alchemy.run/ai": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/ai": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@alchemy.run/ai": {
+      "optional": true
+    }
   },
   "alchemy": {
     "contributes": [

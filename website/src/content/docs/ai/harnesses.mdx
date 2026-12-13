@@ -1,6 +1,6 @@
 ---
 title: Choose a harness
-description: A process names no coding agent. Provide Pi.HarnessLive or OpenCode.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
+description: A process names no coding agent. Provide Pi.HarnessLive, OpenCode.HarnessLive or AnthropicAI.HarnessLive where its Layers are provided, and set the model sessions run on with AI.DefaultModel.
 ---
 
 A process says what to do and what to do it with. It never says which coding agent runs it. That is one Layer, `AI.Harness`, provided where the process's other Layers are.
@@ -41,6 +41,32 @@ export const Live = EngineerLive.pipe(
 ```
 
 See [OpenCode](/ai/opencode).
+
+## Run them on Claude Managed Agents
+
+`AnthropicAI.HarnessLive` runs every session as a [Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) session. Anthropic runs the model and the container, so there is no storage to provide and no sandbox:
+
+```typescript title="src/Layers.ts"
+import * as AI from "@alchemy.run/ai";
+import * as AnthropicAI from "@alchemy.run/anthropic/AI";
+import * as Layer from "effect/Layer";
+import { EngineerLive } from "./Engineer.process.ts";
+
+export class Smart extends AI.Model<Smart>()("smart") {}
+
+const SmartLive = AnthropicAI.Model(Smart, { model: "claude-opus-5-5" });
+
+export const Live = EngineerLive.pipe(
+  Layer.provide(
+    Layer.mergeAll(AnthropicAI.HarnessLive, AnthropicAI.CodingTools, AI.DefaultModel(Smart)),
+  ),
+  Layer.provide(SmartLive),
+);
+```
+
+A coding tool such as `AI.Bash` is one Anthropic runs in the session's container. A tool of yours still runs where the process is hosted: when the agent calls it, the session waits, your handler runs with its own bindings, and the result is sent back.
+
+The stack that deploys the host needs `Anthropic.providers()`, and deploys the agent and the environment the sessions reference. MCP servers, code mode and bindings mentioned in prose do not run on this harness yet.
 
 ## Set the default model
 

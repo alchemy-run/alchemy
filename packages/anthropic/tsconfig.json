@@ -19,6 +19,9 @@
     },
     {
       "path": "../alchemy/tsconfig.json"
+    },
+    {
+      "path": "../ai/tsconfig.json"
     }
   ]
 }

@@ -37,13 +37,23 @@ export const CreateSessionHttp = Layer.succeed(
 
     const client: SessionsClient = {
       create: Effect.fn("Anthropic.CreateSession.create")(function* (options) {
-        const { agentVersion, metadata, ...request } = options ?? {};
+        const { agentVersion, metadata, overrides, ...request } = options ?? {};
         const id = yield* agentId;
         return yield* auth.authorize(
           sessions.createSession({
             ...request,
             anthropicBeta: MANAGED_AGENTS_BETA,
-            agent: agentVersion === undefined ? id : { type: "agent", id, version: agentVersion },
+            agent:
+              overrides !== undefined
+                ? {
+                    type: "agent_with_overrides",
+                    id,
+                    ...(agentVersion === undefined ? {} : { version: agentVersion }),
+                    ...overrides,
+                  }
+                : agentVersion === undefined
+                  ? id
+                  : { type: "agent", id, version: agentVersion },
             environment_id: yield* environmentId,
             metadata: { ...metadata, ...(yield* owner) },
           }),
@@ -67,7 +77,7 @@ export const CreateSessionHttp = Layer.succeed(
               anthropicBeta: MANAGED_AGENTS_BETA,
             }),
           )
-          .pipe(Effect.asVoid),
+          .pipe(Effect.map((sent) => sent.data ?? [])),
       events: (sessionId, options) =>
         auth.authorizeStream(
           sessions.listSessionEvents.items({

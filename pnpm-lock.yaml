@@ -10684,6 +10684,9 @@ importers:
         specifier: workspace:*
         version: link:../../submodules/distilled/packages/core
     devDependencies:
+      '@alchemy.run/ai':
+        specifier: workspace:*
+        version: link:../ai
       '@types/bun':
         specifier: 'catalog:'
         version: 1.4.3
@@ -43437,6 +43440,7 @@ snapshots:
 
   '@radix-ui/react-use-effect-event@0.0.5(@types/react@19.3.0)(react@19.3.1)':
     dependencies:
+      '@radix-ui/react-use-layout-effect': 1.1.4(@types/react@19.3.0)(react@19.3.1)
       react: 19.3.1
     optionalDependencies:
       '@types/react': 19.3.0

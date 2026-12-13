@@ -23,7 +23,24 @@ export interface CreateSessionOptions extends Omit<
    * @default the agent's latest version
    */
   agentVersion?: number;
+  /**
+   * What this session runs instead of the agent's own configuration. Each
+   * field given replaces the agent's; the agent is unchanged.
+   */
+  overrides?: SessionOverrides;
 }
+
+/** A session's own model, system prompt, tools, MCP servers and skills, in place of its agent's. */
+export type SessionOverrides = Omit<
+  sessions.BetaManagedAgentsAgentWithOverridesParams,
+  "type" | "id" | "version"
+>;
+
+/** Which of a session's events to read. */
+export type SessionEventsOptions = Pick<
+  sessions.ListSessionEventsRequest,
+  "order" | "types__" | "limit" | "created_at_gte_" | "created_at_gt_"
+>;
 
 /** Start sessions of one agent in one environment, and talk to them. */
 export interface SessionsClient {
@@ -39,15 +56,18 @@ export interface SessionsClient {
   get(
     sessionId: string,
   ): Effect.Effect<Session | undefined, sessions.GetSessionError, RuntimeContext>;
-  /** Sends events to a session: user messages, interrupts, tool results. */
+  /**
+   * Sends events to a session: user messages, interrupts, tool results.
+   * Returns them as the session stored them, each with its id.
+   */
   send(
     sessionId: string,
     events: ReadonlyArray<SessionEventParams>,
-  ): Effect.Effect<void, sessions.SendSessionEventsError, RuntimeContext>;
+  ): Effect.Effect<ReadonlyArray<SessionEvent>, sessions.SendSessionEventsError, RuntimeContext>;
   /** The session's events, oldest first, read page by page as the stream is pulled. */
   events(
     sessionId: string,
-    options?: Pick<sessions.ListSessionEventsRequest, "order" | "types__" | "limit">,
+    options?: SessionEventsOptions,
   ): Stream.Stream<SessionEvent, sessions.ListSessionEventsError, RuntimeContext>;
   /** The sessions this host started, newest first. */
   list(): Stream.Stream<Session, sessions.ListSessionsError, RuntimeContext>;
@@ -106,6 +126,17 @@ export interface SessionsClient {
  * const replies = yield* sessions
  *   .events(sessionId, { types__: ["agent.message"] })
  *   .pipe(Stream.runCollect);
+ * ```
+ *
+ * ### Overriding the agent for one session
+ * **Example:** A session with its own prompt and model
+ * ```typescript
+ * const session = yield* sessions.create({
+ *   overrides: {
+ *     model: "claude-haiku-4-5",
+ *     system: "Answer in one sentence.",
+ *   },
+ * });
  * ```
  *
  * ### Capping what a session spends
