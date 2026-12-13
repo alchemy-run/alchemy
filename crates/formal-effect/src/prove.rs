@@ -3621,6 +3621,13 @@ impl Run<'_> {
             .find(|(name, _)| name == rest)
             .map(|(_, other)| other.clone())
             .ok_or_else(gave_up)?;
+        // There may be no other at all. What a rule held of every other before the step says
+        // something only where there is one: taken of one that is not there, it would be
+        // taken of the instances in hand too, which it says nothing of.
+        if self.choose(2) == 1 {
+            self.generic.push((rest.to_string(), None));
+            return Ok(None);
+        }
         let id = self.name("other.id");
         self.declared.push(format!("(declare-const {id} String)"));
         let (apart, item) = match spec {
