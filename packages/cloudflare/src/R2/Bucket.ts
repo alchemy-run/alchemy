@@ -1724,6 +1724,11 @@ export const ProviderLive = () =>
             jurisdiction: attrs.jurisdiction,
           };
           const previousDomains = new Map(output.domains?.map((domain) => [domain.domain, domain]));
+          const readCors = r2.getBucketCors(scope).pipe(
+            retryMissingBucket,
+            Effect.map(({ rules }) => (rules ?? []).map(toCorsRule)),
+            Effect.catchTag("NoCorsConfiguration", () => Effect.succeed([] as Bucket.CorsRule[])),
+          );
           const configuration = yield* Effect.all(
             {
               domains: r2.listBucketDomainCustoms(scope).pipe(
@@ -1742,13 +1747,7 @@ export const ProviderLive = () =>
                 retryMissingBucket,
                 Effect.map(({ rules }) => (rules ?? []).map(toLifecycleRule)),
               ),
-              cors: r2.getBucketCors(scope).pipe(
-                retryMissingBucket,
-                Effect.map(({ rules }) => (rules ?? []).map(toCorsRule)),
-                Effect.catchTag("NoCorsConfiguration", () =>
-                  Effect.succeed([] as Bucket.CorsRule[]),
-                ),
-              ),
+              cors: readCors,
               publicDomain: r2.listBucketDomainManageds(scope).pipe(
                 retryMissingBucket,
                 Effect.map(({ enabled, domain }) => (enabled ? domain : undefined)),
