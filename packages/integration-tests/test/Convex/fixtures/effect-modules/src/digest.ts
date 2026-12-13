@@ -21,7 +21,4 @@ export const DigestLive = Layer.succeed(
   }),
 );
 
-export class DigestModule extends Convex.Module<DigestModule>()(
-  { main: import.meta.url, functions: [Sha256], runtime: "node" },
-  DigestLive,
-) {}
+export const digest = Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" });

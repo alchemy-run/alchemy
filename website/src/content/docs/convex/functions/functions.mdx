@@ -5,7 +5,7 @@ description: Push your Convex functions and schema on every deploy, with a key t
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
 
-`Convex.Functions` accepts an existing Convex project or a set of Effect modules. Alchemy bundles the code with Rolldown and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
+`Convex.Functions` accepts an existing Convex project or a list of served queries, mutations and actions. Alchemy bundles the code with Rolldown and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
 
 <Timeline
   end={10}
@@ -36,55 +36,52 @@ yield* Convex.Functions("Functions", {
 
 ## Define the app in Alchemy
 
-For an app built with `Convex.Module`, pass the exported module classes and tables directly. For example, given a `MessagesModule` that implements `messages:list` and `messages:add` and a `Messages` table, use the module name as the key.
+Export each implementation from the file that supplies `import.meta.url`. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
 
-```typescript title="alchemy.run.ts"
-yield* Convex.Functions("Functions", {
-  deployment,
-  rootDir: "./packages/backend",
-  modules: { messages: MessagesModule },
-  schema: [Messages],
-});
-```
-
-Alchemy creates the entry points in memory. It reads the source files and installed dependencies from disk. Keep `convex/` and `convex.json` out of this package so there is only one app definition. You can also supply `crons`, `http`, `auth`, `components`, `node` and `bundler` here.
-
-## Mount a local component and an npm component
-
-The audit log owns its entries. Its `LogModule` implements the mutations and queries that can access them. Install `@convex-dev/sharded-counter` in the app package to use a second component from npm.
-
-```typescript title="src/components.ts"
+```typescript title="src/messages.live.ts"
 import * as Convex from "@alchemy.run/convex/Server";
-import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
-import { LogModule } from "./audit/log.live.ts";
-import { Entries } from "./audit/log.ts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { AddMessage, ListMessages, Messages } from "./messages.ts";
 
-export const Audit = Convex.Component("audit", {
-  schema: [Entries],
-  modules: { log: LogModule },
-});
+const AddMessageLive = Layer.succeed(
+  AddMessage,
+  Effect.fn(function* ({ channel, body }) {
+    return yield* Messages.insert({ channel, body });
+  }),
+);
 
-export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
-  from: "@convex-dev/sharded-counter/convex.config",
-});
+const ListMessagesLive = Layer.succeed(
+  ListMessages,
+  Effect.fn(function* ({ channel }) {
+    return yield* Messages.query((q) =>
+      q.withIndex("by_channel", (r) => r.eq("channel", channel)),
+    ).collect;
+  }),
+);
+
+const here = { main: import.meta.url };
+export const add = Convex.serve(AddMessage, AddMessageLive, here);
+export const list = Convex.serve(ListMessages, ListMessagesLive, here);
 ```
 
-Each component declares its mount name. Each scheduled job also has a name, unique within its app or component. You can reorder either list without changing these names.
+List the functions to deploy. You can spread ordinary arrays into the list. A push replaces the deployment's function set, so include every function you want to keep.
 
 ```typescript title="alchemy.run.ts"
 import * as Convex from "@alchemy.run/convex";
 import * as Duration from "effect/Duration";
-import { Audit, Counter } from "./src/components.ts";
-import { AddMessage } from "./src/messages.ts";
+import { Audit } from "./src/audit/component.ts";
+import { auditFunctions } from "./src/audited.ts";
+import { digest } from "./src/digest.ts";
+import { Counter, hitFunctions } from "./src/hits.ts";
+import { AppHttp } from "./src/http.ts";
+import { add, list } from "./src/messages.live.ts";
+import { AddMessage, Messages } from "./src/messages.ts";
 
+// Inside the stack
 yield* Convex.Functions("Functions", {
   deployment,
-  modules: {
-    messages: MessagesModule,
-    digest: DigestModule,
-    audited: AuditedModule,
-    hits: HitsModule,
-  },
+  functions: [add, list, digest, ...auditFunctions, ...hitFunctions],
   schema: [Messages],
   crons: [
     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
@@ -94,12 +91,40 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-Inside a mutation, call the local component with its function declaration and the npm component with its typed reference.
+Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" })`.
+
+## Local and npm components
+
+The audit log owns its table and has its own function list. The counter comes from the `@convex-dev/sharded-counter` package. Each component declares its mount name once. A cron job's name is unique within its app or component.
+
+```typescript title="src/audit/component.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import { logFunctions } from "./log.live.ts";
+import { Entries } from "./log.ts";
+
+export const Audit = Convex.Component("audit", {
+  schema: [Entries],
+  functions: logFunctions,
+});
+```
+
+```typescript title="src/hits.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
+
+export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
+  from: "@convex-dev/sharded-counter/convex.config",
+});
+```
+
+Inside a mutation handler, call the local component with its declaration and the npm component with its typed reference.
 
 ```typescript
 yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
+
+Alchemy builds the entry points in memory and reads the source files and installed dependencies from disk. Keep `convex/` and `convex.json` out of this package. Projects with a hand-written `convex/` folder can keep using `Convex.serve(fn, layer)` with two arguments.
 
 ## How it differs from `convex deploy`
 
@@ -165,4 +190,4 @@ A deployment that can't evaluate the schema gives no table sizes. The deploy the
 
 ## Bind resources from your functions
 
-When your actions bind other resources, pass their Layer as `functions`, and the push sets what those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).
+For a hand-written `convex/` folder, pass the Layer as `functions` when actions bind other resources. With a list of served functions, Alchemy builds the Layers you supplied to `Convex.serve` and sets the variables those bindings need. See [Bind another cloud from an action](/convex/functions/queries-mutations-actions#bind-another-cloud-from-an-action).

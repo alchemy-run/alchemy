@@ -10,8 +10,8 @@ export class InsertRaw extends Convex.Mutation<InsertRaw>()("raw:insert", {
   args: Schema.Struct({ channel: Schema.Number }),
 }) {}
 
-export class RawModule extends Convex.Module<RawModule>()(
-  { main: import.meta.url, functions: [InsertRaw] },
+export const insertRaw = Convex.serve(
+  InsertRaw,
   Layer.succeed(
     InsertRaw,
     Effect.fn(function* ({ channel }) {
@@ -20,4 +20,5 @@ export class RawModule extends Convex.Module<RawModule>()(
       );
     }),
   ),
-) {}
+  { main: import.meta.url },
+);

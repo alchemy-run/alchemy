@@ -26,7 +26,6 @@ export * from "./Component.ts";
 export * from "./CronJob.ts";
 export * from "./Function.ts";
 export * from "./HttpModule.ts";
-export * from "./Module.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export * from "./Functions.ts";

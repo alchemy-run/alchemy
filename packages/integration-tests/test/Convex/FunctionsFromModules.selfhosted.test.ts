@@ -1,7 +1,4 @@
-// `Convex.Functions` deploys an app that it gets by name: `modules` with
-// `Convex.Module` classes, one of the default runtime and one of Node.js, and
-// `schema`, `crons`, `http`, `auth`, `components` and `node`, to a
-// self-hosted backend in Docker.
+// Deploy served functions, routes, schedules and components to a local Convex backend.
 import { createSign, generateKeyPairSync } from "node:crypto";
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
@@ -24,26 +21,26 @@ import * as Schema from "effect/Schema";
 import { findAvailablePort } from "../Docker/Runtime.ts";
 import { BACKEND_IMAGE } from "./aws/support.ts";
 import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
-import { AuditedModule } from "./fixtures/effect-modules/src/audited.ts";
+import { auditFunctions } from "./fixtures/effect-modules/src/audited.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
-import { DigestModule } from "./fixtures/effect-modules/src/digest.ts";
-import { Counter, HitsModule } from "./fixtures/effect-modules/src/hits.ts";
+import { digest } from "./fixtures/effect-modules/src/digest.ts";
+import { Counter, hitFunctions } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
-import { IdentityModule } from "./fixtures/effect-modules/src/identity.ts";
+import { whoami as identityQuery } from "./fixtures/effect-modules/src/identity.ts";
 import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
-import { ImplementsAnotherModule } from "./fixtures/effect-modules/src/invalid.ts";
-import { MarksModule } from "./fixtures/effect-modules/src/marks.ts";
-import { MessagesModule } from "./fixtures/effect-modules/src/messages.live.ts";
+import { missing, anotherList } from "./fixtures/effect-modules/src/invalid.ts";
+import { countMarks } from "./fixtures/effect-modules/src/marks.ts";
+import { messageFunctions } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
-import { NamesModule } from "./fixtures/effect-modules/src/names.ts";
-import { RawModule } from "./fixtures/effect-modules/src/raw.ts";
-import { StatsModule } from "./fixtures/effect-modules/src/stats.ts";
-import { BarrelModule } from "./fixtures/effect-modules/src/variants/barrel.ts";
+import { camelCase as camelCaseAction } from "./fixtures/effect-modules/src/names.ts";
+import { insertRaw as rawMutation } from "./fixtures/effect-modules/src/raw.ts";
+import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
+import { ping } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import {
   DeclaredMessages,
-  DeclaredModule,
+  declaredFunctions,
 } from "./fixtures/effect-modules/src/variants/declared.ts";
-import { AnnotatedModule } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
+import { annotated } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
@@ -64,7 +61,7 @@ const INSTANCE_SECRET = Redacted.make(
 
 type Push = Pick<
   Convex.FunctionsDeclaration,
-  | "modules"
+  | "functions"
   | "schema"
   | "crons"
   | "http"
@@ -78,7 +75,7 @@ type Push = Pick<
 
 /** A default-runtime module, a Node.js module, a module in a folder, and the table. */
 const APP = {
-  modules: { messages: MessagesModule, digest: DigestModule, "stats/channels": StatsModule },
+  functions: [...messageFunctions, digest, countMessages],
   schema: [Messages],
 } satisfies Push;
 
@@ -203,6 +200,19 @@ test.provider(
         count: 1,
       });
 
+      // The second implementation's Layer also provides the mutation. Deploy only
+      // its query from a different source file and keep the same public path.
+      yield* stack.deploy(app("both", backend, { functions: [anotherList], schema: [Messages] }));
+      expect((yield* listed(backend, "rolldown")).map((row) => row.body)).toEqual(["hello"]);
+      const removed = yield* Effect.tryPromise(() =>
+        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, {
+          channel: "rolldown",
+          body: "gone",
+        }),
+      ).pipe(Effect.exit);
+      expect(Exit.isFailure(removed) ? Cause.pretty(removed.cause) : "").toContain(
+        "Could not find public function for 'messages:add'",
+      );
       yield* stack.destroy();
     }),
   options,
@@ -219,7 +229,7 @@ test.provider(
       yield* stack.deploy(
         app("root", backend, {
           ...APP,
-          modules: { ...APP.modules, barrel: BarrelModule, annotated: AnnotatedModule },
+          functions: [...APP.functions, ping, annotated],
         }),
       );
       const client = new ConvexHttpClient(backend.url);
@@ -259,7 +269,7 @@ test.provider(
         const prefix = `${revision}> `;
         yield* stack.deploy(
           app("declared", backend, {
-            modules: { messages: DeclaredModule },
+            functions: declaredFunctions,
             schema: [DeclaredMessages],
             env: { MESSAGE_PREFIX: prefix },
           }),
@@ -356,7 +366,7 @@ test.provider(
       yield* ready(backend);
       expect(yield* activeSchema(backend)).toBe(null);
 
-      const withRaw = { ...APP, modules: { ...APP.modules, raw: RawModule } };
+      const withRaw = { ...APP, functions: [...APP.functions, rawMutation] };
       yield* stack.deploy(app("schema", backend, withRaw));
       // The query of `messages:list` reads by the index `by_channel`.
       expect((yield* exercise(backend, "schema-modules")).bodies).toEqual(["hello"]);
@@ -374,7 +384,7 @@ test.provider(
 
       // Without a schema the same write passes. Then the schema comes back,
       // and the backend refuses the push for the document that is there.
-      yield* stack.deploy(app("schema", backend, { modules: { raw: RawModule } }));
+      yield* stack.deploy(app("schema", backend, { functions: [rawMutation] }));
       expect(yield* activeSchema(backend)).toBe(null);
       expect(yield* insertRaw(backend)).toBe(null);
       const exit = yield* stack.deploy(app("schema", backend, withRaw)).pipe(Effect.exit);
@@ -461,7 +471,7 @@ test.provider(
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      // Written next to `modules` it is a type error. So the props reach the
+      // Written next to `functions` it is a type error. So the props reach the
       // resource by a type that does not know the modules.
       const push: Push = { ...APP, crons: UnknownFunction };
       const exit = yield* stack
@@ -471,7 +481,7 @@ test.provider(
       const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
       expect(message).toContain("InvalidConvexProject");
       expect(message).toContain(
-        'The cron job "haunt" runs "ghost:run", and no module in `modules` lists that function.',
+        'The cron job "haunt" runs "ghost:run", which is missing from `functions`.',
       );
       yield* stack.destroy();
     }),
@@ -479,41 +489,32 @@ test.provider(
 );
 
 test.provider(
-  "a Layer that implements a function of another module, and an HTTP class in `modules`, stop the deploy",
+  "a missing implementation or HTTP class in the function list fails before a push",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      // The Layer is built at deploy, so the fault is found before any push.
       const exit = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid", {
             backend: NOWHERE,
-            modules: { messages: ImplementsAnotherModule },
+            functions: [missing],
           }),
         )
         .pipe(Effect.exit);
-      expect(Exit.isFailure(exit)).toBe(true);
-      const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      expect(message).toContain("InvalidConvexProject");
-      expect(message).toContain(
-        'The Layer of the module "messages" implements "stats:count", which the module does not list.',
+      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
+        'The Layer for "messages:add" does not implement that function.',
       );
-
-      // The types refuse it, and a deploy without type check refuses it too.
       const routes = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid", {
             backend: NOWHERE,
-            modules: {
-              messages: MessagesModule,
-              // @ts-expect-error the HTTP class is not a module of functions
-              routes: AppHttp,
-            },
+            // @ts-expect-error HTTP routes are separate from queries, mutations and actions
+            functions: [AppHttp],
           }),
         )
         .pipe(Effect.exit);
       expect(Exit.isFailure(routes) ? Cause.pretty(routes.cause) : "").toContain(
-        '`modules` holds under "routes" a class that is not made with `Convex.Module`. Pass the HTTP routes as `http`.',
+        "Each entry in `functions` must be an export of Convex.serve",
       );
       yield* stack.destroy();
     }),
@@ -567,7 +568,7 @@ test.provider(
       const push =
         (issuer: string, env: Record<string, string>) =>
         (containerId: Output.Output<string>): Push => ({
-          modules: { identity: IdentityModule },
+          functions: [identityQuery],
           auth: {
             providers: [
               {
@@ -640,13 +641,13 @@ test.provider(
 
       yield* stack.deploy(
         app("external", backend, {
-          modules: { names: NamesModule },
+          functions: [camelCaseAction],
           node: { externalPackages: ["camelcase"] },
         }),
       );
       expect(yield* camelCase).toBe("externalPackagesWork");
 
-      yield* stack.deploy(app("external", backend, { modules: { names: NamesModule } }));
+      yield* stack.deploy(app("external", backend, { functions: [camelCaseAction] }));
       expect(yield* camelCase).toBe("externalPackagesWork");
       yield* stack.destroy();
     }),
@@ -664,7 +665,7 @@ test.provider(
 
       yield* stack.deploy(
         app("components", backend, {
-          modules: { hits: HitsModule },
+          functions: hitFunctions,
           components: [Counter],
         }),
       );
@@ -689,7 +690,7 @@ test.provider(
 
       // A push without the component passes: no module says which components
       // it calls. The function then fails when it is called.
-      yield* stack.deploy(app("components", backend, { modules: { hits: HitsModule } }));
+      yield* stack.deploy(app("components", backend, { functions: hitFunctions }));
       const unmounted = yield* hit("home").pipe(Effect.flip);
       expect(unmounted).toContain("shardedCounter");
       yield* stack.destroy();
@@ -745,7 +746,7 @@ test.provider(
       for (const [index, revision] of REVISIONS.entries()) {
         yield* stack.deploy(
           app("local-component", backend, {
-            modules: { audited: AuditedModule, identity: IdentityModule },
+            functions: [...auditFunctions, identityQuery],
             components: [Audit],
             auth: {
               providers: [
@@ -815,13 +816,7 @@ test.provider(
           schema: [Messages],
           crons: AppCrons,
           http: AppHttp,
-          modules: {
-            messages: MessagesModule,
-            digest: DigestModule,
-            audited: AuditedModule,
-            marks: MarksModule,
-            hits: HitsModule,
-          },
+          functions: [...messageFunctions, digest, ...auditFunctions, countMarks, ...hitFunctions],
           components: [Audit, AuditWithJob, Counter],
         }),
       );
@@ -856,7 +851,7 @@ test.provider(
       }
       const plan = yield* stack.plan(
         app("mixed-components", backend, {
-          modules: { hits: HitsModule },
+          functions: hitFunctions,
           components: [Counter],
         }),
       );
@@ -884,7 +879,7 @@ test.provider(
         .deploy(
           Convex.Functions("Functions-invalid-component", {
             backend: NOWHERE,
-            components: [Convex.Component("bound", { modules: { messages: DeclaredModule } })],
+            components: [Convex.Component("bound", { functions: declaredFunctions })],
           }),
         )
         .pipe(
@@ -895,14 +890,14 @@ test.provider(
           Effect.exit,
         );
       expect(Exit.isFailure(bound) ? Cause.pretty(bound.cause) : "").toContain(
-        'The Layer of the module "messages" of the component "bound" reads `Config` or binds a resource at deploy (MESSAGE_PREFIX).',
+        'The Layer for "messages:list" of the component "bound" reads `Config` or binds a resource at deploy (MESSAGE_PREFIX).',
       );
 
       const node = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-component", {
             backend: NOWHERE,
-            components: [Convex.Component("names", { modules: { names: NamesModule } })],
+            components: [Convex.Component("names", { functions: [camelCaseAction] })],
           }),
         )
         .pipe(Effect.exit);

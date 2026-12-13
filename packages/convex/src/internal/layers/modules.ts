@@ -1,13 +1,7 @@
 /**
- * An app without a `convex/` folder, given to `Convex.Functions` by name:
- * `modules` holds the `Convex.Module` classes, each a file of functions under
- * the name of its module, and `schema`, `crons`, `http`, `auth` and
- * `components` hold what Convex has one time.
- * A class names its own file, so the bundle of a module holds only that
- * file's code. The schema, the jobs, the auth config and the components are
- * data: their modules are written from it, and import no file of the app.
- * A component that the app defines holds `modules`, `schema` and `crons` of
- * its own, and gets its own virtual entries.
+ * Build the Convex entry points for a list of served functions. A function's
+ * path determines its Convex module. Its source export determines what to
+ * bundle. Components have their own paths, tables and schedules.
  */
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -16,8 +10,8 @@ import { type AuthConfig, type AuthValue, isEnvironmentVariable } from "../../Au
 import type { AnyLocalComponent, Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
-import type { AnyHttpModule } from "../../HttpModule.ts";
-import { type AnyFunctionModule, isModule, type ModuleBase } from "../../Module.ts";
+import { type AnyHttpModule, isHttpModule } from "../../HttpModule.ts";
+import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
 import { schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import {
@@ -29,18 +23,19 @@ import {
   splitPath,
 } from "./glue.ts";
 
-/** A class with a file of its own: a module of functions, or the HTTP routes. */
-export type AnyModule = AnyFunctionModule | AnyHttpModule;
+/** An exported implementation and the declaration it serves. */
+export interface FunctionSpec {
+  readonly path: string;
+  readonly kind: FunctionKind;
+  readonly main: string;
+  readonly name: string;
+}
 
 export interface ModuleSpec {
-  /** The module part of the function paths, such as `messages`. */
+  /** The prefix before the colon, such as `stats/channels`. */
   readonly module: string;
-  /** The file that exports the class, as an absolute real path. */
-  readonly main: string;
-  /** The export of `main` that holds the class. */
-  readonly name: string;
   readonly node: boolean;
-  readonly functions: ReadonlyArray<{ readonly path: string; readonly kind: FunctionKind }>;
+  readonly functions: ReadonlyArray<FunctionSpec>;
 }
 
 /** Where the class of the HTTP routes is. */
@@ -119,17 +114,15 @@ export interface AppSpec extends PartSpec {
   readonly bundler?: BundlerOptions;
 }
 
-export interface ModuleInput {
-  /** The name of the Convex module: the key of the class in `modules`. */
-  readonly name: string;
-  readonly module: AnyFunctionModule;
-  /** The function paths that the built Layer of the module implements. */
+export interface FunctionInput {
+  readonly served: ServedFunction;
+  /** Function paths provided by this implementation's Layer at deploy. */
   readonly implemented: ReadonlyArray<string>;
 }
 
-/** The files of functions, the tables and the jobs of the app or of a component. */
+/** The functions, tables and jobs of the app or a local component. */
 export interface PartInput {
-  readonly modules: ReadonlyArray<ModuleInput>;
+  readonly functions: ReadonlyArray<FunctionInput>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
   readonly crons?: ReadonlyArray<CronJob> | undefined;
 }
@@ -189,51 +182,33 @@ export const packageDirOf = Effect.fn(function* (file: string) {
   });
 });
 
-/** What tells one module of functions from another: the paths that it lists. */
-const pathsOf = (module: AnyFunctionModule) =>
-  module.functions
-    .map((fn) => fn.path)
-    .toSorted()
-    .join("\n");
-
-/** Whether `value` is a class with a file of its own. */
-export const isAnyModule = (value: unknown): value is AnyModule => isModule(value);
-
-/**
- * Checks the modules against each other and against what their Layers
- * implement, finds the export name of each class in its `main`, and turns
- * the tables and the jobs into data. Every mismatch fails and names the
- * function.
- */
+/** Check paths and implementations, locate their exports, and keep only plain data in state. */
 export const describeModules = Effect.fn(function* (app: AppInput) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
-    app.modules.length === 0 &&
+    app.functions.length === 0 &&
     [app.schema, app.crons, app.http, app.auth, app.components].every((prop) => prop === undefined)
   ) {
     return yield* invalid(
-      "modules",
-      "`modules` is empty, and there is no `schema`, `crons`, `http`, `auth` or `components`. Pass at least one `Convex.Module` class.",
+      "functions",
+      "`functions` is empty. Supply a served function, schema, cron jobs, HTTP routes, auth or components.",
     );
   }
 
-  /** The file of a class, its export name, and a check that no code for Node.js shares the file with the default runtime. */
-  const placed: Array<{ readonly label: string; readonly file: string; readonly node: boolean }> =
-    [];
+  // Different runtimes cannot safely share a source file, even across components.
+  const placed = new Map<string, { label: string; node: boolean }>();
   const place = Effect.fn(function* (
-    module: ModuleBase,
+    main: string,
     label: string,
     node: boolean,
-    // By what the class says, not by identity: a file can be evaluated two times.
-    same: (other: AnyModule) => boolean,
+    target: ServedFunction | AnyHttpModule,
   ) {
-    const { main } = module;
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
     const missing = () =>
       invalid(
         main,
-        `The main entry of ${label} is ${main}, which is not a file. Pass main: import.meta.url in the file that exports the class.`,
+        `The main entry of ${label} is ${main}, which is not a file. Pass main: import.meta.url in the file that exports it.`,
       );
     const url = main.startsWith("file:")
       ? URL.parse(main)
@@ -243,14 +218,14 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const real = yield* fs.realPath(file).pipe(Effect.mapError(missing));
     const stat = yield* fs.stat(real).pipe(Effect.mapError(missing));
     if (stat.type !== "File") return yield* missing();
-    const sibling = placed.find((other) => other.file === real && other.node !== node);
-    if (sibling !== undefined) {
+    const sibling = placed.get(real);
+    if (sibling !== undefined && sibling.node !== node) {
       return yield* invalid(
         main,
         `The file ${real} holds ${sibling.label} and ${label}, and only one of them runs in Node.js. The bundle of a module holds its whole file, so the code for Node.js would reach the default runtime. Move the Node.js module to a file of its own.`,
       );
     }
-    placed.push({ label, file: real, node });
+    placed.set(real, { label, node });
     const exports: Readonly<Record<string, unknown>> = yield* Effect.tryPromise({
       try: () => import(url.href),
       catch: () =>
@@ -259,14 +234,29 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `Cannot import ${file} to discover the export of ${label}. Check its imports and module initialization.`,
         ),
     });
-    const names = Object.entries(exports).flatMap(([exportName, value]) =>
-      isAnyModule(value) && same(value) ? [exportName] : [],
-    );
-    const [exportName] = names;
-    if (exportName === undefined || names.length > 1) {
+    const entries = Object.entries(exports);
+    const exact = entries.filter(([, value]) => value === target);
+    // A loader can evaluate the file again. Only use an unambiguous match.
+    const matches =
+      exact.length > 0
+        ? exact
+        : entries.filter(([, value]) => {
+            if (isHttpModule(target)) return isHttpModule(value);
+            if (!isServedFunction(value)) return false;
+            const left = target[FunctionSource];
+            const right = value[FunctionSource];
+            return (
+              left.fn.path === right.fn.path &&
+              left.fn.kind === right.fn.kind &&
+              left.fn.internal === right.fn.internal &&
+              left.runtime === right.runtime
+            );
+          });
+    const exportName = matches[0]?.[0];
+    if (matches.length !== 1 || exportName === undefined || !IDENTIFIER.test(exportName)) {
       return yield* invalid(
         main,
-        `${file} must export the class of ${label} one time, and it exports it ${names.length} times. Pass \`main: import.meta.url\` in the file that exports the class.`,
+        `${file} must export ${label} once under a valid identifier. Found ${matches.length} matches. Pass main: import.meta.url in the file that exports it.`,
       );
     }
     return { main: real, name: exportName };
@@ -291,100 +281,68 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const owner = component === undefined ? "" : ` of the component "${component}"`;
     const at = (prop: string) =>
       component === undefined ? prop : `components.${component}.${prop}`;
-    const listedBy = new Map<string, string>();
     const kindOf = new Map<string, FunctionKind>();
-    for (const { name, module } of part.modules) {
-      const { main } = module;
-      if (!isModuleName(name)) {
+    const groups = new Map<string, { node: boolean; functions: Array<FunctionSpec> }>();
+    for (const { served, implemented } of part.functions) {
+      const { main, fn, runtime } = served[FunctionSource];
+      const { module, name } = splitPath(fn.path);
+      const label = `the module "${module}"${owner}`;
+      if (!fn.path.includes(":") || !IDENTIFIER.test(name)) {
         return yield* invalid(
           main,
-          `"${name}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated, _deps or a path ending in /schema.`,
+          `Invalid function path "${fn.path}"${owner}. Use "module:export" with an identifier after the colon.`,
         );
       }
-      for (const fn of module.functions) {
-        listedBy.set(fn.path, name);
-        kindOf.set(fn.path, fn.kind);
+      if (!isModuleName(module)) {
+        return yield* invalid(
+          main,
+          `"${module}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated, _deps or a path ending in /schema.`,
+        );
       }
-    }
-
-    const modules: Array<ModuleSpec> = [];
-    for (const { name, module, implemented } of part.modules) {
-      const { main } = module;
-      const label = `the module "${name}"${owner}`;
-      const node = module.runtime === "node";
+      if (kindOf.has(fn.path)) {
+        return yield* invalid(
+          at("functions"),
+          `Duplicate function "${fn.path}"${owner}. List each path once.`,
+        );
+      }
+      kindOf.set(fn.path, fn.kind);
+      if (!implemented.includes(fn.path)) {
+        return yield* invalid(
+          main,
+          `The Layer for "${fn.path}"${owner} does not implement that function.`,
+        );
+      }
+      const node = runtime === "node";
       if (node && component !== undefined) {
         return yield* invalid(
           main,
-          `${label} runs in Node.js, and Convex runs no Node.js code in a component. Remove \`runtime: "node"\`, or move the module to the app.`,
+          `${label} runs in Node.js, and Convex runs no Node.js code in a component. Move the action to the app.`,
         );
       }
-      const listed = new Set<string>();
-      for (const fn of module.functions) {
-        const path = splitPath(fn.path);
-        if (!fn.path.includes(":") || path.module !== name) {
-          return yield* invalid(
-            main,
-            `The module "${name}"${owner} lists "${fn.path}", but that path does not start with "${name}:". A module serves only the paths that start with its name in \`modules\`.`,
-          );
-        }
-        if (!IDENTIFIER.test(path.name)) {
-          return yield* invalid(
-            main,
-            `"${fn.path}" cannot be a function of a generated module: the part after the colon must be an identifier.`,
-          );
-        }
-        if (listed.has(fn.path)) {
-          return yield* invalid(main, `The module "${name}"${owner} lists "${fn.path}" two times.`);
-        }
-        listed.add(fn.path);
-      }
-      for (const path of implemented) {
-        if (listed.has(path)) continue;
-        const lister = listedBy.get(path);
+      if (node && fn.kind !== "action") {
         return yield* invalid(
           main,
-          `The Layer of the module "${name}"${owner} implements "${path}", which the module does not list. ${
-            lister !== undefined
-              ? `The module "${lister}" lists it, and a path can be served by one module only.`
-              : splitPath(path).module === name
-                ? "Add its declaration to `functions`."
-                : `Its path names the module "${splitPath(path).module}": give that module its own \`Convex.Module\` class.`
-          }`,
+          `"${fn.path}" is a ${fn.kind}. Convex runs only actions in Node.js.`,
         );
       }
-      const missing = [...listed].filter((path) => !implemented.includes(path));
-      if (missing.length > 0) {
+      const group = groups.get(module) ?? { node, functions: [] };
+      if (group.node !== node) {
         return yield* invalid(
           main,
-          `The module "${name}"${owner} lists functions that its Layer does not implement: ${missing.join(", ")}.`,
+          `Functions in ${label} must use the same runtime. Move "${fn.path}" to another module path.`,
         );
       }
-      if (listed.size === 0) {
-        return yield* invalid(main, `The module "${name}"${owner} lists no function.`);
-      }
-      const notActions = module.functions.filter((fn) => fn.kind !== "action");
-      if (node && notActions.length > 0) {
-        return yield* invalid(
-          main,
-          `The module "${name}" runs in Node.js, where Convex runs only actions. These are not actions: ${notActions.map((fn) => `${fn.path} (${fn.kind})`).join(", ")}. Move them to a module of the default runtime.`,
-        );
-      }
-      const where = yield* place(
-        module,
-        label,
-        node,
-        (other) => other.kind === "functions" && pathsOf(other) === pathsOf(module),
-      );
-      modules.push({
-        module: name,
-        ...where,
-        node,
-        functions: module.functions
-          .map((fn) => ({ path: fn.path, kind: fn.kind }))
-          .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
-      });
+      const where = yield* place(main, `function "${fn.path}"${owner}`, node, served);
+      group.functions.push({ path: fn.path, kind: fn.kind, ...where });
+      groups.set(module, group);
+    }
+    const modules: Array<ModuleSpec> = [];
+    for (const [module, { node, functions }] of groups) {
+      functions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      modules.push({ module, node, functions });
     }
 
+    modules.sort((a, b) => (a.module < b.module ? -1 : a.module > b.module ? 1 : 0));
     let schema: PartSpec["schema"];
     if (part.schema !== undefined) {
       const tables = part.schema;
@@ -407,11 +365,11 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       for (const { name, function: fn } of part.crons) {
         const { path } = fn;
         const kind = kindOf.get(path);
-        // The types of `crons` say the same when `modules` is written next to it.
+        // The types of `crons` say the same when `functions` is written next to it.
         if (kind === undefined) {
           return yield* invalid(
             at("crons"),
-            `The cron job "${name}"${owner} runs "${path}", and no module in \`modules\`${owner} lists that function. Add the module that serves it to \`modules\`.`,
+            `The cron job "${name}"${owner} runs "${path}", which is missing from \`functions\`${owner}.`,
           );
         }
         // The type of `Convex.cronJob` says the same for a declaration.
@@ -440,7 +398,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   const http =
     app.http === undefined
       ? undefined
-      : yield* place(app.http, "the HTTP module", false, (other) => other.kind === "http");
+      : yield* place(app.http.main, "the HTTP module", false, app.http);
 
   const components: Array<ComponentSpec> = [];
   const mountNames = new Set<string>();
@@ -461,10 +419,10 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `"${name}" cannot be the name of a component: use letters, digits and _.`,
         );
       }
-      if (input.part.modules.length === 0) {
+      if (input.part.functions.length === 0) {
         return yield* invalid(
-          `components.${name}.modules`,
-          `The component "${name}" has no module. Pass at least one \`Convex.Module\` class in its \`modules\`.`,
+          `components.${name}.functions`,
+          `The component "${name}" has no functions. List at least one served function.`,
         );
       }
       components.push({ name, ...(yield* describePart(input.part, name)) });
@@ -474,7 +432,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     if (from.startsWith(".") || from.startsWith("/")) {
       return yield* invalid(
         "components",
-        `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`modules\` and \`schema\` to \`Convex.Component\`.`,
+        `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`functions\` and \`schema\` to \`Convex.Component\`.`,
       );
     }
     components.push({ name, from });
@@ -499,18 +457,6 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
 
 /** The name of a component: letters, digits and `_`, as Convex asks. */
 const COMPONENT_NAME = /^[A-Za-z0-9_]+$/;
-
-/** The files that `spec` was read from, for a message. */
-export const sourceOf = (spec: AppSpec) =>
-  [
-    ...spec.modules,
-    spec.http,
-    ...(spec.components ?? []).flatMap((component) =>
-      isLocalSpec(component) ? component.modules : [],
-    ),
-  ]
-    .flatMap((module) => (module === undefined ? [] : [module.main]))
-    .join(", ");
 
 /** How a builder names the files that a generated module imports. */
 export interface GlueImports {
@@ -713,7 +659,7 @@ const imported = (name: string, local: string) =>
 
 /**
  * The modules of functions, the schema and the jobs of the app or of a
- * component. A module of a class imports only the file of that class.
+ * component. Only listed functions become exports of the generated module.
  * `importPath` gives the import specifier of `target`, seen from the
  * generated module `module`.
  */
@@ -722,20 +668,12 @@ const partGlue = (
   importPath: (module: string, target: string) => string,
 ): ReadonlyArray<GlueModule> => {
   const modules = spec.modules.map((module): GlueModule => {
-    const exports = module.functions.map((fn) => splitPath(fn.path).name);
-    const taken = new Set([...exports, ...exports.map((_, index) => `served${index}`)]);
-    const local = localName(module.name, taken);
-    const lines = [
-      `import ${imported(module.name, local)} from ${JSON.stringify(importPath(module.module, module.main))};`,
-      ``,
-      ...exports.map((name, index) =>
-        isBindingName(name)
-          ? `export const ${name} = ${local}.serve(${JSON.stringify(name)});`
-          : `const served${index} = ${local}.serve(${JSON.stringify(name)});\nexport { served${index} as ${name} };`,
-      ),
-      ``,
-    ];
-    return { module: module.module, node: module.node, text: lines.join("\n") };
+    const lines = module.functions.map((fn) => {
+      const name = splitPath(fn.path).name;
+      const file = JSON.stringify(importPath(module.module, fn.main));
+      return `export { ${fn.name === name ? name : `${fn.name} as ${name}`} } from ${file};`;
+    });
+    return { module: module.module, node: module.node, text: [...lines, ""].join("\n") };
   });
   return [
     ...modules,

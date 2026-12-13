@@ -20,10 +20,7 @@ const AnnotatedLive = Layer.succeed(
   }),
 );
 
-export class AnnotatedModule extends Convex.Module<AnnotatedModule>()(
-  { main: import.meta.url, functions: [Hello] },
-  AnnotatedLive,
-) {}
+export const annotated = Convex.serve(Hello, AnnotatedLive, { main: import.meta.url });
 
 export default /* @__PURE__ */ Alchemy.Stack(
   "ModuleAndAnnotatedStack",
@@ -31,7 +28,7 @@ export default /* @__PURE__ */ Alchemy.Stack(
   /* @__PURE__ */ Effect.gen(function* () {
     const functions = yield* Convex.Functions("Functions", {
       backend: { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") },
-      modules: { annotated: AnnotatedModule },
+      functions: [annotated],
     });
     return { url: functions.url };
   }),

@@ -18,10 +18,7 @@ const StackedLive = Layer.succeed(
   }),
 );
 
-export class StackedModule extends Convex.Module<StackedModule>()(
-  { main: import.meta.url, functions: [Hello] },
-  StackedLive,
-) {}
+export const stacked = Convex.serve(Hello, StackedLive, { main: import.meta.url });
 
 export default Alchemy.Stack(
   "ModuleAndStack",
@@ -29,7 +26,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const functions = yield* Convex.Functions("Functions", {
       backend: { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") },
-      modules: { stacked: StackedModule },
+      functions: [stacked],
     });
     return { url: functions.url };
   }),

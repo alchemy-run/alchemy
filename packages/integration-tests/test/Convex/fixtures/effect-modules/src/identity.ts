@@ -10,8 +10,8 @@ export class Whoami extends Convex.Query<Whoami>()("identity:whoami", {
   returns: Schema.NullOr(Schema.Struct({ subject: Schema.String, issuer: Schema.String })),
 }) {}
 
-export class IdentityModule extends Convex.Module<IdentityModule>()(
-  { main: import.meta.url, functions: [Whoami] },
+export const whoami = Convex.serve(
+  Whoami,
   Layer.succeed(
     Whoami,
     Effect.fn(function* () {
@@ -22,4 +22,5 @@ export class IdentityModule extends Convex.Module<IdentityModule>()(
       });
     }),
   ),
-) {}
+  { main: import.meta.url },
+);

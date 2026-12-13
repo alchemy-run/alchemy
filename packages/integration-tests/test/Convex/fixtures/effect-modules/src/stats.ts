@@ -21,7 +21,4 @@ const StatsLive = Layer.succeed(
   }),
 );
 
-export class StatsModule extends Convex.Module<StatsModule>()(
-  { main: import.meta.url, functions: [CountMessages] },
-  StatsLive,
-) {}
+export const countMessages = Convex.serve(CountMessages, StatsLive, { main: import.meta.url });

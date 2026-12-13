@@ -156,6 +156,40 @@ const toThrown = (fn: FunctionDeclaration, cause: Cause.Cause<unknown>) =>
     return new Error(Cause.pretty(cause));
   });
 
+type Declaration = FunctionDeclaration & Context.Key<any, any>;
+type Implementation<F extends Declaration> = Layer.Layer<
+  F["Identifier"],
+  ConfigError,
+  DeclarationServices
+>;
+
+export interface ServeOptions {
+  /** Pass `import.meta.url` in the file that exports the served function. */
+  readonly main: string;
+  /** Node.js runs actions only. Keep Node.js code in a separate source file. */
+  readonly runtime?: "default" | "node";
+}
+
+/** @internal */
+export const FunctionSource = Symbol.for("@alchemy.run/convex/FunctionSource");
+
+/** A registered function that Alchemy can locate and bundle for a direct push. */
+export interface ServedFunction<F extends FunctionDeclaration = FunctionDeclaration> {
+  readonly [FunctionSource]: ServeOptions & {
+    readonly fn: F;
+    readonly layer: Layer.Layer<any, ConfigError, DeclarationServices>;
+  };
+}
+
+/** The declarations in a list of served functions, including their literal paths. */
+export type DeclarationsOf<Fns extends ReadonlyArray<ServedFunction>> =
+  Fns[number][typeof FunctionSource]["fn"];
+
+/** @internal */
+export const isServedFunction = (value: unknown): value is ServedFunction =>
+  (typeof value === "function" || (typeof value === "object" && value !== null)) &&
+  FunctionSource in value;
+
 /**
  * Register a declared function with Convex, implemented by `layer`. Export
  * it from a file in `convex/` under the declaration's path: `messages:list`
@@ -179,13 +213,33 @@ const toThrown = (fn: FunctionDeclaration, cause: Cause.Cause<unknown>) =>
  * export const add = Convex.serve(AddMessage, MessagesLive);
  * ```
  *
+ * ### Deploying without a functions folder
+ * Export each function from its source file. List the exports in `functions`
+ * of `Convex.Functions`. The declaration gives the deployed path, so the
+ * TypeScript export may have a different name.
+ *
+ * **Example:** `src/messages.live.ts`
+ * ```typescript
+ * const here = { main: import.meta.url };
+ * export const add = Convex.serve(AddMessage, AddMessageLive, here);
+ * export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+ * export const messageFunctions = [add, list] as const;
+ * ```
+ *
  * @primitive
  * @product Functions
  */
-export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
+export function serve<F extends Declaration>(fn: F, layer: Implementation<F>): Served<F>;
+export function serve<F extends Declaration>(
   fn: F,
-  layer: Layer.Layer<F["Identifier"], ConfigError, DeclarationServices>,
-): Served<F> => {
+  layer: Implementation<F>,
+  options: ServeOptions,
+): Served<F> & ServedFunction<F>;
+export function serve<F extends Declaration>(
+  fn: F,
+  layer: Implementation<F>,
+  options?: ServeOptions,
+): Served<F> {
   // Built once per isolate, on first use: it reads the deployment's variables.
   let provided: Layer.Layer<F["Identifier"], ConfigError, never> | undefined;
   const program = (ctx: AnyCtx, rawArgs: unknown) =>
@@ -223,7 +277,7 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
     throw await Effect.runPromise(toThrown(fn, exit.cause));
   };
 
-  return register(
+  const registered = register(
     fn.kind,
     fn.internal,
   )({
@@ -231,4 +285,8 @@ export const serve = <F extends FunctionDeclaration & Context.Key<any, any>>(
     ...(fn.returns === undefined ? {} : { returns: validator(fn.returns) }),
     handler,
   } as never) as unknown as Served<F>;
-};
+  if (options !== undefined) {
+    Object.defineProperty(registered, FunctionSource, { value: { ...options, fn, layer } });
+  }
+  return registered;
+}

@@ -22,7 +22,7 @@ export const refuseHandWritten = Effect.fn(function* (rootDir: string) {
     if (yield* fs.exists(found)) {
       return yield* new InvalidConvexProject({
         path: found,
-        message: `${found} exists, and \`modules\` and the other props of the app stand for the functions folder. They do not read it. Remove it, or remove those props to push the folder as it is.`,
+        message: `${found} exists, and the declared functions supply the contents of the functions folder. Remove it, or remove those props to push the folder as it is.`,
       });
     }
   }

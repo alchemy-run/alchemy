@@ -12,8 +12,8 @@ export class CountMarks extends Convex.Query<CountMarks>()("marks:count", {
   returns: Schema.Number,
 }) {}
 
-export class MarksModule extends Convex.Module<MarksModule>()(
-  { main: import.meta.url, functions: [CountMarks] },
+export const countMarks = Convex.serve(
+  CountMarks,
   Layer.succeed(
     CountMarks,
     Effect.fn(function* () {
@@ -21,4 +21,5 @@ export class MarksModule extends Convex.Module<MarksModule>()(
       return entries.filter((entry) => entry.action === "mark").length;
     }),
   ),
-) {}
+  { main: import.meta.url },
+);

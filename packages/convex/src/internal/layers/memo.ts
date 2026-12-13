@@ -2,10 +2,10 @@ import { sha256 } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { type AppSpec, isLocalSpec } from "./modules.ts";
+import { type AppSpec, isLocalSpec, type ModuleSpec } from "./modules.ts";
 
 /**
- * A class can live in a sibling package outside the directory the resource
+ * An implementation can live in a sibling package outside the directory the resource
  * hashes. Include its source in the decision to push. Keep checkout paths
  * out of the hash, while leaving the real paths available to the bundler.
  */
@@ -22,14 +22,16 @@ export const moduleInputs = Effect.fn(function* (rootDir: string, app: AppSpec) 
       Effect.map((digest) => ({ ...portable, digest })),
     );
   };
+  const moduleSource = (module: ModuleSpec) =>
+    Effect.map(Effect.forEach(module.functions, source), (functions) => ({ ...module, functions }));
   return {
     ...app,
-    modules: yield* Effect.forEach(app.modules, source),
+    modules: yield* Effect.forEach(app.modules, moduleSource),
     http: app.http === undefined ? undefined : yield* source(app.http),
     components: yield* Effect.forEach(app.components ?? [], (part) =>
       Effect.gen(function* () {
         if (!isLocalSpec(part)) return part;
-        return { ...part, modules: yield* Effect.forEach(part.modules, source) };
+        return { ...part, modules: yield* Effect.forEach(part.modules, moduleSource) };
       }),
     ),
   };

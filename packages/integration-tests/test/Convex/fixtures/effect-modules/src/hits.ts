@@ -42,7 +42,8 @@ const HitsLive = Layer.mergeAll(
   ),
 );
 
-export class HitsModule extends Convex.Module<HitsModule>()(
-  { main: import.meta.url, functions: [Hit, CountHits] },
-  HitsLive,
-) {}
+const here = { main: import.meta.url };
+export const hit = Convex.serve(Hit, HitsLive, here);
+export const count = Convex.serve(CountHits, HitsLive, here);
+
+export const hitFunctions = [hit, count] as const;

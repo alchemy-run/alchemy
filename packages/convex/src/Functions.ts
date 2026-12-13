@@ -48,9 +48,14 @@ import {
 } from "./internal/layers/modules.ts";
 import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
-import type { AnyFunctionModule, FunctionPaths, ModulesByName } from "./Module.ts";
 import type { Providers } from "./Providers.ts";
-import type { DeclarationServices } from "./Serve.ts";
+import {
+  type DeclarationServices,
+  type DeclarationsOf,
+  FunctionSource,
+  isServedFunction,
+  type ServedFunction,
+} from "./Serve.ts";
 import type { Table } from "./Table.ts";
 
 export {
@@ -114,7 +119,7 @@ export type FunctionsProps = FunctionsTarget & {
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
    * Which files decide whether to push again. By default every file not
-   * ignored by git in `rootDir`, plus the nearest lockfile. Module classes outside
+   * ignored by git in `rootDir`, plus the nearest lockfile. Function source files outside
    * that folder are tracked too. Include their other dependencies in `memo.include`.
    * @default true
    */
@@ -136,7 +141,7 @@ export type FunctionsProps = FunctionsTarget & {
    */
   allowUnstagingSchema?: boolean;
   /**
-   * An app without a `convex/` folder, as plain data: what `modules`,
+   * An app without a `convex/` folder, as plain data: what `functions`,
    * `schema`, `crons`, `http`, `auth`, `components`, `node` and `bundler` of
    * {@link FunctionsDeclaration} hold. Alchemy writes the modules of the
    * push from it.
@@ -313,19 +318,30 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * });
  * ```
  *
- * ### Effect Modules
- * `modules` takes the files of functions as classes made with
- * `Convex.Module`, each under the name of its Convex module. `schema`,
- * `crons`, `http`, `auth`, `components`, `node` and `bundler` stand for the
- * other files of the functions folder and for `convex.json`. Alchemy builds
- * these entries in memory. It rejects a `rootDir` that also contains a
- * `convex/` folder or a `convex.json` file.
+ * ### Deploying served functions
+ * Export each function from its source file with `main: import.meta.url`.
+ * The path on its declaration determines its Convex module. For example,
+ * `messages:add` and `messages:list` both go into `messages.js`. Alchemy builds
+ * these entries in memory. Keep `convex/` and `convex.json` out of this package.
  *
- * **Example:** Two modules, the schema and a scheduled job
+ * **Example:** Serve a mutation and a query in `src/messages.live.ts`
+ * ```typescript
+ * const here = { main: import.meta.url };
+ * export const add = Convex.serve(AddMessage, AddMessageLive, here);
+ * export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+ * export const messageFunctions = [add, list] as const;
+ * ```
+ *
+ * **Example:** Serve a Node.js action in its own file
+ * ```typescript
+ * export const digest = Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" });
+ * ```
+ *
+ * **Example:** Deploy the functions, schema and scheduled job
  * ```typescript
  * yield* Convex.Functions("Functions", {
  *   deployment,
- *   modules: { messages: MessagesModule, digest: DigestModule },
+ *   functions: [...messageFunctions, digest],
  *   schema: [Messages],
  *   crons: [
  *     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
@@ -337,7 +353,7 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ```typescript
  * yield* Convex.Functions("Functions", {
  *   deployment,
- *   modules: { messages: MessagesModule },
+ *   functions: [add, list],
  *   http: Http,
  *   auth: {
  *     providers: [
@@ -350,19 +366,19 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ### Components
  * Each component in `components` declares its mount name. A component
  * that the app defines has the props of the app:
- * `modules`, `schema` and `crons`. Its tables are its own, and the app calls
+ * `functions`, `schema` and `crons`. Its tables are its own, and the app calls
  * its functions with `run` and their declarations. A component from a
  * package has `from`, and the app calls its functions by reference.
  *
  * **Example:** Mount a local audit log and an npm counter
  * Use `@alchemy.run/convex/Server` in handler files and `@alchemy.run/convex` in the stack.
- * `Entries` and `LogModule` define the local component.
+ * `Entries` and `logFunctions` define the local component.
  * ```typescript
  * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
  *
  * const Audit = Convex.Component("audit", {
  *   schema: [Entries],
- *   modules: { log: LogModule },
+ *   functions: logFunctions,
  * });
  * const Counter = Convex.Component<ComponentApi>("shardedCounter", {
  *   from: "@convex-dev/sharded-counter/convex.config",
@@ -370,7 +386,7 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  *
  * yield* Convex.Functions("Functions", {
  *   deployment,
- *   modules: { messages: MessagesModule, digest: DigestModule, audited: AuditedModule, hits: HitsModule },
+ *   functions: [...messageFunctions, digest, ...auditFunctions, ...hitFunctions],
  *   schema: [Messages],
  *   crons: AppCrons,
  *   http: AppHttp,
@@ -385,68 +401,49 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ```
  *
  * The same Rolldown build accepts existing Convex files or virtual entry points.
- * Module declarations need no generated project directory.
  *
  * @resource
  * @product Functions
  */
 export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
-  const { modules, schema, crons, http, auth, components, node, bundler } = props;
-  const byName = [modules, schema, crons, http, auth, components, node, bundler].some(
-    (prop) => prop !== undefined,
-  );
+  const { functions, schema, crons, http, auth, components, node, bundler } = props;
+  const direct =
+    "modules" in props ||
+    Array.isArray(functions) ||
+    [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
   return FunctionsResource(
     id,
     // A declaration's Layer never reaches state: only its bound variables do.
-    (byName ? fromModules(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
+    (direct ? fromFunctions(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
   );
 }, FunctionsResource) as typeof FunctionsResource &
-  (<const Id extends string, const Modules>(
+  (<const Id extends string, const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
     id: Id,
-    props: FunctionsDeclaration<Modules>,
+    props: FunctionsDeclaration<Fns>,
   ) => Effect.Effect<Functions, never, Providers>);
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
-/**
- * What `Convex.Functions` takes: the props of the resource, with the Layer of
- * an app that has a hand-written `convex/` folder (`functions`), or the parts
- * of an app without one (`modules` and its siblings).
- */
-export type FunctionsDeclaration<Modules = Record<string, AnyFunctionModule>> = Omit<
-  InputProps<FunctionsProps>,
-  "rootDir" | "app"
-> & {
+/** Deploy either a conventional project or an explicit list of served functions. */
+export type FunctionsDeclaration<
+  Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>,
+> = Omit<InputProps<FunctionsProps>, "rootDir" | "app"> & {
   /**
-   * Folder holding the app's `convex/` directory and a `package.json` listing
-   * `convex`. An app without a `convex/` folder can omit it: it is then the
-   * folder of the nearest `package.json` above the file of the first class in
-   * `modules`, or of the class in `http`.
+   * Package holding the app and its `convex` dependency. For a list of functions
+   * this defaults to the package of the first function by path, or of the HTTP routes.
    */
   rootDir?: InputProps<FunctionsProps>["rootDir"];
   /**
-   * The Layer that implements the app's declared functions, when their
-   * constructors bind other resources, such as an action that sends to an
-   * SQS queue. Alchemy runs the constructors at deploy, creates what each
-   * binding needs, and sets the variables the binding reads on the
-   * deployment. `Config` a constructor reads is set there too.
+   * List the exports made with `Convex.serve(fn, layer, { main: import.meta.url })`.
+   * A push replaces all functions, so include every path you want to keep.
+   * Multiple functions can share a Layer. Alchemy builds it once at deploy
+   * to capture resource bindings and config, and only exposes the paths listed here.
    *
-   * Pass the same Layer the app serves. Constructors that bind nothing
-   * don't need it.
+   * With a hand-written `convex/` folder, pass the Layer itself when its
+   * constructors bind resources or read config. The folder supplies the exports.
    */
-  functions?: FunctionsLayer;
-  /**
-   * The files of functions of an app without a `convex/` folder: each a
-   * class made with `Convex.Module`, under the name of its Convex module,
-   * such as `messages` or `"stats/channels"`. The paths of a class's
-   * functions start with that name. One push takes them all, with the other
-   * props of the app, because a push replaces every module of the
-   * deployment. Alchemy builds the Layer of each module at deploy, as it does
-   * for `functions`, and bundles each module from the file of its class, for
-   * the runtime that the class names.
-   */
-  modules?: ModulesByName<Modules>;
+  functions?: Fns | FunctionsLayer;
   /**
    * `schema.ts` of an app without a `convex/` folder: every table of the
    * app. Alchemy writes the schema module from the tables at deploy. No file
@@ -455,12 +452,12 @@ export type FunctionsDeclaration<Modules = Record<string, AnyFunctionModule>> = 
   schema?: ReadonlyArray<Table<any, any, any>>;
   /**
    * `crons.ts` of an app without a `convex/` folder: every scheduled job,
-   * made with `Convex.cronJob`. Give each job a unique name. Its function is one
-   * that a class in `modules` lists. A job is data: its name, its schedule,
+   * made with `Convex.cronJob`. Give each job a unique name. Its target must
+   * be in `functions`. A job is data: its name, its schedule,
    * the path of its function and the encoded arguments are a part of this
    * resource's props, and so of the state.
    */
-  crons?: ReadonlyArray<CronJob<FunctionPaths<Modules>>>;
+  crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>>;
   /** `http.ts` of an app without a `convex/` folder: the class made with `Convex.HttpModule`. */
   http?: AnyHttpModule;
   /**
@@ -474,7 +471,7 @@ export type FunctionsDeclaration<Modules = Record<string, AnyFunctionModule>> = 
   /**
    * `convex.config.ts` of an app without a `convex/` folder: each component
    * that the app mounts. Give each `Convex.Component` a unique name. A
-   * component comes from a package, or the app defines it with `modules`,
+   * component comes from a package, or the app defines it with `functions`,
    * `schema` and `crons` of its own.
    */
   components?: ReadonlyArray<AnyComponent>;
@@ -487,96 +484,79 @@ export type FunctionsDeclaration<Modules = Record<string, AnyFunctionModule>> = 
   bundler?: BundlerOptions;
 };
 
-/**
- * The props for an app without a `convex/` folder. Builds the Layer of each
- * module as {@link constructed} does, and records what the app holds as the
- * `app` prop.
- */
-const fromModules = (id: string, props: FunctionsDeclaration) =>
+const isList = (value: FunctionsDeclaration["functions"]): value is ReadonlyArray<ServedFunction> =>
+  Array.isArray(value);
+
+/** Build shared Layers once. Only the explicit list determines what Convex exports. */
+const fromFunctions = (id: string, props: FunctionsDeclaration) =>
   Effect.gen(function* () {
-    const {
-      modules: named = {},
-      schema,
-      crons,
-      http,
-      auth,
-      components,
-      node,
-      bundler,
-      functions,
-      ...rest
-    } = props;
-    const modules = Object.entries(named).map(([name, module]) => ({ name, module }));
+    const { functions = [], schema, crons, http, auth, components, node, bundler, ...rest } = props;
+    const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
+    if ("modules" in props) {
+      return yield* invalid("modules", "Pass a list of served functions in `functions`.");
+    }
+    if (!isList(functions)) {
+      return yield* invalid(
+        "functions",
+        "A Layer in `functions` is for a hand-written `convex/` folder. For a direct push, pass a list of served functions.",
+      );
+    }
     if (
-      [props.modules, schema, crons, http, auth, components].every((prop) => prop === undefined)
+      [props.functions, schema, crons, http, auth, components].every((prop) => prop === undefined)
     ) {
-      return yield* new InvalidConvexProject({
-        path: node === undefined ? "bundler" : "node",
-        message:
-          "`node` and `bundler` are for an app that is given by `modules`. A hand-written `convex/` folder has them in its `convex.json`.",
-      });
+      return yield* invalid(
+        node === undefined ? "bundler" : "node",
+        "A hand-written `convex/` folder has its Node.js and bundler settings in `convex.json`.",
+      );
     }
-    if (functions !== undefined) {
-      return yield* new InvalidConvexProject({
-        path: "functions",
-        message:
-          "`functions` is the Layer of an app with a hand-written `convex/` folder. It cannot be used with `modules`, `schema`, `crons`, `http`, `auth`, `components`, `node` or `bundler`: each class in `modules` has its own Layer.",
-      });
+    const layers = new Map<FunctionsLayer, number>();
+    const parts = [
+      functions,
+      ...(components ?? []).filter(isLocalComponent).map((part) => part.functions),
+    ];
+    for (const part of parts) {
+      for (const served of part) {
+        if (!isServedFunction(served)) {
+          return yield* invalid(
+            "functions",
+            "Each entry in `functions` must be an export of Convex.serve(fn, layer, { main: import.meta.url }). Pass HTTP routes as `http`.",
+          );
+        }
+        const { layer } = served[FunctionSource];
+        if (!layers.has(layer)) layers.set(layer, layers.size);
+      }
     }
-    // The types of `modules` say the same. A value can reach it by another way.
-    const stray = modules.find(({ module }) => module.kind !== "functions");
-    if (stray !== undefined) {
-      return yield* new InvalidConvexProject({
-        path: "modules",
-        message: `\`modules\` holds under "${stray.name}" a class that is not made with \`Convex.Module\`. Pass the HTTP routes as \`http\`.`,
-      });
-    }
-    // A component that the app defines has modules of its own, with their own Layers.
-    const mounted = (components ?? []).map((component) => ({
-      component,
-      modules: isLocalComponent(component)
-        ? Object.entries(component.modules).map(([name, module]) => ({ name, module }))
-        : [],
-    }));
-    const built = yield* constructed(
-      id,
-      rest,
-      [...modules, ...mounted.flatMap((component) => component.modules)].map(
-        ({ module }) => module.layer,
-      ),
-    );
-    let next = 0;
-    const implemented = <M extends { readonly name: string }>(module: M) => {
-      const index = next++;
+    const built = yield* constructed(id, rest, [...layers.keys()]);
+    const inputs = (served: ServedFunction) => {
+      const index = layers.get(served[FunctionSource].layer)!;
       return {
-        ...module,
+        served,
         implemented: implementedPaths(built.keys[index] ?? []),
         bound: built.bound[index] ?? [],
       };
     };
-    const ofApp = modules.map(implemented);
     const componentInputs: Array<ComponentInput> = [];
-    for (const { component, modules: listed } of mounted) {
+    for (const component of components ?? []) {
       if (!isLocalComponent(component)) {
         componentInputs.push({ component });
         continue;
       }
-      const ofComponent = listed.map(implemented);
-      // Convex gives a component none of the variables of the deployment.
-      const binding = ofComponent.find((module) => module.bound.length > 0);
+      const entries = component.functions.map(inputs);
+      const binding = entries.find((entry) => entry.bound.length > 0);
       if (binding !== undefined) {
-        return yield* new InvalidConvexProject({
-          path: `components.${component.name}.modules.${binding.name}`,
-          message: `The Layer of the module "${binding.name}" of the component "${component.name}" reads \`Config\` or binds a resource at deploy (${binding.bound.join(", ")}). Alchemy sets such a value as a variable of the deployment, and a component reads no variable of the deployment. Read it in a function of the app, and pass it to the component as an argument.`,
-        });
+        const { path } = binding.served[FunctionSource].fn;
+        return yield* invalid(
+          `components.${component.name}.functions`,
+          `The Layer for "${path}" of the component "${component.name}" reads \`Config\` or binds a resource at deploy (${binding.bound.join(", ")}). Read it in a function of the app and pass it to the component as an argument.`,
+        );
       }
       componentInputs.push({
         component,
-        part: { modules: ofComponent, schema: component.schema, crons: component.crons },
+        part: { functions: entries, schema: component.schema, crons: component.crons },
       });
     }
     const app = yield* describeModules({
-      modules: ofApp,
+      functions: functions.map(inputs),
       schema,
       crons,
       http,
@@ -585,15 +565,14 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
       node,
       bundler,
     });
-    // The folder of the app comes from a class, which names its file.
-    const anchor = app.modules[0] ?? app.http;
+    const anchor = app.modules[0]?.functions[0] ?? app.http;
     const rootDir =
       rest.rootDir ?? (anchor === undefined ? undefined : yield* packageDirOf(anchor.main));
     if (rootDir === undefined) {
       return yield* new InvalidConvexProject({
         path: "rootDir",
         message:
-          "There is no `Convex.Module` and no `http`, so no file says where the app is. Pass `rootDir`: the folder with the `package.json` that lists `convex`.",
+          "There is no served function and no `http`, so no file says where the app is. Pass `rootDir`: the folder with the `package.json` that lists `convex`.",
       });
     }
     return {
@@ -611,7 +590,7 @@ const fromModules = (id: string, props: FunctionsDeclaration) =>
  */
 const constructed = (
   id: string,
-  rest: Omit<FunctionsDeclaration, "functions" | "modules">,
+  rest: Omit<FunctionsDeclaration, "functions">,
   functions: ReadonlyArray<FunctionsLayer>,
 ) =>
   Effect.gen(function* () {
@@ -686,11 +665,11 @@ const fromFolder = (id: string, props: FunctionsDeclaration) => {
       new InvalidConvexProject({
         path: "rootDir",
         message:
-          "Pass `rootDir`: the folder with the app's `convex/` folder and the `package.json` that lists `convex`. Only an app that is given by `modules` can omit it.",
+          "Pass `rootDir`: the folder with the app's `convex/` folder and the `package.json` that lists `convex`. Only an app defined by served functions or HTTP routes can omit it.",
       }),
     );
   }
-  return functions === undefined
+  return functions === undefined || isList(functions)
     ? rest
     : constructed(id, rest, [functions]).pipe(Effect.map((built) => built.props));
 };

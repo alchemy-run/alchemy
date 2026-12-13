@@ -14,7 +14,7 @@ import {
   QueryRunner,
   type Success,
 } from "./Function.ts";
-import type { AnyFunctionModule, FunctionPaths, ModulesByName } from "./Module.ts";
+import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serve.ts";
 import type { Table } from "./Table.ts";
 
 /**
@@ -51,27 +51,18 @@ export interface ComponentProps {
  * config and no Node.js module, and it reads no variable of the deployment.
  * It cannot have HTTP routes or mount a component yet.
  */
-export interface LocalComponentProps<Modules> {
-  /**
-   * The files of functions of the component: each a class made with
-   * `Convex.Module`, under the name of its module. The paths of a class's
-   * functions start with that name, and do not hold the name of the
-   * component.
-   */
-  readonly modules: ModulesByName<Modules>;
-  /** The tables of the component. Only its own functions read and write them. */
-  readonly schema?: ReadonlyArray<Table<any, any, any>>;
-  /** The scheduled jobs of the component, each with its own name. A job runs a function of the component. */
-  readonly crons?: ReadonlyArray<CronJob<FunctionPaths<Modules>>>;
+export interface LocalComponentProps<Fns extends ReadonlyArray<ServedFunction>> {
+  /** The component's functions use their own paths, without a component prefix. */
+  readonly functions: Fns;
+  /** Only the component's functions can access these tables. */
+  readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
+  /** A scheduled job calls a mutation or action in this component. */
+  readonly crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>> | undefined;
 }
 
-/** What `Convex.Functions` reads from a component that the app defines. */
-export interface AnyLocalComponent {
-  /** The name the app uses to mount and call this component. */
+/** The component's mount name and the code and data it owns. */
+export interface AnyLocalComponent extends LocalComponentProps<ReadonlyArray<ServedFunction>> {
   readonly name: string;
-  readonly modules: Readonly<Record<string, AnyFunctionModule>>;
-  readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
-  readonly crons?: ReadonlyArray<CronJob> | undefined;
 }
 
 /** The service that runs a function of `Kind` by its reference. */
@@ -81,20 +72,17 @@ export type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
     ? MutationRunner
     : ActionRunner;
 
-/**
- * The functions of a component that the app can call: the ones that the
- * classes in `Modules` list and that are not internal.
- */
-export type ComponentFunctions<Modules> = {
-  [Name in keyof Modules]: Modules[Name] extends { readonly functions: ReadonlyArray<infer F> }
-    ? Extract<F, { readonly internal: false }>
-    : never;
-}[keyof Modules];
+/** The app can call only the public functions served by this component. */
+export type ComponentFunctions<Fns extends ReadonlyArray<ServedFunction>> = Extract<
+  DeclarationsOf<Fns>,
+  { readonly internal: false }
+>;
 
-/** A component that the app defines, made with {@link Component}. */
+/** A component defined by the app. */
 export interface LocalComponent<
-  Modules = Record<string, AnyFunctionModule>,
-> extends AnyLocalComponent {
+  Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>,
+> extends LocalComponentProps<Fns> {
+  readonly name: string;
   /**
    * Calls a function of the component from a function of the app, typed by
    * its declaration. The arguments, the result and a typed failure go through
@@ -102,7 +90,7 @@ export interface LocalComponent<
    * query, a mutation also a mutation, and an action all three. A call from a
    * query or a mutation is a part of its transaction.
    */
-  readonly run: <F extends ComponentFunctions<Modules> & FunctionDeclaration>(
+  readonly run: <F extends ComponentFunctions<Fns> & FunctionDeclaration>(
     fn: F,
     args: Args<F>,
   ) => Effect.Effect<Success<F>, Failure<F> | Schema.SchemaError, RunnerOf<F["kind"]>>;
@@ -111,9 +99,9 @@ export interface LocalComponent<
 /** A component in `components` of `Convex.Functions`: from a package, or defined by the app. */
 export type AnyComponent = Component<unknown> | AnyLocalComponent;
 
-/** Whether a component is defined by the app, with `modules`. */
+/** Whether a component is defined by the app. */
 export const isLocalComponent = (component: AnyComponent): component is AnyLocalComponent =>
-  "modules" in component;
+  "functions" in component;
 
 /** A node of Convex's proxy of the mounted components: a reference, and the path to deeper ones. */
 type ComponentNode = AnyChildComponents[string][string];
@@ -134,17 +122,19 @@ const referenceIn = (component: string, path: string): ComponentNode => {
   return node;
 };
 
-const local = (name: string, props: LocalComponentProps<unknown>): LocalComponent<never> => {
-  const modules: Readonly<Record<string, AnyFunctionModule>> = props.modules;
+const local = <const Fns extends ReadonlyArray<ServedFunction>>(
+  name: string,
+  props: LocalComponentProps<Fns>,
+): LocalComponent<Fns> => {
   const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
-    const listed = Object.entries(modules).some(
-      ([module, { functions }]) =>
-        fn.path.startsWith(`${module}:`) && functions.some((other) => other.path === fn.path),
-    );
+    const listed = props.functions.some((served) => {
+      const target = served[FunctionSource].fn;
+      return target.path === fn.path && target.kind === fn.kind && !target.internal;
+    });
     if (!listed || fn.internal) {
       return yield* Effect.die(
         new Error(
-          `The component "${name}" has no public function "${fn.path}". The app calls only a function that a class in \`modules\` of the component lists and that is not internal.`,
+          `The component "${name}" has no public function "${fn.path}". List a public function in the component’s \`functions\`.`,
         ),
       );
     }
@@ -167,11 +157,11 @@ const local = (name: string, props: LocalComponentProps<unknown>): LocalComponen
   });
   return {
     name,
-    modules,
+    functions: props.functions,
     schema: props.schema,
     crons: props.crons,
     // The kind of the declaration picks the runner. The types of the generic call cannot follow that.
-    run: run as LocalComponent<never>["run"],
+    run: run as LocalComponent<Fns>["run"],
   };
 };
 
@@ -184,7 +174,7 @@ const local = (name: string, props: LocalComponentProps<unknown>): LocalComponen
  * Without it every reference is untyped. A handler calls a function through
  * `api`, with `Convex.callQuery` and its siblings.
  *
- * A component that the app defines has the props of the app: `modules`,
+ * A component that the app defines has the props of the app: `functions`,
  * `schema` and `crons`. Its tables are its own: the app reads and writes
  * them only through the functions of the component. A handler calls a
  * function with `run` and the declaration. A declaration does not hold the
@@ -210,7 +200,7 @@ const local = (name: string, props: LocalComponentProps<unknown>): LocalComponen
  * ```typescript
  * export const Audit = Convex.Component("audit", {
  *   schema: [Entries],
- *   modules: { log: LogModule },
+ *   functions: [append, latest],
  * });
  *
  * // In a handler of a mutation of the app:
@@ -224,13 +214,13 @@ export function Component<Api = AnyComponentReference>(
   name: string,
   props: ComponentProps,
 ): Component<Api>;
-export function Component<const Modules>(
+export function Component<const Fns extends ReadonlyArray<ServedFunction>>(
   name: string,
-  props: LocalComponentProps<Modules>,
-): LocalComponent<Modules>;
+  props: LocalComponentProps<Fns>,
+): LocalComponent<Fns>;
 export function Component(
   name: string,
-  props: ComponentProps | LocalComponentProps<unknown>,
+  props: ComponentProps | LocalComponentProps<ReadonlyArray<ServedFunction>>,
 ): AnyComponent {
   if (!("from" in props)) return local(name, props);
   return {

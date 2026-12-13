@@ -1,4 +1,4 @@
-// The Layer and the module class of the component's file of functions.
+// The component exports each function and a list for the parent app.
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -49,7 +49,11 @@ const LogLive = Layer.mergeAll(
   ),
 );
 
-export class LogModule extends Convex.Module<LogModule>()(
-  { main: import.meta.url, functions: [Append, Latest, Mark, Variable, Caller] },
-  LogLive,
-) {}
+const here = { main: import.meta.url };
+export const append = Convex.serve(Append, LogLive, here);
+export const latest = Convex.serve(Latest, LogLive, here);
+export const mark = Convex.serve(Mark, LogLive, here);
+export const variable = Convex.serve(Variable, LogLive, here);
+export const caller = Convex.serve(Caller, LogLive, here);
+
+export const logFunctions = [append, latest, mark, variable, caller] as const;

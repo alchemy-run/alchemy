@@ -1,4 +1,4 @@
-// The Layer and the module class. The declarations are in a file of their own.
+// The implementations and the functions the stack can select. The declarations are in a file of their own.
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,8 @@ const ListMessagesLive = Layer.succeed(
 
 export const MessagesLive = Layer.mergeAll(AddMessageLive, ListMessagesLive);
 
-export class MessagesModule extends Convex.Module<MessagesModule>()(
-  { main: import.meta.url, functions: [AddMessage, ListMessages] },
-  MessagesLive,
-) {}
+const here = { main: import.meta.url };
+export const add = Convex.serve(AddMessage, AddMessageLive, here);
+export const list = Convex.serve(ListMessages, ListMessagesLive, here);
+
+export const messageFunctions = [add, list] as const;

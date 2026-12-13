@@ -17,10 +17,7 @@ const EchoLive = Layer.succeed(
   }),
 );
 
-export class TwoDefault extends Convex.Module<TwoDefault>()(
-  { main: import.meta.url, functions: [Echo] },
-  EchoLive,
-) {}
+export const twoDefault = Convex.serve(Echo, EchoLive, { main: import.meta.url });
 
 export class Hash extends Convex.Action<Hash>()("two_node:hash", {
   args: Schema.Struct({ text: Schema.String }),
@@ -34,7 +31,4 @@ const HashLive = Layer.succeed(
   }),
 );
 
-export class TwoNode extends Convex.Module<TwoNode>()(
-  { main: import.meta.url, functions: [Hash], runtime: "node" },
-  HashLive,
-) {}
+export const twoNode = Convex.serve(Hash, HashLive, { main: import.meta.url, runtime: "node" });

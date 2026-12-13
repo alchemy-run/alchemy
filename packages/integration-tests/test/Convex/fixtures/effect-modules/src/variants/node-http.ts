@@ -14,15 +14,16 @@ export class Hash extends Convex.Action<Hash>()("node_side:hash", {
   returns: Schema.String,
 }) {}
 
-export class NodeSide extends Convex.Module<NodeSide>()(
-  { main: import.meta.url, functions: [Hash], runtime: "node" },
+export const nodeSide = Convex.serve(
+  Hash,
   Layer.succeed(
     Hash,
     Effect.fn(function* ({ text }) {
       return createHash("sha256").update(text).digest("hex");
     }),
   ),
-) {}
+  { main: import.meta.url, runtime: "node" },
+);
 
 export class HttpInNodeFile extends Convex.HttpModule<HttpInNodeFile>()(
   { main: import.meta.url },

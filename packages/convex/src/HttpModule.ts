@@ -25,7 +25,6 @@ import {
   type ServicesOf,
 } from "./Function.ts";
 import { deploymentVariables, runtimeContext } from "./internal/runtime.ts";
-import { type ModuleBase, ModuleTypeId } from "./Module.ts";
 
 /** What a route handler may use: the services of a Convex action. */
 export type HttpServices = ServicesOf<"action">;
@@ -95,8 +94,16 @@ export interface HttpModuleProps {
   readonly main: string;
 }
 
+const HttpModuleTypeId = Symbol.for("@alchemy.run/convex/HttpModule");
+
+/** @internal */
+export const isHttpModule = (value: unknown): value is AnyHttpModule =>
+  typeof value === "function" && HttpModuleTypeId in value;
+
 /** What `Convex.Functions` reads from a class made with {@link HttpModule}. */
-export interface AnyHttpModule extends ModuleBase {
+export interface AnyHttpModule {
+  readonly [HttpModuleTypeId]: typeof HttpModuleTypeId;
+  readonly main: string;
   readonly kind: "http";
   readonly routes: HttpRoutes;
   /** The default export of `http.ts`. */
@@ -133,7 +140,7 @@ export const HttpModule =
   <_Self>() =>
   (props: HttpModuleProps, routes: HttpRoutes): HttpModuleClass =>
     class {
-      static readonly [ModuleTypeId]: typeof ModuleTypeId = ModuleTypeId;
+      static readonly [HttpModuleTypeId]: typeof HttpModuleTypeId = HttpModuleTypeId;
       static readonly kind = "http";
       static readonly main = props.main;
       static readonly routes = routes;
