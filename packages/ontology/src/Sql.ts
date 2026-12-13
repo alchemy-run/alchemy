@@ -18,7 +18,6 @@ import {
   type ClassExpression,
   type ClassInput,
   domainOf,
-  type NamedProperty,
   type PropertyExpression,
   rangeOf,
   satisfies,
@@ -26,6 +25,7 @@ import {
   toClass,
 } from "./Expression.ts";
 import {
+  bind,
   columnType,
   compile,
   type Compiled,
@@ -33,6 +33,8 @@ import {
   type Query,
   quoted,
   render,
+  type Slots,
+  slots,
   statements,
   type ValueType,
 } from "./SqlCompile.ts";
@@ -236,7 +238,16 @@ export const dialectOf = (sql: SqlClient): Dialect | undefined =>
  * @internal
  */
 export interface Executor {
-  readonly run: (text: string) => Effect.Effect<ReadonlyArray<Row>, StoreError>;
+  readonly run: (
+    text: string,
+    params?: ReadonlyArray<unknown>,
+  ) => Effect.Effect<ReadonlyArray<Row>, StoreError>;
+  /**
+   * Whether a statement's values are sent beside its text, as numbered
+   * parameters. Its text is then the same from one call to the next, which
+   * a database that keeps the plans of the statements it has seen needs.
+   */
+  readonly binds?: boolean;
   /** Run statements as one, where the engine can. */
   readonly transaction: <A>(effect: Effect.Effect<A, StoreError>) => Effect.Effect<A, StoreError>;
   /** Run a store's setup statements together, where the engine changes its schema that way. */
@@ -245,10 +256,12 @@ export interface Executor {
 
 /** @internal */
 export const executorOf = (sql: SqlClient, dialect: Dialect): Executor => ({
-  run: (text) =>
+  run: (text, params) =>
     sql
-      .unsafe<Row>(render(text, dialect))
+      .unsafe<Row>(render(text, dialect), params)
       .pipe(Effect.mapError(failed(`The database refused: ${text}`))),
+  // Postgres plans a statement it has seen once. The others plan each anew.
+  binds: dialect === "postgres",
   transaction: (effect) =>
     // D1 has no transaction a client can hold open: its statements run one by one.
     "~@effect/sql-d1/D1Client" in sql
@@ -296,13 +309,22 @@ export const make = Effect.fn(function* (
   keeping?: Keeping,
 ) {
   const { dialect } = compiled;
-  const run = sql.run;
+  const run = (text: string) => sql.run(text);
+
+  /** Where a statement's values are kept, when they are sent beside its text. */
+  const beside = (): Slots | undefined => (sql.binds === true ? slots() : undefined);
+  /** Run a statement, with the values kept out of its text. */
+  const sent = (text: string, kept: Slots | undefined) => {
+    if (kept === undefined) return run(text);
+    const bound = bind(text, kept, dialect);
+    return sql.run(bound.text, bound.params);
+  };
 
   /** Run a query, unless SQL could not state part of it. */
-  const ask = (query: Query) =>
+  const ask = (query: Query, kept?: Slots) =>
     query.problems.length > 0
       ? Effect.fail(new StoreError({ message: `SQL cannot state ${query.problems.join(", ")}.` }))
-      : run(query.sql);
+      : sent(query.sql, kept);
 
   // Tables, columns added since, and views: each statement is safe to run again.
   const setup = yield* Effect.cached(
@@ -381,9 +403,9 @@ export const make = Effect.fn(function* (
   );
   const ready = <A, E>(effect: Effect.Effect<A, E>) => Effect.andThen(setup, effect);
 
-  const literal = (value: unknown, type: ValueType) =>
+  const literal = (value: unknown, type: ValueType, kept?: Slots) =>
     Effect.suspend(() => {
-      const made = compiled.literal(value, type);
+      const made = compiled.literal(value, type, kept);
       return made.problems.length > 0
         ? Effect.fail(new StoreError({ message: `SQL cannot keep ${made.problems.join(", ")}.` }))
         : Effect.succeed(made.sql);
@@ -428,6 +450,7 @@ export const make = Effect.fn(function* (
       /** By subject: whether its pairs were all taken back, and the pairs stated or taken back since. */
       readonly subjects: Map<string, { cleared: boolean; readonly values: Map<string, boolean> }>;
     }
+    const held = beside();
     const columns = new Map<string, Columns>();
     const pairs = new Map<string, Pairs>();
     const declared = new Map<
@@ -453,7 +476,7 @@ export const make = Effect.fn(function* (
             message: `${change.class.name} is computed from an expression: nothing can be said to be of it.`,
           });
         }
-        const id = yield* literal(change.individual, where.id);
+        const id = yield* literal(change.individual, where.id, held);
         const said = change._tag === "Declare";
         if (where._tag === "Kind") {
           cellsOf(quoted(where.table), id, `"_declared"`, "0").set(
@@ -469,14 +492,17 @@ export const make = Effect.fn(function* (
       const storage = compiled.storageOf(change.property);
       if (storage._tag === "Column") {
         const column = quoted(storage.column.name);
-        const id = yield* literal(change.subject, storage.id);
+        const id = yield* literal(change.subject, storage.id, held);
         const cells = cellsOf(quoted(storage.table), id, column, "NULL");
         if (change._tag === "Assert") {
-          cells.set(column, { _tag: "Set", to: yield* literal(change.value, storage.column.type) });
+          cells.set(column, {
+            _tag: "Set",
+            to: yield* literal(change.value, storage.column.type, held),
+          });
         } else if (change.value === undefined) {
           cells.set(column, { _tag: "Cleared" });
         } else {
-          const value = yield* literal(change.value, storage.column.type);
+          const value = yield* literal(change.value, storage.column.type, held);
           const cell = cells.get(column);
           if (cell === undefined) cells.set(column, { _tag: "ClearedIf", among: new Set([value]) });
           else if (cell._tag === "ClearedIf") cell.among.add(value);
@@ -485,7 +511,7 @@ export const make = Effect.fn(function* (
         continue;
       }
       const table = quoted(storage.table.table);
-      const subject = yield* literal(change.subject, storage.table.subject);
+      const subject = yield* literal(change.subject, storage.table.subject, held);
       const kept = of(
         of(pairs, table, () => ({ table, subjects: new Map() })).subjects,
         subject,
@@ -496,7 +522,7 @@ export const make = Effect.fn(function* (
         kept.values.clear();
         continue;
       }
-      const value = yield* literal(change.value, storage.table.value);
+      const value = yield* literal(change.value, storage.table.value, held);
       if (change._tag === "Assert") {
         // A functional property kept as pairs has one value: the new one replaces the rest.
         if (change.property.characteristics.includes("Functional")) {
@@ -516,12 +542,17 @@ export const make = Effect.fn(function* (
     ) => {
       let from = 0;
       let size = 0;
+      let values = 0;
       for (let i = 0; i < rows.length; i++) {
+        // Postgres takes 65,535 values beside a statement's text.
+        const held = rows[i]!.split("\u0001").length >> 1;
         size += rows[i]!.length;
-        if (size > 48_000 || i - from === 500) {
+        values += held;
+        if (size > 48_000 || values > 20_000 || i - from === 500) {
           out.push(statement(rows.slice(from, i)));
           from = i;
           size = rows[i]!.length;
+          values = held;
         }
       }
       if (from < rows.length) out.push(statement(rows.slice(from)));
@@ -611,22 +642,23 @@ export const make = Effect.fn(function* (
       );
       each(unsaid, (rows) => `DELETE FROM ${table} WHERE "id" IN (${rows.join(", ")})`);
     }
-    return out;
+    return { texts: out, held };
   });
 
   const apply = Effect.fn(function* (changes: ReadonlyArray<Change>) {
-    const texts = yield* written(changes);
-    if (texts.length === 1) yield* run(texts[0]!);
+    const { texts, held } = yield* written(changes);
+    if (texts.length === 1) yield* sent(texts[0]!, held);
     else if (texts.length > 1) {
-      yield* sql.transaction(Effect.forEach(texts, run, { discard: true }));
+      yield* sql.transaction(Effect.forEach(texts, (text) => sent(text, held), { discard: true }));
     }
   });
 
   const members = Effect.fn(function* (expression: ClassExpression) {
-    const query = compiled.members(expression);
+    const kept = beside();
+    const query = compiled.members(expression, kept);
     if (query === undefined) return yield* NotListable.make({});
     const type = compiled.typeOf(expression);
-    return yield* decoded(yield* ask(query), (row) => decode(row.id, type));
+    return yield* decoded(yield* ask(query, kept), (row) => decode(row.id, type));
   });
 
   const pairsWhere = Effect.fn(function* (
@@ -639,11 +671,15 @@ export const make = Effect.fn(function* (
       value: compiled.typeOf(rangeOf(property)),
     };
     const other = column === "subject" ? "value" : "subject";
-    const pairs = compiled.pairs(property);
-    const rows = yield* ask({
-      sql: `SELECT DISTINCT q.${other} AS found FROM (${pairs.sql}) q WHERE q.${column} = ${yield* literal(is, types[column])}`,
-      problems: pairs.problems,
-    });
+    const kept = beside();
+    const pairs = compiled.pairs(property, kept);
+    const rows = yield* ask(
+      {
+        sql: `SELECT DISTINCT q.${other} AS found FROM (${pairs.sql}) q WHERE q.${column} = ${yield* literal(is, types[column], kept)}`,
+        problems: pairs.problems,
+      },
+      kept,
+    );
     return yield* decoded(rows, (row) => decode(row.found, types[other]));
   });
 
@@ -736,14 +772,14 @@ export const make = Effect.fn(function* (
     return found as ReadonlyArray<Violation>;
   });
 
-  const kept = keeping?.writes({ run, literal });
+  const own = keeping?.writes({ run, literal: (value, type) => literal(value, type) });
   const store: Parameters<typeof ofTerms>[0] = {
-    ...(kept !== undefined
+    ...(own !== undefined
       ? {
-          assert: (property, subject, value) => ready(kept.assert(property, subject, value)),
-          retract: (property, subject, value) => ready(kept.retract(property, subject, value)),
-          declare: (cls, individual) => ready(kept.declare(cls, individual)),
-          undeclare: (cls, individual) => ready(kept.undeclare(cls, individual)),
+          assert: (property, subject, value) => ready(own.assert(property, subject, value)),
+          retract: (property, subject, value) => ready(own.retract(property, subject, value)),
+          declare: (cls, individual) => ready(own.declare(cls, individual)),
+          undeclare: (cls, individual) => ready(own.undeclare(cls, individual)),
         }
       : {
           apply: (changes) => ready(apply(changes)),
@@ -763,10 +799,13 @@ export const make = Effect.fn(function* (
       expression._tag === "Datatype"
         ? Effect.sync(() => satisfies(expression.schema, individual))
         : ready(
-            Effect.map(
-              ask(compiled.has(expression, individual)),
-              (rows) => Number(rows[0]?.ok ?? 0) === 1,
-            ),
+            Effect.suspend(() => {
+              const kept = beside();
+              return Effect.map(
+                ask(compiled.has(expression, individual, kept), kept),
+                (rows) => Number(rows[0]?.ok ?? 0) === 1,
+              );
+            }),
           ),
     values: (property, subject) => ready(pairsWhere(property, "subject", subject)),
     subjects: (property, value) => ready(pairsWhere(property, "value", value)),

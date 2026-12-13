@@ -215,6 +215,51 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     }).pipe(Effect.provide(Sqlite)),
   );
 
+  it.effect("on Postgres a statement's values are sent beside its text, which stays the same", () =>
+    Effect.gen(function* () {
+      const ran: Array<readonly [text: string, params: ReadonlyArray<unknown> | undefined]> = [];
+      const store = yield* OntologySql.make(
+        compile(Bank, "postgres"),
+        {
+          run: (text, params) =>
+            Effect.as(
+              Effect.sync(() => ran.push([text, params])),
+              [],
+            ),
+          transaction: (effect) => effect,
+          binds: true,
+        },
+        false,
+      );
+      const asked = Effect.fn(function* (ask: (id: string) => Effect.Effect<unknown, unknown>) {
+        ran.length = 0;
+        yield* ask("a-1");
+        yield* ask("it's a-2");
+        expect(ran[0]![0]).toBe(ran[1]![0]);
+        expect(ran[0]![0]).not.toContain("a-1");
+        expect(ran.map(([, params]) => params)).toEqual([["a-1"], ["it's a-2"]]);
+      });
+      yield* asked((id) => store.has(Overdrawn, account(id)));
+      yield* asked((id) => store.values(HeldBy, account(id)));
+      yield* asked((id) => store.subjects(HeldBy, customer(id)));
+      yield* asked((id) => store.members(Ontology.value(HeldBy, customer(id))));
+      yield* asked((id) => store.retract(HeldBy, account(id)));
+      // A value is cast to its column's type, whatever a driver would send it as.
+      ran.length = 0;
+      yield* store.assert(Balance, account("a-1"), -20);
+      expect(ran).toEqual([
+        [
+          `INSERT INTO "account" ("id", "balance") VALUES (CAST($1 AS TEXT), CAST($2 AS BIGINT)) ON CONFLICT ("id") DO UPDATE SET "balance" = excluded."balance"`,
+          ["a-1", "-20"],
+        ],
+      ]);
+      // What a class is defined by is part of its text: only what is asked about is sent.
+      ran.length = 0;
+      yield* store.has(Overdrawn, account("a-1"));
+      expect(ran[0]![0]).toContain("< 0");
+    }),
+  );
+
   it.effect("a check SQL cannot state fails the read, and names it", () => {
     const Even = Cents.check(
       Schema.makeFilter((n: number) => n % 2 === 0, { expected: "an even amount" }),
