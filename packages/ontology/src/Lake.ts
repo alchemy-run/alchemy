@@ -26,7 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { SqlClient } from "effect/sql/SqlClient";
 import { type NamedClass, type NamedProperty, termOf } from "./Expression.ts";
-import type { FactsProjection } from "./Facts.ts";
+import { type FactsProjection, saidBy } from "./Facts.ts";
 import { dialectOf, type Executor, executorOf, make, NotCompilable, setupFor } from "./Sql.ts";
 import {
   columnType,
@@ -604,14 +604,13 @@ export const toLayer = <
             typeof key === "object" && key !== null ? (key as { readonly id: unknown }).id : key;
           const order = { seq: position, at: DateTime.toEpochMillis(envelope.at) };
           for (const { property, source } of sources) {
-            if (source._tag === "AssertedBy" && source.event.tag !== event._tag) continue;
-            const value =
-              source._tag === "AssertedBy"
-                ? source.value(event as never)
-                : state === null || state === undefined
-                  ? undefined
-                  : source.value(state as never);
-            rows.push(lake.stated(property, subject, value, order));
+            const said = saidBy(source, event, state);
+            if (said === undefined) continue;
+            rows.push(
+              said._tag === "Retract" && said.value !== undefined
+                ? lake.retracted(property, subject, said.value, order)
+                : lake.stated(property, subject, said.value, order),
+            );
           }
         }
         // The lake is this projection's own: a write it refuses is a defect, and is retried.

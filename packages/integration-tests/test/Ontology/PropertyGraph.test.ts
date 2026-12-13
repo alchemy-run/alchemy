@@ -1,4 +1,5 @@
 import * as Docker from "@alchemy.run/docker";
+import * as Ontology from "@alchemy.run/ontology";
 import * as OntologyBolt from "@alchemy.run/ontology/Bolt";
 import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
 import { describe, expect } from "@alchemy.run/test";
@@ -7,7 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
-import { account, Balance, Bank, customer, HeldBy, SavingsAccount } from "./bank.ts";
+import * as Schema from "effect/Schema";
+import { Account, account, Balance, Bank, customer, HeldBy, SavingsAccount } from "./bank.ts";
 import { sorted, storeCases } from "./storeCases.ts";
 
 const { test } = Test.make({ providers: Docker.providers() });
@@ -52,6 +54,62 @@ const graphCases = (Graph: Layer.Layer<PropertyGraph.Database>) =>
     expect(overdrawn).toEqual([{ id: "a-2" }]);
     const savings = yield* cypher("MATCH (a:SavingsAccount) RETURN a.id AS id");
     expect(sorted(savings.map((row) => row.id))).toEqual(["a-1"]);
+
+    // A value that is replaced is replaced in one statement: nothing is between the two.
+    yield* cypher("MATCH (n) DETACH DELETE n");
+    const asked: Array<string> = [];
+    const Counting = Layer.effect(
+      PropertyGraph.Database,
+      Effect.map(PropertyGraph.Database, (database) => ({
+        query: (statement: string, parameters?: Record<string, unknown>) => {
+          asked.push(statement);
+          return database.query(statement, parameters);
+        },
+      })),
+    ).pipe(Layer.provide(Graph));
+    yield* Effect.gen(function* () {
+      const store = yield* Bank.Store;
+      yield* store.assert(HeldBy, account("a-1"), customer("sam"));
+      asked.length = 0;
+      yield* store.assert(HeldBy, account("a-1"), customer("kim"));
+      expect(asked).toHaveLength(1);
+      expect(yield* store.values(HeldBy, account("a-1"))).toEqual([customer("kim")]);
+    }).pipe(Effect.provide(PropertyGraph.Store(Bank).pipe(Layer.provide(Counting))));
+
+    // A value taken back leaves no node behind that holds only it.
+    const Tagged = Ontology.Property("Tagged", Account, Schema.String);
+    const Tags = Ontology.Graph("Tags", { properties: [Tagged] });
+    yield* cypher("MATCH (n) DETACH DELETE n");
+    yield* Effect.gen(function* () {
+      const store = yield* Tags.Store;
+      yield* store.assert(Tagged, account("a-1"), "joint");
+      yield* store.assert(Tagged, account("a-1"), "savings");
+      yield* store.assert(Tagged, account("a-2"), "savings");
+      yield* store.retract(Tagged, account("a-1"), "joint");
+      yield* store.retract(Tagged, account("a-1"), "savings");
+      expect(yield* store.values(Tagged, account("a-2"))).toEqual(["savings"]);
+    }).pipe(Effect.provide(PropertyGraph.Store(Tags).pipe(Layer.provide(Graph))));
+    const literals = yield* cypher("MATCH (v:Literal) RETURN v.value AS value");
+    expect(literals).toEqual([{ value: "savings" }]);
+
+    // A property named as the store names a node's own is refused, not written over it.
+    const Id = Ontology.Property("id", Account, Schema.String).pipe(Ontology.functional);
+    const Declared = Ontology.Property("declared Account", Account, Schema.String).pipe(
+      Ontology.functional,
+    );
+    const Clash = Ontology.Graph("Clash", { properties: [Id, Declared] });
+    yield* cypher("MATCH (n) DETACH DELETE n");
+    yield* Effect.gen(function* () {
+      const store = yield* Clash.Store;
+      for (const [property, name] of [
+        [Id, "id"],
+        [Declared, "declared Account"],
+      ] as const) {
+        const refused = yield* store.assert(property, account("a-1"), "x").pipe(Effect.flip);
+        expect(refused.message).toContain(`"${name}"`);
+      }
+    }).pipe(Effect.provide(PropertyGraph.Store(Clash).pipe(Layer.provide(Graph))));
+    expect(yield* cypher("MATCH (n) RETURN n.id AS id")).toEqual([]);
   });
 
 describe("Ontology in a property graph", { tags: ["provider:docker", "local"] }, () => {

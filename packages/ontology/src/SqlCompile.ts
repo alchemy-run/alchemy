@@ -383,11 +383,17 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     ) {
       addKind(domain);
       const column = sqlName(property.name);
-      kindOf(domain.name)!.columns.set(property.name, {
-        // `id` and `_declared` are the row's own.
-        name: column === "id" || column === "_declared" ? `${column}_` : column,
-        type: typeOf(property.range),
-      });
+      const kind = kindOf(domain.name)!;
+      // `id` and `_declared` are the row's own.
+      const name = column === "id" || column === "_declared" ? `${column}_` : column;
+      for (const [other, held] of kind.columns) {
+        if (held.name === name) {
+          layoutProblems.push(
+            `${other} and ${property.name} would both be the column ${name} of the table ${kind.table}`,
+          );
+        }
+      }
+      kind.columns.set(property.name, { name, type: typeOf(property.range) });
     } else {
       pairTables.set(property.name, {
         table: take(sqlName(property.name), property.name),
@@ -842,6 +848,27 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     return domain === undefined ? undefined : filtered(context, domain, expression, busy);
   };
 
+  /** How few individuals an expression is likely to name: the fewer, the lower. */
+  const selectivity = (expression: ClassExpression): number => {
+    switch (expression._tag) {
+      case "OneOf":
+        return 0;
+      case "HasValue":
+        return 1;
+      case "HasSelf":
+      case "SomeValuesFrom":
+      case "MinCardinality":
+      case "ExactCardinality":
+        return 2;
+      case "IntersectionOf":
+        return Math.min(...expression.operands.map(selectivity));
+      case "Class":
+        return 3;
+      default:
+        return 4;
+    }
+  };
+
   /** The individuals of a class, as rows of `id`. `undefined` when they cannot be listed. */
   const listOf = (
     context: Context,
@@ -863,7 +890,11 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
               .join(" UNION ");
       }
       case "IntersectionOf": {
-        for (const operand of expression.operands) {
+        // The part that names the fewest is listed, and the others are asked of each it gives.
+        const fewestFirst = [...expression.operands].sort(
+          (one, other) => selectivity(one) - selectivity(other),
+        );
+        for (const operand of fewestFirst) {
           const listed = listOf(context, operand, busy);
           if (listed === undefined) continue;
           // What was listed is of that operand already: only the others are asked.
@@ -885,8 +916,13 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         }
         return unionOfIds(context, parts);
       }
+      case "HasValue": {
+        // Found by the value, which the column or pair table is indexed by.
+        const row = alias(context, "p");
+        const value = literalOf(context, expression.value, typeOf(rangeOf(expression.property)));
+        return `SELECT DISTINCT ${row}.subject AS id FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.value = ${value}`;
+      }
       case "SomeValuesFrom":
-      case "HasValue":
       case "HasSelf":
         return subjectsHolding(context, expression, busy);
       case "AllValuesFrom":

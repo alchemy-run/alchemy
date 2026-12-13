@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Schema from "effect/Schema";
-import { and, or } from "./Class.ts";
+import { and, oneOf, or, value as hasValue } from "./Class.ts";
 import { kindsOf } from "./Evaluate.ts";
 import {
   type ClassExpression,
@@ -156,12 +156,27 @@ export const values: {
     yield* mayRead(ontology, domainOf(self), subject);
     const found = yield* store.values(self, subject);
     if (isDataProperty(self)) return found;
+    if (found.length === 0) return found;
     const allowed = yield* readableOf(ontology, rangeOf(self));
-    return yield* Effect.filter(found, (value) => store.has(allowed, value));
+    // One read says which of the values may be read, however many there are.
+    const readable = yield* store.members(and(oneOf(...found), allowed)).pipe(
+      Effect.map((listed) => new Set(listed)),
+      Effect.catchTag("NotListable", () =>
+        Effect.map(
+          Effect.filter(found, (value) => store.has(allowed, value)),
+          (kept) => new Set(kept),
+        ),
+      ),
+    );
+    return found.filter((value) => readable.has(value));
   }),
 );
 
-/** The subjects with a value of a property, among those the caller may read. */
+/**
+ * The subjects with a value of a property, among those the caller may read.
+ * Fails with `NotReadable` when the value is an individual the caller may
+ * not read, so nothing is learnt of it from who is related to it.
+ */
 export const subjects: {
   <Rng, Name extends string, R>(
     value: Rng,
@@ -183,8 +198,17 @@ export const subjects: {
   ) {
     const self = termOf(given);
     const store = yield* ontology.Store;
+    if (!isDataProperty(self)) yield* mayRead(ontology, rangeOf(self), value);
     const allowed = yield* readableOf(ontology, domainOf(self));
-    const found = yield* store.subjects(self, value);
-    return yield* Effect.filter(found, (subject) => store.has(allowed, subject));
+    // The rule is part of the one read, so the store never lists what is then left out.
+    return yield* store
+      .members(and(hasValue(self, value), allowed))
+      .pipe(
+        Effect.catchTag("NotListable", () =>
+          Effect.flatMap(store.subjects(self, value), (found) =>
+            Effect.filter(found, (subject) => store.has(allowed, subject)),
+          ),
+        ),
+      );
   }),
 );

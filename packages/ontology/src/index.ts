@@ -55,6 +55,7 @@ export {
   irreflexive,
   make as Property,
   on,
+  retractOn,
   subPropertyOf,
   superPropertyOf,
   symmetric,

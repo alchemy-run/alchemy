@@ -16,7 +16,11 @@ import type * as View from "@alchemy.run/domain/View";
 import * as Effect from "effect/Effect";
 import { dual } from "effect/Function";
 import { type NamedProperty, termOf } from "./Expression.ts";
-import { type AssertedBy as Stated, withSource } from "./Property.ts";
+import {
+  type AssertedBy as Stated,
+  type RetractedBy as TakenBack,
+  withSource,
+} from "./Property.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
 /** A property's value is stated by an event of the aggregate it is a property of (`Ontology.on`). */
@@ -29,12 +33,43 @@ interface ReadFrom {
   readonly value: (state: never) => unknown;
 }
 
-type Source = AssertedBy | ReadFrom;
+/** One value of a property is taken back by an event of its aggregate (`Ontology.retractOn`). */
+type RetractedBy = TakenBack & { readonly event: Event.Any };
+
+type Source = AssertedBy | RetractedBy | ReadFrom;
 
 const isSource = (u: unknown): u is Source =>
   typeof u === "object" &&
   u !== null &&
-  ((u as Source)._tag === "AssertedBy" || (u as Source)._tag === "ReadFrom");
+  ((u as Source)._tag === "AssertedBy" ||
+    (u as Source)._tag === "RetractedBy" ||
+    (u as Source)._tag === "ReadFrom");
+
+/**
+ * What a source says of a subject when an event arrives: nothing, a value
+ * it has, one value it no longer has, or that it has none.
+ *
+ * @internal
+ */
+export const saidBy = (
+  source: Source,
+  event: { readonly _tag: string },
+  state: unknown,
+):
+  | undefined
+  | { readonly _tag: "Assert"; readonly value: unknown }
+  | { readonly _tag: "Retract"; readonly value: unknown | undefined } => {
+  if (source._tag === "ReadFrom") {
+    const value = state === null || state === undefined ? undefined : source.value(state as never);
+    return value === undefined ? { _tag: "Retract", value } : { _tag: "Assert", value };
+  }
+  if (source.event.tag !== event._tag) return undefined;
+  const value = source.value(event as never);
+  if (source._tag === "RetractedBy") {
+    return value === undefined ? undefined : { _tag: "Retract", value };
+  }
+  return value === undefined ? { _tag: "Retract", value } : { _tag: "Assert", value };
+};
 
 type AnyProperty = NamedProperty<string, any, any>;
 
@@ -149,9 +184,7 @@ export const Projection = <const Name extends string, S extends Aggregate.Any | 
       from.kind === "Aggregate"
         ? [
             ...new Set(
-              sources().flatMap(({ source }) =>
-                source._tag === "AssertedBy" ? [source.event] : [],
-              ),
+              sources().flatMap(({ source }) => (source._tag === "ReadFrom" ? [] : [source.event])),
             ),
           ]
         : emittedBy(from),
@@ -189,18 +222,13 @@ export const toLayer = <
           const subject =
             typeof key === "object" && key !== null ? (key as { readonly id: unknown }).id : key;
           for (const { property, source } of sources) {
-            if (source._tag === "AssertedBy" && source.event.tag !== event._tag) continue;
-            const value =
-              source._tag === "AssertedBy"
-                ? source.value(event as never)
-                : state === null || state === undefined
-                  ? undefined
-                  : source.value(state as never);
+            const said = saidBy(source, event, state);
+            if (said === undefined) continue;
             // The store is this projection's own: a write it refuses is a defect, and is retried.
             yield* (
-              value === undefined
-                ? store.retract(property, subject)
-                : store.assert(property, subject, value)
+              said._tag === "Assert"
+                ? store.assert(property, subject, said.value)
+                : store.retract(property, subject, said.value)
             ).pipe(Effect.orDie);
           }
         }

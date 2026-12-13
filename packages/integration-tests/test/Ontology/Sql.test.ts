@@ -102,6 +102,50 @@ describe("Ontology in SQL", { tags: ["unit"] }, () => {
     }).pipe(Effect.provide(Sqlite));
   });
 
+  it.effect("a property added later may be indexed, and read by a view", () => {
+    // An object property's column is indexed, and a class over it is a view.
+    const HeldByKim = Ontology.Class("HeldByKim").pipe(
+      Ontology.equivalentTo(Ontology.and(Account, Ontology.value(HeldBy, customer("kim")))),
+    );
+    const Before = Ontology.Graph("Bank", { properties: [Balance] });
+    const After = Ontology.Graph("Bank", { classes: [HeldByKim], properties: [Balance, HeldBy] });
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        const before = yield* Before.Store;
+        yield* before.assert(Balance, account("a-1"), 40);
+      }).pipe(Effect.provide(OntologySql.Store(Before)));
+      yield* Effect.gen(function* () {
+        const after = yield* After.Store;
+        yield* after.assert(HeldBy, account("a-1"), customer("kim"));
+        expect(yield* after.members(HeldByKim)).toEqual([account("a-1")]);
+      }).pipe(Effect.provide(OntologySql.Store(After)));
+    }).pipe(Effect.provide(Sqlite));
+  });
+
+  it.effect("two properties that would be one column are refused, and named", () => {
+    const UserId = Ontology.Property("userId", Account, Schema.String).pipe(Ontology.functional);
+    const User_Id = Ontology.Property("user_id", Account, Schema.String).pipe(Ontology.functional);
+    const Clash = Ontology.Graph("Clash", { properties: [UserId, User_Id] });
+    return Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        Layer.build(OntologySql.Store(Clash).pipe(Layer.provide(Sqlite))).pipe(Effect.scoped),
+      );
+      expect(error._tag).toBe("NotCompilable");
+      expect(error.message).toContain(
+        "userId and user_id would both be the column user_id of the table account",
+      );
+    });
+  });
+
+  it("lists a class from its most selective part", () => {
+    const SamsAccounts = Ontology.and(Account, Ontology.value(HeldBy, customer("sam")));
+    const query = OntologySql.select(Bank, SamsAccounts, "postgres")!;
+    // The accounts sam holds are found by the indexed column, not by reading every account.
+    expect(query).toMatch(
+      /^SELECT m\d+\.id AS id FROM \(SELECT DISTINCT p0\.subject AS id FROM .* p0 WHERE p0\.value = 'sam'\) m\d+ WHERE /,
+    );
+  });
+
   it.effect("a check SQL cannot state fails the read, and names it", () => {
     const Even = Cents.check(
       Schema.makeFilter((n: number) => n % 2 === 0, { expected: "an even amount" }),
@@ -188,6 +232,40 @@ describe("Ontology in Postgres", { tags: ["provider:docker", "local"] }, () => {
           ).toEqual(["a-1"]);
           expect(sorted(yield* store.members(Overdrawn))).toEqual(["a-1"]);
         }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(Postgres))));
+
+        // A BIGINT past what a number holds is refused, never read as another number.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const store = yield* Bank.Store;
+          const sql = yield* SqlClient;
+          yield* store.assert(Balance, account("a-1"), 5);
+          expect(yield* store.values(Balance, account("a-1"))).toEqual([5]);
+          yield* sql.unsafe(`UPDATE "account" SET "balance" = 9007199254740993 WHERE "id" = 'a-1'`);
+          const error = yield* store.values(Balance, account("a-1")).pipe(Effect.flip);
+          expect(error.message).toContain("9007199254740993");
+        }).pipe(Effect.provide(OntologySql.Store(Bank).pipe(Layer.provideMerge(Postgres))));
+
+        // A property added to a table that exists is a column, then its index and views.
+        yield* reset;
+        yield* Effect.gen(function* () {
+          const HeldByKim = Ontology.Class("HeldByKim").pipe(
+            Ontology.equivalentTo(Ontology.and(Account, Ontology.value(HeldBy, customer("kim")))),
+          );
+          const Before = Ontology.Graph("Bank", { properties: [Balance] });
+          const After = Ontology.Graph("Bank", {
+            classes: [HeldByKim],
+            properties: [Balance, HeldBy],
+          });
+          yield* Effect.gen(function* () {
+            const before = yield* Before.Store;
+            yield* before.assert(Balance, account("a-1"), 40);
+          }).pipe(Effect.provide(OntologySql.Store(Before)));
+          yield* Effect.gen(function* () {
+            const after = yield* After.Store;
+            yield* after.assert(HeldBy, account("a-1"), customer("kim"));
+            expect(yield* after.members(HeldByKim)).toEqual([account("a-1")]);
+          }).pipe(Effect.provide(OntologySql.Store(After)));
+        }).pipe(Effect.provide(Postgres));
 
         // An event kept in the lake is a view with a column per field.
         yield* reset;

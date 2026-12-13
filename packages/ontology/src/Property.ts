@@ -188,6 +188,47 @@ export const on: {
     withSource(self, { _tag: "AssertedBy", event, value } satisfies AssertedBy),
 );
 
+/** One value of a property is taken back by an event. @internal */
+export interface RetractedBy {
+  readonly _tag: "RetractedBy";
+  readonly event: EventLike;
+  readonly value: (event: never) => unknown;
+}
+
+/**
+ * Say which event takes one value of the property back: when the event is
+ * recorded on an aggregate instance, the instance no longer has the value
+ * `value` returns, and keeps its others. Returning `undefined` takes
+ * nothing back.
+ *
+ * `Ontology.on(Event, () => undefined)` takes every value back, which is
+ * what a property with one value wants. Use `retractOn` for a property
+ * with several.
+ *
+ * **Example:** An account's tags, added and removed one at a time
+ * ```typescript
+ * export class Tagged extends Ontology.Property("Tagged", Account, Schema.String).pipe(
+ *   Ontology.on(TagAdded, (event) => event.tag),
+ *   Ontology.retractOn(TagRemoved, (event) => event.tag),
+ * ) {}
+ * ```
+ */
+export const retractOn: {
+  <E extends EventLike, V>(
+    event: E,
+    value: (event: InstanceType<E>) => V,
+  ): <P extends NamedProperty<string, any, any>>(self: P & InRange<P, V>) => P;
+  <P extends NamedProperty<string, any, any>, E extends EventLike, V>(
+    self: P,
+    event: E,
+    value: ((event: InstanceType<E>) => V) & InRange<P, V>,
+  ): P;
+} = dual(
+  3,
+  (self: NamedProperty<string, any, any>, event: EventLike, value: (event: never) => unknown) =>
+    withSource(self, { _tag: "RetractedBy", event, value } satisfies RetractedBy),
+);
+
 /** Say where a property's pairs come from. Read by whatever binds the ontology to data. @internal */
 export const withSource = <P extends NamedProperty<string, any, any>>(
   self: P,

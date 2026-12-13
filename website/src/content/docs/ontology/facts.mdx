@@ -47,6 +47,15 @@ export class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
 ) {}
 ```
 
+A property with several values keeps the rest when one goes. `retractOn` names the event and the one value it takes back:
+
+```typescript title="src/Tagged.property.ts"
+export class Tagged extends Ontology.Property("Tagged", Account, Schema.String).pipe(
+  Ontology.on(TagAdded, (event) => event.tag),
+  Ontology.retractOn(TagRemoved, (event) => event.tag),
+) {}
+```
+
 ## Read what only a view can add up
 
 An event carries what happened once. A total needs every event so far, which is what a [view](/domain/view) keeps. `Facts.readFrom` states a property from a view's state:

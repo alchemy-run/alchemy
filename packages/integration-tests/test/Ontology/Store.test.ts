@@ -130,11 +130,83 @@ describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
       yield* seedGuarded;
       expect(yield* Ontology.values(HeldBy, account("a-1"), Guarded)).toEqual([sam]);
       expect(sorted(yield* Ontology.subjects(HeldBy, sam, Guarded))).toEqual(["a-1", "a-2"]);
-      // Kim's accounts are not Sam's to list.
-      expect(yield* Ontology.subjects(HeldBy, kim, Guarded)).toEqual([]);
+      // Kim is not Sam's to ask about.
+      const refused = yield* Ontology.subjects(HeldBy, kim, Guarded).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Customer" });
       expect(yield* Ontology.values(Balance, account("a-2"), Guarded)).toEqual([-20]);
     }).pipe(Effect.provide(as({ _tag: "Customer", customerId: sam }))),
   );
+
+  it.effect("a value the caller may not read is not theirs to look subjects up by", () => {
+    // Anyone reads any account; a customer reads only themselves.
+    class Open extends Ontology.Graph("OpenBank", {
+      ...terms,
+      readable: [
+        Ontology.readable(Account, Effect.succeed(Account)),
+        Ontology.readable(
+          Customer,
+          Effect.gen(function* () {
+            const actor = yield* CurrentActor;
+            return actor._tag === "Customer" ? Ontology.oneOf(actor.customerId) : Customer;
+          }),
+        ),
+      ],
+    }) {}
+    return Effect.gen(function* () {
+      const store = yield* Open.Store;
+      yield* store.assert(HeldBy, account("a-1"), sam);
+      yield* store.assert(HeldBy, account("a-4"), kim);
+      // Sam may read a-4, and is not told who holds it, by either end.
+      expect(yield* Ontology.values(HeldBy, account("a-4"), Open)).toEqual([]);
+      const refused = yield* Ontology.subjects(HeldBy, kim, Open).pipe(Effect.flip);
+      expect(refused).toMatchObject({ _tag: "NotReadable", kind: "Customer" });
+      expect(yield* Ontology.subjects(HeldBy, sam, Open)).toEqual([account("a-1")]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Ontology.MemoryStore(Open),
+          Layer.succeed(CurrentActor, { _tag: "Customer", customerId: sam }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("following a property asks the store once, however many it finds", () => {
+    const asked = { has: 0, members: 0 };
+    const Counting = Layer.effect(
+      Guarded.Store,
+      Effect.map(Guarded.Store, (store) => ({
+        ...store,
+        has: (...args: Parameters<typeof store.has>) => {
+          asked.has++;
+          return store.has(...args);
+        },
+        members: (...args: Parameters<typeof store.members>) => {
+          asked.members++;
+          return store.members(...args);
+        },
+      })),
+    ).pipe(Layer.provide(Ontology.MemoryStore(Guarded)));
+    return Effect.gen(function* () {
+      const store = yield* Guarded.Store;
+      for (const id of ["a-1", "a-2", "a-3", "a-5", "a-6"]) {
+        yield* store.assert(HeldBy, account(id), sam);
+      }
+      expect(yield* Ontology.subjects(HeldBy, sam, Guarded)).toHaveLength(5);
+      // Whether sam may be read, then one read for the five.
+      expect(asked).toEqual({ has: 1, members: 1 });
+      asked.has = asked.members = 0;
+      expect(yield* Ontology.values(HeldBy, account("a-1"), Guarded)).toEqual([sam]);
+      expect(asked).toEqual({ has: 1, members: 1 });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Counting,
+          Layer.succeed(CurrentActor, { _tag: "Customer", customerId: sam }),
+        ),
+      ),
+    );
+  });
 
   it.effect("a kind with no rule is read by nobody", () =>
     Effect.gen(function* () {

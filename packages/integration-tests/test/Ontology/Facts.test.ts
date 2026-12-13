@@ -35,6 +35,8 @@ class Customer extends Domain.Aggregate("Customer", {
 class AccountOpened extends Domain.Event("AccountOpened", { customerId: CustomerId }) {}
 class MoneyMoved extends Domain.Event("MoneyMoved", { amount: Cents, balanceAfter: Cents }) {}
 class AccountClosed extends Domain.Event("AccountClosed") {}
+class TagAdded extends Domain.Event("TagAdded", { tag: Schema.String }) {}
+class TagRemoved extends Domain.Event("TagRemoved", { tag: Schema.String }) {}
 class OpenAccount extends Domain.Command("OpenAccount", {
   input: { accountId: AccountId, customerId: CustomerId },
   events: [AccountOpened],
@@ -47,11 +49,19 @@ class CloseAccount extends Domain.Command("CloseAccount", {
   input: { accountId: AccountId },
   events: [AccountClosed],
 }) {}
+class AddTag extends Domain.Command("AddTag", {
+  input: { accountId: AccountId, tag: Schema.String },
+  events: [TagAdded],
+}) {}
+class RemoveTag extends Domain.Command("RemoveTag", {
+  input: { accountId: AccountId, tag: Schema.String },
+  events: [TagRemoved],
+}) {}
 class Account extends Domain.Aggregate("Account", {
   id: AccountId,
   state: Schema.Struct({ balance: Cents }),
   initial: { balance: 0 },
-  commands: [OpenAccount, MoveMoney, CloseAccount],
+  commands: [OpenAccount, MoveMoney, CloseAccount, AddTag, RemoveTag],
   keyOf: (command) => command.accountId,
   decide: {
     OpenAccount: (_, { customerId }) => [new AccountOpened({ customerId })],
@@ -59,11 +69,15 @@ class Account extends Domain.Aggregate("Account", {
       new MoneyMoved({ amount, balanceAfter: account.balance + amount }),
     ],
     CloseAccount: () => [new AccountClosed()],
+    AddTag: (_, { tag }) => [new TagAdded({ tag })],
+    RemoveTag: (_, { tag }) => [new TagRemoved({ tag })],
   },
   evolve: {
     AccountOpened: (s) => s,
     MoneyMoved: (_, event) => ({ balance: event.balanceAfter }),
     AccountClosed: (s) => s,
+    TagAdded: (s) => s,
+    TagRemoved: (s) => s,
   },
 }) {}
 
@@ -88,6 +102,11 @@ class HeldBy extends Ontology.Property("HeldBy", Account, Customer).pipe(
 class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
   Ontology.functional,
   Ontology.on(MoneyMoved, (event) => event.balanceAfter),
+) {}
+/** An account has several tags, added and removed one at a time. */
+class Tagged extends Ontology.Property("Tagged", Account, Schema.String).pipe(
+  Ontology.on(TagAdded, (event) => event.tag),
+  Ontology.retractOn(TagRemoved, (event) => event.tag),
 ) {}
 class Named extends Ontology.Property("Named", Customer, Schema.String).pipe(
   Ontology.on(CustomerRegistered, (event) => event.name),
@@ -117,12 +136,12 @@ class Busy extends Ontology.Class("Busy").pipe(
 class BankOntology extends Ontology.Graph("Bank", {
   namespace: "https://acme.example/bank#",
   classes: [Overdrawn, HighOutflow, Busy],
-  properties: [HeldBy, Balance, Named, TotalOutflow],
+  properties: [HeldBy, Balance, Tagged, Named, TotalOutflow],
 }) {}
 
 class AccountFacts extends Facts.Projection("AccountFacts", {
   from: Account,
-  properties: [HeldBy, Balance],
+  properties: [HeldBy, Balance, Tagged],
 }) {}
 class CustomerFacts extends Facts.Projection("CustomerFacts", {
   from: Customer,
@@ -157,7 +176,7 @@ const BankInSql = bankOn(OntologySql.Store(BankOntology).pipe(Layer.provideMerge
 // The same bank, each statement a row of a table that is only appended to.
 class AccountHistory extends Facts.Projection("AccountHistory", {
   from: Account,
-  properties: [HeldBy, Balance],
+  properties: [HeldBy, Balance, Tagged],
 }) {}
 class CustomerHistory extends Facts.Projection("CustomerHistory", {
   from: Customer,
@@ -225,6 +244,54 @@ describe("Ontology facts from a Domain model", { tags: ["unit", "local"] }, () =
       expect(yield* store.values(HeldBy, a2)).toEqual([]);
       expect(yield* store.members(Busy)).toEqual([]);
     }).pipe(Effect.provide(BankLive)),
+  );
+
+  it.live("an event takes one value of a property back, and leaves the others", () =>
+    Effect.gen(function* () {
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "joint" }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "savings" }));
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new RemoveTag({ accountId: a1, tag: "joint" })),
+      );
+      // The other tag is kept, and so is who holds the account.
+      expect(yield* store.values(Tagged, a1)).toEqual(["savings"]);
+      expect(yield* store.values(HeldBy, a1)).toEqual([sam]);
+    }).pipe(Effect.provide(BankLive)),
+  );
+
+  it.live("one value is taken back in SQL tables", () =>
+    Effect.gen(function* () {
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "joint" }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "savings" }));
+      yield* AccountFacts.caughtUp(
+        yield* accounts.send(new RemoveTag({ accountId: a1, tag: "joint" })),
+      );
+      // The other tag is kept, and so is who holds the account.
+      expect(yield* store.values(Tagged, a1)).toEqual(["savings"]);
+      expect(yield* store.values(HeldBy, a1)).toEqual([sam]);
+    }).pipe(Effect.provide(BankInSql)),
+  );
+
+  it.live("one value is taken back in a lake", () =>
+    Effect.gen(function* () {
+      const accounts = yield* Account;
+      const store = yield* BankOntology.Store;
+      yield* accounts.send(new OpenAccount({ accountId: a1, customerId: sam }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "joint" }));
+      yield* accounts.send(new AddTag({ accountId: a1, tag: "savings" }));
+      yield* AccountHistory.caughtUp(
+        yield* accounts.send(new RemoveTag({ accountId: a1, tag: "joint" })),
+      );
+      // The other tag is kept, and so is who holds the account.
+      expect(yield* store.values(Tagged, a1)).toEqual(["savings"]);
+      expect(yield* store.values(HeldBy, a1)).toEqual([sam]);
+    }).pipe(Effect.provide(BankInLake)),
   );
 
   it.live("a property read from a view follows the view's state", () =>

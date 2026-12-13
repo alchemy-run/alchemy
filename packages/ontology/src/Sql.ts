@@ -82,13 +82,46 @@ export const select = (
   return query === undefined || query.problems.length > 0 ? undefined : render(query.sql, dialect);
 };
 
+/** Marks a whole number a column holds that no JavaScript number is, with its digits. */
+const Inexact: unique symbol = Symbol("Inexact");
+const inexact = (text: string) => ({ [Inexact]: text });
+const lostIn = (value: unknown): string | undefined =>
+  typeof value === "object" && value !== null && Inexact in value
+    ? (value as { readonly [Inexact]: string })[Inexact]
+    : undefined;
+
+/** Each row as what was stated, or the failure that names a number that cannot be read exactly. */
+const decoded = <A>(
+  rows: ReadonlyArray<Row>,
+  read: (row: Row) => A,
+): Effect.Effect<ReadonlyArray<A>, StoreError> =>
+  Effect.suspend(() => {
+    const out = rows.map(read);
+    const lost = out
+      .flatMap((one): ReadonlyArray<unknown> => (Array.isArray(one) ? one : [one]))
+      .map(lostIn)
+      .find((text) => text !== undefined);
+    return lost === undefined
+      ? Effect.succeed(out)
+      : Effect.fail(
+          new StoreError({
+            message: `The whole number ${lost} is past what a number holds exactly (${Number.MAX_SAFE_INTEGER}).`,
+          }),
+        );
+  });
+
 /** A value as it comes back from a column, as the value that was stated. */
 const decode = (value: unknown, type: ValueType): unknown => {
   switch (type) {
     case "integer":
     case "decimal":
-      // Postgres hands a BIGINT back as text.
-      return typeof value === "string" || typeof value === "bigint" ? Number(value) : value;
+      // Postgres hands a BIGINT back as text. A number keeps 53 bits of one: past
+      // that it would come back as a different number, so it is refused.
+      if (typeof value === "bigint" || (typeof value === "string" && /^-?\d+$/.test(value))) {
+        const n = Number(value);
+        return Number.isSafeInteger(n) ? n : inexact(String(value));
+      }
+      return typeof value === "string" ? Number(value) : value;
     case "boolean":
       return value === true || value === 1 || value === "1" || value === "t" || value === "true";
     case "json":
@@ -300,8 +333,11 @@ export const make = Effect.fn(function* (
                 : Effect.forEach(batch, run, { discard: true });
             })
           : Effect.gen(function* () {
+              // The tables, then the columns added since, then the indexes and views that read them.
               const written = yield* setupFor(dialect, run);
-              for (const statement of statements(compiled)) yield* run(written(statement));
+              const all = statements(compiled);
+              const isTable = (statement: string) => statement.startsWith("CREATE TABLE");
+              for (const statement of all.filter(isTable)) yield* run(written(statement));
               for (const table of compiled.tables) {
                 const named = `'${table.name.replaceAll("'", "''")}'`;
                 const present =
@@ -331,6 +367,9 @@ export const make = Effect.fn(function* (
                     );
                   }
                 }
+              }
+              for (const statement of all.filter((one) => !isTable(one))) {
+                yield* run(written(statement));
               }
             }),
   );
@@ -435,7 +474,7 @@ export const make = Effect.fn(function* (
     const query = compiled.members(expression);
     if (query === undefined) return yield* NotListable.make({});
     const type = compiled.typeOf(expression);
-    return (yield* ask(query)).map((row) => decode(row.id, type));
+    return yield* decoded(yield* ask(query), (row) => decode(row.id, type));
   });
 
   const pairsWhere = Effect.fn(function* (
@@ -453,7 +492,7 @@ export const make = Effect.fn(function* (
       sql: `SELECT DISTINCT q.${other} AS found FROM (${pairs.sql}) q WHERE q.${column} = ${yield* literal(is, types[column])}`,
       problems: pairs.problems,
     });
-    return rows.map((row) => decode(row.found, types[other]));
+    return yield* decoded(rows, (row) => decode(row.found, types[other]));
   });
 
   const violations = Effect.gen(function* () {
@@ -469,7 +508,7 @@ export const make = Effect.fn(function* (
           sql: `SELECT v.id AS id FROM (${listed.sql}) v WHERE ${holds ? "" : "NOT "}(${condition.sql})`,
           problems: [...listed.problems, ...condition.problems],
         });
-        return rows.map((row) => decode(row.id, type));
+        return yield* decoded(rows, (row) => decode(row.id, type));
       });
       for (const required of cls.subClassOf) {
         for (const individual of yield* breaking(required, false)) {
@@ -493,7 +532,8 @@ export const make = Effect.fn(function* (
           sql: `SELECT v.subject AS subject, v.value AS value FROM (${pairs.sql}) v ${rest}`,
           problems: pairs.problems,
         });
-        return rows.map(
+        return yield* decoded(
+          rows,
           (row) => [decode(row.subject, types.subject), decode(row.value, types.value)] as const,
         );
       });

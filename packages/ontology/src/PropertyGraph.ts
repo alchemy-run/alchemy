@@ -112,6 +112,18 @@ export const Store = <Name extends string>(
               }),
             );
 
+      // A property with one data value is a property of the node, beside the node's own.
+      const kept = (property: NamedProperty<string, any, any>) =>
+        isDataProperty(property) &&
+        property.characteristics.includes("Functional") &&
+        (property.name === "id" || property.name.startsWith("declared "))
+          ? Effect.fail(
+              new StoreError({
+                message: `A node's "id" and "declared …" properties are the graph's own: the property "${property.name}" would be written over them. Give it another name.`,
+              }),
+            )
+          : Effect.succeed(property);
+
       const node = (as: string, expression: ClassExpression, id: string) =>
         `MERGE (${as}:${Individual} {id: $${id}}) SET ${as}${labelOf(expression) || `:${Individual}`}`;
 
@@ -161,7 +173,7 @@ export const Store = <Name extends string>(
 
       return ofTerms({
         assert: Effect.fn(function* (given, subject, value) {
-          const property = said(given);
+          const property = yield* kept(said(given));
           const edge = named(property.name);
           const parameters = {
             subject: yield* checked(`a subject of ${property.name}`, subject),
@@ -170,14 +182,12 @@ export const Store = <Name extends string>(
           const functional = property.characteristics.includes("Functional");
           const from = node("s", property.domain, "subject");
           if (!isDataProperty(property)) {
-            if (functional) {
-              yield* run(
-                `MATCH (s:${Individual} {id: $subject})-[r:${edge}]->(o) WHERE o.id <> $value DELETE r`,
-                parameters,
-              );
-            }
+            // One statement: the new value is there before the others go, and nothing is between.
             yield* run(
-              `${from} ${node("o", property.range, "value")} MERGE (s)-[:${edge}]->(o)`,
+              `${from} ${node("o", property.range, "value")} MERGE (s)-[:${edge}]->(o)` +
+                (functional
+                  ? ` WITH s MATCH (s)-[r:${edge}]->(x) WHERE x.id <> $value DELETE r`
+                  : ""),
               parameters,
             );
           } else if (functional) {
@@ -190,7 +200,7 @@ export const Store = <Name extends string>(
           }
         }),
         retract: Effect.fn(function* (given, subject, value) {
-          const property = said(given);
+          const property = yield* kept(said(given));
           const edge = named(property.name);
           const parameters = {
             subject: yield* checked(`a subject of ${property.name}`, subject),
@@ -208,7 +218,11 @@ export const Store = <Name extends string>(
           }
           const only = value === undefined ? "" : ` WHERE o.${data ? "value" : "id"} = $value`;
           yield* run(
-            `MATCH (s:${Individual} {id: $subject})-[r:${edge}]->(o)${only} DELETE r`,
+            `MATCH (s:${Individual} {id: $subject})-[r:${edge}]->(o)${only} DELETE r` +
+              // A value's node is kept only while something still has the value.
+              (data
+                ? ` WITH DISTINCT o OPTIONAL MATCH (o)<-[held]-() WITH o, count(held) AS holders WHERE holders = 0 DELETE o`
+                : ""),
             parameters,
           );
         }),

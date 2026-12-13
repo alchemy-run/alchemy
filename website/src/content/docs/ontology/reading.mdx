@@ -80,6 +80,8 @@ const holder = yield* Ontology.values(HeldBy, accountId, BankOntology);
 const accounts = yield* Ontology.subjects(HeldBy, customerId, BankOntology);
 ```
 
+A value that is an individual the caller may not read fails with `NotReadable`, as `has` does, so nothing is learnt of it from who is related to it.
+
 ## Provide what a rule asks for
 
 A rule that yields a service makes every guarded read require it. Provide it where the caller is known:
