@@ -130,8 +130,9 @@ alchemy drift --stage prod
 alchemy drift --stage prod --repair
 ```
 
-The first command only reports differences; the second restores the
-previously deployed configuration. A Cloudflare read failure stops the
+The first command reports differences and prompts before repairing in an
+interactive terminal. The second restores the previously deployed
+configuration without prompting. A Cloudflare read failure stops the
 check instead of treating inaccessible settings as empty. Drift repair
 does not restore deleted objects or object contents.
 

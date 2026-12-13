@@ -1138,11 +1138,14 @@ export const ProviderLive = () =>
           ),
         );
 
-      const retryMissingBucket = Effect.retry({
-        while: (error: { _tag: string }) => error._tag === "NoSuchBucket",
-        schedule: r2BucketEndpointConsistencySchedule,
-        times: 5,
-      });
+      const retryMissingBucket = <Value, Err extends { _tag: string }, Env>(
+        read: Effect.Effect<Value, Err, Env>,
+      ) =>
+        Effect.retry(read, {
+          while: (error) => error._tag === "NoSuchBucket",
+          schedule: r2BucketEndpointConsistencySchedule,
+          times: 5,
+        });
 
       const reconcileLifecycleRules = (
         bucketName: string,
