@@ -98,7 +98,7 @@ export const buildAndPushEcrImage = Effect.fn(function* (
   yield* docker.image.push(options.imageUri, credentials).pipe(
     Effect.retry({
       // A tag already taken on an IMMUTABLE repository never succeeds.
-      while: (error) => error.reason._tag !== "AlreadyExists",
+      while: (error) => !(error._tag === "PlatformError" && error.reason._tag === "AlreadyExists"),
       schedule: Schedule.exponential("2 seconds"),
       times: 3,
     }),
