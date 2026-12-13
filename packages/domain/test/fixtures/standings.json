@@ -175,6 +175,14 @@
     "PurseDrawsNoMoreThanFills": "proved",
     "models reached": 1
   },
+  "Label.Shelf": {
+    "NoLabelSaysMoreThanTwo": "broken",
+    "models reached": 105
+  },
+  "Label.Still": {
+    "NoLabelSaysMoreThanTwo": "proved",
+    "models reached": 1
+  },
   "Ladder.Ladder": {
     "NobodyReachesTheTop": "broken",
     "models reached": 41
@@ -430,6 +438,14 @@
     "APlacedOrderIsHeld": "checked",
     "models reached": 26
   },
+  "Peal.Belfry": {
+    "ChimedNoMoreThanRung": "broken",
+    "models reached": 1097
+  },
+  "Recast.Tray": {
+    "PouredIsAtLeastOneEach": "broken",
+    "models reached": 77
+  },
   "Redo.Redo": {
     "VatNeverOverdrawn": "proved",
     "VatClosedEmpty": "broken",
@@ -504,6 +520,13 @@
     "SomeoneJoins": "reached",
     "Member.TheNameIsTheirOwn": "proved",
     "models reached": 6
+  },
+  "Row.Row": {
+    "TheLastIsGivenNoMoreThanTheFirst": "proved",
+    "models reached": 1
+  },
+  "Row.LongRow": {
+    "TheLastIsGivenNoMoreThanTheFirst": "checked"
   },
   "Rush.Rush": {
     "CrateNeverOverdrawn": "proved",

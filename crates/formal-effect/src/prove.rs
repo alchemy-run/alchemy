@@ -5732,15 +5732,14 @@ impl Run<'_> {
     }
 
     /// Ask something, and say where among the questions it is: nowhere, where it holds
-    /// whatever the solver says.
+    /// whatever the solver says. Asked only where no relation is in hand, so always asked.
     fn asks(&self, held: Truth, queries: &mut Vec<Query>) -> Option<usize> {
         if matches!(held, Truth::Known(true)) {
             return None;
         }
         let at = queries.len();
         self.ask(at, held, queries);
-        // Past the first pair in focus nothing is asked: that is not a way these are asked on.
-        (queries.len() > at).then_some(at)
+        Some(at)
     }
 
     /// Where the last command sent or scheduled to an instance lands: taken on some state it
