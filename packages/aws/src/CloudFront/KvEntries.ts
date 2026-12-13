@@ -49,7 +49,10 @@ export interface KvEntries extends Resource<
  *
  * Entries are stored with a `{namespace}:{key}` prefix to allow multiple
  * logical groups within a single store. Updates use batched optimistic
- * concurrency with automatic ETag retry.
+ * concurrency with automatic ETag retry. With `purge`, reconciliation uses
+ * the same listing to find changed and stale keys, batching puts and deletes
+ * together. Keys outside the namespace are left alone.
+ *
  * ### Managing Entries
  * **Example:** Basic Entries
  * ```typescript
@@ -194,36 +197,17 @@ export const KvEntriesProvider = () =>
         }
       });
 
-      const purge = Effect.fn(function* (
-        store: string,
-        namespace: string,
-        keepEntries: ResolvedEntries | undefined,
-      ) {
-        const allKeys = yield* collectAllKeys(store);
-        const prefix = `${namespace}:`;
-        const deletes: kvs.DeleteKeyRequestListItem[] = [];
-        for (const item of allKeys) {
-          if (!item.Key.startsWith(prefix)) continue;
-          const unprefixed = item.Key.slice(prefix.length);
-          if (keepEntries && unprefixed in keepEntries) continue;
-          deletes.push({ Key: item.Key });
-        }
-        if (deletes.length > 0) {
-          yield* batchUpdateKeys(store, undefined, [], deletes);
-        }
-      });
-
       const remove = Effect.fn(function* (
         store: string,
         namespace: string,
-        entries: ResolvedEntries,
+        entries: ResolvedEntries | undefined,
       ) {
         const allKeys = yield* collectAllKeys(store);
         const prefix = `${namespace}:`;
         const deletes: kvs.DeleteKeyRequestListItem[] = [];
         for (const item of allKeys) {
           if (!item.Key.startsWith(prefix)) continue;
-          if (!(item.Key.slice(prefix.length) in entries)) continue;
+          if (entries && !(item.Key.slice(prefix.length) in entries)) continue;
           deletes.push({ Key: item.Key });
         }
         if (deletes.length > 0) {
@@ -275,11 +259,6 @@ export const KvEntriesProvider = () =>
               Effect.gen(function* () {
                 const entries = resolveEntries(news.entries);
 
-                // One listing drives both halves of the sync: `Put` only the
-                // keys whose live value differs and, with `purge`, delete
-                // namespace keys outside the desired set. Puts and deletes
-                // share UpdateKeys batches, so a deploy that changes N keys
-                // costs one listing, one ETag read and ceil(N / 50) writes.
                 yield* sync(news.store, news.namespace, entries, news.purge ?? false);
 
                 return {
@@ -298,9 +277,11 @@ export const KvEntriesProvider = () =>
             // doesn't own (e.g. a Router's `routes` table), so only remove
             // the entries it wrote.
             yield* retryForKvsReadiness(
-              olds.purge
-                ? purge(output.store, output.namespace, undefined)
-                : remove(output.store, output.namespace, resolveEntries(output.entries)),
+              remove(
+                output.store,
+                output.namespace,
+                olds.purge ? undefined : resolveEntries(output.entries),
+              ),
             ).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
           }),
         ),
