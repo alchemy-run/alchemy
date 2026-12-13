@@ -22,13 +22,14 @@ import type * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { AuthConfig } from "./AuthConfig.ts";
 import { type AnyComponent, isLocalComponent } from "./Component.ts";
-import { fromDeployment } from "./Credentials.ts";
+import { type Credentials, fromDeployment } from "./Credentials.ts";
 import type { CronJob } from "./CronJob.ts";
 import type { AnyHttpModule } from "./HttpModule.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
@@ -165,9 +166,80 @@ export type Functions = Resource<
   "Convex.Functions",
   FunctionsProps,
   FunctionsAttributes,
-  never,
+  { kind: "assets" | "initialEnv" },
   Providers
 >;
+
+/** An asset publisher prepares files imported by the app before Alchemy bundles it. */
+export interface FunctionAssets {
+  /** Include every build input outside the app's watched files. This runs during planning. */
+  fingerprint: (
+    target: FunctionsTarget & { rootDir: string },
+  ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
+  /** Acquire temporary access in this scope. It closes after the final push or any failure. */
+  prepare: (target: FunctionsTarget & { rootDir: string }) => Effect.Effect<
+    {
+      /** Only when the component is missing. Install it, then prepare its files once more. */
+      afterInstall?: Effect.Effect<void, Provider.ProviderError>;
+      /** Runs only after the code serving the prepared files has committed. */
+      afterPush: Effect.Effect<void, Provider.ProviderError>;
+    },
+    Provider.ProviderError,
+    Credentials | HttpClient.HttpClient | Scope.Scope
+  >;
+}
+
+/** Generate variables once, given only the names already on this deployment. */
+export type InitialEnv = (existing: ReadonlySet<string>) => Record<string, string>;
+
+// The stack owns each resource for one evaluation. Keep executable code out of
+// props and state. A persisted binding without its implementation must fail closed.
+const publishers = new WeakMap<object, FunctionAssets>();
+const initializers = new WeakMap<object, InitialEnv>();
+
+const attach =
+  <A>(kind: "assets" | "initialEnv", implementations: WeakMap<object, A>, value: A) =>
+  <E, R>(resource: Effect.Effect<Functions, E, R>) =>
+    Effect.tap(resource, (fn) =>
+      Effect.gen(function* () {
+        if (implementations.get(fn) === value) return;
+        if (implementations.has(fn))
+          return yield* Effect.die(
+            new InvalidConvexProject({
+              path: fn.FQN,
+              message: "Only one " + kind + " binding is allowed per Convex.Functions.",
+            }),
+          );
+        implementations.set(fn, value);
+        yield* fn.bind(kind, { kind });
+      }),
+    );
+
+/** Attach one asset publisher to the functions that serve its files. */
+export const withFunctionAssets = (publisher: FunctionAssets) =>
+  attach("assets", publishers, publisher);
+
+/** Initialize missing variables before a push. Existing and managed names cannot be replaced.
+ * These values stay with the deployment when the resource is removed. */
+export const withInitialEnv = (initialize: InitialEnv) =>
+  attach("initialEnv", initializers, initialize);
+
+const extensions = Effect.fn(function* (
+  fqn: string,
+  bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
+) {
+  const resource = (yield* Stack).resources[fqn];
+  const assets = resource && publishers.get(resource);
+  const initialize = resource && initializers.get(resource);
+  for (const { data } of bindings) {
+    if (!(data.kind === "assets" ? assets : initialize))
+      return yield* new InvalidConvexProject({
+        path: fqn,
+        message: "Missing Convex.Functions binding: " + data.kind,
+      });
+  }
+  return { assets, initialize };
+});
 
 const FunctionsResource = Resource<Functions>("Convex.Functions");
 
@@ -225,6 +297,26 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  *   env: { RESEND_API_KEY: secret },
  * });
  * ```
+ *
+ * To generate a value only when missing, pipe the declaration through
+ * `withInitialEnv`. The callback runs at push time and sees names only.
+ * Serialize deployments to this target. Convex has no conditional write.
+ *
+ * **Example:** Initialize a secret once
+ * ```typescript
+ * yield* Convex.Functions("Functions", { deployment, rootDir: "." }).pipe(
+ *   Convex.withInitialEnv((names): Record<string, string> =>
+ *     names.has("APP_KEY") ? {} : { APP_KEY: crypto.randomUUID() },
+ *   ),
+ * );
+ * ```
+ *
+ * Asset publishers can attach with `withFunctionAssets`. Alchemy bundles the
+ * prepared files and pushes once. If a component needs installing, the
+ * first push installs it. Alchemy then runs the publisher's `afterInstall`
+ * step and bundles again. Failure after that first commit leaves the
+ * installed code and its variables in place. No failed or uncertain push
+ * invokes the next publishing step.
  *
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
@@ -682,11 +774,23 @@ const plain = (env: FunctionsProps["env"]) =>
     ]),
   );
 
+// A publisher needs the target and project location, never the app's variables.
+const assetTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
+  deployment
+    ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
+    : { rootDir, backend };
+
 const urlOf = (props: FunctionsProps) =>
   props.deployment !== undefined ? props.deployment.url : props.backend.url;
 
 /** The content identity: watched files, target, data revision and variables. */
-const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.Redacted<string>) {
+const contentHash = Effect.fn(function* (
+  props: FunctionsProps,
+  salt: Redacted.Redacted<string>,
+  { assets, initialize }: { assets?: FunctionAssets; initialize?: InitialEnv },
+) {
+  const fingerprint =
+    assets && props.memo !== false ? yield* assets.fingerprint(assetTarget(props)) : undefined;
   const files =
     props.memo === false
       ? undefined
@@ -700,6 +804,9 @@ const contentHash = Effect.fn(function* (props: FunctionsProps, salt: Redacted.R
       .update(
         JSON.stringify({
           files,
+          assets:
+            fingerprint === undefined ? undefined : envHash({ fingerprint }, Redacted.value(salt)),
+          initialEnv: initialize ? true : undefined,
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(plain(props.env), Redacted.value(salt)),
@@ -773,7 +880,7 @@ export const FunctionsProvider = () =>
           : use({ kind: "selfHosted", url: props.backend.url, adminKey: props.backend.adminKey });
 
       return {
-        diff: Effect.fn(function* ({ news, olds, output }) {
+        diff: Effect.fn(function* ({ fqn, news, olds, output, newBindings }) {
           if (output === undefined) return undefined;
           const props = "rootDir" in news ? news : undefined;
           // Names are known even when another property (e.g. the target URL)
@@ -792,25 +899,28 @@ export const FunctionsProvider = () =>
             }
           }
           const update = { action: "update" as const, ...(deletes.length ? { deletes } : {}) };
-          if (!isResolved(news)) return deletes.length ? update : undefined;
+          if (!isResolved(news) || !isResolved(newBindings))
+            return deletes.length ? update : undefined;
           // Another deployment or backend: a new resource there, and the old
           // one removes its variables from the old target.
           if (originOf(urlOf(news)) !== output.url) return { action: "replace" } as const;
           if (news.memo === false || deletes.length) return update;
-          const hash = yield* contentHash(news, output.salt).pipe(Effect.provide(services));
+          const hooks = yield* extensions(fqn, newBindings);
+          const hash = yield* contentHash(news, output.salt, hooks).pipe(Effect.provide(services));
           return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
         read: Effect.fn(function* ({ output }) {
           return output;
         }),
-        reconcile: Effect.fn(function* ({ fqn, news, output, session }) {
+        reconcile: Effect.fn(function* ({ fqn, news, output, session, bindings }) {
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
-          const desired = plain(news.env);
+          const hooks = yield* extensions(fqn, bindings);
+          const managedEnv = plain(news.env);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, salt).pipe(Effect.provide(services));
+          const hash = yield* contentHash(news, salt, hooks).pipe(Effect.provide(services));
 
           const url = yield* withTarget(news, (target) =>
             Effect.gen(function* () {
@@ -828,6 +938,32 @@ export const FunctionsProvider = () =>
               // Names set on another target are not ours here.
               const managed =
                 output !== undefined && output.url === originOf(target.url) ? output.envNames : [];
+              const { initialize } = hooks;
+              const initial = initialize
+                ? yield* Effect.try({
+                    try: () => initialize(new Set(Object.keys(observed))),
+                    catch: (error) =>
+                      new InvalidConvexProject({
+                        path: fqn,
+                        message:
+                          error instanceof Error
+                            ? error.message
+                            : "Could not initialize variables.",
+                      }),
+                  })
+                : {};
+              for (const name of Object.keys(initial)) {
+                if (
+                  Object.hasOwn(observed, name) ||
+                  Object.hasOwn(managedEnv, name) ||
+                  managed.includes(name)
+                )
+                  return yield* new InvalidConvexProject({
+                    path: fqn,
+                    message: "Cannot initialize an existing or managed variable: " + name,
+                  });
+              }
+              const desired = { ...managedEnv, ...initial };
               let plan = planEnvSync(observed, desired, managed);
               if (plan.foreign.length > 0 && news.deployment !== undefined) {
                 plan = planEnvSync(
@@ -845,40 +981,52 @@ export const FunctionsProvider = () =>
                 });
               }
 
+              const prepared = hooks.assets
+                ? yield* hooks.assets.prepare(assetTarget(news))
+                : undefined;
               if (plan.before.length > 0) {
                 yield* session.note(`Setting ${plan.before.length} environment variables...`);
                 yield* write(plan.before);
               }
 
-              yield* session.note("Pushing functions...");
-              yield* pushCode({
-                rootDir: news.rootDir,
-                request: buildPushRequest({ appDir: news.rootDir, spec: news.app }),
-                target,
-                secrets: collectRedactedSecrets(news.env),
-                skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
-                allowUnstagingSchema: news.allowUnstagingSchema ?? false,
-                // Keep the deployment in step with state: the push error is
-                // the one to report, so a failed undo is only logged.
-                undo:
-                  plan.restore.length === 0
-                    ? Effect.void
-                    : on(deployment.listEnvironmentVariables({})).pipe(
-                        Effect.flatMap(({ environmentVariables: current }) => {
-                          // Convex has no compare-and-swap. Never restore a value
-                          // that another writer has already changed or deleted.
-                          const safe = plan.restore.filter(
-                            ({ name }) => current[name] === desired[name],
-                          );
-                          return safe.length === 0 ? Effect.void : write(safe);
-                        }),
-                        Effect.catch((error) =>
-                          Effect.logWarning(
-                            `Could not put the environment variables of ${target.url} back after the failed push (${error.message}). Deploy again.`,
+              const push = (first: boolean) =>
+                pushCode({
+                  rootDir: news.rootDir,
+                  request: buildPushRequest({ appDir: news.rootDir, spec: news.app }),
+                  target,
+                  secrets: [...collectRedactedSecrets(news.env), ...Object.values(initial)],
+                  skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
+                  allowUnstagingSchema: news.allowUnstagingSchema ?? false,
+                  // Keep the deployment in step with state: the push error is
+                  // the one to report, so a failed undo is only logged.
+                  undo:
+                    !first || plan.restore.length === 0
+                      ? Effect.void
+                      : on(deployment.listEnvironmentVariables({})).pipe(
+                          Effect.flatMap(({ environmentVariables: current }) => {
+                            // Convex has no compare-and-swap. Never restore a value
+                            // that another writer has already changed or deleted.
+                            const safe = plan.restore.filter(
+                              ({ name }) => current[name] === desired[name],
+                            );
+                            return safe.length === 0 ? Effect.void : write(safe);
+                          }),
+                          Effect.catch((error) =>
+                            Effect.logWarning(
+                              `Could not put the environment variables of ${target.url} back after the failed push (${error.message}). Deploy again.`,
+                            ),
                           ),
                         ),
-                      ),
-              }).pipe(Effect.provide(services));
+                }).pipe(Effect.provide(services));
+
+              yield* session.note("Pushing functions...");
+              yield* push(true);
+              if (prepared?.afterInstall) {
+                // The first push committed. Its code may rely on the new variables.
+                yield* prepared.afterInstall;
+                yield* push(false);
+              }
+              if (prepared) yield* prepared.afterPush;
 
               // The new code no longer needs these. If Convex refuses, state
               // keeps the old names and the next deploy tries again.
@@ -887,10 +1035,10 @@ export const FunctionsProvider = () =>
                 yield* write(plan.after);
               }
               return originOf(target.url);
-            }),
+            }).pipe(Effect.scoped),
           );
 
-          return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
+          return { url, envNames: Object.keys(managedEnv).toSorted(), hash, salt };
         }),
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),
