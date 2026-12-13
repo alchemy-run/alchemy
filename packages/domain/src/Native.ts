@@ -190,6 +190,15 @@ export interface Options {
    */
   readonly proofs?: boolean;
   /**
+   * The ways of proving to try, each by the engine's name for it: `own`,
+   * `relations`, `whole`, `each`, `across`, `tally`, `settled`, `kinds`,
+   * `decisions`. Left out, all of them are, which is what to check a model
+   * with. Naming some holds each to what it proves by itself: the engine's
+   * own tests do, since a way that proves what another does too would
+   * otherwise never be seen to fail.
+   */
+  readonly passes?: ReadonlyArray<string>;
+  /**
    * The solver's program. Left out, it is `z3` where that is on the path,
    * and otherwise the solver `@alchemy.run/formal-effect` depends on, built
    * for WebAssembly: nothing has to be installed.
@@ -935,6 +944,7 @@ export const request = (model: Model.Any, options: Options) => {
     })),
     ...(options.rewrites === undefined ? {} : { runRewrites: options.rewrites }),
     ...(options.proofs === undefined ? {} : { proofs: options.proofs }),
+    ...(options.passes === undefined ? {} : { passes: options.passes }),
     ...(options.solver === undefined ? solver() : { solver: options.solver }),
     ...(cacheOf(options.cache) === undefined ? {} : { cache: cacheOf(options.cache) }),
     ...(options.checker === undefined ? {} : { checker: options.checker }),

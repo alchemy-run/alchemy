@@ -9386,29 +9386,66 @@ fn proved_of(model: &Model, solver: &str) -> (Vec<usize>, Vec<usize>, Vec<bool>,
 /// Which of the model's aggregate and decision rules hold of every state and every command,
 /// one for each of `model.checks` in order, and which of its relations hold of every two
 /// instances, by their place among the model's. `solver` is the solver's program.
-pub fn prove(model: &Model, solver: &str) -> (Vec<bool>, Vec<usize>, Vec<usize>) {
+/// The ways a rule is proved, each by its name: a request that names some has only those tried.
+pub const PASSES: [&str; 9] = [
+    "own",
+    "relations",
+    "whole",
+    "each",
+    "across",
+    "tally",
+    "settled",
+    "kinds",
+    "decisions",
+];
+
+/// Prove what can be proved. Each way of proving is tried in turn, and one is not tried of a
+/// rule an earlier one proved. `only` names the ways to try, for holding each to what it
+/// proves by itself: a way that proves what another does too is otherwise never seen to fail.
+pub fn prove(model: &Model, solver: &str, only: Option<&[String]>) -> (Vec<bool>, Vec<usize>, Vec<usize>) {
+    let tried = |pass: &str| only.is_none_or(|only| only.iter().any(|one| one == pass));
     let mut proved = vec![false; model.checks.len()];
-    let (held, related, provable, assumed) = proved_of(model, solver);
-    let mut whole = kept_whole(model, &provable, &assumed, solver);
-    let each = kept_each(model, &provable, &assumed, solver, &whole);
-    whole.extend(each);
-    let across = kept_across(model, &provable, &assumed, solver, &whole);
-    whole.extend(across);
-    let tally = kept_tally(model, &provable, &assumed, solver, &whole);
-    whole.extend(tally);
-    for at in held {
-        proved[at] = true;
+    let (held, mut related, provable, assumed) = proved_of(model, solver);
+    if !tried("relations") {
+        related.clear();
     }
-    for at in settled(model, &provable, &assumed, solver, &proved) {
-        proved[at] = true;
+    let mut whole = Vec::new();
+    if tried("whole") {
+        whole = kept_whole(model, &provable, &assumed, solver);
     }
-    for at in settled_by_kind(model, &provable, &assumed, solver, &proved) {
-        proved[at] = true;
+    if tried("each") {
+        let each = kept_each(model, &provable, &assumed, solver, &whole);
+        whole.extend(each);
     }
-    for decision in &model.decisions {
-        if let Ok(held) = proved_by(model, decision, solver) {
-            for at in held {
-                proved[at] = true;
+    if tried("across") {
+        let across = kept_across(model, &provable, &assumed, solver, &whole);
+        whole.extend(across);
+    }
+    if tried("tally") {
+        let tally = kept_tally(model, &provable, &assumed, solver, &whole);
+        whole.extend(tally);
+    }
+    if tried("own") {
+        for at in held {
+            proved[at] = true;
+        }
+    }
+    if tried("settled") {
+        for at in settled(model, &provable, &assumed, solver, &proved) {
+            proved[at] = true;
+        }
+    }
+    if tried("kinds") {
+        for at in settled_by_kind(model, &provable, &assumed, solver, &proved) {
+            proved[at] = true;
+        }
+    }
+    if tried("decisions") {
+        for decision in &model.decisions {
+            if let Ok(held) = proved_by(model, decision, solver) {
+                for at in held {
+                    proved[at] = true;
+                }
             }
         }
     }

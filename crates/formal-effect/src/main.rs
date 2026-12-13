@@ -34,6 +34,17 @@ fn main() {
         Ok(request) => request,
         Err(error) => fail(&format!("the request is not one this engine reads: {error}")),
     };
+    if let Some(unknown) = request
+        .passes
+        .iter()
+        .flatten()
+        .find(|pass| !prove::PASSES.contains(&pass.as_str()))
+    {
+        fail(&format!(
+            "no way of proving is named {unknown}: there is {}",
+            prove::PASSES.join(", ")
+        ));
+    }
     let engine = match engine::named(request.engine.as_deref()) {
         Ok(engine) => engine,
         Err(error) => fail(&error),
@@ -94,7 +105,7 @@ fn main() {
         if let Some(directory) = &request.cache {
             prove::remember(directory);
         }
-        let (checks, relations, whole) = prove::prove(&model, &solver);
+        let (checks, relations, whole) = prove::prove(&model, &solver, request.passes.as_deref());
         solver_of = Some(solver.clone());
         assumed = prove::assumed(&model, &solver, &checks);
         for at in whole {

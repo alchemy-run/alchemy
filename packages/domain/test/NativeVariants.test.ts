@@ -29,6 +29,11 @@ const written =
     : undefined);
 /** How far a search of one goes. */
 const LIMIT = 20_000;
+/**
+ * The ways of proving a rule of the model, each tried by itself as well: one that proves
+ * what another does too is otherwise never seen to fail.
+ */
+const ALONE = ["whole", "each", "across", "tally", "settled", "kinds"];
 /** How many models are written at random, beside the fixtures: seeds from one up. */
 const GENERATED = 20;
 
@@ -110,12 +115,15 @@ it.effect(
               const loaded = yield* Effect.promise(() => load(path.pathname));
               if (at === 0 && (loaded?.models.length ?? 0) === 0) return out;
               for (const [model, value, apis] of loaded?.models ?? []) {
-                const check = (proofs: boolean) =>
+                const check = (proofs: boolean, passes?: ReadonlyArray<string>) =>
                   Native.check(value as never, {
                     source: path,
                     apis: apis as never,
-                    limit: LIMIT,
+                    // A way of proving tried alone is only looked at again: the search
+                    // for the rest was had already.
+                    limit: passes === undefined ? LIMIT : 2_000,
                     proofs,
+                    ...(passes === undefined ? {} : { passes }),
                   }).pipe(
                     Effect.catchTag("NativeError", (error) =>
                       Effect.succeed({ failed: error.reason } as const),
@@ -146,16 +154,37 @@ it.effect(
                       ]
                     : [];
                 });
+                // Each way of proving by itself: what it proves is no more than all of them
+                // do together, and nothing a search breaks.
+                const alone: Array<string> = [];
+                for (const pass of ALONE) {
+                  const only = yield* check(true, [pass]);
+                  if ("failed" in only) continue;
+                  let stood = "";
+                  for (const rule of only.rules) {
+                    const held = rule.standing === "proved";
+                    stood += held ? "p" : ".";
+                    if (held && found.get(rule.name)?.standing === "broken")
+                      disagree.push(
+                        `${key} ${rule.name}: proved by \`${pass}\` alone, and a search breaks it`,
+                      );
+                  }
+                  disagree.push(...(only.refuted ?? []).map((text) => `${key} (${pass}): ${text}`));
+                  if (stood.includes("p")) alone.push(`${pass} ${stood}`);
+                }
                 // A search cut short stops wherever its workers had got to: of one that did
                 // not end, only what was proved is the same every time.
                 const ended = proof.complete && search.complete;
                 out.push([
                   key,
-                  proof.rules
-                    .map((rule) =>
-                      ended || rule.standing === "proved" ? letter[rule.standing] : ".",
-                    )
-                    .join(""),
+                  [
+                    proof.rules
+                      .map((rule) =>
+                        ended || rule.standing === "proved" ? letter[rule.standing] : ".",
+                      )
+                      .join(""),
+                    ...alone,
+                  ].join(" | "),
                   [...refuted, ...disagree],
                 ]);
               }
@@ -167,8 +196,9 @@ it.effect(
       for (const [key, stood, disagree] of judged.flat()) {
         stands[key] = stood;
         wrong.push(...disagree);
-        proved += stood.split("p").length - 1;
-        broken += stood.split("b").length - 1;
+        const all = stood.split(" | ")[0]!;
+        proved += all.split("p").length - 1;
+        broken += all.split("b").length - 1;
       }
       expect(wrong, "a proof says one thing and a search another").toEqual([]);
       if (written !== undefined) {

@@ -75,6 +75,9 @@ pub struct Request {
     /// Whether to prove what can be proved: the rules an aggregate declares of itself.
     #[serde(default = "yes")]
     pub proofs: bool,
+    /// The ways of proving to try, each by its name in `prove::PASSES`: all of them, left
+    /// out. For holding each to what it proves by itself.
+    pub passes: Option<Vec<String>>,
     /// The solver's program: `z3` on the path, left out.
     pub solver: Option<String>,
     /// A directory the solver's answers are kept in from one run to the next: none, left out.
