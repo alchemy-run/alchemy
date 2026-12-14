@@ -1206,8 +1206,14 @@ const makeDocker = (options: DockerOptions) =>
         push,
       },
       volume: {
-        create: ({ context, ...options }) =>
-          run([...dockerTargetArgs(context), "volume", "create", ...formatArgs(options)]),
+        create: ({ context, name, ...options }) =>
+          run([
+            ...dockerTargetArgs(context),
+            "volume",
+            "create",
+            ...formatArgs(options),
+            ...(name ? [name] : []),
+          ]),
         remove: (name, context) => run([...dockerTargetArgs(context), "volume", "rm", name]),
         inspect: (name, context) =>
           runInspect<Docker.Volume>([...dockerTargetArgs(context), "volume", "inspect", name]),
