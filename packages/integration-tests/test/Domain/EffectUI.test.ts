@@ -274,14 +274,15 @@ describe("Domain Effect UI", { tags: ["unit", "local"] }, () => {
       const services = yield* Layer.build(Counter.layer.pipe(Layer.provide(headers))).pipe(
         Effect.scoped,
       );
-      const increment = Context.get(services, Counter.Increment);
-      const invoke = (context: Context.Context<never>) =>
-        increment({ input: { counterId: target, amount: 1 } }).pipe(
-          Effect.updateContext((_: Context.Context<never>) => context),
+      const invoke = () =>
+        Counter.Increment.make({ input: { counterId: target, amount: 1 } }).effect.pipe(
+          Effect.provide(services),
         );
       const scope = yield* Effect.scope;
-      yield* invoke(Context.empty());
-      yield* invoke(Context.make(Scope.Scope, scope));
+      yield* invoke().pipe(
+        Effect.updateContext((ctx: Context.Context<never>) => Context.omit(Scope.Scope)(ctx)),
+      );
+      yield* invoke();
       expect(scopes[0]).toEqual(Option.none());
       expect(Option.getOrThrow(scopes[1]!)).toBe(scope);
     }).pipe(Effect.scoped, Effect.provide(Client)),
