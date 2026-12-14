@@ -9,6 +9,7 @@ import { commandFingerprint } from "@alchemy.run/domain/Vault";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as WebCrypto from "effect/crypto/WebCrypto";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -303,6 +304,32 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
       }).pipe(Effect.provide(Domain.VaultLive.pipe(Layer.provide(keys)))),
     );
   }
+
+  it.live("the Vault and key wrap use the crypto services captured at initialization", () =>
+    Effect.gen(function* () {
+      const vault = yield* Domain.Vault;
+      // Any layer rebuilt during an operation would pick up this caller's Web Crypto.
+      let reads = 0;
+      const caller = new Proxy(globalThis.crypto, {
+        get(target, key) {
+          reads++;
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const first = yield* vault.seal(Name, "a", "Sam");
+        const second = yield* vault.seal(Name, "a", "Sam");
+        expect(second.box).not.toBe(first.box);
+        expect(yield* vault.open(Name, first)).toEqual(Option.some("Sam"));
+        const mac = yield* vault.mac("a", "receipt");
+        expect(yield* vault.mac("a", "receipt")).toBe(mac);
+      }).pipe(Effect.provideService(WebCrypto.WebCrypto, caller));
+      expect(reads).toBe(0);
+    }).pipe(
+      Effect.provide(Domain.VaultLive.pipe(Layer.provide(vaults["memory, under a root key"]))),
+    ),
+  );
 
   it.live("opens existing Web Crypto boxes and reproduces their receipt MAC", () => {
     // Captured before switching to effect/crypto, including the root-wrapped key.

@@ -53,69 +53,83 @@ const encoder = new TextEncoder();
 export const failed = (subject: string, reason: string) => () =>
   VaultError.make({ subject, reason });
 
-const encryption = Aead.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-const authentication = Layer.merge(Kdf.layerWebCrypto, Mac.layerWebCrypto).pipe(
-  Layer.provide(SecureRandom.layerWebCrypto),
-);
 type AesKey = Aead.Key<typeof Aead.aes256Gcm>;
 
 /** @internal */
 export const importAes = (subject: string, key: Uint8Array) =>
   Aead.key(Aead.aes256Gcm, key).pipe(Effect.mapError(failed(subject, "its key is not an AES key")));
 
-/** Derive a separate signing key without retaining it past the send. @internal */
-export const receiptMac = Effect.fn(
-  function* (subject: string, key: string, message: string) {
-    const kdf = yield* Kdf.Kdf;
-    const mac = yield* Mac.Mac;
-    const secret = yield* Effect.fromResult(Base64.decodeLenient(key));
-    const bytes = yield* kdf.derive(Kdf.hkdfSha256, secret, {
-      salt: encoder.encode(subject),
-      info: encoder.encode("alchemy/domain/command-receipt/v1"),
-      length: 32,
-    });
-    // Mac.key copies its input. Clear the temporary HKDF output after import.
-    const signing = yield* Mac.key(Mac.hmacSha256, bytes).pipe(
-      Effect.ensuring(Effect.sync(() => bytes.fill(0))),
-    );
-    return toBase64(yield* mac.sign(signing, encoder.encode(message)));
-  },
-  (effect, subject) =>
-    Effect.mapError(effect, failed(subject, "the command fingerprint could not be computed")),
-  Effect.provide(authentication),
-);
+const makeCrypto = Effect.gen(function* () {
+  const aead = yield* Aead.Aead;
+  const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
+  const mac = yield* Mac.Mac;
+  const kdf = yield* Kdf.Kdf;
 
-/** Encrypt `plain` for `subject` under `key`: `<iv>.<ciphertext>`, bound to the subject. */
-/** @internal */
-export const encryptFor = Effect.fn(
-  function* (subject: string, key: AesKey, plain: Uint8Array) {
-    const aead = yield* Aead.Aead;
-    const random = yield* SecureRandom.SecureRandom;
-    const nonce = yield* random.randomBytes(key.algorithm.nonceLength);
-    const sealed = yield* aead.encrypt(key, plain, { nonce, aad: encoder.encode(subject) });
-    return `${toBase64(nonce)}.${toBase64(sealed)}`;
-  },
-  (effect, subject) => Effect.mapError(effect, failed(subject, "the value could not be encrypted")),
-  Effect.provide(encryption),
-);
+  // Reuse the service, never the bytes. Each execution draws a fresh subject key.
+  const newKey = Effect.map(random.randomBytes(Aead.aes256Gcm.keyLength), toBase64);
 
-/** What {@link encryptFor} made, or `None` when `key` is not the one it was made under. */
-/** @internal */
-export const decryptFor = Effect.fn(
-  function* (subject: string, key: AesKey, iv: string, sealed: string) {
-    const aead = yield* Aead.Aead;
+  /** Derive a separate signing key without retaining it past the send. */
+  const receiptMac = Effect.fn(
+    function* (subject: string, key: string, message: string) {
+      const secret = yield* Effect.fromResult(Base64.decodeLenient(key));
+      const bytes = yield* kdf.derive(Kdf.hkdfSha256, secret, {
+        salt: encoder.encode(subject),
+        info: encoder.encode("alchemy/domain/command-receipt/v1"),
+        length: 32,
+      });
+      // Mac.key copies its input. Clear the temporary HKDF output after import.
+      const signing = yield* Mac.key(Mac.hmacSha256, bytes).pipe(
+        Effect.ensuring(Effect.sync(() => bytes.fill(0))),
+      );
+      return toBase64(yield* mac.sign(signing, encoder.encode(message)));
+    },
+    (effect, subject) =>
+      Effect.mapError(effect, failed(subject, "the command fingerprint could not be computed")),
+  );
+
+  /** Encrypt `plain` for `subject` under `key`: `<iv>.<ciphertext>`, bound to the subject. */
+  const encryptFor = Effect.fn(
+    function* (subject: string, key: AesKey, plain: Uint8Array) {
+      const nonce = yield* random.randomBytes(key.algorithm.nonceLength);
+      const sealed = yield* aead.encrypt(key, plain, { nonce, aad: encoder.encode(subject) });
+      return `${toBase64(nonce)}.${toBase64(sealed)}`;
+    },
+    (effect, subject) =>
+      Effect.mapError(effect, failed(subject, "the value could not be encrypted")),
+  );
+
+  /** What {@link encryptFor} made, or `None` when `key` is not the one it was made under. */
+  const decryptFor = Effect.fn(function* (
+    subject: string,
+    key: AesKey,
+    iv: string,
+    sealed: string,
+  ) {
     const nonce = yield* Effect.fromResult(Base64.decodeLenient(iv));
     const ciphertext = yield* Effect.fromResult(Base64.decodeLenient(sealed));
     return yield* aead.decrypt(key, ciphertext, { nonce, aad: encoder.encode(subject) });
-  },
-  Effect.option,
-  Effect.provide(encryption),
-);
+  }, Effect.option);
 
-/** A new AES-256 key, as base64 text. @internal */
-export const newKey = SecureRandom.SecureRandom.use((random) =>
-  random.randomBytes(Aead.aes256Gcm.keyLength),
-).pipe(Effect.map(toBase64), Effect.provide(SecureRandom.layerWebCrypto));
+  return { newKey, encryptFor, decryptFor, receiptMac, digest };
+});
+
+/** Crypto operations shared by a Vault and its key wrap for their layer lifetime. @internal */
+export class VaultCrypto extends Context.Service<VaultCrypto, Effect.Success<typeof makeCrypto>>()(
+  "alchemy/Domain/VaultCrypto",
+) {}
+
+/** @internal */
+export const VaultCryptoLive = Layer.effect(VaultCrypto, makeCrypto).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Aead.layerWebCrypto,
+      Digest.layerWebCrypto,
+      Kdf.layerWebCrypto,
+      Mac.layerWebCrypto,
+    ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
+  ),
+);
 
 const ROOT = "r1.";
 
@@ -128,6 +142,7 @@ const ROOT = "r1.";
  * @internal
  */
 export const rootKeyWrap = <E>(
+  { newKey, encryptFor, decryptFor, digest: hashes }: VaultCrypto["Service"],
   root: Effect.Effect<Redacted.Redacted<string>, E, RuntimeContext>,
 ): KeyWrap["Service"] => {
   // Derived once per root value: the same secret is the same AES key.
@@ -138,14 +153,13 @@ export const rootKeyWrap = <E>(
     );
     const known = derived.get(secret);
     if (known !== undefined) return known;
-    const digest = yield* Digest.Digest.use((digest) =>
-      digest.digest(Digest.sha256, encoder.encode(secret)),
-    ).pipe(
-      Effect.provide(Digest.layerWebCrypto),
-      Effect.catchDefect(() =>
-        Effect.fail(VaultError.make({ subject, reason: "the root key could not be derived" })),
-      ),
-    );
+    const digest = yield* hashes
+      .digest(Digest.sha256, encoder.encode(secret))
+      .pipe(
+        Effect.catchDefect(() =>
+          Effect.fail(VaultError.make({ subject, reason: "the root key could not be derived" })),
+        ),
+      );
     const key = yield* importAes(subject, digest);
     derived.set(secret, key);
     return key;
@@ -198,15 +212,18 @@ const MAX_KEPT = 1000;
  *
  * @internal
  */
-export const intermediateKeyWrap = (options: {
-  readonly keep: Duration.Input;
-  /** A new intermediate key (base64), and what the service wrapped it as (no `.` in it). */
-  readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
-  /** The intermediate key (base64) inside what the service wrapped. */
-  readonly unwrap: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
-  /** Unwrap a key stored before the intermediate key was turned on. */
-  readonly direct: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
-}): {
+export const intermediateKeyWrap = (
+  { newKey, encryptFor, decryptFor }: VaultCrypto["Service"],
+  options: {
+    readonly keep: Duration.Input;
+    /** A new intermediate key (base64), and what the service wrapped it as (no `.` in it). */
+    readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
+    /** The intermediate key (base64) inside what the service wrapped. */
+    readonly unwrap: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
+    /** Unwrap a key stored before the intermediate key was turned on. */
+    readonly direct: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
+  },
+): {
   readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
   readonly unwrap: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
 } => {

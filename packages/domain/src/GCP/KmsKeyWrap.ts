@@ -9,7 +9,8 @@ import {
   intermediateKeyWrap,
   isIntermediate,
   KeyWrap,
-  newKey,
+  VaultCrypto,
+  VaultCryptoLive,
   type WrappedKey,
 } from "../KeyWrap.ts";
 import { VaultError } from "../VaultError.ts";
@@ -107,6 +108,7 @@ export const KmsKeyWrap = <E = never, R = never>(
   Layer.effect(
     KeyWrap,
     Effect.gen(function* () {
+      const crypto = yield* VaultCrypto;
       const root = Effect.isEffect(key) ? yield* key : key;
       const encrypt = yield* Encrypt(root);
       const decrypt = yield* Decrypt(root);
@@ -116,7 +118,7 @@ export const KmsKeyWrap = <E = never, R = never>(
         VaultError.make({ subject, reason: "KMS returned no key" });
       // A new key, and what KMS wrapped it as, bound to `binding`.
       const makeUnder = Effect.fn(function* (subject: string, binding: string) {
-        const made = yield* newKey;
+        const made = yield* crypto.newKey;
         const sealed = yield* encrypt({
           plaintext: made,
           additionalAuthenticatedData: aad(binding),
@@ -165,7 +167,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapKey(subject, wrapped.slice(KMS.length), subject);
         }),
       };
-      const intermediate: Calls = intermediateKeyWrap({
+      const intermediate: Calls = intermediateKeyWrap(crypto, {
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         // Base64 with no `.`: it is a field of what is stored.
@@ -175,4 +177,4 @@ export const KmsKeyWrap = <E = never, R = never>(
       });
       return options.intermediateKey === undefined ? direct : intermediate;
     }),
-  );
+  ).pipe(Layer.provide(VaultCryptoLive));

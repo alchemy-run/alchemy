@@ -5,7 +5,12 @@
  * the same wrap against the real ones.
  */
 import * as Domain from "@alchemy.run/domain";
-import { intermediateKeyWrap, rootKeyWrap } from "@alchemy.run/domain/KeyWrap";
+import {
+  intermediateKeyWrap,
+  rootKeyWrap,
+  VaultCrypto,
+  VaultCryptoLive,
+} from "@alchemy.run/domain/KeyWrap";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,8 +23,9 @@ import { caseNames, runCases } from "./vault/cases.ts";
 const Name = Domain.Sealed(Schema.String);
 
 /** A key service that counts what it is asked: a root key wrap, as KMS is. */
-const keyService = () => {
-  const service = rootKeyWrap(Effect.succeed(Redacted.make("9d".repeat(32))));
+const keyService = Effect.gen(function* () {
+  const crypto = yield* VaultCrypto;
+  const service = rootKeyWrap(crypto, Effect.succeed(Redacted.make("9d".repeat(32))));
   const calls = { make: 0, unwrap: 0 };
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a root key wrap over a constant needs no runtime
   const make = service.make as (
@@ -46,7 +52,7 @@ const keyService = () => {
             return unwrap(subject, wrapped);
           }),
       };
-      const intermediate = intermediateKeyWrap({
+      const intermediate = intermediateKeyWrap(crypto, {
         keep: (keep ?? "0 millis") as never,
         // What a root key wrap stores has `.` in it: an intermediate key's wrapped text has none.
         make: (subject) =>
@@ -71,7 +77,7 @@ const keyService = () => {
       );
     },
   };
-};
+}).pipe(Effect.provide(VaultCryptoLive));
 
 /** A Vault as one process has it, over keys every process shares. */
 const vaultIn = (wrap: Layer.Layer<Domain.KeyWrap>, store: Domain.KeyStore["Service"]) =>
@@ -87,7 +93,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.live("passes every Vault case", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       expect(yield* inVault(runCases("kept"), service.process("1 hour"), store)).toEqual(
         Object.fromEntries(caseNames.map((name) => [name, true])),
       );
@@ -97,7 +103,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.live("a process calls the key service once, however many subjects it seals and opens", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       const subjects = Array.from({ length: 25 }, (_, i) => `c-${i}`);
       const sealed = yield* inVault(
         Effect.gen(function* () {
@@ -131,7 +137,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.live("without it, every seal and open is a call", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       yield* inVault(
         Effect.gen(function* () {
           const vault = yield* Domain.Vault;
@@ -151,7 +157,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.live("a shred takes effect at once in a process that holds the intermediate key", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       const first = service.process("1 hour");
       const second = service.process("1 hour");
       const seal = Effect.gen(function* () {
@@ -181,7 +187,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.effect("an intermediate key is kept no longer than `keep`", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       const wrap = service.process("60 millis");
       const seal = (subject: string) =>
         Effect.flatMap(Domain.Vault, (vault) => vault.seal(Name, subject, "Sam"));
@@ -207,7 +213,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
   it.live("keys stored either way open with the option on or off", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
-      const service = keyService();
+      const service = yield* keyService;
       const seal = (subject: string) =>
         Effect.flatMap(Domain.Vault, (vault) => vault.seal(Name, subject, subject));
       const open = (box: Domain.Sealed.Value<string>) =>

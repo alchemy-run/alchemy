@@ -11,6 +11,8 @@ import {
   intermediateKeyWrap,
   isIntermediate,
   KeyWrap,
+  VaultCrypto,
+  VaultCryptoLive,
   toBase64,
 } from "../KeyWrap.ts";
 import { VaultError } from "../VaultError.ts";
@@ -100,6 +102,7 @@ export const KmsKeyWrap = <E = never, R = never>(
   Layer.effect(
     KeyWrap,
     Effect.gen(function* () {
+      const crypto = yield* VaultCrypto;
       const root = Effect.isEffect(key) ? yield* key : key;
       const generate = yield* GenerateDataKey(root);
       const decrypt = yield* Decrypt(root);
@@ -143,7 +146,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapUnder(subject, wrapped.slice(KMS.length), { subject });
         }),
       };
-      const intermediate = intermediateKeyWrap({
+      const intermediate = intermediateKeyWrap(crypto, {
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         make: (subject) => makeUnder(subject, INTERMEDIATE_CONTEXT),
@@ -157,4 +160,4 @@ export const KmsKeyWrap = <E = never, R = never>(
         ? direct
         : (intermediate as unknown as KeyWrap["Service"]);
     }),
-  );
+  ).pipe(Layer.provide(VaultCryptoLive));

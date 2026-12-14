@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { newKey, receiptMac } from "./KeyWrap.ts";
+import { VaultCrypto, VaultCryptoLive } from "./KeyWrap.ts";
 import { VaultError } from "./VaultError.ts";
 
 export { VaultError } from "./VaultError.ts";
@@ -276,51 +276,55 @@ export const sealedInTest = <S extends Schema.Top>(
  * shredded subject's values no longer open, and nothing is sealed for it
  * again.
  */
-export const VaultTest: Layer.Layer<Vault> = Layer.sync(Vault, () => {
-  const keys = new Map<string, string>();
-  const shredded = new Set<string>();
-  // How many times a subject was shredded for reuse: boxes from before no longer open.
-  const reuses = new Map<string, number>();
-  const prefixOf = (subject: string) => {
-    const reused = reuses.get(subject) ?? 0;
-    return reused === 0 ? CLEAR : `clear${reused}.`;
-  };
-  return vaultOver({
-    mac: Effect.fn(function* (subject, message) {
-      if (shredded.has(subject)) return yield* SubjectShredded.make({ subject });
-      const key = keys.get(subject) ?? (yield* newKey);
-      keys.set(subject, key);
-      return yield* receiptMac(subject, key, message);
-    }),
-    seal: (subject, plain) =>
-      shredded.has(subject)
-        ? Effect.fail(SubjectShredded.make({ subject }))
-        : Effect.succeed(prefixOf(subject) + plain),
-    open: (subject, box) => {
-      if (!/^clear\d*\./.test(box)) {
-        return Effect.fail(
-          VaultError.make({ subject, reason: "the box was not sealed by the test vault" }),
-        );
-      }
-      const prefix = prefixOf(subject);
-      return Effect.succeed(
-        shredded.has(subject) || !box.startsWith(prefix)
-          ? Option.none()
-          : Option.some(box.slice(prefix.length)),
-      );
-    },
-    shred: (subject, options) =>
-      Effect.sync(() => {
-        keys.delete(subject);
-        if (options?.reuse === true) {
-          shredded.delete(subject);
-          reuses.set(subject, (reuses.get(subject) ?? 0) + 1);
-        } else {
-          shredded.add(subject);
-        }
+export const VaultTest: Layer.Layer<Vault> = Layer.effect(
+  Vault,
+  Effect.gen(function* () {
+    const { newKey, receiptMac } = yield* VaultCrypto;
+    const keys = new Map<string, string>();
+    const shredded = new Set<string>();
+    // How many times a subject was shredded for reuse: boxes from before no longer open.
+    const reuses = new Map<string, number>();
+    const prefixOf = (subject: string) => {
+      const reused = reuses.get(subject) ?? 0;
+      return reused === 0 ? CLEAR : `clear${reused}.`;
+    };
+    return vaultOver({
+      mac: Effect.fn(function* (subject, message) {
+        if (shredded.has(subject)) return yield* SubjectShredded.make({ subject });
+        const key = keys.get(subject) ?? (yield* newKey);
+        keys.set(subject, key);
+        return yield* receiptMac(subject, key, message);
       }),
-  });
-});
+      seal: (subject, plain) =>
+        shredded.has(subject)
+          ? Effect.fail(SubjectShredded.make({ subject }))
+          : Effect.succeed(prefixOf(subject) + plain),
+      open: (subject, box) => {
+        if (!/^clear\d*\./.test(box)) {
+          return Effect.fail(
+            VaultError.make({ subject, reason: "the box was not sealed by the test vault" }),
+          );
+        }
+        const prefix = prefixOf(subject);
+        return Effect.succeed(
+          shredded.has(subject) || !box.startsWith(prefix)
+            ? Option.none()
+            : Option.some(box.slice(prefix.length)),
+        );
+      },
+      shred: (subject, options) =>
+        Effect.sync(() => {
+          keys.delete(subject);
+          if (options?.reuse === true) {
+            shredded.delete(subject);
+            reuses.set(subject, (reuses.get(subject) ?? 0) + 1);
+          } else {
+            shredded.add(subject);
+          }
+        }),
+    });
+  }),
+).pipe(Layer.provide(VaultCryptoLive));
 
 const isSealedJson = (value: object): value is SealedJson => {
   const keys = Object.keys(value);

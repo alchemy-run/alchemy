@@ -3,12 +3,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { DestroyedKey, KeyStore } from "./KeyStore.ts";
 import {
-  decryptFor,
-  encryptFor,
   fromBase64,
   importAes,
   KeyWrap,
-  receiptMac,
+  VaultCrypto,
+  VaultCryptoLive,
   type WrappedKey,
 } from "./KeyWrap.ts";
 import { AES, SubjectShredded, Vault, vaultOver } from "./Vault.ts";
@@ -52,6 +51,7 @@ interface Keys {
 export const VaultLive: Layer.Layer<Vault, never, KeyStore | KeyWrap> = Layer.effect(
   Vault,
   Effect.gen(function* () {
+    const { receiptMac, encryptFor, decryptFor } = yield* VaultCrypto;
     // The model runs inside its runtime, which provides RuntimeContext to both.
     const keys = { ...(yield* KeyStore), ...(yield* KeyWrap) } as unknown as Keys;
     /** What a subject has: no key, a key, or the record that it was shredded. */
@@ -113,4 +113,4 @@ export const VaultLive: Layer.Layer<Vault, never, KeyStore | KeyWrap> = Layer.ef
         options?.reuse === true ? keys.delete(subject) : keys.destroy(subject),
     });
   }),
-);
+).pipe(Layer.provide(VaultCryptoLive));

@@ -2,7 +2,7 @@ import { ReadSecret } from "@alchemy.run/cloudflare/SecretsStore/ReadSecret";
 import type { Secret } from "@alchemy.run/cloudflare/SecretsStore/Secret";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { KeyWrap, rootKeyWrap } from "../KeyWrap.ts";
+import { KeyWrap, rootKeyWrap, VaultCrypto, VaultCryptoLive } from "../KeyWrap.ts";
 
 /**
  * Wrap each subject's key under a root key kept in Cloudflare Secrets Store,
@@ -52,6 +52,6 @@ export const SecretKeyWrap = <E = never, R = never>(
     KeyWrap,
     Effect.gen(function* () {
       const root = yield* ReadSecret(Effect.isEffect(secret) ? yield* secret : secret);
-      return rootKeyWrap(root.get());
+      return rootKeyWrap(yield* VaultCrypto, root.get());
     }),
-  );
+  ).pipe(Layer.provide(VaultCryptoLive));
