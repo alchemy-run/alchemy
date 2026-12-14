@@ -956,39 +956,42 @@ const reconcile = (options: GcJobOptions, state: GcRunState) =>
   Effect.gen(function* () {
     const { sql, blobs, repoId } = options;
     const now = options.now();
-    for (const prefix of [packsPrefix(repoId), incomingPrefix(repoId), objectsPrefix(repoId)]) {
-      yield* blobs.list(prefix).pipe(
-        Stream.mapError((error) =>
-          StoreError.make({ reason: `gc list ${prefix}: ${error.reason}` }),
-        ),
-        Stream.grouped(100),
-        Stream.runForEach((page) =>
-          sql.transactionSync((raw) => {
-            for (const blob of page) {
-              if (blob.uploaded === undefined || now - blob.uploaded < GC_RECONCILE_MIN_AGE_MS)
-                continue;
-              const ref =
-                prefix === objectsPrefix(repoId)
-                  ? oidOfObjectKey(blob.key)
-                  : packIdOfKey(repoId, blob.key);
-              if (ref === undefined) continue;
-              if (
-                queueDeleteSync(raw, {
-                  key: blob.key,
-                  size: blob.size,
-                  due: now,
-                  ...(prefix === objectsPrefix(repoId) ? { oid: ref } : { packId: ref }),
-                })
-              ) {
-                state.stats.orphanBlobs += 1;
-                state.stats.r2BytesFreed += blob.size;
+    yield* Effect.forEach(
+      [packsPrefix(repoId), incomingPrefix(repoId), objectsPrefix(repoId)],
+      (prefix) =>
+        blobs.list(prefix).pipe(
+          Stream.mapError((error) =>
+            StoreError.make({ reason: `gc list ${prefix}: ${error.reason}` }),
+          ),
+          Stream.grouped(100),
+          Stream.runForEach((page) =>
+            sql.transactionSync((raw) => {
+              for (const blob of page) {
+                if (blob.uploaded === undefined || now - blob.uploaded < GC_RECONCILE_MIN_AGE_MS)
+                  continue;
+                const ref =
+                  prefix === objectsPrefix(repoId)
+                    ? oidOfObjectKey(blob.key)
+                    : packIdOfKey(repoId, blob.key);
+                if (ref === undefined) continue;
+                if (
+                  queueDeleteSync(raw, {
+                    key: blob.key,
+                    size: blob.size,
+                    due: now,
+                    ...(prefix === objectsPrefix(repoId) ? { oid: ref } : { packId: ref }),
+                  })
+                ) {
+                  state.stats.orphanBlobs += 1;
+                  state.stats.r2BytesFreed += blob.size;
+                }
               }
-            }
-          }),
+            }),
+          ),
+          Effect.provide(RuntimeContext.phantom),
         ),
-        Effect.provide(RuntimeContext.phantom),
-      );
-    }
+      { concurrency: 3, discard: true },
+    );
   });
 
 /** Drains one batch, rechecking ownership before deletion and acknowledging only successful IO. */

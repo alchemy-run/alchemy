@@ -30,7 +30,7 @@ import * as Effect from "effect/Effect";
  * {@link MAX_OBJECTS_PER_RUN} objects / {@link MAX_BYTES_PER_RUN} bytes are
  * moved per alarm, and the job reports whether more remain.
  */
-import type { BlobStoreError, BlobStoreShape } from "../BlobStore.ts";
+import { PACK_HEAD_CONCURRENCY, type BlobStoreError, type BlobStoreShape } from "../BlobStore.ts";
 import {
   concatBytes,
   bytesToHex,
@@ -334,17 +334,18 @@ export const runGeometricMergeJob = (options: {
 
     // Exact byte sizes from the store (offsets are absolute file offsets,
     // so the merge math needs real lengths, not row sums).
-    const packs: Array<{ id: string; count: number; size: number }> = [];
-    for (const row of rows) {
-      const meta = yield* runR2(`merge head ${row.pack_id}`)(
-        options.blobs.head(packKeyOf(options.repoId, row.pack_id)),
-      );
-      // A pack R2 lost (or a crash orphaned) cannot be merged; skip it —
-      // reads through it will surface the real error on their own path.
-      if (meta !== null) {
-        packs.push({ id: row.pack_id, count: row.n, size: meta.size });
-      }
-    }
+    const metadata = yield* Effect.forEach(
+      rows,
+      (row) =>
+        options.blobs.head(packKeyOf(options.repoId, row.pack_id)).pipe(
+          runR2(`merge head ${row.pack_id}`),
+          Effect.map((meta) =>
+            meta === null ? null : { id: row.pack_id, count: row.n, size: meta.size },
+          ),
+        ),
+      { concurrency: PACK_HEAD_CONCURRENCY },
+    );
+    const packs = metadata.filter((pack) => pack !== null);
     if (packs.length < 2) return noMerge;
     packs.sort((a, b) => a.size - b.size);
 

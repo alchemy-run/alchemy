@@ -42,6 +42,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+export const PACK_HEAD_CONCURRENCY = 6;
+
 /** Failure of a {@link BlobStore} operation. */
 export class BlobStoreError extends Data.TaggedError("BlobStoreError")<{
   readonly reason: string;

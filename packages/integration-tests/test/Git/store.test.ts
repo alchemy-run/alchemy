@@ -918,6 +918,52 @@ const gcRun = async (
 };
 
 describe("garbage collection", { tags: ["unit", "local"] }, () => {
+  test("bounds parallel pack lookups during fork repair and compaction", async () => {
+    const sql = makeTestSqlClient();
+    const store = makeMemoryBlobStore();
+    const ids = Array.from({ length: 12 }, (_, index) => index.toString(16).padStart(40, "0"));
+    for (const id of ids) {
+      await run(
+        sql.run(
+          `INSERT INTO objects (oid, type, size, zsize, location, pack_id, pack_offset)
+         VALUES (?, 3, 1, 1, 'pack', ?, 12)`,
+          id,
+          id,
+        ),
+      );
+    }
+    const own = ids[0]!;
+    const inherited = ids[1]!;
+    await run(store.put(packKeyOf("fork", own), new Uint8Array(1)));
+    await run(store.put(packKeyOf("parent", inherited), new Uint8Array(1)));
+    const requests: Array<string> = [];
+    let active = 0;
+    let peak = 0;
+    const blobs = {
+      ...store,
+      head: (key: string) =>
+        Effect.gen(function* () {
+          requests.push(key);
+          peak = Math.max(peak, ++active);
+          yield* Effect.yieldNow;
+          active--;
+          return yield* store.head(key);
+        }),
+    };
+    const options = { sql, blobs, repoId: "fork" };
+    const repaired = await run(backfillForkPackKeys({ ...options, parentRepoId: "parent" }));
+    expect(repaired).toEqual([inherited]);
+    expect(requests).not.toContain(packKeyOf("parent", own));
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(6);
+    peak = 0;
+    requests.length = 0;
+    expect((await run(runGeometricMergeJob(options))).packs).toBe(0);
+    expect(requests).not.toContain(packKeyOf("fork", inherited));
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(6);
+  });
+
   test("walks all parents of a commit without a graph row, even beyond 64 KiB", () => {
     const parents = Array.from({ length: 1500 }, (_, index) =>
       index.toString(16).padStart(40, "0"),

@@ -26,7 +26,7 @@ import { Base64 } from "effect/encoding";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-import type { BlobStoreShape } from "../BlobStore.ts";
+import { PACK_HEAD_CONCURRENCY, type BlobStoreShape } from "../BlobStore.ts";
 import { StoreError } from "../Protocol/Store.ts";
 import { packKeyOf, packKeyOfRow } from "../Store/Keys.ts";
 import { LIVE_OBJECTS } from "../Store/ObjectStore.ts";
@@ -367,18 +367,22 @@ export const backfillForkPackKeys = (options: {
       `SELECT DISTINCT pack_id FROM objects
         WHERE location = 'pack' AND pack_id IS NOT NULL AND r2_key IS NULL`,
     );
-    const repaired: Array<string> = [];
-    for (const { pack_id } of ids) {
-      if ((yield* head(packKeyOf(repoId, pack_id))) !== null) continue;
-      const parentKey = packKeyOf(parentRepoId, pack_id);
-      if ((yield* head(parentKey)) === null) continue;
-      yield* sql.run(
-        `UPDATE objects SET r2_key = ?
-          WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
-        parentKey,
-        pack_id,
-      );
-      repaired.push(pack_id);
-    }
-    return repaired;
+    const repaired = yield* Effect.forEach(
+      ids,
+      ({ pack_id }) =>
+        Effect.gen(function* () {
+          if ((yield* head(packKeyOf(repoId, pack_id))) !== null) return;
+          const parentKey = packKeyOf(parentRepoId, pack_id);
+          if ((yield* head(parentKey)) === null) return;
+          yield* sql.run(
+            `UPDATE objects SET r2_key = ?
+            WHERE location = 'pack' AND pack_id = ? AND r2_key IS NULL`,
+            parentKey,
+            pack_id,
+          );
+          return pack_id;
+        }),
+      { concurrency: PACK_HEAD_CONCURRENCY },
+    );
+    return repaired.filter((id) => id !== undefined);
   });
