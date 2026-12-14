@@ -17,7 +17,7 @@ import * as Schedule from "effect/Schedule";
 import MongoApi, { Db, Site } from "./fixtures/mongo-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
-import { expectSealedRow, writeLegacyRow } from "./redactedState.ts";
+import { expectSealedRow, forgetRow, writeLegacyRow } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -270,6 +270,31 @@ test.provider(
       const pongUpdate = yield* ping(updated.db.publicConnectionUri);
       expect(pongUpdate.ok).toEqual(1);
 
+      // Without its row, the next deploy adopts the database by name.
+      yield* forgetRow(stack, "Db");
+      const adopted = yield* stack.deploy(renamed);
+      expect(adopted.db.serviceId).toEqual(created.db.serviceId);
+      expect(adopted.db.volumeId).toEqual(created.db.volumeId);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
+
+      // Without public networking the public URI is empty, still Redacted.
+      const internal = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", {
+          project,
+          environment,
+          name: nextName,
+          public: false,
+        });
+        return { project, environment, db };
+      });
+      const closed = yield* stack.deploy(internal);
+      expect(closed.db.serviceId).toEqual(created.db.serviceId);
+      expect(Redacted.value(closed.db.publicConnectionUri).length).toEqual(0);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(internal)).resources.Db?.action).toEqual("noop");
+
       yield* stack.destroy();
 
       const gone = yield* waitUntilServiceGone(created.db.serviceId);
@@ -287,7 +312,7 @@ test.provider(
       "provider:railway:variable",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 300_000,
   },
 );
 

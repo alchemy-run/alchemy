@@ -9,6 +9,7 @@ import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Alchemy from "alchemy";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
@@ -411,6 +413,97 @@ test.provider(
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
       expect(yield* waitUntilVolumeGone(created.prod.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+const createForeignPostgres = Query.fn(
+  (input: { projectId: string; environmentId: string; name: string; password: string }) => ({
+    id: RailwayApi.serviceCreate({
+      input: {
+        projectId: input.projectId,
+        environmentId: input.environmentId,
+        name: input.name,
+        source: { image: Railway.DEFAULT_POSTGRES_IMAGE },
+        variables: { POSTGRES_PASSWORD: input.password },
+      },
+    }).id,
+  }),
+);
+
+const createForeignVolume = Query.fn(
+  (input: { projectId: string; environmentId: string; serviceId: string }) => ({
+    id: RailwayApi.volumeCreate({
+      input: { ...input, mountPath: Railway.POSTGRES_MOUNT_PATH },
+    }).id,
+  }),
+);
+
+test.provider(
+  "adopts a postgres created outside the stack only when told to",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      // The trailing digit keeps the name from looking like one Alchemy made.
+      const name = `foreign-${environment.environmentId.slice(0, 8)}-pg1`;
+      const foreign = yield* createForeignPostgres({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        name,
+        password: crypto.randomUUID().replaceAll("-", ""),
+      });
+      const foreignVolume = yield* createForeignVolume({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        serviceId: foreign.id,
+      });
+      const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+        environment.projectId,
+        environment.environmentId,
+        foreign.id,
+      );
+      assert(password !== undefined && password.length > 0);
+
+      const program = (allowAdoption: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Postgres("Foreign", { project, environment, name }).pipe(
+            adopt(allowAdoption),
+          );
+        });
+      const denied = yield* Effect.result(stack.deploy(program(false)));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (Result.isFailure(denied)) {
+        expect(denied.failure).toBeInstanceOf(OwnedBySomeoneElse);
+      }
+
+      const adopted = yield* stack.deploy(program(true));
+      expect(adopted.serviceId).toEqual(foreign.id);
+      expect(adopted.volumeId).toEqual(foreignVolume.id);
+      expect(hostOf(adopted.connectionUri)).toEqual(`${name}.railway.internal`);
+      const { POSTGRES_PASSWORD: kept } = yield* readServiceVariables(
+        adopted.projectId,
+        adopted.environmentId,
+        adopted.serviceId,
+      );
+      expect(kept === password).toBe(true);
+      yield* expectSealedRow(stack, "Foreign", password);
+      expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(foreign.id)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: [
