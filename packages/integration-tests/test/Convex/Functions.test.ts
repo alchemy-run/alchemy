@@ -431,12 +431,12 @@ test.provider(
 );
 
 test.provider(
-  "prepares assets before bundling and stops on a failed push",
+  "runs a push workflow and stops on a failed push",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const name = yield* testName("functions-assets");
-      const rootDir = yield* scratchApp("functions-assets");
+      const name = yield* testName("functions-workflow");
+      const rootDir = yield* scratchApp("functions-workflow");
       const events: string[] = [];
       const deploy = (revision: string) =>
         Effect.gen(function* () {
@@ -447,24 +447,17 @@ test.provider(
             rootDir,
             env: { APP_KEY: "managed" },
           }).pipe(
-            Convex.withFunctionAssets({
+            Convex.withPush({
               fingerprint: () => Effect.succeed(revision),
-              prepare: () =>
-                Effect.sync(() => {
-                  events.push("prepare");
-                  return {
-                    ...(revision === "install"
-                      ? {
-                          afterInstall: Effect.sync(() => {
-                            events.push("installed");
-                          }),
-                        }
-                      : {}),
-                    afterPush: Effect.sync(() => {
-                      events.push("served");
-                    }),
-                  };
-                }),
+              deploy: Effect.fn(function* (_, push) {
+                events.push("prepare");
+                yield* push;
+                if (revision === "install") {
+                  events.push("installed");
+                  yield* push;
+                }
+                events.push("served");
+              }),
             }),
           );
           return { deployment };

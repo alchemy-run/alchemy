@@ -47,8 +47,9 @@ import {
   packageDirOf,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
-import { pushCode, type PushTarget } from "./internal/push.ts";
+import { ConcurrentPush, pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
+import { runPush } from "./internal/runPush.ts";
 import type { Providers } from "./Providers.ts";
 import {
   type DeclarationServices,
@@ -166,68 +167,67 @@ export type Functions = Resource<
   "Convex.Functions",
   FunctionsProps,
   FunctionsAttributes,
-  { kind: "assets" },
+  { kind: "workflow" },
   Providers
 >;
 
-/** An asset publisher prepares files imported by the app before Alchemy bundles it. */
-export interface FunctionAssets {
-  /** Include every build input outside the app's watched files. This runs during planning. */
+/** Run a deployment workflow around one or more sequential pushes of this app. */
+export interface PushWorkflow {
+  /** Read-only. Include configuration and inputs outside the watched files. */
   fingerprint: (
     target: FunctionsTarget & { rootDir: string },
   ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
-  /** Acquire temporary access in this scope. It closes after the final push or any failure. */
-  prepare: (target: FunctionsTarget & { rootDir: string }) => Effect.Effect<
-    {
-      /** Only when the component is missing. Install it, then prepare its files once more. */
-      afterInstall?: Effect.Effect<void, Provider.ProviderError>;
-      /** Runs only after the code serving the prepared files has committed. */
-      afterPush: Effect.Effect<void, Provider.ProviderError>;
-    },
+  /** Yield push directly in this fiber. A failure ends the deployment even if caught.
+   * Trusted code only: receives stack credentials or the self-hosted admin key. */
+  deploy: (
+    target: FunctionsTarget & { rootDir: string },
+    push: Effect.Effect<void, Provider.ProviderError>,
+  ) => Effect.Effect<
+    void,
     Provider.ProviderError,
     Credentials | HttpClient.HttpClient | Scope.Scope
   >;
 }
 
-// A plugin may load another copy of this package. Share the publisher on
-// the resource itself, outside its props and persisted bindings.
-const AssetPublisher = Symbol.for("@alchemy.run/convex/AssetPublisher");
-const publisherOn = (resource: object): FunctionAssets | undefined =>
-  Object.getOwnPropertyDescriptor(resource, AssetPublisher)?.value;
+// A plugin may load another copy of this package. Keep the workflow on
+// the live resource, outside its props and persisted bindings.
+const Workflow = Symbol.for("@alchemy.run/convex/PushWorkflow");
+const workflowOn = (resource: object): PushWorkflow | undefined =>
+  Object.getOwnPropertyDescriptor(resource, Workflow)?.value;
 
-/** Attach one asset publisher to the functions that serve its files. */
-export const withFunctionAssets =
-  (publisher: FunctionAssets) =>
+/** Attach one workflow to a Functions resource. */
+export const withPush =
+  (workflow: PushWorkflow) =>
   <E, R>(resource: Effect.Effect<Functions, E, R>) =>
     Effect.tap(resource, (fn) =>
       Effect.gen(function* () {
-        const existing = publisherOn(fn);
-        if (existing === publisher) return;
+        const existing = workflowOn(fn);
+        if (existing === workflow) return;
         if (existing)
           return yield* Effect.die(
             new InvalidConvexProject({
               path: fn.FQN,
-              message: "Only one asset publisher is allowed per Convex.Functions.",
+              message: "Only one push workflow is allowed per Convex.Functions.",
             }),
           );
-        Object.defineProperty(fn, AssetPublisher, { value: publisher });
-        yield* fn.bind("assets", { kind: "assets" });
+        Object.defineProperty(fn, Workflow, { value: workflow });
+        yield* fn.bind("workflow", { kind: "workflow" });
       }),
     );
 
-const publisherFor = Effect.fn(function* (
+const workflowFor = Effect.fn(function* (
   fqn: string,
   bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
 ) {
   if (!bindings.length) return undefined;
   const resource = (yield* Stack).resources[fqn];
-  const publisher = resource && publisherOn(resource);
-  if (!publisher)
+  const workflow = resource && workflowOn(resource);
+  if (!workflow)
     return yield* new InvalidConvexProject({
       path: fqn,
-      message: "Missing asset publisher for Convex.Functions.",
+      message: "Missing push workflow for Convex.Functions.",
     });
-  return publisher;
+  return workflow;
 });
 
 const FunctionsResource = Resource<Functions>("Convex.Functions");
@@ -287,12 +287,10 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * });
  * ```
  *
- * Asset publishers can attach with `withFunctionAssets`. Alchemy bundles the
- * prepared files and pushes once. If a component needs installing, the
- * first push installs it. Alchemy then runs the publisher's `afterInstall`
- * step and bundles again. Failure after that first commit leaves the
- * installed code and its variables in place. No failed or uncertain push
- * invokes the next publishing step.
+ * Use `withPush` to prepare inputs and run effects after a successful commit.
+ * Changes to the workflow's fingerprint trigger a push. Each push bundles
+ * the current files. Once code goes live its variables must stay in place,
+ * even if a later step fails. Deploy again to finish a partial deployment.
  *
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
@@ -750,8 +748,8 @@ const plain = (env: FunctionsProps["env"]) =>
     ]),
   );
 
-// A publisher needs the target and project location, never the app's variables.
-const assetTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
+// A workflow needs the target and project location, never the app's variables.
+const workflowTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
   deployment
     ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
     : { rootDir, backend };
@@ -763,10 +761,12 @@ const urlOf = (props: FunctionsProps) =>
 const contentHash = Effect.fn(function* (
   props: FunctionsProps,
   salt: Redacted.Redacted<string>,
-  assets: FunctionAssets | undefined,
+  workflow: PushWorkflow | undefined,
 ) {
   const fingerprint =
-    assets && props.memo !== false ? yield* assets.fingerprint(assetTarget(props)) : undefined;
+    workflow && props.memo !== false
+      ? yield* workflow.fingerprint(workflowTarget(props))
+      : undefined;
   const files =
     props.memo === false
       ? undefined
@@ -780,7 +780,7 @@ const contentHash = Effect.fn(function* (
       .update(
         JSON.stringify({
           files,
-          assets:
+          workflow:
             fingerprint === undefined ? undefined : envHash({ fingerprint }, Redacted.value(salt)),
           url: urlOf(props),
           revision: props.backend?.dataRevision,
@@ -880,8 +880,10 @@ export const FunctionsProvider = () =>
           // one removes its variables from the old target.
           if (originOf(urlOf(news)) !== output.url) return { action: "replace" } as const;
           if (news.memo === false || deletes.length) return update;
-          const assets = yield* publisherFor(fqn, newBindings);
-          const hash = yield* contentHash(news, output.salt, assets).pipe(Effect.provide(services));
+          const workflow = yield* workflowFor(fqn, newBindings);
+          const hash = yield* contentHash(news, output.salt, workflow).pipe(
+            Effect.provide(services),
+          );
           return { action: hash === output.hash ? "noop" : "update" } as const;
         }),
         read: Effect.fn(function* ({ output }) {
@@ -891,53 +893,66 @@ export const FunctionsProvider = () =>
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
-          const assets = yield* publisherFor(fqn, bindings);
+          const workflow = yield* workflowFor(fqn, bindings);
           const desired = plain(news.env);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, salt, assets).pipe(Effect.provide(services));
+          const hash = yield* contentHash(news, salt, workflow).pipe(Effect.provide(services));
 
-          const url = yield* withTarget(news, (target) =>
+          const url = originOf(urlOf(news));
+          const managed = output?.url === url ? output.envNames : [];
+          let after: ReadonlyArray<EnvChange> = [];
+          const remove = (target: PushTarget) =>
             Effect.gen(function* () {
-              const on = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-                effect.pipe(
-                  Effect.provide(fromDeployment({ url: target.url, token: tokenOf(target) })),
+              yield* session.note(`Removing ${after.length} environment variables...`);
+              yield* deployment
+                .updateEnvironmentVariables({ changes: [...after] })
+                .pipe(Effect.provide(fromDeployment({ url: target.url, token: tokenOf(target) })));
+            });
+          // Start the key's lifetime at each actual push, after any build.
+          const commit = (first: boolean) =>
+            withTarget(news, (target) =>
+              Effect.gen(function* () {
+                const on = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+                  effect.pipe(
+                    Effect.provide(fromDeployment({ url: target.url, token: tokenOf(target) })),
+                  );
+                const write = (changes: ReadonlyArray<EnvChange>) =>
+                  on(deployment.updateEnvironmentVariables({ changes: [...changes] }));
+
+                // Observe the deployment, never `output`: someone may have changed a value.
+                const { environmentVariables: observed } = yield* on(
+                  deployment.listEnvironmentVariables({}),
                 );
-              const write = (changes: ReadonlyArray<EnvChange>) =>
-                on(deployment.updateEnvironmentVariables({ changes: [...changes] }));
+                let plan = planEnvSync(observed, desired, managed);
+                if (!first && plan.before.length > 0) {
+                  return yield* new ConcurrentPush({
+                    message: "Environment variables changed between pushes. Deploy again.",
+                  });
+                }
+                if (plan.foreign.length > 0 && news.deployment !== undefined) {
+                  plan = planEnvSync(
+                    observed,
+                    desired,
+                    managed,
+                    yield* inheritedOf(news.deployment.deploymentName),
+                  );
+                }
+                if (plan.foreign.length > 0 && !(yield* adoptionAllowed(fqn))) {
+                  return yield* new VariablesOwnedBySomeoneElse({
+                    url: target.url,
+                    names: plan.foreign,
+                    message: `Environment variables ${plan.foreign.join(", ")} already hold other values on ${target.url}. Re-run with --adopt to overwrite them, or remove them from env.`,
+                  });
+                }
 
-              // Observe the deployment, never `output`: someone may have changed a value.
-              const { environmentVariables: observed } = yield* on(
-                deployment.listEnvironmentVariables({}),
-              );
-              // Names set on another target are not ours here.
-              const managed =
-                output !== undefined && output.url === originOf(target.url) ? output.envNames : [];
-              let plan = planEnvSync(observed, desired, managed);
-              if (plan.foreign.length > 0 && news.deployment !== undefined) {
-                plan = planEnvSync(
-                  observed,
-                  desired,
-                  managed,
-                  yield* inheritedOf(news.deployment.deploymentName),
-                );
-              }
-              if (plan.foreign.length > 0 && !(yield* adoptionAllowed(fqn))) {
-                return yield* new VariablesOwnedBySomeoneElse({
-                  url: target.url,
-                  names: plan.foreign,
-                  message: `Environment variables ${plan.foreign.join(", ")} already hold other values on ${target.url}. Re-run with --adopt to overwrite them, or remove them from env.`,
-                });
-              }
-
-              const prepared = assets ? yield* assets.prepare(assetTarget(news)) : undefined;
-              if (plan.before.length > 0) {
-                yield* session.note(`Setting ${plan.before.length} environment variables...`);
-                yield* write(plan.before);
-              }
-
-              const push = (first: boolean) =>
-                pushCode({
+                if (first) after = plan.after;
+                if (first && plan.before.length > 0) {
+                  yield* session.note(`Setting ${plan.before.length} environment variables...`);
+                  yield* write(plan.before);
+                }
+                yield* session.note("Pushing functions...");
+                yield* pushCode({
                   rootDir: news.rootDir,
                   request: buildPushRequest({ appDir: news.rootDir, spec: news.app }),
                   target,
@@ -965,25 +980,17 @@ export const FunctionsProvider = () =>
                           ),
                         ),
                 }).pipe(Effect.provide(services));
+                if (!workflow && after.length) yield* remove(target);
+              }),
+            );
 
-              yield* session.note("Pushing functions...");
-              yield* push(true);
-              if (prepared?.afterInstall) {
-                // The first push committed. Its code may rely on the new variables.
-                yield* prepared.afterInstall;
-                yield* push(false);
-              }
-              if (prepared) yield* prepared.afterPush;
-
-              // The new code no longer needs these. If Convex refuses, state
-              // keeps the old names and the next deploy tries again.
-              if (plan.after.length > 0) {
-                yield* session.note(`Removing ${plan.after.length} environment variables...`);
-                yield* write(plan.after);
-              }
-              return originOf(target.url);
-            }).pipe(Effect.scoped),
-          );
+          if (workflow) {
+            yield* runPush(fqn, commit, (push) => workflow.deploy(workflowTarget(news), push)).pipe(
+              Effect.scoped,
+            );
+            // Intermediate code can still need these names. Wait for the entire workflow.
+            if (after.length) yield* withTarget(news, remove);
+          } else yield* commit(true);
 
           return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
         }),
