@@ -109,7 +109,7 @@ export type FoldkitProps = FrameworkSiteProps<
  * const site = yield* AWS.Website.Foldkit("Web", {
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.hostedZoneId,
+ *     hostedZoneId: zone.id,
  *   },
  * });
  * ```

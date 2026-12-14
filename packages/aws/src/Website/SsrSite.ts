@@ -204,7 +204,7 @@ const serverOriginOf = (server: SsrSiteServerOrigin): Input<string> =>
  *   },
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.hostedZoneId,
+ *     hostedZoneId: zone.id,
  *   },
  * });
  * ```
