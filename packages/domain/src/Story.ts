@@ -790,7 +790,7 @@ const normalize = (value: unknown, redact = false): unknown => {
   if (Array.isArray(value)) return value.map((v) => normalize(v, redact));
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value)) out[key] = normalize((value as any)[key], redact);
+    for (const key of Object.keys(value).sort()) out[key] = normalize((value as any)[key], redact);
     return out;
   }
   return value;
