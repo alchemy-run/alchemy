@@ -1675,7 +1675,7 @@ const decodeLiveFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(LiveFra
 /** The RPCs served as live reads. */
 const isLiveRead = (tag: string) => tag.endsWith(".watch") || tag.endsWith(".events");
 
-/** Attempts in a row a live read may fail to (re)connect before it fails. */
+/** Consecutive reconnect attempts allowed after a live read receives a frame. */
 const RECONNECTS = 8;
 
 /**
@@ -1684,8 +1684,9 @@ const RECONNECTS = 8;
  * `events`) opens its own WebSocket, which the Api hands to the instance that
  * owns the key (a Durable Object on Cloudflare, an actor on Rivet, an entity
  * on Effect Cluster). Each commit is pushed down the socket, so nothing
- * polls; on Cloudflare the object hibernates in between. A dropped socket
- * reconnects and resumes after the last value it delivered.
+ * polls; on Cloudflare the object hibernates in between. A connection failure
+ * before the first frame fails the read immediately. After the first frame,
+ * a dropped socket reconnects with backoff and resumes from the last cursor.
  *
  * A browser cannot set headers on a WebSocket, and a URL ends up in logs,
  * so headers client middleware attaches apply to calls only. A live read
@@ -1728,6 +1729,7 @@ export const protocolWebSocket = (
         Effect.gen(function* () {
           let cursor: number | undefined;
           let ended = false;
+          let receivedFrame = false;
           let failures = 0;
           const connect = Effect.gen(function* () {
             const live: LiveRequest = {
@@ -1746,6 +1748,7 @@ export const protocolWebSocket = (
             while (!ended) {
               for (const text of yield* pull) {
                 const { cursor: next, ...message } = yield* decodeLiveFrame(text);
+                receivedFrame = true;
                 failures = 0;
                 if (next !== undefined) cursor = next;
                 if (message._tag === "Exit") ended = true;
@@ -1775,7 +1778,7 @@ export const protocolWebSocket = (
               continue;
             }
             // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
-            if (++failures > RECONNECTS) {
+            if (!receivedFrame || ++failures > RECONNECTS) {
               return yield* RpcClientError.RpcClientError.make({
                 reason: RpcClientError.RpcClientDefect.make({
                   message: `Live read ${request.tag} lost its connection`,
