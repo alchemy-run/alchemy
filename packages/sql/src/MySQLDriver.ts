@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { Pool, PoolOptions } from "mysql2/promise";
-import { endPool } from "./internal.ts";
 
 /**
  * Lazily load the `mysql2/promise` driver (an optional peer dependency of
@@ -42,6 +41,10 @@ export const openMySQLPool = (
     const uri = Redacted.value(yield* url);
     return yield* Effect.acquireRelease(
       Effect.sync(() => mysql.createPool({ uri, connectionLimit: 1, ...config })),
-      (pool) => endPool("mysql", pool),
+      (pool) =>
+        Effect.tryPromise(() => pool.end()).pipe(
+          Effect.timeout("1 second"),
+          Effect.catch((error) => Effect.logDebug("mysql pool end failed", error)),
+        ),
     );
   });

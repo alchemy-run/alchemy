@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { Pool, PoolClient, PoolConfig } from "pg";
-import { endPool } from "./internal.ts";
 
 /**
  * Drop `sslmode` and `channel_binding` from a Postgres connection URI. Hosted
@@ -81,7 +80,12 @@ export const openPostgresPool = (
         pool.on("error", onError);
         return { pool, cleanup };
       }),
-      ({ pool, cleanup }) => endPool("pg", pool).pipe(Effect.ensuring(Effect.sync(cleanup))),
+      ({ pool, cleanup }) =>
+        Effect.tryPromise(() => pool.end()).pipe(
+          Effect.timeout("1 second"),
+          Effect.catch((error) => Effect.logDebug("pg pool end failed", error)),
+          Effect.ensuring(Effect.sync(cleanup)),
+        ),
     );
     return pool;
   });
