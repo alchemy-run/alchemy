@@ -1,15 +1,11 @@
-import {
-  buildPushRequest,
-  type PushRequest,
-} from "@alchemy.run/convex/internal/bundle/pushRequest";
+import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { buildPushRequest as reference } from "./cli-reference/pushRequest.ts";
-import { ADMIN_KEY, requestFromCli } from "./cli-reference/requestFromCli.ts";
+import { ADMIN_KEY, requestFromCli } from "./requestFromCli.ts";
 import { addExternalPackage, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
 const unit = { tags: ["unit", "provider:convex", "local"] };
@@ -25,50 +21,14 @@ const firstDifference = (ours: string, theirs: string): string | undefined => {
   return `lengths ${ours.length} and ${theirs.length}, first difference at ${offset}: builder ${around(ours)}, CLI ${around(theirs)}`;
 };
 
-// Byte equality applies to the esbuild reference. Different bundlers can split
-// shared chunks differently. Compare all public module paths and runtime choices.
-const layout = ({ appDefinition, componentDefinitions, ...rest }: PushRequest) => {
-  const entry = ({ path, environment }: { path: string; environment: string }) =>
-    environment + " " + path;
-  const entries = (list: PushRequest["appDefinition"]["changedModules"]) =>
-    list
-      .filter((m) => !m.path.startsWith("_deps/"))
-      .map(entry)
-      .sort();
-  return {
-    functions: rest.functions,
-    dryRun: rest.dryRun,
-    forCodegen: rest.forCodegen,
-    nodeVersion: rest.nodeVersion,
-    nodeDefaultMemoryMb: rest.nodeDefaultMemoryMb,
-    nodeDependencies: rest.nodeDependencies,
-    definition: entry(appDefinition.definition),
-    schema: appDefinition.schema && entry(appDefinition.schema),
-    udfServerVersion: appDefinition.udfServerVersion,
-    dependencies: appDefinition.dependencies,
-    modules: entries(appDefinition.changedModules),
-    components: Object.fromEntries(
-      componentDefinitions.map((c) => [
-        c.definitionPath,
-        {
-          definition: entry(c.definition),
-          dependencies: c.dependencies,
-          schema: c.schema && entry(c.schema),
-          modules: entries(c.functions),
-          udfServerVersion: c.udfServerVersion,
-        },
-      ]),
-    ),
-  };
-};
 const build = Effect.fn(function* (appDir: string) {
-  const request = yield* reference({ appDir });
+  const request = yield* buildPushRequest({ appDir });
   return { request, text: JSON.stringify({ adminKey: ADMIN_KEY, ...request }) };
 });
 
 layer(PlatformServices)("convex push request", (it) => {
   it.effect(
-    "the test-only esbuild reference reproduces the CLI file byte for byte",
+    "the production build reproduces the CLI file byte for byte",
     () =>
       Effect.gen(function* () {
         const appDir = yield* scratchApp("push-request", PUSH_REQUEST_FIXTURE_DIR);
@@ -137,20 +97,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "matches the CLI layout with Rolldown",
-    () =>
-      Effect.gen(function* () {
-        const rootDir = yield* scratchApp("push-request-http", PUSH_REQUEST_FIXTURE_DIR);
-        yield* addExternalPackage(rootDir);
-        const fromCli = yield* requestFromCli(rootDir);
-        const built = yield* buildPushRequest({ appDir: rootDir });
-        expect(layout(built)).toEqual(layout(JSON.parse(fromCli)));
-      }),
-    local,
-  );
-
-  it.effect(
-    "builds concurrent plain and component projects with the CLI entry layout",
+    "builds concurrent plain and component projects byte for byte like the CLI",
     () =>
       Effect.gen(function* () {
         const plain = yield* scratchApp("push-request-plain");
@@ -163,18 +110,63 @@ layer(PlatformServices)("convex push request", (it) => {
         const [plainBuilt, componentsBuilt] = yield* Effect.all([build(plain), build(components)], {
           concurrency: 2,
         });
-        const [plainOutput, componentsOutput] = yield* Effect.all(
-          [buildPushRequest({ appDir: plain }), buildPushRequest({ appDir: components })],
-          { concurrency: 2 },
-        );
-        expect(layout(plainOutput)).toEqual(layout(plainBuilt.request));
-        expect(layout(componentsOutput)).toEqual(layout(componentsBuilt.request));
         expect(firstDifference(plainBuilt.text, plainFromCli)).toBeUndefined();
         expect(firstDifference(componentsBuilt.text, componentsFromCli)).toBeUndefined();
         expect(plainBuilt.request.functions).toBe("convex/");
         expect(plainBuilt.request.componentDefinitions).toEqual([]);
         expect(plainBuilt.request.appDefinition.definition.path).toBe("convex.config.js");
         expect("nodeVersion" in plainBuilt.request).toBe(false);
+      }),
+    local,
+  );
+
+  it.effect(
+    "rejects Node builtins required directly or through CommonJS in an isolate",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-commonjs");
+        const builtin = 'require("node:path")';
+        yield* fs.writeFileString(path.join(appDir, "helper.cjs"), "module.exports = " + builtin);
+        for (const source of [builtin, 'require("../helper.cjs")']) {
+          yield* fs.writeFileString(
+            path.join(appDir, "convex/paths.ts"),
+            "export const join = " + source + ".join;",
+          );
+          const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
+          expect(error._tag).toBe("BundleFailed");
+          expect(error.message).toContain("node:path");
+        }
+      }),
+    local,
+  );
+
+  it.effect(
+    "transforms JSX in a Node dependency even when tsconfig preserves it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-jsx");
+        yield* fs.writeFileString(
+          path.join(appDir, "tsconfig.json"),
+          '{"compilerOptions":{"jsx":"preserve"}}',
+        );
+        yield* fs.writeFileString(
+          path.join(appDir, "email.tsx"),
+          "export const email = () => <p>Receipt</p>;",
+        );
+        yield* fs.writeFileString(
+          path.join(appDir, "convex/send.ts"),
+          '"use node";\nexport { email } from "../email";',
+        );
+        const { request, text } = yield* build(appDir);
+        const send = request.appDefinition.changedModules.find((m) => m.path === "send.js");
+        expect(send?.environment).toBe("node");
+        expect(send?.source).toContain("Receipt");
+        expect(send?.source).not.toContain("<p>");
+        expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
       }),
     local,
   );

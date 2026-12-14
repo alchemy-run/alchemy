@@ -241,7 +241,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * Sets a deployment's environment variables, then bundles and pushes its
  * Convex functions. Skips the push when nothing changed.
  *
- * Alchemy bundles the installed `convex` runtime and the app with Rolldown.
+ * Alchemy bundles the installed `convex` runtime and the app with esbuild.
  * The deploy runs no Convex CLI command.
  *
  * @see https://docs.convex.dev/production/hosting
@@ -272,8 +272,8 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
- * `UnsupportedConvexVersion`. The app supplies the Convex runtime. The CLI
- * uses esbuild, so chunk names, source maps and code bytes can differ.
+ * `UnsupportedConvexVersion`. The app supplies the Convex runtime. Alchemy
+ * pins esbuild to the version used by the Convex CLI in the integration tests.
  *
  * ### Environment Variables
  * New and changed values are set before the push, because `auth.config.ts`
@@ -472,7 +472,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
  * ```
  *
- * The same Rolldown build accepts existing Convex files or virtual entry points.
+ * esbuild accepts both existing Convex files and virtual entry points.
  *
  * @resource
  * @product Functions
@@ -793,6 +793,7 @@ const contentHash = Effect.fn(function* (
           memo: typeof props.memo === "object" ? props.memo : {},
         });
   const app = props.app === undefined ? undefined : yield* moduleInputs(props.rootDir, props.app);
+  const { version } = yield* Effect.promise(() => import("esbuild"));
   return yield* Effect.sync(() =>
     createHash("sha256")
       .update(
@@ -805,7 +806,7 @@ const contentHash = Effect.fn(function* (
           env: envHash(plain(props), Redacted.value(salt)),
           // Absent for a hand-written folder, whose files are hashed above.
           app,
-          bundler: "rolldown",
+          esbuild: version,
         }),
       )
       .digest("hex"),

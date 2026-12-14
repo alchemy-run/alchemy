@@ -1,6 +1,5 @@
 // The same as `stack.ts`, with a pure annotation on the stack and on each
-// call in its arguments. With them rolldown leaves the stack out of the
-// module's bundle.
+// call in its arguments. esbuild resolves imports before tree shaking.
 import * as Convex from "@alchemy.run/convex";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";

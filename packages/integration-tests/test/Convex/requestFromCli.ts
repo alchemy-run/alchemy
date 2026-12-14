@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
-import { CONVEX_CLI } from "../support.ts";
+import { CONVEX_CLI } from "./support.ts";
 
 /** Not a key: the CLI calls no server when it only writes the request. */
 export const ADMIN_KEY = "push-request-test|not-a-key";

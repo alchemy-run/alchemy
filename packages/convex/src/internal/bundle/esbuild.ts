@@ -1,0 +1,188 @@
+// Ported from convex 1.48.0, src/bundler/index.ts, src/bundler/debugBundle.ts
+// and src/cli/lib/components/definition/bundle.ts.
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import type { BuildOptions, Plugin } from "esbuild";
+import type { GlueModule } from "../layers/glue.ts";
+import { componentAddress } from "../layers/modules.ts";
+import type { Environment } from "./entryPoints.ts";
+import { BundleFailed, GeneratedCodeMissing } from "./errors.ts";
+import type { Module } from "./modules.ts";
+import {
+  asyncHooksShimPlugin,
+  externalPackagesPlugin,
+  serverOnlyPlugin,
+  wasmPlugin,
+} from "./plugins.ts";
+
+export type Entry =
+  | GlueModule
+  | { readonly module: string; readonly node: boolean; readonly file: string };
+
+interface Options {
+  readonly rootDir: string;
+  readonly dir: string;
+  readonly defaultConfig?: boolean;
+  readonly entries: ReadonlyArray<Entry>;
+  readonly environment: Environment;
+  readonly sourcesContent: boolean;
+  readonly externals?: {
+    readonly allowed: ReadonlyMap<string, string>;
+    readonly imported: Set<string>;
+    readonly byRealPath: boolean;
+  };
+  readonly component?: (definitionFile: string) => string;
+}
+
+/** Convex resolves component imports to deployment addresses instead of inlining them. */
+const components = (register: (file: string) => string): Plugin => ({
+  name: "convex-components",
+  setup(build) {
+    build.onResolve({ filter: /^\.\/_componentDeps\//, namespace: "convex-glue" }, ({ path }) => ({
+      path,
+      external: true,
+    }));
+    build.onResolve({ filter: /(^|\/)convex\.config(\.[jt]s)?$/ }, async (args) => {
+      if (args.kind === "entry-point" || !args.namespace) return;
+      const source = args.path;
+      // Some packages export only the extension-qualified config.
+      const candidates = source.endsWith(".js")
+        ? [source, source.slice(0, -3) + ".ts"]
+        : source.endsWith(".ts")
+          ? [source]
+          : [source, source + ".js", source + ".ts"];
+      for (const candidate of candidates) {
+        const result = await build.resolve(candidate, {
+          kind: args.kind,
+          resolveDir: args.resolveDir,
+        });
+        if (result.path) return { path: componentAddress(register(result.path)), external: true };
+      }
+      return { errors: [{ text: `Cannot resolve component ${source} from ${args.importer}` }] };
+    });
+  },
+});
+
+const failure = (cause: unknown) => {
+  const message = String(cause);
+  return /Could not resolve "[^"]*_generated[\\/]/.test(message)
+    ? new GeneratedCodeMissing({
+        errors: [message],
+        message: `A generated import is missing. Run \`convex codegen\` first.\n${message}`,
+      })
+    : new BundleFailed({ errors: [message], message });
+};
+
+/** Definitions are single files. Function modules share chunks within one runtime. */
+export const bundle = Effect.fn(function* (input: Options) {
+  if (!input.entries.length) return [];
+  const path = yield* Path.Path;
+  const run = Effect.runPromiseWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>());
+  const { rootDir, dir, component, externals } = input;
+  const isolate = input.environment === "isolate";
+  const texts = new Map<string, string>();
+  const entryPoints = input.entries.map((entry) => {
+    if ("file" in entry)
+      return component
+        ? "./" + path.relative(rootDir, entry.file).split(path.sep).join("/")
+        : entry.file;
+    // The CLI uses this exact path and namespace in maps for apps without a config.
+    const file = input.defaultConfig
+      ? "./" + path.relative(rootDir, path.join(dir, "convex.config.js")).split(path.sep).join("/")
+      : "./" + entry.module + ".ts";
+    texts.set(file, entry.text);
+    return input.defaultConfig ? file : { in: file, out: entry.module };
+  });
+  const plugins: Plugin[] = [];
+  if (texts.size) {
+    const namespace = input.defaultConfig ? "convex-virtual-config" : "convex-glue";
+    plugins.push({
+      name: namespace,
+      setup(build) {
+        // esbuild may prefix a bare entry with "./" when that file exists on disk.
+        // Every entry in this build is virtual. Never let it resolve to a real file.
+        build.onResolve({ filter: /.*/ }, ({ kind, path }) => {
+          if (kind !== "entry-point") return;
+          return texts.has(path)
+            ? { path, namespace }
+            : { errors: [{ text: "Unknown virtual entry " + path }] };
+        });
+        build.onLoad({ filter: /.*/, namespace }, (args) => ({
+          contents: texts.get(args.path),
+          loader: input.defaultConfig ? "js" : "ts",
+          resolveDir: input.defaultConfig ? dir : rootDir,
+        }));
+      },
+    });
+  }
+  if (component) plugins.push(components(component));
+  else {
+    if (isolate) plugins.push(asyncHooksShimPlugin);
+    plugins.push(serverOnlyPlugin);
+    if (externals)
+      plugins.push(
+        externalPackagesPlugin(run, externals.allowed, externals.imported, externals.byRealPath),
+      );
+    plugins.push(wasmPlugin(run, path));
+  }
+  const options: BuildOptions = component
+    ? {
+        outdir: path.parse(rootDir).root,
+        outbase: path.parse(rootDir).root,
+        minify: true,
+      }
+    : {
+        outdir: "out",
+        outbase: dir,
+        jsx: "automatic",
+        sourcesContent: input.sourcesContent,
+        splitting: input.entries[0]?.module !== "auth.config",
+        chunkNames: path.join(isolate ? "_deps" : "_deps/node", "[hash]"),
+        treeShaking: true,
+        minifySyntax: true,
+        minifyIdentifiers: true,
+        define: {
+          "process.env.NODE_ENV": '"production"',
+          // The source location is deploy-time metadata. Isolates reject import.meta.
+          ...(texts.size && isolate ? { "import.meta.url": "undefined" } : {}),
+        },
+      };
+  const { outputFiles } = yield* Effect.tryPromise({
+    try: async () =>
+      (await import("esbuild")).build({
+        ...options,
+        absWorkingDir: rootDir,
+        entryPoints,
+        bundle: true,
+        platform: isolate ? "browser" : "node",
+        format: "esm",
+        target: "esnext",
+        conditions: ["convex", "module"],
+        plugins,
+        write: false,
+        sourcemap: true,
+        keepNames: true,
+        logLevel: "silent",
+      }),
+    catch: failure,
+  });
+  const files = new Map(outputFiles.map((file) => [file.path, file.text]));
+  const modules: Module[] = [];
+  for (const [file, source] of files) {
+    if (file.endsWith(".map")) continue;
+    const sourceMap = files.get(file + ".map");
+    // The CLI serializes definition and function fields in different orders.
+    modules.push(
+      component
+        ? { path: "convex.config.js", source, sourceMap, environment: "isolate" }
+        : {
+            path: path.relative(path.join(rootDir, "out"), file).split(path.sep).join("/"),
+            source,
+            environment: input.environment,
+            sourceMap,
+          },
+    );
+  }
+  return modules;
+});

@@ -65,7 +65,8 @@
   "dependencies": {
     "@distilled.cloud/convex": "workspace:*",
     "@distilled.cloud/core": "workspace:*",
-    "@noble/ciphers": "^2.3.0"
+    "@noble/ciphers": "^2.3.0",
+    "esbuild": "0.27.0"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
@@ -75,7 +76,6 @@
     "alchemy": "workspace:*",
     "convex": "1.49.0",
     "effect": "catalog:",
-    "rolldown": "catalog:",
     "typescript": "catalog:"
   },
   "peerDependencies": {

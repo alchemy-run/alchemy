@@ -1,7 +1,7 @@
 // Push requests built directly from served functions. No backend is called here.
 import * as Convex from "@alchemy.run/convex";
 import {
-  buildPushRequest as deployRequest,
+  buildPushRequest,
   type PushRequest,
 } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { moduleInputs } from "@alchemy.run/convex/internal/layers/memo";
@@ -21,9 +21,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
-import { folderPushRequest, writeGeneratedApp } from "./cli-reference/folder.ts";
-import { buildPushRequest } from "./cli-reference/pushRequest.ts";
-import { ADMIN_KEY, requestFromCli } from "./cli-reference/requestFromCli.ts";
 import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
 import { logFunctions } from "./fixtures/effect-modules/src/audit/log.live.ts";
 import { Append, Mark } from "./fixtures/effect-modules/src/audit/log.ts";
@@ -74,9 +71,6 @@ const local = { tags: ["provider:convex", "local"], timeout: 120_000 };
 
 const MODULES_DIR = `${import.meta.dirname}/fixtures/effect-modules`;
 
-/** The request as the text that `convex deploy` writes. */
-const textOf = (request: PushRequest) => JSON.stringify({ adminKey: ADMIN_KEY, ...request });
-
 /** The shared chunks of a request: code that two modules of one runtime import. */
 const chunksOf = (request: PushRequest) =>
   request.appDefinition.changedModules
@@ -126,21 +120,6 @@ const specOf = (
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
 
 type Refusal = { readonly _tag: string; readonly message: string };
-
-const rolldownPushRequest = (
-  input: Parameters<typeof folderPushRequest>[0] & { readonly pure?: ReadonlyArray<string> },
-) =>
-  deployRequest({
-    appDir: input.rootDir,
-    spec: input.spec,
-    ...(input.pure ? { pure: input.pure } : {}),
-  });
-/** The two builders of a push request, as one type. */
-const BUILDERS: ReadonlyArray<
-  (
-    input: Parameters<typeof folderPushRequest>[0],
-  ) => Effect.Effect<PushRequest, Refusal, FileSystem.FileSystem | Path.Path>
-> = [folderPushRequest, rolldownPushRequest];
 
 /** The tag and the message of the error that `effect` fails with. */
 const refusal = <A, E extends Refusal, R>(effect: Effect.Effect<A, E, R>) =>
@@ -425,10 +404,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "modules of two runtimes get a bundle of their own file, and the schema and the jobs are written from data (rolldown and folder)",
+    "modules of two runtimes get a bundle of their own file, and the schema and the jobs are written from data",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf(APP);
         expect(
           spec.modules.map((m) => [m.module, m.functions.map((fn) => fn.name), m.node]),
@@ -460,151 +438,57 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           main: (yield* Path.Path).join(MODULES_DIR, "src", "http.ts"),
           name: "AppHttp",
         });
-        const input = { spec, rootDir: MODULES_DIR, name: "request-modules" };
-        const appDir = yield* writeGeneratedApp(input);
-        const text = (file: string) => fs.readFileString(`${appDir}/convex/${file}`);
-        expect(yield* text("messages.ts")).toBe(
-          [
-            `export { add } from "../../../../../src/messages.live.ts";`,
-            `export { list } from "../../../../../src/messages.live.ts";`,
-            ``,
-          ].join("\n"),
-        );
-        expect(yield* text("digest.ts")).toBe(
-          [
-            `"use node";`,
-            ``,
-            `export { digest as sha256 } from "../../../../../src/digest.ts";`,
-            ``,
-          ].join("\n"),
-        );
-        // The schema module imports nothing: it gives the exported text.
-        expect(yield* text("schema.ts")).toBe(
-          [
-            `// The schema of the app, as Convex exports it. Alchemy made it from the tables at deploy.`,
-            `const exported = ${JSON.stringify(spec.schema?.exported)};`,
-            ``,
-            `export default { export: () => exported };`,
-            ``,
-          ].join("\n"),
-        );
-        // The module of the jobs imports only `convex`.
-        expect(yield* text("crons.ts")).toBe(
-          [
-            `import { cronJobs, makeFunctionReference } from "convex/server";`,
-            `import { jsonToConvex } from "convex/values";`,
-            ``,
-            `const crons = cronJobs();`,
-            `crons.interval("tick", {"seconds":1}, makeFunctionReference("messages:add"), jsonToConvex({"body":"tick","channel":"cron"}));`,
-            `crons.cron("weekly", "0 9 * * MON", makeFunctionReference("messages:add"), jsonToConvex({"body":"monday","channel":"weekly"}));`,
-            ``,
-            `export default crons;`,
-            ``,
-          ].join("\n"),
-        );
-        expect(yield* text("http.ts")).toBe(
-          `export { AppHttp as default } from "../../../../../src/http.ts";\n`,
-        );
-        const folder = yield* folderPushRequest(input);
-        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-modules-rolldown" });
-        for (const request of [folder, rolldown]) {
-          expect(modulesOf(request)).toEqual([
-            "isolate crons.js",
-            "isolate http.js",
-            "isolate messages.js",
-            "isolate stats/channels.js",
-            "node digest.js",
-          ]);
-          expect(request.appDefinition.schema?.path).toBe("schema.js");
-          // The schema bundle is the exported text and little more.
-          expect(request.appDefinition.schema?.source).toContain("by_channel");
-          expect(request.appDefinition.schema?.source.length).toBeLessThan(2000);
-          // No code of the app is in the bundle of the jobs.
-          expect(sourceOf(request, "crons.js")).toContain("messages:add");
-          expect(sourceOf(request, "crons.js")).not.toContain("messages:list");
-          // The code of the Node.js module is in no bundle of the default runtime.
-          expect(importsOf(request, "isolate")).toEqual([]);
-          expect(importsOf(request, "node")).toEqual(["node:crypto"]);
-          // `main: import.meta.url` is gone where the runtime throws on it.
-          expect(sourceOf(request, "messages.js")).not.toContain("import.meta.url");
-          expect(sourceOf(request, "digest.js")).toContain("import.meta.url");
-          // The modules of the default runtime share code through chunks.
-          expect(chunksOf(request).length).toBeGreaterThan(0);
-        }
-        // Convex takes letters, digits, `_` and `.` in a module path, so the
-        // chunks of Alchemy's bundler have a hex name.
-        for (const chunk of chunksOf(rolldown)) {
-          expect(chunk).toMatch(/^_deps\/(node\/)?[0-9a-f]+\.js$/);
-        }
-        // The generated folder is a whole Convex app: without the define, the
-        // builder gives the request that `convex deploy` builds from it. That
-        // request keeps `import.meta.url`, and the backend refuses the module.
-        // The virtual build removes this deploy-time metadata.
-        const asTheCli = yield* buildPushRequest({ appDir });
-        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
-        expect(sourceOf(asTheCli, "messages.js")).toContain("main: import.meta.url");
+        const request = yield* buildPushRequest({ spec, appDir: MODULES_DIR });
+        expect(modulesOf(request)).toEqual([
+          "isolate crons.js",
+          "isolate http.js",
+          "isolate messages.js",
+          "isolate stats/channels.js",
+          "node digest.js",
+        ]);
+        expect(request.appDefinition.schema?.path).toBe("schema.js");
+        // The schema bundle is the exported text and little more.
+        expect(request.appDefinition.schema?.source).toContain("by_channel");
+        expect(request.appDefinition.schema?.source.length).toBeLessThan(2000);
+        // No code of the app is in the bundle of the jobs.
+        expect(sourceOf(request, "crons.js")).toContain("messages:add");
+        expect(sourceOf(request, "crons.js")).not.toContain("messages:list");
+        // The code of the Node.js module is in no bundle of the default runtime.
+        expect(importsOf(request, "isolate")).toEqual([]);
+        expect(importsOf(request, "node")).toEqual(["node:crypto"]);
+        // `main: import.meta.url` is gone where the runtime throws on it.
+        expect(sourceOf(request, "messages.js")).not.toContain("import.meta.url");
+        expect(sourceOf(request, "digest.js")).toContain("import.meta.url");
+        // The modules of the default runtime share code through chunks.
+        expect(chunksOf(request).length).toBeGreaterThan(0);
       }),
     local,
   );
 
   it.effect(
-    "an app folder with a hand-written convex/ folder is refused by the CLI reference and Rolldown",
+    "an app folder with a hand-written convex/ folder is refused",
     () =>
       Effect.gen(function* () {
         const spec = yield* specOf(APP);
-        for (const build of BUILDERS) {
-          const refused = yield* refusal(
-            build({ spec, rootDir: EFFECT_FIXTURE_DIR, name: "refused" }),
-          );
-          expect(refused).toContain("InvalidConvexProject");
-          expect(refused).toContain("/convex exists");
-        }
+        const refused = yield* refusal(buildPushRequest({ spec, appDir: EFFECT_FIXTURE_DIR }));
+        expect(refused).toContain("InvalidConvexProject");
+        expect(refused).toContain("/convex exists");
       }),
     local,
   );
 
   it.effect(
-    "a module file that imports the package root: rolldown leaves the deploy-time code out, esbuild fails",
+    "isolate modules cannot import deployment code, even through a re-export or a pure annotation",
     () =>
       Effect.gen(function* () {
-        const input = {
-          spec: yield* specOf({ functions: [ping] }),
-          rootDir: MODULES_DIR,
-          name: "request-barrel",
-        };
-        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-barrel-rolldown" });
-        expect(modulesOf(rolldown)).toEqual(["isolate barrel.js"]);
-        expect(importsOf(rolldown, "isolate")).toEqual([]);
-        // esbuild resolves every import before it removes unused code.
-        const folder = yield* folderPushRequest(input).pipe(Effect.flip);
-        expect(folder._tag).toBe("BundleFailed");
-        expect(folder.message).toContain('Could not resolve "node:');
-      }),
-    local,
-  );
-
-  it.effect(
-    "a module file that also holds the stack: the stack stays in the bundle unless its calls are marked pure",
-    () =>
-      Effect.gen(function* () {
-        const input = {
-          spec: yield* specOf({ functions: [stacked] }),
-          rootDir: MODULES_DIR,
-          name: "request-stack",
-        };
-        for (const pure of [[], ["convex-effect-modules-fixture"]]) {
-          const error = yield* rolldownPushRequest({ ...input, pure }).pipe(Effect.flip);
+        for (const fn of [ping, stacked, annotated]) {
+          const error = yield* buildPushRequest({
+            spec: yield* specOf({ functions: [fn] }),
+            appDir: MODULES_DIR,
+          }).pipe(Effect.flip);
           expect(error._tag).toBe("BundleFailed");
-          expect(error.message).toContain("unresolved import");
+          expect(error.message).toContain('Could not resolve "node:');
         }
-        // With `/* @__PURE__ */` on the stack and on each call in its arguments.
-        const annotatedRequest = yield* rolldownPushRequest({
-          spec: yield* specOf({ functions: [annotated] }),
-          rootDir: MODULES_DIR,
-          name: "request-stack-annotated",
-        });
-        expect(importsOf(annotatedRequest, "isolate")).toEqual([]);
-        expect(sourceOf(annotatedRequest, "annotated.js")).not.toContain("providers()");
       }),
     local,
   );
@@ -636,13 +520,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
             },
           ],
         };
-        const input = { spec, rootDir: MODULES_DIR, name: "request-two" };
-        for (const pure of [[], ["convex-effect-modules-fixture"]]) {
-          const error = yield* rolldownPushRequest({ ...input, pure }).pipe(Effect.flip);
-          expect(error.message).toContain("node:crypto");
-        }
-        const folder = yield* folderPushRequest(input).pipe(Effect.flip);
-        expect(folder.message).toContain('Could not resolve "node:crypto"');
+        const input = { spec, appDir: MODULES_DIR };
+        const bundleError = yield* buildPushRequest(input).pipe(Effect.flip);
+        expect(bundleError.message).toContain('Could not resolve "node:crypto"');
       }),
     local,
   );
@@ -663,7 +543,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           "messages:list",
         ]);
         expect(selected.modules[0]?.functions.map((fn) => fn.path)).toEqual(["messages:list"]);
-        const built = yield* rolldownPushRequest({ spec, rootDir: MODULES_DIR, name: "split" });
+        const built = yield* buildPushRequest({ spec, appDir: MODULES_DIR });
         expect(modulesOf(built)).toEqual(["isolate messages.js"]);
       }),
     local,
@@ -771,7 +651,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     "the auth config uses the resolved Convex providers in a single module",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const auth: Convex.AuthConfig = {
           providers: [
             {
@@ -789,36 +668,26 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           specOf({ functions: [whoami], auth: config }).pipe(
             Effect.map((spec): AppSpec => ({ ...spec, auth: config })),
           );
-        const input = { spec: yield* specWith(auth), rootDir: MODULES_DIR, name: "request-auth" };
-        const appDir = yield* writeGeneratedApp(input);
-        expect(yield* fs.readFileString(`${appDir}/convex/auth.config.ts`)).toBe(
-          `export default ${JSON.stringify(auth)};\n`,
-        );
-        const folder = yield* folderPushRequest(input);
-        const rolldown = yield* rolldownPushRequest({ ...input, name: "request-auth-rolldown" });
-        for (const request of [folder, rolldown]) {
-          expect(modulesOf(request)).toEqual(["isolate auth.config.js", "isolate identity.js"]);
-          // As Convex's bundler: the auth config is the last module.
-          expect(request.appDefinition.changedModules.at(-1)?.path).toBe("auth.config.js");
-          const source = sourceOf(request, "auth.config.js");
-          expect(source).toContain("https://issuer.example/keys");
-          expect(source).toContain("https://issuer.example");
-          expect(source).not.toContain("import");
-        }
-        // `convex deploy` builds the same request from the generated folder.
-        const asTheCli = yield* buildPushRequest({ appDir });
-        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
+        const input = { spec: yield* specWith(auth), appDir: MODULES_DIR };
+        const request = yield* buildPushRequest(input);
+        expect(modulesOf(request)).toEqual(["isolate auth.config.js", "isolate identity.js"]);
+        // As Convex's bundler: the auth config is the last module.
+        expect(request.appDefinition.changedModules.at(-1)?.path).toBe("auth.config.js");
+        const source = sourceOf(request, "auth.config.js");
+        expect(source).toContain("https://issuer.example/keys");
+        expect(source).toContain("https://issuer.example");
+        expect(source).not.toContain("import");
 
         const notText: Convex.AuthConfig = JSON.parse(
           `{"providers":[{"domain":"https://issuer.example","applicationID":7}]}`,
         );
-        for (const build of BUILDERS) {
-          const refused = (config: Convex.AuthConfig) =>
-            refusal(specWith(config).pipe(Effect.flatMap((spec) => build({ ...input, spec }))));
-          expect(yield* refused(notText)).toContain(
-            "Expected a string for auth.providers[0].applicationID.",
+        const refused = (config: Convex.AuthConfig) =>
+          refusal(
+            specWith(config).pipe(Effect.flatMap((spec) => buildPushRequest({ ...input, spec }))),
           );
-        }
+        expect(yield* refused(notText)).toContain(
+          "Expected a string for auth.providers[0].applicationID.",
+        );
       }),
     local,
   );
@@ -827,47 +696,33 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     "node and bundler options are respected or rejected explicitly",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const names = [camelCase];
-        const input = (app: App, name: string) =>
-          specOf(app).pipe(Effect.map((spec) => ({ spec, rootDir: MODULES_DIR, name })));
+        const input = (app: App) =>
+          specOf(app).pipe(Effect.map((spec) => ({ spec, appDir: MODULES_DIR })));
 
-        // The Node.js version and the source text in the maps: both builders.
-        const versioned = yield* input(
-          {
-            functions: [...names, ...messageFunctions],
-            node: { nodeVersion: "22" },
-            bundler: { includeSourcesContent: true },
-          },
-          "request-options",
-        );
-        const plain = yield* input({ functions: messageFunctions }, "request-plain");
-        expect(yield* fs.readFileString(`${yield* writeGeneratedApp(versioned)}/convex.json`)).toBe(
-          `${JSON.stringify({ node: { nodeVersion: "22" }, bundler: { includeSourcesContent: true } }, null, 2)}\n`,
-        );
-        for (const build of BUILDERS) {
-          const request = yield* build(versioned);
-          expect(request.nodeVersion).toBe("22");
-          expect(request.nodeDependencies).toEqual([]);
-          const map = (from: PushRequest) =>
-            from.appDefinition.changedModules.find((module) => module.path === "messages.js")
-              ?.sourceMap ?? "";
-          expect(map(request)).toContain('"sourcesContent"');
-          const without = yield* build(plain);
-          expect(without.nodeVersion).toBe(undefined);
-          expect(map(without)).not.toContain('"sourcesContent"');
-        }
+        // The Node.js version and the source text in the maps.
+        const versioned = yield* input({
+          functions: [...names, ...messageFunctions],
+          node: { nodeVersion: "22" },
+          bundler: { includeSourcesContent: true },
+        });
+        const plain = yield* input({ functions: messageFunctions });
+        const request = yield* buildPushRequest(versioned);
+        expect(request.nodeVersion).toBe("22");
+        expect(request.nodeDependencies).toEqual([]);
+        const map = (from: PushRequest) =>
+          from.appDefinition.changedModules.find((module) => module.path === "messages.js")
+            ?.sourceMap ?? "";
+        expect(map(request)).toContain('"sourcesContent"');
+        const without = yield* buildPushRequest(plain);
+        expect(without.nodeVersion).toBe(undefined);
+        expect(map(without)).not.toContain('"sourcesContent"');
 
         // The memory of a Node.js action: the fixture has convex 1.49.0, which does not know it.
-        const memory = yield* input(
-          { functions: names, node: { defaultMemoryMb: 1024 } },
-          "request-memory",
+        const memory = yield* input({ functions: names, node: { defaultMemoryMb: 1024 } });
+        expect(yield* refusal(buildPushRequest(memory))).toContain(
+          "InvalidConvexProject: `node.defaultMemoryMb` needs convex 1.51.0 or later, and the app has convex 1.49.0.",
         );
-        for (const build of BUILDERS) {
-          expect(yield* refusal(build(memory))).toContain(
-            "InvalidConvexProject: `node.defaultMemoryMb` needs convex 1.51.0 or later, and the app has convex 1.49.0.",
-          );
-        }
         expect(
           yield* specOf({ functions: names, node: { defaultMemoryMb: 0.5 } }).pipe(
             Effect.flip,
@@ -875,29 +730,24 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           ),
         ).toBe("`node.defaultMemoryMb` must be an integer.");
 
-        // A package that the bundle leaves out: both builders resolve the imported dependency.
-        const external = yield* input(
-          { functions: names, node: { externalPackages: ["camelcase"] } },
-          "request-external",
-        );
-        const left = yield* folderPushRequest(external);
+        // A package that the bundle leaves out: resolve the imported dependency.
+        const external = yield* input({
+          functions: names,
+          node: { externalPackages: ["camelcase"] },
+        });
+        const left = yield* buildPushRequest(external);
         expect(left.nodeDependencies).toEqual([{ name: "camelcase", version: "10.0.0" }]);
         expect(importsOf(left, "node")).toEqual(["camelcase"]);
         // Without the option the code of the package is in the bundle.
-        const inside = yield* folderPushRequest(
-          yield* input({ functions: names }, "request-inside"),
-        );
+        const inside = yield* buildPushRequest(yield* input({ functions: names }));
         expect(inside.nodeDependencies).toEqual([]);
         expect(importsOf(inside, "node")).toEqual([]);
-        const virtual = yield* rolldownPushRequest(external);
-        expect(virtual.nodeDependencies).toEqual(left.nodeDependencies);
-        expect(importsOf(virtual, "node")).toEqual(["camelcase"]);
         // A package that the app does not depend on cannot be installed by Convex.
-        const stranger = yield* input(
-          { functions: names, node: { externalPackages: ["left-pad"] } },
-          "request-stranger",
-        );
-        const strangerRefused = yield* refusal(rolldownPushRequest(stranger));
+        const stranger = yield* input({
+          functions: names,
+          node: { externalPackages: ["left-pad"] },
+        });
+        const strangerRefused = yield* refusal(buildPushRequest(stranger));
         expect(strangerRefused).toContain(
           "`node.externalPackages` lists left-pad, which cannot be left out of the bundle.",
         );
@@ -957,10 +807,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "the CLI reference and virtual module build both discover an npm component",
+    "the virtual build discovers an npm component",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf({
           functions: hitFunctions,
           components: [Counter],
@@ -968,41 +817,20 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(spec.components).toEqual([
           { name: "shardedCounter", from: "@convex-dev/sharded-counter/convex.config" },
         ]);
-        const input = { spec, rootDir: MODULES_DIR, name: "request-components" };
-        const appDir = yield* writeGeneratedApp(input);
-        expect(yield* fs.readFileString(`${appDir}/convex/convex.config.ts`)).toBe(
-          [
-            `import { defineApp } from "convex/server";`,
-            `import component0 from "@convex-dev/sharded-counter/convex.config";`,
-            ``,
-            `const app = defineApp();`,
-            `app.use(component0, { name: "shardedCounter" });`,
-            ``,
-            `export default app;`,
-            ``,
-          ].join("\n"),
-        );
-        const request = yield* folderPushRequest(input);
+        const input = { spec, appDir: MODULES_DIR };
+        const request = yield* buildPushRequest(input);
         expect(modulesOf(request)).toEqual(["isolate hits.js"]);
         expect(request.componentDefinitions.length).toBe(1);
         expect(request.appDefinition.dependencies.length).toBe(1);
         // The module of the app calls the component by reference: it holds no code of it.
         expect(sourceOf(request, "hits.js")).not.toContain("defineComponent");
-        // `convex deploy` finds the same component in the generated folder,
-        // and builds the same request from it.
-        const asTheCli = yield* buildPushRequest({ appDir });
-        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
-
         const refused = (app: App) => refusal(specOf(app));
-        const virtual = yield* rolldownPushRequest(input);
-        expect(virtual.componentDefinitions).toHaveLength(1);
-        expect(virtual.appDefinition.dependencies).toEqual(
-          virtual.componentDefinitions.map((d) => d.definitionPath),
+        expect(request.appDefinition.dependencies).toEqual(
+          request.componentDefinitions.map((d) => d.definitionPath),
         );
-        expect(virtual.componentDefinitions[0]?.functions.map((m) => m.path)).toContain(
+        expect(request.componentDefinitions[0]?.functions.map((m) => m.path)).toContain(
           "public.js",
         );
-        expect(modulesOf(virtual)).toEqual(["isolate hits.js"]);
         // A hand-written component in a folder of the app.
         expect(
           yield* refused({
@@ -1017,10 +845,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "a local component occupies its own deployment slot in the virtual build and CLI fixture",
+    "a local component occupies its own deployment slot in the virtual build",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
         const spec = yield* specOf({
           functions: auditFunctions,
           components: [Audit],
@@ -1044,45 +871,8 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
             schema: { tables: ["entries"], exported: expect.stringContaining('"entries"') },
           },
         ]);
-        // Nothing of it needs Convex's bundler.
 
-        const input = { spec, rootDir: MODULES_DIR, name: "request-local-component" };
-        const appDir = yield* writeGeneratedApp(input);
-        const written = (file: string) => fs.readFileString(`${appDir}/${file}`);
-        expect(yield* written("convex/convex.config.ts")).toBe(
-          [
-            `import { defineApp } from "convex/server";`,
-            `import component0 from "../components/audit/convex.config";`,
-            ``,
-            `const app = defineApp();`,
-            `app.use(component0, { name: "audit" });`,
-            ``,
-            `export default app;`,
-            ``,
-          ].join("\n"),
-        );
-        expect(yield* written("components/audit/convex.config.ts")).toBe(
-          [
-            `import { defineComponent } from "convex/server";`,
-            ``,
-            `export default defineComponent("audit");`,
-            ``,
-          ].join("\n"),
-        );
-        expect(yield* written("components/audit/log.ts")).toBe(
-          [
-            ...["append", "caller", "latest", "mark", "variable"].map(
-              (name) => `export { ${name} } from "../../../../../../src/audit/log.live.ts";`,
-            ),
-            ``,
-          ].join("\n"),
-        );
-        expect((yield* fs.readDirectory(`${appDir}/components/audit`)).toSorted()).toEqual([
-          "convex.config.ts",
-          "log.ts",
-          "schema.ts",
-        ]);
-
+        const input = { spec, appDir: MODULES_DIR };
         /** The component slots of a request, without the shared chunks. */
         const slotsOf = (request: PushRequest) => ({
           dependencies: request.appDefinition.dependencies,
@@ -1096,57 +886,46 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
               .filter((module) => !module.includes(" _deps/")),
           })),
         });
-        const requests = {
-          folder: yield* folderPushRequest(input),
-          rolldown: yield* rolldownPushRequest(input),
-        };
-        for (const request of Object.values(requests)) {
-          expect(slotsOf(request)).toEqual({
-            dependencies: ["../components/audit"],
-            components: [
-              {
-                path: "../components/audit",
-                definition: "convex.config.js",
-                dependencies: [],
-                schema: "schema.js",
-                functions: ["isolate log.js"],
-              },
-            ],
-          });
-          expect(modulesOf(request)).toEqual(["isolate audited.js"]);
-          // The app imports the definition from the address that the server gives the component.
-          expect(request.appDefinition.definition.source).toContain(
-            `./_componentDeps/${Buffer.from("../components/audit").toString("base64url")}`,
-          );
-          // The component names itself, and its schema is the exported text.
-          const [component] = request.componentDefinitions;
-          expect(component?.definition.source).toContain("audit");
-          expect(component?.schema?.source).toContain("entries");
-          // The code of the component's functions is in the component, by its own file.
-          expect(component?.functions.map((module) => module.source).join("\n")).toContain(
-            "log:append",
-          );
-        }
-        // `convex deploy` finds the component in the generated folder, and builds the same request.
-        const asTheCli = yield* buildPushRequest({ appDir });
-        expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
+        const request = yield* buildPushRequest(input);
+        expect(slotsOf(request)).toEqual({
+          dependencies: ["../components/audit"],
+          components: [
+            {
+              path: "../components/audit",
+              definition: "convex.config.js",
+              dependencies: [],
+              schema: "schema.js",
+              functions: ["isolate log.js"],
+            },
+          ],
+        });
+        expect(modulesOf(request)).toEqual(["isolate audited.js"]);
+        // The app imports the definition from the address that the server gives the component.
+        expect(request.appDefinition.definition.source).toContain(
+          `./_componentDeps/${Buffer.from("../components/audit").toString("base64url")}`,
+        );
+        // The component names itself, and its schema is the exported text.
+        const [component] = request.componentDefinitions;
+        expect(component?.definition.source).toContain("audit");
+        expect(component?.schema?.source).toContain("entries");
+        // The code of the component's functions is in the component, by its own file.
+        expect(component?.functions.map((module) => module.source).join("\n")).toContain(
+          "log:append",
+        );
 
         // A job of a component is a module of the component.
         const withJob = yield* specOf({
           functions: auditFunctions,
           components: [AuditWithJob],
         });
-        for (const build of BUILDERS) {
-          const request = yield* build({
-            spec: withJob,
-            rootDir: MODULES_DIR,
-            name: "request-local-component-job",
-          });
-          expect(slotsOf(request).components[0]?.functions).toEqual([
-            "isolate crons.js",
-            "isolate log.js",
-          ]);
-        }
+        const scheduled = yield* buildPushRequest({
+          spec: withJob,
+          appDir: MODULES_DIR,
+        });
+        expect(slotsOf(scheduled).components[0]?.functions.toSorted()).toEqual([
+          "isolate crons.js",
+          "isolate log.js",
+        ]);
 
         const refused = (app: App) => refusal(specOf(app));
         expect(
@@ -1175,7 +954,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "builds virtual entries without materializing a Convex project",
+    "virtual entries neither overwrite nor resolve to same-named files in the app",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1184,9 +963,14 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           prefix: "virtual-",
         });
         const spec = yield* specOf(APP);
-        const request = yield* deployRequest({ appDir: rootDir, spec });
-        expect(sourceOf(request, "messages.js").length).toBeGreaterThan(0);
-        expect(yield* fs.readDirectory(rootDir)).toEqual([]);
+        const file = (yield* Path.Path).join(rootDir, "messages.ts");
+        const other = 'export const unrelated = "unrelated";';
+        yield* fs.writeFileString(file, other);
+        const request = yield* buildPushRequest({ appDir: rootDir, spec });
+        expect(sourceOf(request, "messages.js")).not.toContain("unrelated");
+        expect(sourceOf(request, "messages.js")).toContain("messages.live.ts");
+        expect(yield* fs.readDirectory(rootDir)).toEqual(["messages.ts"]);
+        expect(yield* fs.readFileString(file)).toBe(other);
       }),
     local,
   );

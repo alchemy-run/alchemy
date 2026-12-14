@@ -5,6 +5,7 @@
  */
 import type { AuthConfig } from "convex/server";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { AnyLocalComponent, Component } from "../../Component.ts";
@@ -435,49 +436,19 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
 /** The name of a component: letters, digits and `_`, as Convex asks. */
 const COMPONENT_NAME = /^[A-Za-z0-9_]+$/;
 
-/** How a builder names the files that a generated module imports. */
-export interface GlueImports {
-  /**
-   * The import specifier of the file `target` of an export, seen from the
-   * generated module `module`. `component` is the name of the component
-   * whose folder holds the module, and absent for a module of the app.
-   */
-  readonly file: (module: string, target: string, component?: string) => string;
-  /** The import specifier of the definition of a component that the app defines, seen from `convex.config` of the app. */
-  readonly definition: (component: LocalComponentSpec) => string;
-}
+export const componentAddress = (path: string) => "./_componentDeps/" + Base64Url.encode(path);
 
-/** The generated modules of the app and of each component that the app defines. */
-export interface Glue {
-  /** The modules of the functions folder of the app. */
-  readonly app: ReadonlyArray<GlueModule>;
-  /** The modules of the folder of each component, with its `convex.config`. */
-  readonly components: ReadonlyArray<{
-    readonly name: string;
-    readonly modules: ReadonlyArray<GlueModule>;
-  }>;
-}
-
-/**
- * The modules that Alchemy writes for `spec`, after a check of the values
- * that are known only at the push.
- */
-export const glueOf = (
-  spec: AppSpec,
-  imports: GlueImports,
-): Effect.Effect<Glue, InvalidConvexProject> =>
-  checkAuth(spec.auth).pipe(
-    Effect.map((): Glue => ({
-      app: moduleGlue(spec, imports),
-      components: (spec.components ?? []).filter(isLocalSpec).map((component) => ({
-        name: component.name,
-        modules: [
-          ...partGlue(component, (module, target) => imports.file(module, target, component.name)),
-          definitionGlue(component.name),
-        ],
-      })),
+/** Build virtual entries after resource outputs have resolved. */
+export const glueOf = Effect.fn(function* (spec: AppSpec) {
+  yield* checkAuth(spec.auth);
+  return {
+    app: moduleGlue(spec),
+    components: (spec.components ?? []).filter(isLocalSpec).map((component) => ({
+      name: component.name,
+      modules: [...partGlue(component), definitionGlue(component.name)],
     })),
-  );
+  };
+});
 
 /** Resource outputs resolve at push time. Only public strings belong in the auth module. */
 const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
@@ -497,17 +468,14 @@ const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
  * `convex.config` of the functions folder: the app with its components.
  * Convex finds a component only from a static import in this file.
  */
-const configGlue = (
-  components: ReadonlyArray<ComponentSpec>,
-  definition: GlueImports["definition"],
-): GlueModule => ({
+const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
   module: "convex.config",
   node: false,
   text: [
     `import { defineApp } from "convex/server";`,
     ...components.map(
       (component, index) =>
-        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? definition(component) : component.from)};`,
+        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : component.from)};`,
     ),
     ``,
     `const app = defineApp();`,
@@ -582,17 +550,12 @@ const cronsGlue = (jobs: ReadonlyArray<CronJobSpec>): GlueModule => {
 /**
  * The modules of functions, the schema and the jobs of the app or of a
  * component. Only listed functions become exports of the generated module.
- * `importPath` gives the import specifier of `target`, seen from the
- * generated module `module`.
  */
-const partGlue = (
-  spec: PartSpec,
-  importPath: (module: string, target: string) => string,
-): ReadonlyArray<GlueModule> => {
+const partGlue = (spec: PartSpec): ReadonlyArray<GlueModule> => {
   const modules = spec.modules.map((module): GlueModule => {
     const lines = module.functions.map((fn) => {
       const name = splitPath(fn.path).name;
-      const file = JSON.stringify(importPath(module.module, fn.main));
+      const file = JSON.stringify(fn.main);
       return `export { ${fn.name === name ? name : `${fn.name} as ${name}`} } from ${file};`;
     });
     return { module: module.module, node: module.node, text: [...lines, ""].join("\n") };
@@ -605,14 +568,14 @@ const partGlue = (
 };
 
 /** The modules of the functions folder of the app for `spec`. */
-export function moduleGlue(spec: AppSpec, imports: GlueImports): ReadonlyArray<GlueModule> {
+function moduleGlue(spec: AppSpec): ReadonlyArray<GlueModule> {
   const http = ({ name, main }: HttpSpec): GlueModule => ({
     module: "http",
     node: false,
-    text: `export { ${name} as default } from ${JSON.stringify(imports.file("http", main))};\n`,
+    text: `export { ${name} as default } from ${JSON.stringify(main)};\n`,
   });
   return [
-    ...partGlue(spec, (module, target) => imports.file(module, target)),
+    ...partGlue(spec),
     ...(spec.http === undefined ? [] : [http(spec.http)]),
     ...(spec.auth === undefined
       ? []
@@ -623,8 +586,6 @@ export function moduleGlue(spec: AppSpec, imports: GlueImports): ReadonlyArray<G
             text: `export default ${JSON.stringify({ providers: spec.auth.providers })};\n`,
           },
         ]),
-    ...((spec.components ?? []).length === 0
-      ? []
-      : [configGlue(spec.components ?? [], imports.definition)]),
+    configGlue(spec.components ?? []),
   ];
 }

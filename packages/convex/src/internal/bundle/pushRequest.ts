@@ -5,6 +5,7 @@ import { checkNodeOptions, refuseHandWritten } from "../layers/folder.ts";
 import { type AppSpec, glueOf, localDefinitionPath } from "../layers/modules.ts";
 import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
+import { bundle, type Entry } from "./esbuild.ts";
 import {
   externalPackageVersions,
   findExternalPackages,
@@ -12,7 +13,6 @@ import {
 } from "./externalPackages.ts";
 import type { Module } from "./modules.ts";
 import { readProjectConfig, type ProjectConfig } from "./projectConfig.ts";
-import { bundle, componentAddress, type Entry } from "./rolldown.ts";
 import { cliRulesOf, resolveConvexPackage } from "./toolchain.ts";
 
 export interface AppDefinition {
@@ -49,7 +49,7 @@ export interface PushRequest {
 const defaultDefinition: Entry = {
   module: "convex.config",
   node: false,
-  text: 'import { defineApp } from "convex/server";\nconst app = defineApp();\nexport default app;\n',
+  text: 'import { defineApp } from "convex/server";\nconst app = defineApp();\nexport default app;',
 };
 const special = new Set(["schema", "auth.config", "convex.config"]);
 
@@ -57,7 +57,6 @@ const special = new Set(["schema", "auth.config", "convex.config"]);
 export const buildPushRequest = Effect.fn(function* (input: {
   readonly appDir: string;
   readonly spec?: AppSpec | undefined;
-  readonly pure?: ReadonlyArray<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -85,10 +84,7 @@ export const buildPushRequest = Effect.fn(function* (input: {
     entries = yield* directoryEntries(functionsDir, true);
   } else {
     yield* checkNodeOptions(spec.node, version);
-    const glue = yield* glueOf(spec, {
-      file: (_, target) => target.split(path.sep).join("/"),
-      definition: (c) => componentAddress(localDefinitionPath(c.name)),
-    });
+    const glue = yield* glueOf(spec);
     entries = glue.app;
     for (const component of glue.components)
       pending.set(localDefinitionPath(component.name), component.modules);
@@ -96,11 +92,12 @@ export const buildPushRequest = Effect.fn(function* (input: {
   const local = [...pending.keys()];
   const allowed = yield* findExternalPackages(rootDir, config.externalPackages, spec !== undefined);
   const imported = new Set<string>();
-  const options = { rootDir, pure: input.pure ?? [] };
 
   // Compiling a definition discovers its direct imports. Each gets its own
   // deployment slot, even when mounted more than once or by several parents.
-  const buildPart = Effect.fn(function* (modules: ReadonlyArray<Entry>, isRoot: boolean) {
+  const buildPart = Effect.fn(function* (modules: ReadonlyArray<Entry>, dir: string) {
+    const options = { rootDir, dir };
+    const isRoot = dir === functionsDir;
     const dependencies = new Set<string>(isRoot ? local : []);
     const single = Effect.fn(function* (name: string) {
       const entry =
@@ -110,6 +107,7 @@ export const buildPushRequest = Effect.fn(function* (input: {
       const files = yield* bundle({
         ...options,
         entries: [entry],
+        defaultConfig: entry === defaultDefinition,
         environment: "isolate",
         sourcesContent: false,
         ...(name === "convex.config"
@@ -165,12 +163,19 @@ export const buildPushRequest = Effect.fn(function* (input: {
     };
   });
 
-  const { functions: changedModules, ...app } = yield* buildPart(entries, true);
+  const {
+    functions: changedModules,
+    udfServerVersion,
+    ...app
+  } = yield* buildPart(entries, functionsDir);
   const componentDefinitions: ComponentDefinition[] = [];
   // Map iteration includes new components discovered while building parents.
   for (const [definitionPath, source] of pending) {
     const part = typeof source === "string" ? yield* directoryEntries(source, false) : source;
-    componentDefinitions.push({ definitionPath, ...(yield* buildPart(part, false)) });
+    componentDefinitions.push({
+      definitionPath,
+      ...(yield* buildPart(part, path.resolve(functionsDir, definitionPath))),
+    });
   }
   componentDefinitions.sort((a, b) =>
     a.definitionPath < b.definitionPath ? -1 : a.definitionPath > b.definitionPath ? 1 : 0,
@@ -178,9 +183,9 @@ export const buildPushRequest = Effect.fn(function* (input: {
   const request: PushRequest = {
     dryRun: false,
     functions: config.functions,
-    appDefinition: { ...app, changedModules, unchangedModuleHashes: [] },
+    appDefinition: { ...app, changedModules, unchangedModuleHashes: [], udfServerVersion },
     componentDefinitions,
-    nodeDependencies: yield* externalPackageVersions(allowed, new Set([...imported].sort())),
+    nodeDependencies: yield* externalPackageVersions(allowed, imported),
     ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
     ...(config.nodeDefaultMemoryMb === undefined
       ? {}

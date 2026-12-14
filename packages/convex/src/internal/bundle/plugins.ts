@@ -1,8 +1,3 @@
-import {
-  isExternalPackage,
-  packageNameOf,
-  resolveNodeModule,
-} from "@alchemy.run/convex/internal/bundle/externalPackages";
 // Ported from convex 1.48.0, src/bundler/debugBundle.ts (async_hooks shim),
 // src/bundler/serverOnly.ts, src/bundler/wasm.ts and src/bundler/external.ts (createExternalPlugin).
 // The first three are the same in convex 1.51.1; the change of external.ts in 1.51.1 is ported.
@@ -10,7 +5,8 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
-import type { OnLoadResult, Plugin } from "./esbuild.ts";
+import type { OnLoadResult, Plugin } from "esbuild";
+import { isExternalPackage, packageNameOf, resolveNodeModule } from "./externalPackages.ts";
 
 /** Runs an effect from an esbuild callback, with the services of the build. */
 export type RunPromise = <A, E>(

@@ -720,8 +720,8 @@ test.provider(
       // Only JSON key order may change when the SDK encodes the request.
       expect(sent).toEqual(JSON.parse(JSON.stringify(built)));
 
-      // Compare entry paths and runtime choices. Code hashes and private chunks
-      // depend on the bundler.
+      // Compare the live interfaces across two directories. pushRequest.test.ts
+      // checks all the bytes with the same input paths.
       const deployed = (backend: Backend) =>
         Push.getConfigHashes({ adminKey: backend.adminKey }).pipe(
           Effect.provide(fromDeployment({ url: backend.url })),

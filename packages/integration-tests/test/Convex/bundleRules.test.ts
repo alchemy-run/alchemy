@@ -1,4 +1,4 @@
-import { componentDirectory } from "@alchemy.run/convex/internal/bundle/components";
+import { directoryEntries } from "@alchemy.run/convex/internal/bundle/components";
 import {
   environmentOf,
   findEntryPoints,
@@ -434,21 +434,18 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           "none/notes.ts": ``,
           "file.txt": ``,
         });
-        const describe = (name: string) => componentDirectory(path.join(root, name), false);
-        expect(yield* describe("both")).toEqual({
-          component: {
-            isRoot: false,
-            path: path.join(root, "both"),
-            definitionPath: path.join(root, "both/convex.config.ts"),
-            hasConfig: true,
-          },
+        const entries = (name: string) => directoryEntries(path.join(root, name), true);
+        const config = (name: string) =>
+          entries(name).pipe(
+            Effect.map((files) => files.find((f) => f.module === "convex.config")),
+          );
+        expect(yield* config("both")).toMatchObject({
+          file: path.join(root, "both/convex.config.ts"),
         });
-        expect(yield* describe("js")).toMatchObject({
-          component: { definitionPath: path.join(root, "js/convex.config.js"), hasConfig: true },
-        });
-        expect(yield* describe("none")).toMatchObject({ component: { hasConfig: false } });
-        expect(yield* describe("absent")).toMatchObject({ component: { hasConfig: false } });
-        expect(yield* describe("file.txt")).toHaveProperty("error");
+        expect(yield* config("js")).toMatchObject({ file: path.join(root, "js/convex.config.js") });
+        expect(yield* config("none")).toBeUndefined();
+        for (const invalid of ["absent", "file.txt"])
+          expect((yield* entries(invalid).pipe(Effect.flip))._tag).toBe("InvalidConvexProject");
       }),
     { tags },
   );

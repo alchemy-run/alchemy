@@ -5,7 +5,7 @@ description: Push your Convex functions and schema on every deploy, with a key t
 
 import Timeline from "../../../../components/diagrams/Timeline.astro";
 
-`Convex.Functions` accepts an existing Convex project or a list of served queries, mutations and actions. Alchemy bundles the code with Rolldown and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
+`Convex.Functions` accepts an existing Convex project or a list of served queries, mutations and actions. Alchemy bundles the code with esbuild and pushes it directly to the deployment. It sets environment variables first so the auth config can read them. Convex checks existing documents against the new schema before switching over.
 
 <Timeline
   end={10}
@@ -35,6 +35,8 @@ yield* Convex.Functions("Functions", {
 `rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
 
 ## Define the app in Alchemy
+
+Use `@alchemy.run/convex/Server` in handlers and keep `@alchemy.run/convex` in the stack. esbuild resolves imports before it removes unused code, so importing the package root in an isolate pulls in Node.js dependencies that the isolate cannot load.
 
 Export each served function and HTTP router individually from the file that supplies `import.meta.url`. You can group the exported functions in arrays. If Alchemy cannot find the exact value you selected, the deploy stops before the push. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
 
@@ -157,7 +159,7 @@ Alchemy builds the entry points in memory and reads the source files and install
 
 ## How it differs from `convex deploy`
 
-- The CLI uses esbuild. Expect different JavaScript, chunk names and source maps from Rolldown.
+- Alchemy pins esbuild to the version used by the Convex CLI in its integration tests. Other CLI versions can produce different JavaScript and source maps.
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
 - No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.

@@ -35,12 +35,10 @@ import { Messages } from "./fixtures/effect-modules/src/messages.ts";
 import { camelCase as camelCaseAction } from "./fixtures/effect-modules/src/names.ts";
 import { insertRaw as rawMutation } from "./fixtures/effect-modules/src/raw.ts";
 import { countMessages } from "./fixtures/effect-modules/src/stats.ts";
-import { ping } from "./fixtures/effect-modules/src/variants/barrel.ts";
 import {
   DeclaredMessages,
   declaredFunctions,
 } from "./fixtures/effect-modules/src/variants/declared.ts";
-import { annotated } from "./fixtures/effect-modules/src/variants/stack-annotated.ts";
 
 const { test } = Test.make({
   providers: Layer.mergeAll(Convex.providers(), Docker.providers()),
@@ -181,8 +179,8 @@ test.provider(
       yield* ready(backend);
 
       yield* stack.deploy(app("both", backend, APP));
-      const rolldown = yield* exercise(backend, "rolldown");
-      expect(rolldown).toEqual({
+      const messages = yield* exercise(backend, "messages");
+      expect(messages).toEqual({
         bodies: ["hello"],
         // SHA-256 of "hello", made by `node:crypto` in the Node.js runtime.
         sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
@@ -192,41 +190,16 @@ test.provider(
       // The second implementation's Layer also provides the mutation. Deploy only
       // its query from a different source file and keep the same public path.
       yield* stack.deploy(app("both", backend, { functions: [anotherList], schema: [Messages] }));
-      expect((yield* listed(backend, "rolldown")).map((row) => row.body)).toEqual(["hello"]);
+      expect((yield* listed(backend, "messages")).map((row) => row.body)).toEqual(["hello"]);
       const removed = yield* Effect.tryPromise(() =>
         new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, {
-          channel: "rolldown",
+          channel: "messages",
           body: "gone",
         }),
       ).pipe(Effect.exit);
       expect(Exit.isFailure(removed) ? Cause.pretty(removed.cause) : "").toContain(
         "Could not find public function for 'messages:add'",
       );
-      yield* stack.destroy();
-    }),
-  options,
-);
-
-test.provider(
-  "a module file that imports the package root, and one that holds an annotated stack, are pushed and answer (rolldown)",
-  (stack) =>
-    Effect.gen(function* () {
-      yield* stack.destroy();
-      const backend = yield* makeBackend;
-      yield* stack.deploy(app("root", backend));
-      yield* ready(backend);
-      yield* stack.deploy(
-        app("root", backend, {
-          ...APP,
-          functions: [...APP.functions, ping, annotated],
-        }),
-      );
-      const client = new ConvexHttpClient(backend.url);
-      expect(yield* Effect.tryPromise(() => client.query(anyApi.barrel!.ping!, {}))).toBe("pong");
-      expect(yield* Effect.tryPromise(() => client.query(anyApi.annotated!.hello!, {}))).toBe(
-        "hello",
-      );
-      expect((yield* exercise(backend, "root")).count).toBe(1);
       yield* stack.destroy();
     }),
   options,
@@ -800,7 +773,7 @@ test.provider(
 );
 
 test.provider(
-  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together by Rolldown",
+  "a component that the app defines, the same one under a second name with a job, and a component from npm are pushed together",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
