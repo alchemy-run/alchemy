@@ -1,3 +1,5 @@
+import { protocolWebSocket } from "@alchemy.run/domain/Api";
+import { REAUTHORIZE_CLOSE_CODE } from "@alchemy.run/domain/Platform";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -6,8 +8,6 @@ import * as Layer from "effect/Layer";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
-import { protocolWebSocket } from "@alchemy.run/domain/Api";
-import { REAUTHORIZE_CLOSE_CODE } from "@alchemy.run/domain/Platform";
 
 const request = {
   _tag: "Request",
