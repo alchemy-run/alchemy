@@ -11,7 +11,6 @@ import * as Schema from "effect/Schema";
 import type * as Aggregate from "./Aggregate.ts";
 import type { Annotations } from "./Annotations.ts";
 import type { Data, Fields } from "./Event.ts";
-import { inputSchema } from "./internal.ts";
 import * as Middleware from "./Middleware.ts";
 import type * as Projection from "./Projection.ts";
 import type * as Rejection from "./Rejection.ts";
@@ -129,11 +128,10 @@ const queryRpc = <
   const errors = [...rejects, ...(waitsFor.length > 0 ? [View.ConsistencyTimeout] : [])];
   return Middleware.apply(
     Rpc.make(name, {
-      payload: {
-        input: inputSchema(input),
+      payload: Middleware.payload(name, input, middleware, {
         atLeast: Schema.optional(AtLeastJson),
         ...((paged ? paging : {}) as P extends true ? typeof paging : {}),
-      },
+      }),
       success: (paged
         ? Schema.Struct({ entries: Schema.Array(row), cursor: Schema.NullOr(Schema.String) })
         : row) as P extends true

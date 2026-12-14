@@ -39,7 +39,10 @@ export const next = (ids: CommandIds) => ({
   commandIds: CommandIds.make({ session: ids.session, sent: ids.sent + 1 }),
 });
 
-type Input<C extends DomainCommand.Any> = Omit<C["Type"], "_tag">;
+type Input<C extends DomainCommand.Any> = Middleware.ClientInput<
+  Omit<C["Type"], "_tag">,
+  C["middleware"]
+>;
 type Reply<C extends DomainCommand.Any> = C["reply"] extends Schema.Top ? C["reply"]["Type"] : void;
 type Rejection<C extends DomainCommand.Any> = C["rejects"][number]["Type"];
 type Denial<C extends DomainCommand.Any> = C["middleware"][number]["error"]["Type"];
@@ -112,7 +115,7 @@ type Result<A extends Api.Any, C extends DomainCommand.Any> = Extract<
 >;
 
 type QueryArgs<Q extends Query.Any> = {
-  input: Schema.Schema<Query.InputOf<Q>>;
+  input: Schema.Schema<Middleware.ClientInput<Query.InputOf<Q>, Q["middleware"]>>;
   requestId: typeof Schema.String;
   atLeast: Schema.optional<typeof Receipts>;
   after: Schema.optional<typeof Schema.String>;

@@ -335,7 +335,7 @@ export type CommandClient<C extends Command.Any> =
     infer Payload,
     infer Success,
     infer Error,
-    infer Middleware,
+    infer _Middleware,
     infer _Requires
   >
     ? Payload["Type"] extends { readonly input: infer Input }
@@ -344,13 +344,13 @@ export type CommandClient<C extends Command.Any> =
         ) => Effect.Effect<
           Success["Type"],
           | Error["Type"]
-          | Middleware["error"]["Type"]
-          | Middleware["~ClientError"]
+          | C["middleware"][number]["error"]["Type"]
+          | C["middleware"][number]["~ClientError"]
           | RpcClientError.RpcClientError,
           | Payload["EncodingServices"]
           | Success["DecodingServices"]
           | Error["DecodingServices"]
-          | Middleware["error"]["DecodingServices"]
+          | C["middleware"][number]["error"]["DecodingServices"]
         >
       : never
     : never;
@@ -388,7 +388,7 @@ export type EntryOf<Q extends Query.Any> =
  * each cursor until the last page.
  */
 export type QueryClient<Q extends Query.Any> = ((
-  input: Query.InputOf<Q>,
+  input: Middleware.ClientInput<Query.InputOf<Q>, Q["middleware"]>,
   options?: QueryOptions,
 ) => Effect.Effect<Query.ResultOf<Q>, QueryError<Q>>) &
   (NonNullable<Q["definition"]["paged"]> extends true ? PagedQueryClient<Q> : {});
@@ -397,12 +397,12 @@ export type QueryClient<Q extends Query.Any> = ((
 export interface PagedQueryClient<Q extends Query.Any> {
   /** Every page, from `after` (or the first) to the last. */
   readonly pages: (
-    input: Query.InputOf<Q>,
+    input: Middleware.ClientInput<Query.InputOf<Q>, Q["middleware"]>,
     options?: QueryOptions,
   ) => Stream.Stream<Query.ResultOf<Q>, QueryError<Q>>;
   /** Every entry of every page, in order. */
   readonly entries: (
-    input: Query.InputOf<Q>,
+    input: Middleware.ClientInput<Query.InputOf<Q>, Q["middleware"]>,
     options?: QueryOptions,
   ) => Stream.Stream<EntryOf<Q>, QueryError<Q>>;
 }
@@ -587,10 +587,57 @@ const declaredBy = (rpc: Rpc.AnyWithProps) => {
   return declared;
 };
 
+interface RequestPayload {
+  readonly input: object;
+}
+
 type MiddlewareFn = (
-  effect: Effect.Effect<unknown, unknown>,
-  options: { readonly rpc: Rpc.AnyWithProps },
+  effect: Effect.Effect<unknown, unknown, unknown>,
+  options: { readonly rpc: Rpc.AnyWithProps; readonly payload: RequestPayload },
 ) => Effect.Effect<unknown, unknown>;
+
+// RPC constructs the handler and the middleware chain before any middleware
+// runs. Keep each enriched payload in that invocation's scope, never on the
+// caller's object. A nested request starts with its own wire payload.
+const SuppliedPayload = Context.Service<{
+  readonly original: RequestPayload;
+  readonly current: RequestPayload;
+}>("alchemy/Domain/Api/SuppliedPayload");
+
+const withSupplies = (run: MiddlewareFn, service: RpcMiddleware.AnyService): MiddlewareFn => {
+  const source = Middleware.suppliedBy(service);
+  return (effect, options) =>
+    Effect.flatMap(Effect.serviceOption(SuppliedPayload), (previous) => {
+      const original = options.payload;
+      const payload =
+        Option.isSome(previous) && previous.value.original === original
+          ? previous.value.current
+          : original;
+      const next =
+        source === undefined
+          ? effect
+          : Effect.flatMap(source.resolve, (values) =>
+              Effect.provideService(effect, SuppliedPayload, {
+                original,
+                current: { ...payload, input: { ...payload.input, ...values } },
+              }),
+            );
+      return run(next, { ...options, payload });
+    });
+};
+
+const withInput = <P extends RequestPayload>(
+  entry: Command.Any | Query.Any,
+  handle: (payload: P) => Effect.Effect<unknown, unknown>,
+) =>
+  !entry.middleware.some(Middleware.suppliedBy)
+    ? handle
+    : (payload: P) =>
+        Effect.flatMap(SuppliedPayload, ({ original, current }) =>
+          original === payload
+            ? handle({ ...payload, input: current.input })
+            : Effect.die("Missing supplied input"),
+        );
 
 /**
  * The group's middleware services in `context`, each wrapped so that what it
@@ -602,18 +649,23 @@ const redactMiddleware = (
   group: RpcGroup.RpcGroup<Rpc.Any>,
   context: Context.Context<never>,
 ): Context.Context<never> => {
-  const services = new Set<Context.Key<any, any>>();
+  const services = new Set<RpcMiddleware.AnyService>();
+  const enriched = new Set<Rpc.Any>();
   for (const rpc of group.requests.values()) {
-    for (const middleware of (rpc as Rpc.AnyWithProps).middlewares) services.add(middleware);
+    for (const middleware of (rpc as Rpc.AnyWithProps).middlewares) {
+      services.add(middleware);
+      if (Middleware.suppliedBy(middleware)) enriched.add(rpc);
+    }
   }
   let redacted = Context.empty();
   for (const key of services) {
     const service = Context.getOption(context, key);
     if (Option.isNone(service)) continue;
     const run = service.value as MiddlewareFn;
+    const supply = withSupplies(run, key);
     const wrapped: MiddlewareFn = (effect, options) =>
       Effect.catchCause(
-        run(effect, options),
+        enriched.has(options.rpc) ? supply(effect, options) : run(effect, options),
         redactCause(declaredBy(options.rpc), options.rpc._tag),
       );
     redacted = Context.add(redacted, key, wrapped);
@@ -630,7 +682,7 @@ interface CommandPayload {
 
 /** The wire payload of a query: its input, and the page and write to read at least. */
 interface QueryPayload extends Query.RunOptions {
-  readonly input: unknown;
+  readonly input: object;
 }
 
 interface ReadPayload {
@@ -852,27 +904,30 @@ const handlersOf = (
         const declared = declaredOnly(entry.rpc);
         // Runs inside the command's middleware, so the context it provides
         // (the session's actor) travels with the command to its aggregate.
-        handlers[entry.tag] = ({ commandId, input, consistency }: CommandPayload) =>
-          declared.effect(
-            // oxlint-disable-next-line effecttsgo/new-schema-class -- `make` on a generic command class loses its instance type
-            aggregate.send(new entry(input), { commandId }).pipe(
-              // The events are committed. When asked to, answer once the views
-              // have them, so a read after the answer includes the command.
-              Effect.tap((receipt) =>
-                consistency === "strong" ? internals.applied(receipt) : Effect.void,
-              ),
-              Effect.flatMap((receipt) =>
-                Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
-                  reply: receipt.reply,
-                  stream: receipt.stream,
-                  version: receipt.version,
-                  // `stream` and `version` are the first commit's.
-                  ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
-                  commits,
-                })),
+        handlers[entry.tag] = withInput(
+          entry,
+          ({ commandId, input, consistency }: CommandPayload) =>
+            declared.effect(
+              // oxlint-disable-next-line effecttsgo/new-schema-class -- `make` on a generic command class loses its instance type
+              aggregate.send(new entry(input), { commandId }).pipe(
+                // The events are committed. When asked to, answer once the views
+                // have them, so a read after the answer includes the command.
+                Effect.tap((receipt) =>
+                  consistency === "strong" ? internals.applied(receipt) : Effect.void,
+                ),
+                Effect.flatMap((receipt) =>
+                  Effect.map(signCommits(receiptKey, receipt.commits), (commits) => ({
+                    reply: receipt.reply,
+                    stream: receipt.stream,
+                    version: receipt.version,
+                    // `stream` and `version` are the first commit's.
+                    ...(commits[0]?.sig === undefined ? {} : { sig: commits[0].sig }),
+                    commits,
+                  })),
+                ),
               ),
             ),
-          );
+        );
         continue;
       }
       if (entry.kind === "Query") {
@@ -886,8 +941,11 @@ const handlersOf = (
         }
         const declared = declaredOnly(entry.rpc);
         // Runs inside the query's middleware, so the handler reads the context it provides.
-        handlers[entry.queryName] = ({ input, after, take, atLeast }: QueryPayload) =>
-          declared.effect(query.run(input, { after, take, atLeast }));
+        handlers[entry.queryName] = withInput(
+          entry,
+          ({ input, after, take, atLeast }: QueryPayload) =>
+            declared.effect(query.run(input, { after, take, atLeast })),
+        );
         continue;
       }
       const name = nameOf(entry);

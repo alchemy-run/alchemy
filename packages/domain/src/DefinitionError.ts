@@ -486,8 +486,19 @@ export class MissingRewriteHandler extends Data.TaggedError("MissingRewriteHandl
   }
 }
 
+/** A supplied field is missing, duplicated or declared with a different schema. */
+export class InvalidSuppliedField extends Data.TaggedError("InvalidSuppliedField")<{
+  readonly name: string;
+  readonly field: string;
+}> {
+  override get message() {
+    return `${this.name} must declare '${this.field}' with the same schema as exactly one supplying middleware`;
+  }
+}
+
 /** Every reason a {@link DefinitionError} has. */
 export type Reason =
+  | InvalidSuppliedField
   | DuplicateEventTag
   | DuplicateName
   | DuplicateDefinition

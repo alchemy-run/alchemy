@@ -48,7 +48,10 @@ export const NewCommandId = Context.Reference<Effect.Effect<string>>(
   { defaultValue: () => Effect.sync(() => SecureRandom.uuidV4Unsafe()) },
 );
 
-type Input<C extends DomainCommand.Any> = Omit<C["Type"], "_tag">;
+type Input<C extends DomainCommand.Any> = Middleware.ClientInput<
+  Omit<C["Type"], "_tag">,
+  C["middleware"]
+>;
 type Reply<C extends DomainCommand.Any> = C["reply"] extends Schema.Top ? C["reply"]["Type"] : void;
 type Rejection<C extends DomainCommand.Any> = C["rejects"][number]["Type"];
 type Denial<C extends DomainCommand.Any> = C["middleware"][number]["error"]["Type"];
@@ -115,7 +118,7 @@ export type CommandArgs<C extends DomainCommand.Any> = Readonly<{
 
 /** The args of one Api query: its input. Paging and read-your-writes stay out of the cache key. */
 export type QueryArgs<Q extends DomainQuery.Any> = Readonly<{
-  input: DomainQuery.InputOf<Q>;
+  input: Middleware.ClientInput<DomainQuery.InputOf<Q>, Q["middleware"]>;
 }>;
 
 /** The identity of one Api command's Command service. */

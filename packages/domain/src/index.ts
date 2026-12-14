@@ -429,7 +429,7 @@ export const setExpiry = RequestContextModule.setExpiry;
 
 export type { Filter, OrderBy } from "./Filter.ts";
 export { InMemory } from "./InMemory.ts";
-export type * as Middleware from "./Middleware.ts";
+export * as Middleware from "./Middleware.ts";
 export { Platform } from "./Platform.ts";
 export * as Read from "./Read.ts";
 /** Trace attributes, hosting options and the metrics a model records. */

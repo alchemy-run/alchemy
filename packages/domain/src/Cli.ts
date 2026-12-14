@@ -346,6 +346,8 @@ const commandOf = <E, R>(
   const { rpc } = op;
   // A command's and a query's `input` fields are flags of their own.
   const fields = fieldsOf(`${api.apiName} ${rpc._tag}`, rpc.payloadSchema, isMethod(op), problems);
+  const flattened =
+    isMethod(op) && !fields.some((field) => field.name === "input" && field.within === undefined);
   const decodePayload = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema));
   const encodeSuccess = Schema.encodeUnknownEffect(Schema.toCodecJson(rpc.successSchema));
   // Errors decode with no services, so they encode with none.
@@ -391,8 +393,7 @@ const commandOf = <E, R>(
       // `input`, given flat or as the wire's own `input` object.
       for (const [key, field] of Object.entries(value)) {
         if (inputFields.has(key)) input[key] = field;
-        else if (key === "input" && inputFields.size > 0 && isRecord(field))
-          Object.assign(input, field);
+        else if (key === "input" && flattened && isRecord(field)) Object.assign(input, field);
         else wire[key] = field;
       }
     }
@@ -403,7 +404,7 @@ const commandOf = <E, R>(
       if (field.within === undefined) wire[field.name] = decoded;
       else input[field.name] = decoded;
     }
-    if (fields.some((field) => field.within !== undefined)) wire.input = input;
+    if (flattened && !Object.hasOwn(wire, "input")) wire.input = input;
     const payload = yield* decodePayload(wire).pipe(
       Effect.mapError((error) => userError(`Invalid input for ${name}: ${error.message}`, error)),
     );

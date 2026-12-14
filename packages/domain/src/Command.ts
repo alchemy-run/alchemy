@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import type { Annotations } from "./Annotations.ts";
 import type * as Event from "./Event.ts";
 import type { Data, Fields } from "./Event.ts";
-import { inputSchema } from "./internal.ts";
 import * as Middleware from "./Middleware.ts";
 import type * as Rejection from "./Rejection.ts";
 import * as View from "./View.ts";
@@ -326,16 +325,15 @@ export const make = <
   Rejects,
   ReplySchema<Reply>,
   Ms,
-  Middleware.Apply<CommandRpc<Tag, F, Rejects, ReplySchema<Reply>>, Ms>
+  Middleware.Apply<CommandRpc<Tag, Middleware.ClientInput<F, Ms>, Rejects, ReplySchema<Reply>>, Ms>
 > => {
   const rejects = options.rejects ?? [];
   const reply = options.reply ? Schema.Struct(options.reply) : Schema.Void;
   const rpc = Rpc.make(tag, {
-    payload: {
+    payload: Middleware.payload(tag, options.input, options.middleware ?? [], {
       commandId: Schema.optional(Schema.String),
-      input: inputSchema(options.input),
       consistency: Schema.optional(Consistency),
-    },
+    }),
     success: Schema.Struct({
       reply,
       stream: Schema.String,
@@ -359,6 +357,9 @@ export const make = <
     Rejects,
     ReplySchema<Reply>,
     Ms,
-    Middleware.Apply<CommandRpc<Tag, F, Rejects, ReplySchema<Reply>>, Ms>
+    Middleware.Apply<
+      CommandRpc<Tag, Middleware.ClientInput<F, Ms>, Rejects, ReplySchema<Reply>>,
+      Ms
+    >
   >;
 };
