@@ -166,7 +166,7 @@ Alchemy builds the entry points in memory and reads the source files and install
 - A key of `convex.json` that the push doesn't know stops the deploy with `InvalidConvexProject`, where `convex deploy` warns and goes on.
 - All modules go in one plain JSON request.
 
-Install `convex` in your app for the runtime and package exports. The provider declares a peer dependency on `convex` ^1.49.0. Its project reader accepts 1.48.0 and later 1.x versions.
+Install `convex@^1.51.2` in your app. The provider checks this range before bundling and uses the app’s installed Convex runtime.
 
 ## The key it pushes with
 

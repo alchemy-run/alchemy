@@ -5,7 +5,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { InvalidConvexProject } from "./errors.ts";
-import type { CliRules } from "./toolchain.ts";
 
 /** The `convex.json` options that change the push request. */
 export interface ProjectConfig {
@@ -13,7 +12,7 @@ export interface ProjectConfig {
   readonly functions: string;
   readonly externalPackages: ReadonlyArray<string>;
   readonly nodeVersion: string | undefined;
-  /** `node.defaultMemoryMb`. Always absent for a CLI that does not know the option. */
+  /** `node.defaultMemoryMb`. */
   readonly nodeDefaultMemoryMb: number | undefined;
   readonly includeSourcesContent: boolean;
 }
@@ -25,8 +24,7 @@ const DEFAULT_FUNCTIONS = "convex/";
 const NODE_FIELDS = {
   externalPackages: Schema.String.pipe(Schema.Array, Schema.optional),
   nodeVersion: Schema.optional(Schema.String),
-  // Checked in `readProjectConfig`, by the rules of the app's CLI.
-  defaultMemoryMb: Schema.optional(Schema.Unknown),
+  defaultMemoryMb: Schema.optional(Schema.Int),
 };
 
 const BUNDLER_FIELDS = { includeSourcesContent: Schema.optional(Schema.Boolean) };
@@ -94,17 +92,11 @@ const PackageJson = Schema.fromJsonString(
   Schema.Struct({ dependencies: Dependencies, devDependencies: Dependencies }),
 );
 
-const isInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value);
-
 /**
  * Reads `convex.json` in `appDir`, with the CLI's defaults when the file or an
- * option is absent. `rules` are the ones of the app's `convex` version.
+ * option is absent.
  */
-export const readProjectConfig = Effect.fn(function* (
-  appDir: string,
-  rules: Pick<CliRules, "nodeDefaultMemory">,
-) {
+export const readProjectConfig = Effect.fn(function* (appDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const configPath = path.join(appDir, "convex.json");
@@ -162,21 +154,11 @@ export const readProjectConfig = Effect.fn(function* (
       `${configPath} has \`authKit\`, which this push does not act on: it sets up no WorkOS AuthKit environment and none of its variables on the deployment. Set those variables by other means.`,
     );
   }
-  // A CLI before 1.51.0 takes any value as an unknown key, and sends nothing.
-  if (!rules.nodeDefaultMemory && json.node?.defaultMemoryMb !== undefined) {
-    yield* Effect.logWarning(
-      `\`node.defaultMemoryMb\` in ${configPath} is not sent: the CLI of the app's convex version does not know it. It needs convex 1.51.0 or later.`,
-    );
-  }
-  const memory = rules.nodeDefaultMemory ? json.node?.defaultMemoryMb : undefined;
-  if (memory !== undefined && !isInteger(memory)) {
-    return yield* invalid(`\`node.defaultMemoryMb\` in ${configPath} must be an integer.`);
-  }
   const config: ProjectConfig = {
     functions: json.functions ?? DEFAULT_FUNCTIONS,
     externalPackages: json.node?.externalPackages ?? [],
     nodeVersion: json.node?.nodeVersion,
-    nodeDefaultMemoryMb: memory,
+    nodeDefaultMemoryMb: json.node?.defaultMemoryMb,
     includeSourcesContent: json.bundler?.includeSourcesContent ?? false,
   };
   return config;

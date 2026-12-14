@@ -150,18 +150,8 @@ export const resolveNodeModule = Effect.fn(function* (packageName: string, resol
   }
 });
 
-/**
- * Whether an import that resolves to the folder `resolved` is an import of
- * the external package in `packagePath`. The CLI compares the paths as they
- * are, and from convex 1.51.1 (`byRealPath`) with symbolic links resolved: a
- * package manager can link one installed package into several folders.
- */
-export const isExternalPackage = Effect.fn(function* (
-  packagePath: string,
-  resolved: string,
-  byRealPath: boolean,
-) {
-  if (!byRealPath) return packagePath === resolved;
+/** Package managers can link one installed package into several folders. */
+export const isExternalPackage = Effect.fn(function* (packagePath: string, resolved: string) {
   const fs = yield* FileSystem.FileSystem;
   return (yield* fs.realPath(packagePath)) === (yield* fs.realPath(resolved));
 });

@@ -83,7 +83,7 @@
     "@alchemy.run/docker": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
     "alchemy": "workspace:*",
-    "convex": "^1.49.0",
+    "convex": "^1.51.2",
     "effect": "catalog:"
   },
   "peerDependenciesMeta": {

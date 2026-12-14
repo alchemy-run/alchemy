@@ -14,9 +14,7 @@ import {
   shouldMarkExternal,
 } from "@alchemy.run/convex/internal/bundle/externalPackages";
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
-import { cliRulesOf } from "@alchemy.run/convex/internal/bundle/toolchain";
 import { hasUseNodeDirective } from "@alchemy.run/convex/internal/bundle/useNode";
-import { checkNodeOptions } from "@alchemy.run/convex/internal/layers/folder";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
@@ -207,7 +205,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         expect(shouldMarkExternal("ms", "^2.0.0", ["*"])).toBe(true);
         expect(shouldMarkExternal("ms", "2.1.3", ["other"])).toBe(false);
         expect(shouldMarkExternal("ms", "2.1.3", [])).toBe(false);
-        expect(shouldMarkExternal("convex", "1.49.0", ["*"])).toBe(false);
+        expect(shouldMarkExternal("convex", "1.51.2", ["*"])).toBe(false);
         for (const version of [
           "file:../local",
           "git+file:///repo",
@@ -229,7 +227,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const path = yield* Path.Path;
         const app = yield* tree({
           "package.json": JSON.stringify({
-            dependencies: { convex: "1.49.0", socket: "1.0.0", local: "file:../local" },
+            dependencies: { convex: "1.51.2", socket: "1.0.0", local: "file:../local" },
             devDependencies: { native: "2.0.0", missing: "1.0.0" },
             optionalDependencies: { unused: "3.0.0" },
           }),
@@ -241,7 +239,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           "node_modules/native/package.json": JSON.stringify({ version: "2.3.4" }),
           "node_modules/unused/package.json": JSON.stringify({ version: "3.0.0" }),
           "node_modules/local/package.json": JSON.stringify({ version: "0.0.0" }),
-          "node_modules/convex/package.json": JSON.stringify({ version: "1.49.0" }),
+          "node_modules/convex/package.json": JSON.stringify({ version: "1.51.2" }),
           // A second copy of `socket`, installed for another package.
           "node_modules/wrapper/node_modules/socket/package.json": JSON.stringify({
             version: "0.9.0",
@@ -277,9 +275,8 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     "convex.json gives the options, and the CLI's defaults when it is absent",
     () =>
       Effect.gen(function* () {
-        const rules = cliRulesOf("1.49.0");
-        const plain = yield* tree({ "package.json": `{"dependencies":{"convex":"1.49.0"}}` });
-        expect(yield* readProjectConfig(plain, rules)).toEqual({
+        const plain = yield* tree({ "package.json": `{"dependencies":{"convex":"1.51.2"}}` });
+        expect(yield* readProjectConfig(plain)).toEqual({
           functions: "convex/",
           externalPackages: [],
           nodeVersion: undefined,
@@ -288,7 +285,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const reactScripts = yield* tree({
           "package.json": `{"devDependencies":{"react-scripts":"5.0.1"}}`,
         });
-        expect((yield* readProjectConfig(reactScripts, rules)).functions).toBe("src/convex/");
+        expect((yield* readProjectConfig(reactScripts)).functions).toBe("src/convex/");
         const configured = yield* tree({
           "convex.json": JSON.stringify({
             functions: "backend/fns/",
@@ -296,7 +293,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
             bundler: { includeSourcesContent: true },
           }),
         });
-        expect(yield* readProjectConfig(configured, rules)).toEqual({
+        expect(yield* readProjectConfig(configured)).toEqual({
           functions: "backend/fns/",
           externalPackages: ["*"],
           nodeVersion: "22",
@@ -308,7 +305,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           { "convex.json": `{}`, "src/convex.json": `{}` },
         ];
         for (const files of invalid) {
-          const error = yield* readProjectConfig(yield* tree(files), rules).pipe(Effect.flip);
+          const error = yield* readProjectConfig(yield* tree(files)).pipe(Effect.flip);
           expect(error._tag).toBe("InvalidConvexProject");
         }
       }),
@@ -319,13 +316,12 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     "a key of convex.json that the builder does not know stops the build",
     () =>
       Effect.gen(function* () {
-        const rules = cliRulesOf("1.51.1");
         for (const [text, key] of [
           [`{"futureOption":true}`, "`futureOption`"],
           [`{"node":{"nodeVersion":"22","futureOption":1}}`, "`node.futureOption`"],
           [`{"bundler":{"minify":true}}`, "`bundler.minify`"],
         ] as const) {
-          const error = yield* readProjectConfig(yield* tree({ "convex.json": text }), rules).pipe(
+          const error = yield* readProjectConfig(yield* tree({ "convex.json": text })).pipe(
             Effect.flip,
           );
           expect(error._tag).toBe("InvalidConvexProject");
@@ -350,65 +346,31 @@ layer(PlatformServices)("convex bundle rules", (it) => {
             authKit: { dev: { configure: false } },
           }),
         });
-        expect((yield* readProjectConfig(app, cliRulesOf("1.51.1"))).functions).toBe("fns/");
+        expect((yield* readProjectConfig(app)).functions).toBe("fns/");
       }),
     { tags },
   );
 
   it.effect(
-    "the rules of the CLI follow the app's convex version",
-    () =>
-      Effect.sync(() => {
-        expect(cliRulesOf("1.48.0")).toEqual({
-          nodeDefaultMemory: false,
-          externalByRealPath: false,
-        });
-        expect(cliRulesOf("1.50.9")).toEqual({
-          nodeDefaultMemory: false,
-          externalByRealPath: false,
-        });
-        expect(cliRulesOf("1.51.0")).toEqual({
-          nodeDefaultMemory: true,
-          externalByRealPath: false,
-        });
-        for (const version of ["1.51.1", "1.100.0"]) {
-          expect(cliRulesOf(version)).toEqual({
-            nodeDefaultMemory: true,
-            externalByRealPath: true,
-          });
-        }
-      }),
-    { tags },
-  );
-
-  it.effect(
-    "node.defaultMemoryMb is read from convex 1.51.0, and ignored before it",
+    "node.defaultMemoryMb must be an integer when set",
     () =>
       Effect.gen(function* () {
-        const [before, from] = [cliRulesOf("1.50.0"), cliRulesOf("1.51.0")];
-        const error = yield* checkNodeOptions({ defaultMemoryMb: 1024 }, "1.50.0").pipe(
-          Effect.flip,
-        );
-        expect(error.message).toContain("needs convex 1.51.0 or later");
         const set = yield* tree({ "convex.json": `{"node":{"defaultMemoryMb":1024}}` });
-        expect((yield* readProjectConfig(set, from)).nodeDefaultMemoryMb).toBe(1024);
-        expect((yield* readProjectConfig(set, before)).nodeDefaultMemoryMb).toBeUndefined();
+        expect((yield* readProjectConfig(set)).nodeDefaultMemoryMb).toBe(1024);
         const unset = yield* tree({ "convex.json": `{"node":{}}` });
-        expect((yield* readProjectConfig(unset, from)).nodeDefaultMemoryMb).toBeUndefined();
-        // The older CLI takes the key as an unknown one, whatever it holds.
+        expect((yield* readProjectConfig(unset)).nodeDefaultMemoryMb).toBeUndefined();
         for (const value of [`"1024"`, `512.5`, `null`]) {
           const wrong = yield* tree({ "convex.json": `{"node":{"defaultMemoryMb":${value}}}` });
-          expect((yield* readProjectConfig(wrong, from).pipe(Effect.flip))._tag).toBe(
+          expect((yield* readProjectConfig(wrong).pipe(Effect.flip))._tag).toBe(
             "InvalidConvexProject",
           );
-          expect((yield* readProjectConfig(wrong, before)).nodeDefaultMemoryMb).toBeUndefined();
         }
       }),
     { tags },
   );
 
   it.effect(
-    "from convex 1.51.1 a link to the external package is the external package",
+    "a link to the external package is the external package",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -416,12 +378,11 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         const root = yield* tree({ "store/ms/package.json": `{"version":"2.1.3"}` });
         const [store, link] = [path.join(root, "store/ms"), path.join(root, "ms")];
         yield* fs.symlink(store, link);
-        expect(yield* isExternalPackage(link, store, false)).toBe(false);
-        expect(yield* isExternalPackage(link, store, true)).toBe(true);
-        expect(yield* isExternalPackage(link, path.join(root, "store"), true)).toBe(false);
+        expect(yield* isExternalPackage(link, store)).toBe(true);
+        expect(yield* isExternalPackage(link, path.join(root, "store"))).toBe(false);
         // If a package disappeared after discovery, its identity is unknown.
         const gone = path.join(root, "gone");
-        const error = yield* isExternalPackage(gone, gone, true).pipe(Effect.flip);
+        const error = yield* isExternalPackage(gone, gone).pipe(Effect.flip);
         expect(error.reason._tag).toBe("NotFound");
       }),
     { tags },

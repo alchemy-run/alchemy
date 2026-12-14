@@ -2,8 +2,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { InvalidConvexProject } from "../bundle/errors.ts";
-import { cliRulesOf } from "../bundle/toolchain.ts";
-import { type NodeOptions } from "./modules.ts";
 
 /** The parts of a hand-written app that a generated app does not read. */
 const HAND_WRITTEN = ["convex", "convex.json"];
@@ -27,20 +25,4 @@ export const refuseHandWritten = Effect.fn(function* (rootDir: string) {
     }
   }
   return real;
-});
-
-/**
- * Stops for an option of `node` that the app's `convex` version does not
- * know. Convex's own CLI of that version would leave it out of the request.
- */
-export const checkNodeOptions = Effect.fn(function* (
-  node: NodeOptions | undefined,
-  convexVersion: string,
-) {
-  if (node?.defaultMemoryMb !== undefined && !cliRulesOf(convexVersion).nodeDefaultMemory) {
-    return yield* new InvalidConvexProject({
-      path: "node.defaultMemoryMb",
-      message: `\`node.defaultMemoryMb\` needs convex 1.51.0 or later, and the app has convex ${convexVersion}. Raise the convex version of the app, or remove the option.`,
-    });
-  }
 });

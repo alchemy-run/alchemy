@@ -30,7 +30,6 @@ interface Options {
   readonly externals?: {
     readonly allowed: ReadonlyMap<string, string>;
     readonly imported: Set<string>;
-    readonly byRealPath: boolean;
   };
   readonly component?: (definitionFile: string) => string;
 }
@@ -120,10 +119,7 @@ export const bundle = Effect.fn(function* (input: Options) {
   else {
     if (isolate) plugins.push(asyncHooksShimPlugin);
     plugins.push(serverOnlyPlugin);
-    if (externals)
-      plugins.push(
-        externalPackagesPlugin(run, externals.allowed, externals.imported, externals.byRealPath),
-      );
+    if (externals) plugins.push(externalPackagesPlugin(run, externals.allowed, externals.imported));
     plugins.push(wasmPlugin(run, path));
   }
   const options: BuildOptions = component

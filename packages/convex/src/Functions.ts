@@ -271,7 +271,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  *   does not know, where `convex deploy` warns and goes on.
  * - It sends all modules in one plain JSON request.
  *
- * It needs `convex` 1.48.0 or a later 1.x version, or it fails with
+ * It needs `convex` 1.51.2 or a later stable 1.x version, or it fails with
  * `UnsupportedConvexVersion`. The app supplies the Convex runtime. Alchemy
  * pins esbuild to the version used by the Convex CLI in the integration tests.
  *

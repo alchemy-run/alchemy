@@ -246,7 +246,7 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
-    "takes convex 1.x from 1.48.0, and refuses another version before it reads the app",
+    "checks the Convex peer range before reading the app",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -256,15 +256,16 @@ layer(PlatformServices)("convex push request", (it) => {
         yield* fs.makeDirectory(convexDir, { recursive: true });
         const install = (version: string) =>
           fs.writeFileString(path.join(convexDir, "package.json"), JSON.stringify({ version }));
-        for (const version of ["1.47.9", "2.0.0", "0.19.0"]) {
+        for (const version of ["1.51.1", "1.52.0-rc.1", "2.0.0", "invalid"]) {
           yield* install(version);
           // The folder has no package.json and no functions folder: only the version check ran.
           expect(yield* buildPushRequest({ appDir }).pipe(Effect.flip)).toMatchObject({
             _tag: "UnsupportedConvexVersion",
+            supported: "^1.51.2",
             version,
           });
         }
-        for (const version of ["1.48.0", "1.61.2"]) {
+        for (const version of ["1.51.2", "1.61.2"]) {
           yield* install(version);
           expect((yield* resolveConvexPackage(appDir)).version).toBe(version);
         }

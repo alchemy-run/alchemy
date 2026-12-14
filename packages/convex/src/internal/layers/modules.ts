@@ -44,7 +44,7 @@ export interface HttpSpec {
 export interface NodeOptions {
   /** The Node.js version of the app's Node.js actions, such as `"22"`. */
   readonly nodeVersion?: string;
-  /** The memory of a Node.js action, in megabytes. It needs convex 1.51.0 or later. */
+  /** The memory of a Node.js action, in megabytes. */
   readonly defaultMemoryMb?: number;
   /**
    * The packages that the bundle of a Node.js module leaves out, by name.

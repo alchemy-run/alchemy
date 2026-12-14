@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { checkNodeOptions, refuseHandWritten } from "../layers/folder.ts";
+import { refuseHandWritten } from "../layers/folder.ts";
 import { type AppSpec, glueOf, localDefinitionPath } from "../layers/modules.ts";
 import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
@@ -13,7 +13,7 @@ import {
 } from "./externalPackages.ts";
 import type { Module } from "./modules.ts";
 import { readProjectConfig, type ProjectConfig } from "./projectConfig.ts";
-import { cliRulesOf, resolveConvexPackage } from "./toolchain.ts";
+import { resolveConvexPackage } from "./toolchain.ts";
 
 export interface AppDefinition {
   readonly definition: Module;
@@ -41,7 +41,7 @@ export interface PushRequest {
   readonly componentDefinitions: ReadonlyArray<ComponentDefinition>;
   readonly nodeDependencies: ReadonlyArray<NodeDependency>;
   readonly nodeVersion?: string;
-  /** From convex 1.51.0: `node.defaultMemoryMb` of `convex.json`. */
+  /** `node.defaultMemoryMb` of `convex.json`. */
   readonly nodeDefaultMemoryMb?: number;
   readonly forCodegen: boolean;
 }
@@ -66,10 +66,9 @@ export const buildPushRequest = Effect.fn(function* (input: {
       ? yield* fs.realPath(path.resolve(input.appDir))
       : yield* refuseHandWritten(input.appDir);
   const { version } = yield* resolveConvexPackage(rootDir);
-  const rules = cliRulesOf(version);
   const config: ProjectConfig =
     spec === undefined
-      ? yield* readProjectConfig(rootDir, rules)
+      ? yield* readProjectConfig(rootDir)
       : {
           functions: "convex/",
           nodeVersion: spec.node?.nodeVersion,
@@ -83,7 +82,6 @@ export const buildPushRequest = Effect.fn(function* (input: {
   if (spec === undefined) {
     entries = yield* directoryEntries(functionsDir, true);
   } else {
-    yield* checkNodeOptions(spec.node, version);
     const glue = yield* glueOf(spec);
     entries = glue.app;
     for (const component of glue.components)
@@ -152,7 +150,7 @@ export const buildPushRequest = Effect.fn(function* (input: {
       environment: "node",
       entries: functions.filter((m) => m.node),
       sourcesContent: config.includeSourcesContent,
-      externals: { allowed, imported, byRealPath: rules.externalByRealPath },
+      externals: { allowed, imported },
     });
     return {
       definition,
