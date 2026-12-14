@@ -965,7 +965,7 @@ export const make = <
   name: Name,
   definition: Thunk<Definition<Id, S, C, X> & Decides<C>>,
   annotations: Annotations = {},
-): AggregateClass<Name, Resolved<Id, S, C, X>> => {
+): AggregateClass<Name, Resolved<Id, S, C, X>> & IdCodec<Id> => {
   const Tag = Context.Service<Key<Name>, Client<Resolved<Id, S, C, X>>>()(
     `alchemy/Domain/Aggregate/${name}`,
   );
@@ -988,12 +988,41 @@ export const make = <
       ],
     } as unknown as Resolved<Id, S, C, X>;
   });
+  const idSchema = (): Id => given().id;
   return class extends Tag {
     static readonly kind = "Aggregate" as const;
     static readonly annotations: Annotations = annotations;
     static readonly aggregateName: Name = name;
     static get definition(): Resolved<Id, S, C, X> {
       return resolved();
+    }
+    // The class is also the Schema of its id, so `Schema.Array(Account)`
+    // reads as "several Accounts" in a decision's `reads`. Read lazily: the
+    // definition may be a thunk.
+    static readonly [SchemaTypeId] = SchemaTypeId;
+    static get ast() {
+      return idSchema().ast;
+    }
+    static get make() {
+      return idSchema().make;
+    }
+    static get makeEffect() {
+      return idSchema().makeEffect;
+    }
+    static get makeOption() {
+      return idSchema().makeOption;
+    }
+    static annotate(...args: ReadonlyArray<unknown>): unknown {
+      return Reflect.apply(idSchema().annotate, idSchema(), args);
+    }
+    static annotateKey(...args: ReadonlyArray<unknown>): unknown {
+      return Reflect.apply(idSchema().annotateKey, idSchema(), args);
+    }
+    static check(...args: ReadonlyArray<unknown>): unknown {
+      return Reflect.apply(idSchema().check, idSchema(), args);
+    }
+    static rebuild(...args: ReadonlyArray<unknown>): unknown {
+      return Reflect.apply(idSchema().rebuild, idSchema(), args);
     }
     /** Address one instance of this aggregate. */
     static ref<Self extends Any>(this: Self, id: Self["definition"]["id"]["Encoded"]): Ref<Self> {
@@ -1008,8 +1037,17 @@ export const make = <
     ) {
       return predict(this, state, command, options);
     }
-  } as unknown as AggregateClass<Name, Resolved<Id, S, C, X>>;
+  } as unknown as AggregateClass<Name, Resolved<Id, S, C, X>> & IdCodec<Id>;
 };
+
+/**
+ * An aggregate class is also the Schema of its id, so a decision can read
+ * several instances with `Schema.Array(Account)`.
+ */
+export type IdCodec<Id extends IdSchema> = Schema.ConstraintCodec<Id["Type"], Id["Encoded"]>;
+
+/** What `Schema.isSchema` looks for. Effect doesn't export it. */
+const SchemaTypeId = "~effect/Schema/Schema";
 
 /** An aggregate with commands says which instance each is for, and decides each. */
 export type Decides<C extends ReadonlyArray<Command.Any>> = [C[number]] extends [never]
