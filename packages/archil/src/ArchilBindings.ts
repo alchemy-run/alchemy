@@ -11,7 +11,6 @@
 import { controlPlaneUrl, Credentials, DEFAULT_REGION } from "@distilled.cloud/archil/Credentials";
 import * as Objects from "@distilled.cloud/archil/Objects";
 import { ConfigError } from "@distilled.cloud/core/errors";
-import type { SdkError } from "@distilled.cloud/core/sdk-error";
 import type * as S3Credentials from "@distilled.cloud/s3/Credentials";
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -28,10 +27,9 @@ import { DeployerKey } from "./internal/DeployerKey.ts";
 
 /**
  * What pointing `@distilled.cloud/s3` at a disk can fail with, before any
- * request: the host has no keys for the disk or names an unknown region
- * (`ConfigError`), or the S3 runtime did not load (`SdkError`).
+ * request: the host has no keys for the disk, or names an unknown region.
  */
-export type ObjectsAccessError = ConfigError | SdkError;
+export type ObjectsAccessError = ConfigError;
 
 /**
  * Runs `@distilled.cloud/s3` effects and streams against a disk's
