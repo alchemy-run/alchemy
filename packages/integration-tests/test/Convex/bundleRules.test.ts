@@ -16,6 +16,7 @@ import {
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
 import { cliRulesOf } from "@alchemy.run/convex/internal/bundle/toolchain";
 import { hasUseNodeDirective } from "@alchemy.run/convex/internal/bundle/useNode";
+import { checkNodeOptions } from "@alchemy.run/convex/internal/layers/folder";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
@@ -385,6 +386,10 @@ layer(PlatformServices)("convex bundle rules", (it) => {
     () =>
       Effect.gen(function* () {
         const [before, from] = [cliRulesOf("1.50.0"), cliRulesOf("1.51.0")];
+        const error = yield* checkNodeOptions({ defaultMemoryMb: 1024 }, "1.50.0").pipe(
+          Effect.flip,
+        );
+        expect(error.message).toContain("needs convex 1.51.0 or later");
         const set = yield* tree({ "convex.json": `{"node":{"defaultMemoryMb":1024}}` });
         expect((yield* readProjectConfig(set, from)).nodeDefaultMemoryMb).toBe(1024);
         expect((yield* readProjectConfig(set, before)).nodeDefaultMemoryMb).toBeUndefined();

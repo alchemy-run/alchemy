@@ -140,7 +140,7 @@ export const addExternalPackage = Effect.fn(function* (appDir: string) {
       name: "convex-push-request-test-fixture",
       private: true,
       type: "module",
-      dependencies: { convex: "1.49.0", "is-number": "7.0.0" },
+      dependencies: { convex: "1.51.2", "is-number": "7.0.0" },
     }),
   );
   yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), NODE_MODULE);

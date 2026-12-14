@@ -74,7 +74,7 @@
     "@distilled.cloud/aws": "workspace:*",
     "@types/bun": "catalog:",
     "alchemy": "workspace:*",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "effect": "catalog:",
     "typescript": "catalog:"
   },

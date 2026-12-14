@@ -703,12 +703,13 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         // The Node.js version and the source text in the maps.
         const versioned = yield* input({
           functions: [...names, ...messageFunctions],
-          node: { nodeVersion: "22" },
+          node: { nodeVersion: "22", defaultMemoryMb: 1024 },
           bundler: { includeSourcesContent: true },
         });
         const plain = yield* input({ functions: messageFunctions });
         const request = yield* buildPushRequest(versioned);
         expect(request.nodeVersion).toBe("22");
+        expect(request.nodeDefaultMemoryMb).toBe(1024);
         expect(request.nodeDependencies).toEqual([]);
         const map = (from: PushRequest) =>
           from.appDefinition.changedModules.find((module) => module.path === "messages.js")
@@ -716,13 +717,9 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(map(request)).toContain('"sourcesContent"');
         const without = yield* buildPushRequest(plain);
         expect(without.nodeVersion).toBe(undefined);
+        expect(without.nodeDefaultMemoryMb).toBeUndefined();
         expect(map(without)).not.toContain('"sourcesContent"');
 
-        // The memory of a Node.js action: the fixture has convex 1.49.0, which does not know it.
-        const memory = yield* input({ functions: names, node: { defaultMemoryMb: 1024 } });
-        expect(yield* refusal(buildPushRequest(memory))).toContain(
-          "InvalidConvexProject: `node.defaultMemoryMb` needs convex 1.51.0 or later, and the app has convex 1.49.0.",
-        );
         expect(
           yield* specOf({ functions: names, node: { defaultMemoryMb: 0.5 } }).pipe(
             Effect.flip,

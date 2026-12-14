@@ -39,6 +39,7 @@ layer(PlatformServices)("convex push request", (it) => {
 
         // The fixture still has every kind of content, so the comparison above covers each rule.
         expect(request.nodeVersion).toBe("22");
+        expect(request.nodeDefaultMemoryMb).toBe(1024);
         expect(request.nodeDependencies).toEqual([{ name: "is-number", version: "7.0.0" }]);
         expect(request.appDefinition.schema?.path).toBe("schema.js");
         expect(request.appDefinition.dependencies).toEqual(["counter"]);

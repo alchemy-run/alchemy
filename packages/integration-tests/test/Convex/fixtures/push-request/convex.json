@@ -1,7 +1,8 @@
 {
   "node": {
     "externalPackages": ["is-number"],
-    "nodeVersion": "22"
+    "nodeVersion": "22",
+    "defaultMemoryMb": 1024
   },
   "bundler": {
     "includeSourcesContent": true

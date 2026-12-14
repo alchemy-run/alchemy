@@ -134,7 +134,7 @@
     "arktype": "catalog:",
     "astro": "catalog:",
     "aws4fetch": "catalog:",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "cross-fetch": "catalog:",
     "debug": "catalog:",
     "drizzle-kit": "catalog:",
