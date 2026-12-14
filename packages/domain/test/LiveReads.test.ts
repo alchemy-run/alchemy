@@ -6,8 +6,8 @@ import * as Layer from "effect/Layer";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
-import { protocolWebSocket } from "../src/Api.ts";
-import { REAUTHORIZE_CLOSE_CODE } from "../src/Platform.ts";
+import { protocolWebSocket } from "@alchemy.run/domain/Api";
+import { REAUTHORIZE_CLOSE_CODE } from "@alchemy.run/domain/Platform";
 
 const request = {
   _tag: "Request",
