@@ -1,4 +1,3 @@
-import { symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -151,42 +150,37 @@ it.effect(
         "tsc",
       );
       const workDir = yield* fs.makeTempDirectoryScoped({ prefix: "alchemy-interaction-dts-" });
-      symlinkSync(
-        path.join(alchemyRoot, "node_modules"),
-        path.join(workDir, "node_modules"),
-        "junction",
-      );
+      yield* fs.symlink(path.join(alchemyRoot, "node_modules"), path.join(workDir, "node_modules"));
       const dtsDir = path.join(workDir, "dts");
       const emitConfig = path.join(workDir, "tsconfig.emit.json");
       const browserFile = path.join(workDir, "browser.ts");
       const browserConfig = path.join(workDir, "tsconfig.browser.json");
 
-      const runTsc = (args: ReadonlyArray<string>) =>
-        Effect.gen(function* () {
-          const handle = yield* ChildProcess.make(process.execPath, [tscBin, ...args], {
-            cwd: repoRoot,
-            stdin: "ignore",
-            stdout: "pipe",
-            stderr: "pipe",
-          });
-          const [stdout, stderr, exitCode] = yield* Effect.all(
-            [
-              handle.stdout.pipe(
-                Stream.decodeText,
-                Stream.runCollect,
-                Effect.map((chunks) => chunks.join("")),
-              ),
-              handle.stderr.pipe(
-                Stream.decodeText,
-                Stream.runCollect,
-                Effect.map((chunks) => chunks.join("")),
-              ),
-              handle.exitCode,
-            ],
-            { concurrency: 3 },
-          );
-          return { exitCode, output: `${stdout}\n${stderr}`.trim() };
+      const runTsc = Effect.fn(function* (args: ReadonlyArray<string>) {
+        const handle = yield* ChildProcess.make(process.execPath, [tscBin, ...args], {
+          cwd: repoRoot,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
         });
+        const [stdout, stderr, exitCode] = yield* Effect.all(
+          [
+            handle.stdout.pipe(
+              Stream.decodeText,
+              Stream.runCollect,
+              Effect.map((chunks) => chunks.join("")),
+            ),
+            handle.stderr.pipe(
+              Stream.decodeText,
+              Stream.runCollect,
+              Effect.map((chunks) => chunks.join("")),
+            ),
+            handle.exitCode,
+          ],
+          { concurrency: 3 },
+        );
+        return { exitCode, output: `${stdout}\n${stderr}`.trim() };
+      });
 
       yield* fs.writeFileString(
         emitConfig,
