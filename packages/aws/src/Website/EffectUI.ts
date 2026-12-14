@@ -136,7 +136,7 @@ export type EffectUIProps = FrameworkSiteProps<
  * const site = yield* AWS.Website.EffectUI("Web", {
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.id,
+ *     hostedZoneId: zone.hostedZoneId,
  *   },
  * });
  * ```

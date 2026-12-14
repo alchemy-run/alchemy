@@ -182,7 +182,7 @@ export type NextjsProps = NextjsBaseProps & (WebFunctionServerProps | NextjsFunc
  *   rootDir: "./app",
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.id,
+ *     hostedZoneId: zone.hostedZoneId,
  *   },
  * });
  * ```

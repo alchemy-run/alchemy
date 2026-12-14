@@ -75,7 +75,7 @@ export interface WebsiteStandaloneDomainProps {
    * Hosted zone used for Route 53 automation. Optional — when omitted,
    * the most specific PUBLIC hosted zone in the account containing each
    * hostname is inferred by walking its parent domains; the deploy fails
-   * when no zone matches. Pass a zone ID string or `zone.id` from an
+   * when no zone matches. Pass a zone ID string or `zone.hostedZoneId` from an
    * `AWS.Route53.HostedZone` in this stack to pin the zone. Ignored when
    * {@link dns} names another DNS host.
    */
