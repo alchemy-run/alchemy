@@ -476,24 +476,27 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
 export const Functions = Object.assign(
   <R>(
     id: string,
-    props: FunctionsDeclaration | Effect.Effect<InputProps<FunctionsProps>, never, R>,
-  ) => {
-    if (Effect.isEffect(props)) return FunctionsResource(id, props);
-    if ("app" in props)
-      return Effect.die(
-        new InvalidConvexProject({ path: "app", message: "Pass a folder or served functions." }),
-      );
-    const { functions, schema, crons, http, auth, components, node, bundler } = props;
-    const direct =
-      "modules" in props ||
-      Array.isArray(functions) ||
-      [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
-    return FunctionsResource(
+    input: FunctionsDeclaration | Effect.Effect<InputProps<FunctionsProps>, never, R>,
+  ) =>
+    FunctionsResource(
       id,
-      // A declaration's Layer never reaches state: only its bound variables do.
-      (direct ? fromFunctions(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
-    );
-  },
+      Effect.gen(function* () {
+        const props: FunctionsDeclaration = Effect.isEffect(input) ? yield* input : input;
+        if ("app" in props)
+          return yield* Effect.die(
+            new InvalidConvexProject({
+              path: "app",
+              message: "Pass a folder or served functions.",
+            }),
+          );
+        const { functions, schema, crons, http, auth, components, node, bundler } = props;
+        const direct =
+          "modules" in props ||
+          Array.isArray(functions) ||
+          [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
+        return yield* direct ? fromFunctions(id, props) : fromFolder(id, props);
+      }),
+    ),
   FunctionsResource,
 ) as ResourceClass<Functions> &
   (<const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
@@ -760,7 +763,7 @@ const fromFolder = (id: string, props: FunctionsDeclaration) => {
     );
   }
   return functions === undefined || isList(functions)
-    ? rest
+    ? Effect.succeed({ ...rest, rootDir: rest.rootDir })
     : constructed(id, rest, [functions]).pipe(Effect.map((built) => built.props));
 };
 

@@ -142,15 +142,8 @@ export const resolveNodeModule = Effect.fn(function* (packageName: string, resol
   const path = yield* Path.Path;
   let current = resolveDir;
   while (true) {
-    const nodeModules = path.join(current, "node_modules");
-    const isDirectory = yield* fs.stat(nodeModules).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.orElseSucceed(() => false),
-    );
-    if (isDirectory) {
-      const candidate = path.join(nodeModules, packageName);
-      if (yield* fs.exists(candidate)) return candidate;
-    }
+    const candidate = path.join(current, "node_modules", packageName);
+    if (yield* fs.exists(candidate)) return candidate;
     const parent = path.dirname(current);
     if (parent === current) return undefined;
     current = parent;
@@ -170,8 +163,7 @@ export const isExternalPackage = Effect.fn(function* (
 ) {
   if (!byRealPath) return packagePath === resolved;
   const fs = yield* FileSystem.FileSystem;
-  const real = (folder: string) => fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-  return (yield* real(packagePath)) === (yield* real(resolved));
+  return (yield* fs.realPath(packagePath)) === (yield* fs.realPath(resolved));
 });
 
 /**

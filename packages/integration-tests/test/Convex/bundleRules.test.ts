@@ -414,8 +414,10 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         expect(yield* isExternalPackage(link, store, false)).toBe(false);
         expect(yield* isExternalPackage(link, store, true)).toBe(true);
         expect(yield* isExternalPackage(link, path.join(root, "store"), true)).toBe(false);
-        // A path that is gone is compared as it is.
-        expect(yield* isExternalPackage(path.join(root, "gone"), store, true)).toBe(false);
+        // If a package disappeared after discovery, its identity is unknown.
+        const gone = path.join(root, "gone");
+        const error = yield* isExternalPackage(gone, gone, true).pipe(Effect.flip);
+        expect(error.reason._tag).toBe("NotFound");
       }),
     { tags },
   );

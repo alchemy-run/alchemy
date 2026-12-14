@@ -11,7 +11,7 @@ import type { AnyLocalComponent, Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
-import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
+import { FunctionSource, type ServedFunction } from "../../Serve.ts";
 import { schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
 import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
@@ -227,37 +227,13 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `Cannot import ${file} to discover the export of ${label}. Check its imports and module initialization.`,
         ),
     });
-    const entries = Object.entries(exports);
-    const exact = entries.filter(([, value]) => value === target);
-    // A loader can evaluate the file again. Only use an unambiguous match.
-    const matches =
-      exact.length > 0
-        ? exact
-        : entries.filter(([, value]) => {
-            if (!isServedFunction(target))
-              return (
-                typeof value === "object" &&
-                value !== null &&
-                "isRouter" in value &&
-                value.isRouter === true &&
-                "main" in value &&
-                value.main === target.main
-              );
-            if (!isServedFunction(value)) return false;
-            const left = target[FunctionSource];
-            const right = value[FunctionSource];
-            return (
-              left.fn.path === right.fn.path &&
-              left.fn.kind === right.fn.kind &&
-              left.fn.internal === right.fn.internal &&
-              left.runtime === right.runtime
-            );
-          });
+    // A declaration can have several implementations. Only the selected value is safe to import.
+    const matches = Object.entries(exports).filter(([, value]) => value === target);
     const exportName = matches[0]?.[0];
     if (matches.length !== 1 || exportName === undefined || !IDENTIFIER.test(exportName)) {
       return yield* invalid(
         main,
-        `${file} must export ${label} once under a valid identifier. Found ${matches.length} matches. Pass main: import.meta.url in the file that exports it.`,
+        `${file} must export the selected ${label} exactly once under a valid identifier. Found ${matches.length} matching exports. Export the value itself from the file that supplies main: import.meta.url.`,
       );
     }
     return { main: real, name: exportName };
@@ -399,7 +375,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   const http =
     app.http === undefined
       ? undefined
-      : yield* place(app.http.main, "the HTTP module", false, app.http);
+      : yield* place(app.http.main, "HTTP router", false, app.http);
 
   const components: Array<ComponentSpec> = [];
   const mountNames = new Set<string>();

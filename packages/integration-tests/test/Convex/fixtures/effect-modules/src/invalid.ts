@@ -11,6 +11,14 @@ const here = { main: import.meta.url };
 // This implementation shares a Layer and a Convex path prefix with a different file.
 export const anotherList = Convex.serve(ListMessages, MessagesLive, here);
 
+// Only the array is exported. Its query must never resolve to anotherList.
+const emptyList = Convex.serve(
+  ListMessages,
+  Layer.succeed(ListMessages, () => Effect.succeed([])),
+  here,
+);
+export const selected = [emptyList] as const;
+
 // @ts-expect-error a Layer for other functions must fail at deploy too
 export const missing = Convex.serve(AddMessage, Layer.empty, here);
 

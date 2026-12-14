@@ -28,7 +28,7 @@ import { Counter, hitFunctions } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
 import { whoami as identityQuery } from "./fixtures/effect-modules/src/identity.ts";
 import { UnknownFunction } from "./fixtures/effect-modules/src/invalid-crons.ts";
-import { missing, anotherList } from "./fixtures/effect-modules/src/invalid.ts";
+import { missing, anotherList, selected } from "./fixtures/effect-modules/src/invalid.ts";
 import { countMarks } from "./fixtures/effect-modules/src/marks.ts";
 import { messageFunctions } from "./fixtures/effect-modules/src/messages.live.ts";
 import { Messages } from "./fixtures/effect-modules/src/messages.ts";
@@ -473,6 +473,19 @@ test.provider(
         'The cron job "haunt" runs "ghost:run", which is missing from `functions`.',
       );
       yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "an Effect supplying the props cannot bypass function selection and push the folder",
+  (stack) =>
+    Effect.gen(function* () {
+      const props = Effect.succeed({ backend: NOWHERE, rootDir: MODULES_DIR, functions: selected });
+      const exit = yield* stack.plan(Convex.Functions("Backend", props)).pipe(Effect.exit);
+      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
+        'must export the selected function "messages:list"',
+      );
     }),
   options,
 );

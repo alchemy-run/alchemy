@@ -36,7 +36,7 @@ yield* Convex.Functions("Functions", {
 
 ## Define the app in Alchemy
 
-Export each implementation from the file that supplies `import.meta.url`. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
+Export each served function and HTTP router individually from the file that supplies `import.meta.url`. You can group the exported functions in arrays. If Alchemy cannot find the exact value you selected, the deploy stops before the push. Alchemy groups functions by their declared paths. For example, `messages:add` and `messages:list` become exports of `messages.js` even when they come from different files.
 
 ```typescript title="src/messages.live.ts"
 import * as Convex from "@alchemy.run/convex/Server";

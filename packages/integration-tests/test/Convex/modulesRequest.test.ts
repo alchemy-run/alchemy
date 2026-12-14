@@ -52,6 +52,7 @@ import {
   nodeQuery,
   nestedSchema,
   reserved,
+  selected,
 } from "./fixtures/effect-modules/src/invalid.ts";
 import {
   MessagesLive,
@@ -669,6 +670,27 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
+    "never substitutes an exported function with the same path for the selected function",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* refusal(specOf({ functions: selected }))).toContain(
+          'must export the selected function "messages:list"',
+        );
+      }),
+    local,
+  );
+
+  it.effect(
+    "never substitutes a router from the same file for the selected router",
+    () =>
+      Effect.gen(function* () {
+        const http = Convex.http(Layer.empty, { main: AppHttp.main });
+        expect(yield* refusal(specOf({ http }))).toContain("must export the selected HTTP router");
+      }),
+    local,
+  );
+
+  it.effect(
     "rejects duplicate or invalid paths, missing implementations and incompatible runtimes",
     () =>
       Effect.gen(function* () {
@@ -708,7 +730,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         );
         // The routes run in the default runtime.
         expect(yield* refused({ functions: [nodeSide], http: HttpInNodeFile })).toContain(
-          'holds function "node_side:hash" and the HTTP module, and only one of them runs in Node.js',
+          'holds function "node_side:hash" and HTTP router, and only one of them runs in Node.js',
         );
 
         // A job for a function that no module of the push serves.
