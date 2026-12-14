@@ -260,7 +260,10 @@ test.provider(
           app("declared", backend, {
             functions: declaredFunctions,
             schema: [DeclaredMessages],
-            env: { MESSAGE_PREFIX: prefix },
+            env:
+              revision === "first"
+                ? Output.literal({ MESSAGE_PREFIX: prefix })
+                : Effect.succeed({ MESSAGE_PREFIX: prefix }),
           }),
         );
         const id: string = yield* Effect.tryPromise(() =>

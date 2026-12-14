@@ -137,7 +137,7 @@ const breakApp = Effect.fn(function* (rootDir: string) {
   const file = path.join(rootDir, "convex/hello.ts");
   yield* fs.writeFileString(
     file,
-    `${yield* fs.readFileString(file)}if (process.env.TOKEN !== undefined) throw new Error("refused with " + process.env.TOKEN);\n`,
+    `${yield* fs.readFileString(file)}if (process.env.TOKEN !== undefined) throw new Error("refused with " + process.env.TOKEN + " and " + process.env.OLD);\n`,
   );
 });
 
@@ -157,13 +157,13 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
         Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })),
         Effect.provide(FetchHttpClient.layer),
       );
-    let startBody: string | undefined;
-    const state = {
-      changeVariableBeforeStart: false,
-      loseCommitAnswer: false,
-      changeVariableBeforeCommit: false,
-      refuseSchemaEvaluation: false,
-    };
+    const state: {
+      startBody?: string;
+      commitAnswer?: () => Response;
+      changeVariableBeforeStart?: boolean;
+      changeVariableBeforeCommit?: boolean;
+      refuseSchemaEvaluation?: boolean;
+    } = {};
     const server = yield* Effect.acquireRelease(
       Effect.sync(() =>
         Bun.serve({
@@ -181,7 +181,7 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
               const value = request.headers.get(name);
               if (value !== null) headers.set(name, value);
             }
-            if (pathname === START_PUSH) startBody = await request.clone().text();
+            if (pathname === START_PUSH) state.startBody = await request.clone().text();
             if (
               (state.changeVariableBeforeStart && pathname === START_PUSH) ||
               (state.changeVariableBeforeCommit && pathname === FINISH_PUSH)
@@ -193,8 +193,8 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
               body: request.method === "GET" ? undefined : await request.arrayBuffer(),
             });
             const body = await answer.arrayBuffer();
-            return state.loseCommitAnswer && pathname === FINISH_PUSH && answer.ok
-              ? Response.error()
+            return state.commitAnswer && pathname === FINISH_PUSH && answer.ok
+              ? state.commitAnswer()
               : new Response(body, {
                   status: answer.status,
                   headers: { "content-type": answer.headers.get("content-type") ?? "text/plain" },
@@ -206,19 +206,7 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
     );
     return {
       url: `http://127.0.0.1:${server.port}`,
-      readStart: Effect.sync(() => startBody),
-      changeVariableBeforeStart: Effect.sync(() => {
-        state.changeVariableBeforeStart = true;
-      }),
-      loseCommitAnswer: Effect.sync(() => {
-        state.loseCommitAnswer = true;
-      }),
-      changeVariableBeforeCommit: Effect.sync(() => {
-        state.changeVariableBeforeCommit = true;
-      }),
-      refuseSchemaEvaluation: Effect.sync(() => {
-        state.refuseSchemaEvaluation = true;
-      }),
+      state,
     };
   });
 
@@ -300,40 +288,27 @@ test.provider(
       const rootDir = yield* scratchApp("selfhosted-rollback");
       yield* startBackend(stack, "rollback", backend);
       const proxy = yield* lossyProxy(backend);
-      yield* stack.deploy(
-        app("rollback", backend, { url: proxy.url, rootDir, env: { MODE: "one" } }),
-      );
+      const retired = "previous-test-value";
+      const secret = "123456";
+      const deploy = (env: Record<string, string | Redacted.Redacted<string>>) =>
+        stack.deploy(app("rollback", backend, { url: proxy.url, rootDir, env }));
+      yield* deploy({ MODE: "one", OLD: Redacted.make(retired) });
 
       yield* breakApp(rootDir);
-      const secret = "123456";
-      const failed = yield* stack
-        .deploy(
-          app("rollback", backend, {
-            url: proxy.url,
-            rootDir,
-            env: { MODE: "two", TOKEN: Redacted.make(secret) },
-          }),
-        )
-        .pipe(Effect.flip);
+      const changes = { MODE: "two", TOKEN: Redacted.make(secret) };
+      const failed = yield* deploy(changes).pipe(Effect.flip);
       expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       const text = `${String(failed)} ${JSON.stringify(failed)}`;
       // The backend's answer repeats the value, and the error text must not.
-      expect(text).toContain("refused with [REDACTED]");
+      expect(text).toContain("refused with [REDACTED] and [REDACTED]");
+      expect(text).not.toContain(retired);
       expect(text).not.toContain(secret);
       expect(text).not.toContain(Redacted.value(backend.adminKey).split("|")[1]);
       const after = yield* variables(backend);
       expect(after.MODE).toBe("one");
       expect(after).not.toHaveProperty("TOKEN");
-      yield* proxy.changeVariableBeforeStart;
-      const concurrent = yield* stack
-        .deploy(
-          app("rollback", backend, {
-            url: proxy.url,
-            rootDir,
-            env: { MODE: "two", TOKEN: Redacted.make(secret) },
-          }),
-        )
-        .pipe(Effect.flip);
+      proxy.state.changeVariableBeforeStart = true;
+      const concurrent = yield* deploy(changes).pipe(Effect.flip);
       expect(concurrent).toMatchObject({ _tag: "CodePushFailed", step: "startPush" });
       const current = yield* variables(backend);
       expect(current.MODE).toBe("theirs");
@@ -381,7 +356,7 @@ test.provider(
 );
 
 test.provider(
-  "a commit with a lost answer leaves the variables as they are",
+  "a lost or malformed commit answer leaves the variables as they are",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -396,18 +371,21 @@ test.provider(
       );
 
       const file = path.join(rootDir, "convex/hello.ts");
-      yield* fs.writeFileString(
-        file,
-        (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
-      );
-      yield* proxy.loseCommitAnswer;
-      const failed = yield* stack
-        .deploy(app("unknown", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
-        .pipe(Effect.flip);
-      expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
-      // The backend committed the push, so the new code needs the new value.
-      expect(yield* hello(backend)).toBe("hello again");
-      expect((yield* variables(backend)).MODE).toBe("two");
+      const original = yield* fs.readFileString(file);
+      for (const [mode, answer] of [
+        ["lost", () => Response.error()],
+        ["malformed", () => Response.json({})],
+      ] as const) {
+        yield* fs.writeFileString(file, original.replace("hello from the fixture", mode));
+        proxy.state.commitAnswer = answer;
+        const failed = yield* stack
+          .deploy(app("unknown", backend, { rootDir, env: { MODE: mode }, url: proxy.url }))
+          .pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "PushOutcomeUnknown" });
+        // Convex committed the push, so the new code needs the new value.
+        expect(yield* hello(backend)).toBe(mode);
+        expect((yield* variables(backend)).MODE).toBe(mode);
+      }
       yield* stack.destroy();
     }),
   options,
@@ -431,7 +409,7 @@ test.provider(
         file,
         (yield* fs.readFileString(file)).replace("hello from the fixture", "hello again"),
       );
-      yield* proxy.changeVariableBeforeCommit;
+      proxy.state.changeVariableBeforeCommit = true;
       const failed = yield* stack
         .deploy(app("race", backend, { rootDir, env: { MODE: "two" }, url: proxy.url }))
         .pipe(Effect.flip);
@@ -543,7 +521,7 @@ test.provider(
         );
       yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
       yield* startBackend(stack, "unsized", backend);
-      yield* proxy.refuseSchemaEvaluation;
+      proxy.state.refuseSchemaEvaluation = true;
       // No index is dropped, so the push goes on.
       yield* deploy("one");
       yield* Effect.tryPromise(() =>
@@ -735,7 +713,8 @@ test.provider(
       );
       expect(`${cli.code}\n${cli.output}`).toMatch(/^0\n/);
       yield* stack.deploy(both(true));
-      const { adminKey, ...sent } = JSON.parse((yield* proxy.readStart) ?? "{}");
+      if (!proxy.state.startBody) throw new Error("The proxy received no startPush request.");
+      const { adminKey, ...sent } = JSON.parse(proxy.state.startBody);
       expect(adminKey === Redacted.value(viaResource.adminKey)).toBe(true);
       const built = yield* buildPushRequest({ appDir: rootDir });
       // Only JSON key order may change when the SDK encodes the request.

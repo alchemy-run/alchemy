@@ -1,5 +1,6 @@
 import * as Retry from "@distilled.cloud/convex/Retry";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
+import * as ResponseValidation from "@distilled.cloud/core/response-validation";
 import { redactText } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
@@ -7,18 +8,15 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
-import { buildPushRequest, type PushRequest } from "./bundle/pushRequest.ts";
+import type { buildPushRequest, PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
 import { checkRemovedIndexes, checkSchema } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
-export type PushTarget =
-  | { readonly kind: "cloud"; readonly url: string; readonly deployKey: Redacted.Redacted<string> }
-  | {
-      readonly kind: "selfHosted";
-      readonly url: string;
-      readonly adminKey: Redacted.Redacted<string>;
-    };
+export interface PushTarget {
+  readonly url: string;
+  readonly token: Redacted.Redacted<string>;
+}
 
 /** A request of the push failed before the commit. The deployment still runs the earlier code. */
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
@@ -98,14 +96,12 @@ export const pushBody = (
 });
 
 /**
- * Bundles the app in `rootDir` and pushes it to `target`. `undo` runs when
+ * Builds and sends the supplied push request. `undo` runs when
  * the push fails and the deployment still runs the earlier code. It does not
  * run after a race or an uncertain commit. Either can leave another version live.
  */
-export const pushCode = <R, E2 = never, R2 = never>(input: {
-  readonly rootDir: string;
-  /** A request built by other means than the bundler of `rootDir`, for an app without a `convex/` folder. */
-  readonly request?: Effect.Effect<PushRequest, E2, R2>;
+export const pushCode = <R>(input: {
+  readonly request: ReturnType<typeof buildPushRequest>;
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */
   readonly secrets: ReadonlyArray<string>;
@@ -113,8 +109,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
   readonly allowUnstagingSchema: boolean;
   readonly undo: Effect.Effect<void, never, R>;
 }) => {
-  const { url } = input.target;
-  const adminKey = input.target.kind === "cloud" ? input.target.deployKey : input.target.adminKey;
+  const { url, token: adminKey } = input.target;
   const key = Redacted.value(adminKey);
   const secrets = [key, key.slice(key.indexOf("|") + 1), ...input.secrets].filter(
     (secret) => secret.length > 0,
@@ -144,10 +139,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
 
   // Nothing here is committed: startPush saves the schemas as pending.
   const prepare = Effect.gen(function* () {
-    const body = pushBody(
-      adminKey,
-      yield* input.request ?? buildPushRequest({ appDir: input.rootDir }),
-    );
+    const body = pushBody(adminKey, yield* input.request);
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       // As in the CLI, a failed evaluation skips the backfill check and the
       // staged validator check. The deletion check then reads evaluatePush.
@@ -229,6 +221,7 @@ export const pushCode = <R, E2 = never, R2 = never>(input: {
       // throttled request did nothing. After a lost answer, a repeat could
       // be refused and hide a commit.
       Retry.policy(createPolicy),
+      Effect.provide(ResponseValidation.additionalProperties),
       onTarget,
       Effect.mapError((error) =>
         error._tag === "SchemaAlreadyOverwritten" || error._tag === "RaceDetected"
