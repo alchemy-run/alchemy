@@ -38,6 +38,15 @@ export const createAgentCoreName = Effect.fn(function* (id: string) {
 });
 
 /**
+ * Payment manager names must match `[a-zA-Z][a-zA-Z0-9]{0,47}` — letters and
+ * digits only. Derive a deterministic physical name and drop its delimiters.
+ */
+export const createPaymentManagerName = Effect.fn(function* (id: string) {
+  const name = yield* createPhysicalName({ id, maxLength: 48 });
+  return name.replaceAll(/[^a-zA-Z0-9]/g, "");
+});
+
+/**
  * Gateway names must match `([0-9a-zA-Z][-]?){1,48}` — hyphens allowed but
  * never consecutive, no underscores. Collapse runs of hyphens.
  */

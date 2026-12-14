@@ -27,6 +27,21 @@ export interface UpdateDiff {
   action: "update";
   /** properties that won't change as part of this update */
   stables?: string[];
+  /**
+   * What this update destroys inside the resource. The plan lists each under
+   * the resource's row like a deleted resource (`- table reports
+   * (Neon.Table)`), so an update that deletes stored data says so before it
+   * is applied.
+   */
+  deletes?: DeletedItem[];
+}
+
+/** One thing an in-place update destroys inside its resource. */
+export interface DeletedItem {
+  /** What is deleted, named for a person reading the plan, e.g. `table reports`. */
+  name: string;
+  /** Its type, shown in parentheses like a resource's, e.g. `Neon.Table`. */
+  type: string;
 }
 
 export interface ReplaceDiff {
@@ -234,7 +249,7 @@ const canonicalize = (
   if (Redacted.isRedacted(value)) {
     return {
       _tag: "Redacted",
-      value: Redacted.value(value),
+      value: canonicalize(Redacted.value(value), stripNullish, ancestors),
     };
   }
   // JSON-safe leaves compare by their serialized form (Duration/Date have
@@ -242,6 +257,7 @@ const canonicalize = (
   if (Duration.isDuration(value) || value instanceof Date) return value;
   // Bytes compare by content.
   if (value instanceof Uint8Array) return { __bytes__: bytesToBase64(value) };
+  if (typeof value === "bigint") return { __bigint__: value.toString() };
   if (isPlainData(value)) {
     const rebuilt = mapPlainData(value, ancestors, (child) =>
       canonicalize(child, stripNullish, ancestors),

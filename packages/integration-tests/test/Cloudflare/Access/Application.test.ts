@@ -10,6 +10,8 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { testName } from "../../names.ts";
+import { stageHash } from "../../stageHash.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -23,10 +25,6 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // Cloudflare Registrar, and the API refuses to delete registrar zones.
 const zoneName = process.env.CLOUDFLARE_TEST_ACCESS_ZONE_NAME ?? "alchemy-test-2.us";
 
-// Hostname-safe per-stage suffix, so concurrent runs by different users
-// never fight over one application domain.
-const stageLabel = (stage: string) => stage.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-
 test.provider(
   "create and delete a self_hosted application gated by a reusable policy",
   (stack) =>
@@ -35,12 +33,12 @@ test.provider(
 
       yield* stack.destroy();
 
-      const domain = `alchemy-test-app.${zoneName}`;
+      const domain = `${testName("alchemy-test-app")}.${zoneName}`;
       const { app, policy } = yield* stack.deploy(
         Effect.gen(function* () {
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const policy = yield* Cloudflare.Access.Policy("AllowExampleDomain", {
-            name: "Allow example.com",
+            name: testName("Allow example.com"),
             decision: "allow",
             include: [{ emailDomain: { domain: "example.com" } }],
           });
@@ -121,6 +119,94 @@ test.provider(
 );
 
 test.provider(
+  "create and delete mcp_portal and mcp applications for an MCP server portal",
+  (stack) =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+
+      yield* stack.destroy();
+
+      const hostname = `${testName("alchemy-test-mcp-app")}.${zoneName}`;
+      const program = Effect.gen(function* () {
+        yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
+        const policy = yield* Cloudflare.Access.Policy("McpAllowDomain", {
+          name: testName("Allow example.com"),
+          decision: "allow",
+          include: [{ emailDomain: { domain: "example.com" } }],
+        });
+        const portal = yield* Cloudflare.Access.McpPortal("McpAppPortal", {
+          portalId: testName("alc-mcp-app-portal"),
+          hostname,
+        });
+        const portalApp = yield* Cloudflare.Access.Application("McpPortalApp", {
+          type: "mcp_portal",
+          destinations: [{ type: "public", uri: portal.hostname }],
+          policies: [policy.policyId],
+          oauthConfiguration: {
+            enabled: true,
+            dynamicClientRegistration: { enabled: true, allowAnyOnLocalhost: true },
+          },
+        });
+        const server = yield* Cloudflare.Access.McpServer("McpAppServer", {
+          serverId: testName("alc-mcp-app-server"),
+          hostname: "https://docs.mcp.cloudflare.com/mcp",
+          authType: "unauthenticated",
+        });
+        const serverApp = yield* Cloudflare.Access.Application("McpServerApp", {
+          type: "mcp",
+          destinations: [{ type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+          policies: [policy.policyId],
+        });
+        return { policy, server, portalApp, serverApp };
+      });
+      const { policy, server, portalApp, serverApp } = yield* stack.deploy(program);
+
+      expect(portalApp.type).toEqual("mcp_portal");
+      expect(portalApp.oauthConfiguration?.dynamicClientRegistration?.enabled).toBe(true);
+      expect(serverApp.type).toEqual("mcp");
+
+      const expectedDestinations = [
+        [portalApp, { type: "public", uri: hostname }],
+        [serverApp, { type: "via_mcp_server_portal", mcpServerId: server.serverId }],
+      ] as const;
+      for (const [app, destination] of expectedDestinations) {
+        const live = (yield* zeroTrust.getAccessApplicationForAccount({
+          accountId,
+          appId: app.applicationId,
+        })) as unknown as {
+          type?: string | null;
+          destinations?: ReadonlyArray<Record<string, unknown>> | null;
+          policies?: ReadonlyArray<{ id?: string | null }> | null;
+        };
+        expect(live.type).toEqual(app.type);
+        expect(live.destinations).toContainEqual(expect.objectContaining(destination));
+        expect((live.policies ?? []).map((p) => p.id)).toContain(policy.policyId);
+      }
+
+      // An unchanged redeploy converges: nothing to update on either app.
+      const plan = yield* stack.plan(program);
+      expect(plan.resources.McpPortalApp?.action).toEqual("noop");
+      expect(plan.resources.McpServerApp?.action).toEqual("noop");
+
+      yield* stack.destroy();
+
+      for (const app of [portalApp, serverApp]) {
+        const gone = yield* zeroTrust
+          .getAccessApplicationForAccount({ accountId, appId: app.applicationId })
+          .pipe(
+            Effect.map(() => false),
+            Effect.catchTag("AccessApplicationNotFound", () => Effect.succeed(true)),
+          );
+        expect(gone).toBe(true);
+      }
+    }).pipe(logLevel),
+  {
+    tags: ["provider:cloudflare", "provider:cloudflare:access", "provider:cloudflare:zone", "live"],
+    timeout: 120_000,
+  },
+);
+
+test.provider(
   "create and delete a warp device-enrollment application",
   (stack) =>
     Effect.gen(function* () {
@@ -136,13 +222,12 @@ test.provider(
         Effect.gen(function* () {
           // Warp apps derive their domain from the auth domain — no zone needed.
           const policy = yield* Cloudflare.Access.Policy("WarpAllowDomain", {
-            name: "Allow example.com",
+            name: testName("Allow example.com"),
             decision: "allow",
             include: [{ emailDomain: { domain: "example.com" } }],
           });
           return yield* Cloudflare.Access.Application("WarpEnroll", {
             type: "warp",
-            name: "Alchemy Warp Test",
             sessionDuration: "720h",
             allowedIdps: [idp],
             autoRedirectToIdentity: true,
@@ -166,12 +251,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const domain = `alchemy-test-list-app.${zoneName}`;
+      const domain = `${testName("alchemy-test-list-app")}.${zoneName}`;
       const app = yield* stack.deploy(
         Effect.gen(function* () {
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const policy = yield* Cloudflare.Access.Policy("ListAllowDomain", {
-            name: "Allow example.com",
+            name: testName("Allow example.com"),
             decision: "allow",
             include: [{ emailDomain: { domain: "example.com" } }],
           });
@@ -224,13 +309,13 @@ test.provider(
 
       yield* stack.destroy();
 
-      const domain = `alchemy-test-update-policies.${zoneName}`;
+      const domain = `${testName("alchemy-test-update-policies")}.${zoneName}`;
 
       const initial = yield* stack.deploy(
         Effect.gen(function* () {
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const allow = yield* Cloudflare.Access.Policy("UpdateAllow", {
-            name: "Allow example.com",
+            name: testName("Allow example.com"),
             decision: "allow",
             include: [{ emailDomain: { domain: "example.com" } }],
           });
@@ -255,12 +340,11 @@ test.provider(
         Effect.gen(function* () {
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const allow = yield* Cloudflare.Access.Policy("UpdateAllow", {
-            name: "Allow example.com",
+            name: testName("Allow example.com"),
             decision: "allow",
             include: [{ emailDomain: { domain: "example.com" } }],
           });
           const deny = yield* Cloudflare.Access.Policy("UpdateDeny", {
-            name: "Deny everyone else",
             decision: "deny",
             include: [{ everyone: {} }],
           });
@@ -332,11 +416,10 @@ test.provider(
 
       yield* stack.destroy();
 
-      const domain = `alchemy-test-cold-read.${zoneName}`;
+      const domain = `${testName("alchemy-test-cold-read")}.${zoneName}`;
       const program = Effect.gen(function* () {
         yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
         const policy = yield* Cloudflare.Access.Policy("ColdReadAllow", {
-          name: "Allow example.com (cold read)",
           decision: "allow",
           include: [{ emailDomain: { domain: "example.com" } }],
         });
@@ -405,7 +488,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const domain = `alchemy-test-inline-policies.${zoneName}`;
+      const domain = `${testName("alchemy-test-inline-policies")}.${zoneName}`;
       const makeApp = (policies: Cloudflare.Access.ApplicationProps["policies"]) =>
         Effect.gen(function* () {
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
@@ -468,7 +551,6 @@ test.provider(
       const reusableProgram = Effect.gen(function* () {
         yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
         const reusable = yield* Cloudflare.Access.Policy("InlineSwapPolicy", {
-          name: "Reusable for inline-swap test",
           decision: "allow",
           include: [{ emailDomain: "example.com" }],
         });
@@ -515,7 +597,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-test-adopt-by-id-${stageLabel(stack.stage)}`;
+      const name = `alchemy-test-adopt-by-id-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
       const existing = yield* zeroTrust.createAccessApplicationForAccount({
         accountId,
@@ -597,7 +679,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-test-adopt-keeps-links-${stageLabel(stack.stage)}`;
+      const name = `alchemy-test-adopt-keeps-links-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
       const extraDomain = `${name}-2.${zoneName}`;
       const policy = yield* zeroTrust.createAccessPolicy({
@@ -682,12 +764,12 @@ test.provider(
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const cors = yield* Cloudflare.Access.Application("CorsApp", {
             type: "self_hosted",
-            domain: `alchemy-test-cors-${stageLabel(stack.stage)}.${zoneName}`,
+            domain: `alchemy-test-cors-${stageHash(stack.stage)}.${zoneName}`,
             ...props,
           });
           const preflight = yield* Cloudflare.Access.Application("PreflightApp", {
             type: "self_hosted",
-            domain: `alchemy-test-preflight-${stageLabel(stack.stage)}.${zoneName}`,
+            domain: `alchemy-test-preflight-${stageHash(stack.stage)}.${zoneName}`,
             optionsPreflightBypass: true,
           });
           return { cors, preflight };
@@ -775,7 +857,6 @@ test.provider(
         Effect.gen(function* () {
           const saml = yield* Cloudflare.Access.Application("SamlApp", {
             type: "saas",
-            name: "alchemy-test-saml",
             saasApp: {
               authType: "saml",
               spEntityId: "https://saml.example.com",
@@ -785,7 +866,6 @@ test.provider(
           });
           const oidc = yield* Cloudflare.Access.Application("OidcApp", {
             type: "saas",
-            name: "alchemy-test-oidc",
             saasApp: {
               authType: "oidc",
               redirectUris: [redirectUri],

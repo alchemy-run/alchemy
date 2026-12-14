@@ -1,5 +1,5 @@
 import * as apigee from "@distilled.cloud/gcp/apigee_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -153,7 +153,7 @@ export const ApisKeyvaluemapsEntryProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const organizationId =
         olds?.organizationId ?? output?.organizationId ?? (yield* resolveOrgId(env.project));
@@ -166,7 +166,7 @@ export const ApisKeyvaluemapsEntryProvider = () =>
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, env.project, organizationId, apiId, mapId, name);
       const owned = yield* mapIsOwned(mapName(organizationId, apiId, mapId));
-      return owned ? attrs : Unowned(attrs);
+      return owned ? attrs : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     list: () =>
@@ -236,10 +236,7 @@ export const ApisKeyvaluemapsEntryProvider = () =>
 
       if (current === undefined) {
         const created = yield* apigee
-          .createOrganizationsApisKeyvaluemapsEntries({
-            parent,
-            body: { name: entryId, value: news.value },
-          })
+          .createOrganizationsApisKeyvaluemapsEntries({ name: entryId, value: news.value, parent })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
       }
@@ -250,8 +247,8 @@ export const ApisKeyvaluemapsEntryProvider = () =>
 
       if ((current.value ?? "") !== news.value) {
         current = yield* apigee.updateOrganizationsApisKeyvaluemapsEntries({
+          value: news.value,
           name,
-          body: { name: entryId, value: news.value },
         });
       }
 

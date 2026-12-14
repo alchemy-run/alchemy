@@ -5,7 +5,7 @@ import {
   type VolumeInstance,
   type VolumeState,
 } from "@distilled.cloud/railway";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { Unowned, stripUnowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -19,6 +19,7 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { MultipleVolumes } from "./MountVolume.ts";
 import { ownedProjects, type Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
+import { waitOutVolumeCreateThrottle } from "./transient.ts";
 
 const volumeFields = <E>(instance: Query<VolumeInstance, E>) => ({
   id: instance.id,
@@ -61,6 +62,13 @@ export type VolumeEnvironment = { readonly environmentId: string };
 export type VolumeService = { readonly serviceId: string };
 
 export interface VolumeProps {
+  /**
+   * Volume name. Unique per project. If omitted, a unique name is
+   * generated from the stack, stage and logical ID. Changing it renames
+   * the volume in place via `volumeUpdate`; the volume, its instance and
+   * its data are kept. Removing it later keeps the current name.
+   */
+  name?: string;
   /**
    * Parent Railway Project. Changing it replaces the Volume.
    */
@@ -132,8 +140,22 @@ export type Volume = Resource<
     createdAt: string;
   },
   never,
-  Providers
+  Providers,
+  VolumeLookup
 >;
+
+/**
+ * Props for {@link Volume.lookup}: find a volume this stack
+ * doesn't manage by its project, environment and id.
+ */
+export interface VolumeLookup {
+  /** Railway project id. */
+  projectId: string;
+  /** Railway environment id. */
+  environmentId: string;
+  /** Railway volume id. */
+  volumeId: string;
+}
 
 const resolveVolumeProps = (
   props: VolumeProps | Effect.Effect<VolumeProps, never, Providers>,
@@ -167,8 +189,8 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * to attach at create time.
  *
  * Railway has no labels. Ownership is stamped into the volume name via
- * `createPhysicalName`. `mountPath` updates in place. Changing `project`,
- * `environment`, or `region` replaces the Volume.
+ * `createPhysicalName`. `name` and `mountPath` update in place. Changing
+ * `project`, `environment`, or `region` replaces the Volume.
  *
  * @see https://docs.railway.com/guides/volumes
  * @see https://docs.railway.com/integrations/api/manage-volumes
@@ -189,6 +211,25 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * :::caution[Changing `project` replaces the Volume]
  * The Volume is created in the new Project. The old Volume is deleted.
  * :::
+ *
+ * :::note
+ * Prefer omitting `name` in tests and CI so names stay unique and
+ * reclaimable.
+ * :::
+ *
+ * ### A stable name
+ * Pass `name` when you want a stable volume name. Changing it later
+ * renames the volume in place. The volume ID, its instance and its data
+ * are kept.
+ *
+ * **Example:** Explicit name
+ * ```typescript
+ * const data = yield* Railway.Volume("Data", {
+ *   project: site,
+ *   name: "uploads",
+ *   mountPath: "/data",
+ * });
+ * ```
  *
  * ### Mount path
  * `mountPath` is the path in the container. Updating it is in place.
@@ -300,6 +341,20 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * });
  * ```
  *
+ * ### Looking up an existing volume
+ * `Volume.lookup` references a volume Alchemy doesn't manage (created in
+ * the Railway dashboard or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted.
+ *
+ * **Example:** Reference an existing volume
+ * ```typescript
+ * const data = Railway.Volume.lookup({
+ *   projectId: "a1b2c3d4-…",
+ *   environmentId: "e5f6a7b8-…",
+ *   volumeId: "c9d0e1f2-…",
+ * });
+ * ```
+ *
  * @resource
  * @product Volume
  */
@@ -376,8 +431,9 @@ const toAttrs = (instance: CloudInstance, fallback?: { name?: string }): Volume[
   createdAt: instance.createdAt,
 });
 
-const resolveName = (id: string, existing?: string) =>
+const resolveName = (id: string, name: string | undefined, existing?: string) =>
   Effect.gen(function* () {
+    if (name !== undefined) return name;
     if (existing !== undefined) return existing;
     return yield* createRailwayName(id);
   });
@@ -502,8 +558,9 @@ const waitUntilSynced = (
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () => getByInstanceId(volumeInstanceId)),
   );
@@ -518,8 +575,9 @@ const waitForInstance = (environmentId: string, projectId: string, volumeId: str
     }),
     Effect.retry({
       while: (e) => e._tag === "Railway.VolumePending",
-      times: 10,
-      schedule: Schedule.spaced("3 seconds"),
+      // A new environment creates many volumes, which sync slowly.
+      times: 18,
+      schedule: Schedule.spaced("5 seconds"),
     }),
     Effect.catchTag("Railway.VolumePending", () =>
       findInEnvironment(environmentId, projectId, (instance) => instance.volumeId === volumeId),
@@ -589,12 +647,61 @@ const stampName = Query.fn((volumeId: string, name: string) => ({
   id: Railway.volumeUpdate({ volumeId, input: { name } }).id,
 }));
 
-const volumeCreate = Query.fn((input: VolumeCreateInput) => {
+const createVolume = Query.fn((input: VolumeCreateInput) => {
   const volume = Railway.volumeCreate({ input });
   return { id: volume.id, name: volume.name };
 });
+const volumeCreate = (input: VolumeCreateInput) => waitOutVolumeCreateThrottle(createVolume(input));
 
 const volumeDelete = Query.fn((volumeId: string) => Railway.volumeDelete({ volumeId }));
+
+/**
+ * Observe a Volume from its last known attributes or its props. `lookup`
+ * passes the ids it was given as a partial `output`, as a refresh would.
+ */
+const readVolumeAttributes = Effect.fn(function* ({
+  id,
+  olds,
+  output,
+}: {
+  id: string;
+  olds?: VolumeProps;
+  output?: Partial<Volume["Attributes"]>;
+}) {
+  const projectId =
+    output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
+  const environmentId =
+    output?.environmentId ??
+    (olds !== undefined
+      ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
+      : undefined);
+  const name = yield* resolveName(id, olds?.name, output?.name);
+
+  const byInstance =
+    output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
+      ? yield* getByInstanceId(output.volumeInstanceId)
+      : undefined;
+  const found =
+    byInstance ??
+    (projectId !== undefined && environmentId !== undefined
+      ? ((output?.volumeId !== undefined
+          ? yield* findInEnvironment(
+              environmentId,
+              projectId,
+              (instance) => instance.volumeId === output.volumeId,
+            )
+          : undefined) ??
+        (yield* findInEnvironment(
+          environmentId,
+          projectId,
+          (instance) => instance.volume.name === name,
+        )))
+      : undefined);
+  if (found === undefined) return undefined;
+  const attrs = toAttrs(found, { name });
+  if (output !== undefined) return attrs;
+  return matchesAlchemyPhysicalName(found.volume.name) ? attrs : Unowned(attrs);
+});
 
 export const VolumeProvider = () =>
   Provider.succeed(Volume, {
@@ -615,41 +722,19 @@ export const VolumeProvider = () =>
       return undefined;
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
-      const projectId =
-        output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
-      const environmentId =
-        output?.environmentId ??
-        (olds !== undefined
-          ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
-          : undefined);
-      const name = yield* resolveName(id, output?.name);
+    lookup: ({ projectId, environmentId, volumeId }) =>
+      // The ids find it; an empty name only stops `read` deriving a physical
+      // name, which needs a deploy's resource context. Railway answers an id
+      // it doesn't know with Not Authorized, so that is a miss too.
+      readVolumeAttributes({
+        id: volumeId,
+        output: { projectId, environmentId, volumeId, name: "" },
+      }).pipe(
+        Effect.map((attrs) => (attrs === undefined ? undefined : stripUnowned(attrs))),
+        Effect.catchTag("RailwayForbidden", () => Effect.undefined),
+      ),
 
-      const byInstance =
-        output?.volumeInstanceId !== undefined && output.volumeInstanceId.length > 0
-          ? yield* getByInstanceId(output.volumeInstanceId)
-          : undefined;
-      const found =
-        byInstance ??
-        (projectId !== undefined && environmentId !== undefined
-          ? ((output?.volumeId !== undefined
-              ? yield* findInEnvironment(
-                  environmentId,
-                  projectId,
-                  (instance) => instance.volumeId === output.volumeId,
-                )
-              : undefined) ??
-            (yield* findInEnvironment(
-              environmentId,
-              projectId,
-              (instance) => instance.volume.name === name,
-            )))
-          : undefined);
-      if (found === undefined) return undefined;
-      const attrs = toAttrs(found, { name });
-      if (output !== undefined) return attrs;
-      return matchesAlchemyPhysicalName(found.volume.name) ? attrs : Unowned(attrs);
-    }),
+    read: readVolumeAttributes,
 
     list: Effect.fn(function* () {
       const projects = yield* ownedProjects();
@@ -697,7 +782,7 @@ export const VolumeProvider = () =>
             "Volume requires a Railway environment (pass environment or a Project with environmentId)",
         });
       }
-      const name = yield* resolveName(id, output?.name);
+      const name = yield* resolveName(id, props.name, output?.name);
       const desiredServiceId = props.service !== undefined ? serviceIdOf(props.service) : undefined;
 
       let current: CloudInstance | undefined =

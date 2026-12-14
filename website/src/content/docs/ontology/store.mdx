@@ -1,0 +1,91 @@
+---
+title: Store
+description: A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
+---
+
+A **store** keeps an ontology's facts and answers what its expressions ask of them. Every store has the same nine operations and gives the same answers; they differ in where the facts live.
+
+```typescript title="src/audit.ts"
+const store = yield* BankOntology.Store;
+```
+
+## State a fact
+
+`assert` states one pair of a property. For a functional property it replaces the subject's value; otherwise it adds one.
+
+```typescript title="src/audit.ts"
+yield* store.assert(HeldBy, accountId, customerId);
+yield* store.assert(Balance, accountId, -20);
+```
+
+## Take a fact back
+
+`retract` takes back one pair, or every pair of the subject when you leave the value out:
+
+```typescript title="src/audit.ts"
+yield* store.retract(HeldBy, accountId, customerId);
+yield* store.retract(Balance, accountId);
+```
+
+## Say an individual is of a class
+
+A named class with no defining expression has the members you declare:
+
+```typescript title="src/audit.ts"
+yield* store.declare(SavingsAccount, accountId);
+yield* store.undeclare(SavingsAccount, accountId);
+```
+
+## List a class's members
+
+`members` takes any class expression, named or written in place:
+
+```typescript title="src/audit.ts"
+yield* store.members(Overdrawn);
+yield* store.members(Ontology.and(Overdrawn, Ontology.value(HeldBy, customerId)));
+```
+
+An expression that describes individuals without naming any can't be listed, and fails with `NotListable`. A complement or a datatype on its own is one. Intersect it with a class:
+
+```typescript title="src/audit.ts"
+yield* store.members(Ontology.not(Overdrawn));                       // NotListable
+yield* store.members(Ontology.and(Account, Ontology.not(Overdrawn))); // the accounts in credit
+```
+
+## Ask about one individual
+
+`has` says whether an individual is of a class:
+
+```typescript title="src/audit.ts"
+yield* store.has(Overdrawn, accountId); // true
+```
+
+## Follow a property
+
+`values` goes from a subject to its values, and `subjects` from a value back to the subjects that have it:
+
+```typescript title="src/audit.ts"
+yield* store.values(Balance, accountId);   // [-20]
+yield* store.subjects(HeldBy, customerId); // every account the customer holds
+```
+
+Both take a property expression, so `Ontology.inverse(HeldBy)` and a derived property work too.
+
+## Find what breaks the rules
+
+`violations` lists every rule the facts break: a `subClassOf` restriction a member doesn't meet, two disjoint classes sharing a member, a functional property with two values, a value outside a property's range.
+
+```typescript title="src/audit.ts"
+const broken = yield* store.violations;
+// [{ term: "SavingsAccount", rule: "SubClassOf", individual: "s-9", detail: [HeldBy exactly 1 Customer] }]
+```
+
+Each names the term the rule is stated on, the kind of rule, the individual, and what breaks it.
+
+## Handle a store that fails
+
+Every operation can fail with `StoreError`: the database could not be reached, or it refused a statement. Its `message` says what was refused.
+
+## Read for a caller
+
+A store's own reads see every fact. To read as whoever is calling, with the ontology's `readable` rules applied, use `Ontology.members`, `has`, `values` and `subjects`. See [Reading and access rules](/ontology/reading).

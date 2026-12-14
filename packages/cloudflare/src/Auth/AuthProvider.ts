@@ -14,6 +14,7 @@ import { deviceOAuth } from "alchemy/Auth/BrowserOAuth";
 import { CredentialsStore, displayRedacted } from "alchemy/Auth/Credentials";
 import { getEnvRedacted, getEnvRequired, mapPromptCancellation } from "alchemy/Auth/Env";
 import { withProfileCredentialsLock } from "alchemy/Auth/Lock";
+import { refreshAndSave } from "alchemy/Auth/Refresh";
 import {
   storedSecret,
   storedValueText,
@@ -29,6 +30,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { clearStoreCredentials } from "../StateStore/CredentialsFile.ts";
 import {
   CLOUDFLARE_AUTH_PROVIDER_NAME,
@@ -88,15 +90,13 @@ const withOAuthCredentials = <A, E, R>(
  * the same endpoint wrangler uses. `GET /accounts` remains as a fallback for
  * tokens authorized without `memberships.read` (custom scope selections).
  */
-const listVisibleAccounts: Effect.Effect<
-  ReadonlyArray<{ id: string; name: string }>,
-  unknown,
-  CfCredentialsModule.Credentials | HttpClient.HttpClient
-> = Effect.gen(function* () {
-  const listMemberships = yield* cfMemberships.listMemberships;
-  const membershipAccounts = yield* listMemberships({}).pipe(
-    Effect.map((response) =>
-      response.result.flatMap((membership) =>
+const listVisibleAccounts = Effect.gen(function* () {
+  // Both endpoints page at 20 by default; walk every page so users with more
+  // accounts than that can pick any of them.
+  const membershipAccounts = yield* cfMemberships.listMemberships.items({ perPage: 50 }).pipe(
+    Stream.runCollect,
+    Effect.map((memberships) =>
+      Array.from(memberships).flatMap((membership) =>
         membership.account != null &&
         (membership.status == null || membership.status === "accepted")
           ? [membership.account]
@@ -110,12 +110,13 @@ const listVisibleAccounts: Effect.Effect<
     ),
   );
   if (membershipAccounts.length > 0) return membershipAccounts;
-  const listAccounts = yield* cfAccounts.listAccounts;
-  const response = yield* listAccounts({});
-  yield* Effect.logDebug(
-    `Cloudflare: memberships listed 0 accounts; /accounts listed ${response.result.length}`,
+  const accounts = Array.from(
+    yield* cfAccounts.listAccounts.items({ perPage: 50 }).pipe(Stream.runCollect),
   );
-  return response.result;
+  yield* Effect.logDebug(
+    `Cloudflare: memberships listed 0 accounts; /accounts listed ${accounts.length}`,
+  );
+  return accounts;
 });
 
 const selectAccount = (accessToken: string) =>
@@ -437,29 +438,28 @@ export const CloudflareAuth = AuthProviderLayer<
               const fresh =
                 creds.expires > now + 10_000
                   ? creds
-                  : yield* client.refresh(creds).pipe(
-                      Effect.mapError((e) =>
-                        NeedsReauth.make({
-                          provider: CLOUDFLARE_AUTH_PROVIDER_NAME,
-                          profile: profileName,
-                          message: `Cloudflare OAuth refresh failed. ${reauth}`,
-                          cause: e,
-                        }),
+                  : yield* refreshAndSave(
+                      client.refresh(creds).pipe(
+                        Effect.mapError((e) =>
+                          NeedsReauth.make({
+                            provider: CLOUDFLARE_AUTH_PROVIDER_NAME,
+                            profile: profileName,
+                            message: `Cloudflare OAuth refresh failed. ${reauth}`,
+                            cause: e,
+                          }),
+                        ),
                       ),
+                      (fresh) =>
+                        updateConfig?.({
+                          method: "oauth",
+                          accountId,
+                          clientId: fresh.clientId,
+                          access: Redacted.value(fresh.access),
+                          refresh: Redacted.value(fresh.refresh),
+                          expires: fresh.expires,
+                          scopes: fresh.scopes,
+                        }) ?? Effect.void,
                     );
-              if (fresh !== creds) {
-                yield* (
-                  updateConfig?.({
-                    method: "oauth",
-                    accountId,
-                    clientId: fresh.clientId,
-                    access: Redacted.value(fresh.access),
-                    refresh: Redacted.value(fresh.refresh),
-                    expires: fresh.expires,
-                    scopes: fresh.scopes,
-                  }) ?? Effect.void
-                );
-              }
               return {
                 type: "oauth" as const,
                 accessToken: fresh.access,
@@ -612,26 +612,27 @@ export const CloudflareAuth = AuthProviderLayer<
                           return yield* Interaction.info(
                             "Cloudflare: refreshing OAuth credentials...",
                           ).pipe(
-                            Effect.andThen(OAuthClient.refresh(currentCredentials)),
-                            Effect.flatMap((credentials) => {
-                              const config = {
-                                ...current,
-                                clientId: credentials.clientId,
-                                access: Redacted.value(credentials.access),
-                                refresh: Redacted.value(credentials.refresh),
-                                expires: credentials.expires,
-                                scopes: credentials.scopes,
-                              };
-                              // Saved here, under the lock, when the caller can
-                              // take it; otherwise handed back for the caller to save.
-                              const unsaved: Effect.Effect<typeof config | undefined, AuthError> =
-                                updateConfig === undefined
-                                  ? Effect.succeed(config)
-                                  : Effect.as(updateConfig(config), undefined);
-                              return unsaved.pipe(
-                                Effect.map((config) => ({ type: "refreshed" as const, config })),
-                              );
-                            }),
+                            Effect.andThen(
+                              refreshAndSave(
+                                OAuthClient.refresh(currentCredentials).pipe(
+                                  Effect.map((credentials) => ({
+                                    ...current,
+                                    clientId: credentials.clientId,
+                                    access: Redacted.value(credentials.access),
+                                    refresh: Redacted.value(credentials.refresh),
+                                    expires: credentials.expires,
+                                    scopes: credentials.scopes,
+                                  })),
+                                ),
+                                (config) => updateConfig?.(config) ?? Effect.void,
+                              ),
+                            ),
+                            // Saved above, under the lock, when the caller can take
+                            // it; otherwise handed back for the caller to save.
+                            Effect.map((config) => ({
+                              type: "refreshed" as const,
+                              config: updateConfig === undefined ? config : undefined,
+                            })),
                             Effect.tap(() =>
                               Interaction.success("Cloudflare: OAuth credentials refreshed."),
                             ),

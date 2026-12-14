@@ -95,3 +95,72 @@ test.provider(
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 120_000 },
 );
+
+test.provider(
+  "converges bucket CORS rules, including rules added outside Alchemy",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const uploads = (cors?: GCP.Storage.BucketCorsRule[]) =>
+        GCP.Storage.Bucket("Uploads", {
+          location: "US-CENTRAL1",
+          forceDestroy: true,
+          ...(cors !== undefined ? { cors } : {}),
+        });
+      const observedCors = (bucketName: string) =>
+        storage
+          .getBuckets({ bucket: bucketName, projection: "full" })
+          .pipe(Effect.map((bucket) => bucket.cors ?? []));
+
+      const first = {
+        origin: ["https://example.com"],
+        method: ["GET", "HEAD", "PUT"],
+        responseHeader: ["Content-Type"],
+        maxAgeSeconds: 3600,
+      };
+      const second = [
+        {
+          origin: ["https://app.example.com"],
+          method: ["GET"],
+          maxAgeSeconds: 60,
+        },
+        {
+          origin: ["*"],
+          method: ["HEAD"],
+          responseHeader: ["Content-Length", "x-goog-resumable"],
+        },
+      ];
+
+      const created = yield* stack.deploy(uploads([first]));
+      expect(created.cors).toEqual([first]);
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
+
+      // Unchanged rules plan no update.
+      expect((yield* stack.plan(uploads([first]))).resources.Uploads).toMatchObject({
+        action: "noop",
+      });
+
+      const updated = yield* stack.deploy(uploads(second));
+      expect(updated.bucketName).toEqual(created.bucketName);
+      expect(updated.cors).toEqual(second);
+      expect(yield* observedCors(created.bucketName)).toEqual(second);
+
+      // Omitting `cors` removes every rule.
+      const omitted = yield* stack.deploy(uploads());
+      expect(omitted.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
+
+      // Rules added outside Alchemy are removed on the next deploy.
+      yield* storage.patchBuckets({ bucket: created.bucketName, cors: [first] });
+      expect(yield* observedCors(created.bucketName)).toEqual([first]);
+      const reverted = yield* stack.deploy(uploads([]));
+      expect(reverted.cors).toBeUndefined();
+      expect(yield* observedCors(created.bucketName)).toEqual([]);
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(created.bucketName);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:storage", "live"], timeout: 180_000 },
+);

@@ -1,5 +1,5 @@
 import * as billingbudgets from "@distilled.cloud/gcp/billingbudgets_v1";
-import { Unowned } from "alchemy/AdoptPolicy";
+import { unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -461,7 +461,7 @@ export const BillingBudgetProvider = () =>
       return { action: "replace" as const, deleteFirst: true };
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const billingAccountId = yield* resolveBillingAccountId(
         olds?.billingAccountId,
         output?.billingAccountId,
@@ -477,7 +477,9 @@ export const BillingBudgetProvider = () =>
         ));
       if (existing === undefined) return undefined;
       const attrs = toAttrs(existing, billingAccountId);
-      return existing.displayName === generated ? attrs : Unowned(attrs);
+      return existing.displayName === generated
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "name");
     }),
 
     reconcile: Effect.fn(function* ({ id, news, output }) {
@@ -510,8 +512,8 @@ export const BillingBudgetProvider = () =>
       if (current === undefined) {
         const created = yield* billingbudgets
           .createBillingAccountsBudgets({
+            ...toCreateBody(desiredNews, desiredDisplayName, undefined),
             parent,
-            body: toCreateBody(desiredNews, desiredDisplayName, undefined),
           })
           .pipe(
             Effect.catchTag("Conflict", () => findBudgetByDisplayName(parent, desiredDisplayName)),
@@ -570,12 +572,10 @@ export const BillingBudgetProvider = () =>
 
       if (mask.length > 0) {
         current = yield* billingbudgets.patchBillingAccountsBudgets({
+          ...desiredBody,
+          etag: current.etag,
           name: current.name,
           updateMask: mask.join(","),
-          body: {
-            ...desiredBody,
-            etag: current.etag,
-          },
         });
       }
 

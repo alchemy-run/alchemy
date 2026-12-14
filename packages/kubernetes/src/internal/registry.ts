@@ -1,8 +1,6 @@
+import type { ContainerRuntimeSettings } from "@alchemy.run/docker/ContainerRuntime";
 import type { RegistryCredentials } from "@alchemy.run/docker/Docker";
-import {
-  makeContainerImageSource,
-  type ImageRegistryTarget,
-} from "@alchemy.run/docker/ImageSource";
+import { makeContainerImageSource } from "@alchemy.run/docker/ImageSource";
 import { createPhysicalName } from "alchemy/PhysicalName";
 /**
  * Image publishing for connections that declare a
@@ -12,6 +10,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
  * adapter has no managed registry of its own (EKS pushes to ECR instead).
  */
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { RegistryState, WorkloadImageSource } from "../ClusterAdapter.ts";
 import type { ContainerRegistry } from "../Connection.ts";
 
@@ -22,7 +21,9 @@ const credentialsOf = (registry: ContainerRegistry): RegistryCredentials | undef
         // Docker keys credentials by host; `server` may carry a namespace.
         server: registry.server.split("/")[0]!,
         username: registry.username,
-        password: registry.password,
+        password: Redacted.isRedacted(registry.password)
+          ? registry.password
+          : Redacted.make(registry.password),
       }
     : undefined;
 
@@ -39,6 +40,7 @@ export const makeConnectionRegistry = Effect.gen(function* () {
     port?: number | undefined;
     isExternal?: boolean | undefined;
     bootstrap: (importPath: string) => string;
+    runtime?: ContainerRuntimeSettings;
     state: Record<string, unknown> | undefined;
     session: { note: (message: string) => Effect.Effect<void> };
   }) {
@@ -55,7 +57,7 @@ export const makeConnectionRegistry = Effect.gen(function* () {
             maxLength: 96,
             lowercase: true,
           })}`;
-    const target: ImageRegistryTarget = {
+    const target = {
       repositoryUri: Effect.succeed(repository),
       // Generic registries have no cheap existence probe; resolve only runs
       // when the workload changes, and the local build cache makes a
@@ -71,6 +73,7 @@ export const makeConnectionRegistry = Effect.gen(function* () {
         port: options.port,
         isExternal: options.isExternal,
         bootstrap: options.bootstrap,
+        runtime: options.runtime,
         session: options.session,
       },
       target,
@@ -92,6 +95,7 @@ export const makeConnectionRegistry = Effect.gen(function* () {
     port?: number | undefined;
     isExternal?: boolean | undefined;
     bootstrap: (importPath: string) => string;
+    runtime?: ContainerRuntimeSettings;
   }) =>
     images.hash({
       source: options.source,
@@ -99,6 +103,7 @@ export const makeConnectionRegistry = Effect.gen(function* () {
       port: options.port,
       isExternal: options.isExternal,
       bootstrap: options.bootstrap,
+      runtime: options.runtime,
     });
 
   return { resolve, hash };

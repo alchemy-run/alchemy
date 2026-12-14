@@ -44,6 +44,7 @@ import { Redis, RedisProvider } from "./Redis.ts";
 import { ExecHttp, Sandbox, SandboxProvider } from "./Sandbox.ts";
 import { SandboxCheckpoint, SandboxCheckpointProvider } from "./SandboxCheckpoint.ts";
 import { Service } from "./Service.ts";
+import { ServiceDomain, ServiceDomainProvider } from "./ServiceDomain.ts";
 import { ServiceProvider } from "./ServiceProvider.ts";
 import { TcpProxy, TcpProxyProvider } from "./TcpProxy.ts";
 import { Template, TemplateProvider } from "./Template.ts";
@@ -101,6 +102,7 @@ export const providers = () =>
       Function,
       Group,
       Service,
+      ServiceDomain,
       TcpProxy,
       Template,
       UsageLimit,
@@ -130,6 +132,7 @@ export const providers = () =>
         FunctionProvider(),
         GroupProvider(),
         ServiceProvider(),
+        ServiceDomainProvider(),
         TcpProxyProvider(),
         TemplateProvider(),
         UsageLimitProvider(),
