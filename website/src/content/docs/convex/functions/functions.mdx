@@ -160,6 +160,7 @@ Alchemy builds the entry points in memory and reads the source files and install
 ## How it differs from `convex deploy`
 
 - Alchemy pins esbuild to the version used by the Convex CLI in its integration tests. Other CLI versions can produce different JavaScript and source maps.
+- When a source file mentions `"use node"`, Alchemy checks its directives with the same Babel parser as the CLI. If parsing fails, deployment stops with the file name and error. The CLI can fall back to a text match.
 - No codegen. If your functions import from `convex/_generated`, run `convex codegen` before the deploy, or it fails with `GeneratedCodeMissing`.
 - No typecheck.
 - No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.

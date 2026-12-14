@@ -122,6 +122,36 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
+    "matches the CLI when line breaks end a Node directive without a semicolon",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-directives");
+        yield* fs.writeFileString(
+          path.join(appDir, "counts.ts"),
+          "export const counts = { seen: 0 };",
+        );
+        yield* fs.writeFileString(
+          path.join(appDir, "convex/inc.ts"),
+          '"use node"\n++counts.seen;\nimport { counts } from "../counts";\nexport const value = counts.seen;',
+        );
+        yield* fs.writeFileString(
+          path.join(appDir, "convex/line.js"),
+          '"use node"\u2028export const value = 1;',
+        );
+        const { request, text } = yield* build(appDir);
+        const nodes = request.appDefinition.changedModules
+          .filter((m) => m.environment === "node")
+          .map((m) => m.path);
+        expect(nodes).toContain("inc.js");
+        expect(nodes).toContain("line.js");
+        expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
+      }),
+    local,
+  );
+
+  it.effect(
     "rejects Node builtins required directly or through CommonJS in an isolate",
     () =>
       Effect.gen(function* () {

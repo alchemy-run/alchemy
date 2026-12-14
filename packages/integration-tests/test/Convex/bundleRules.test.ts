@@ -14,7 +14,6 @@ import {
   shouldMarkExternal,
 } from "@alchemy.run/convex/internal/bundle/externalPackages";
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
-import { hasUseNodeDirective } from "@alchemy.run/convex/internal/bundle/useNode";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
@@ -94,7 +93,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   it.effect(
     '"use node" counts only as a directive before the first statement',
     () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const node = [
           `"use node";\nimport x from "y";`,
           `'use node'\nimport x from "y";`,
@@ -114,8 +113,15 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           `"use  node";`,
           `export const a = 1;`,
         ];
-        expect(node.filter((source) => !hasUseNodeDirective(source))).toEqual([]);
-        expect(isolate.filter(hasUseNodeDirective)).toEqual([]);
+        for (const source of node) expect(yield* environmentOf("tools.ts", source)).toBe("node");
+        for (const source of isolate)
+          expect(yield* environmentOf("tools.ts", source)).toBe("isolate");
+        expect(
+          yield* environmentOf("tools.ts", '"use node"; export const value = <number>1;'),
+        ).toBe("node");
+        expect(yield* environmentOf("tools.tsx", '"use node"; export const value = <p />;')).toBe(
+          "node",
+        );
       }),
     { tags },
   );
@@ -123,18 +129,22 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   it.effect(
     "http, crons, schema and the auth config cannot run in Node.js, and actions/ must",
     () =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const useNode = `"use node";\nexport const a = 1;`;
         const plain = `export const a = 1;`;
-        expect(environmentOf("tools.ts", useNode)).toEqual({ environment: "node" });
-        expect(environmentOf("tools.ts", plain)).toEqual({ environment: "isolate" });
-        expect(environmentOf("deep/http.ts", useNode)).toEqual({ environment: "node" });
-        expect(environmentOf("actions/send.ts", useNode)).toEqual({ environment: "node" });
+        expect(yield* environmentOf("tools.ts", useNode)).toBe("node");
+        expect(yield* environmentOf("tools.ts", plain)).toBe("isolate");
+        expect(yield* environmentOf("deep/http.ts", useNode)).toBe("node");
+        expect(yield* environmentOf("actions/send.ts", useNode)).toBe("node");
         for (const file of ["http.ts", "crons.js", "schema.ts", "auth.config.ts"]) {
-          expect(environmentOf(file, useNode)).toHaveProperty("error");
+          expect((yield* environmentOf(file, useNode).pipe(Effect.flip))._tag).toBe(
+            "InvalidConvexProject",
+          );
         }
-        expect(environmentOf("actions/send.ts", plain)).toHaveProperty("error");
-        expect(environmentOf("lib/actions/send.ts", plain)).toEqual({ environment: "isolate" });
+        expect((yield* environmentOf("actions/send.ts", plain).pipe(Effect.flip))._tag).toBe(
+          "InvalidConvexProject",
+        );
+        expect(yield* environmentOf("lib/actions/send.ts", plain)).toBe("isolate");
       }),
     { tags },
   );
@@ -177,6 +187,11 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         expect((yield* findEntryPoints(reserved).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",
         );
+        const broken = yield* tree({ "broken.ts": '"use node";\nexport const x = ;' });
+        const error = yield* findEntryPoints(broken).pipe(Effect.flip);
+        expect(error._tag).toBe("InvalidConvexProject");
+        expect(error.message).toContain("broken.ts");
+        expect(error.message).toContain("Unexpected token");
         const nodeHttp = yield* tree({ "http.ts": `"use node";\nexport default {};` });
         expect((yield* findEntryPoints(nodeHttp).pipe(Effect.flip))._tag).toBe(
           "InvalidConvexProject",

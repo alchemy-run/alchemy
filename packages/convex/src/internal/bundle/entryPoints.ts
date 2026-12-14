@@ -1,11 +1,10 @@
 // Ported from convex 1.48.0, src/bundler/index.ts (walkDir, entryPoints, determineEnvironment).
-// This code is the same in convex 1.51.1.
+// Directive parsing follows convex 1.51.2, src/bundler/index.ts (hasUseNodeDirective).
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import { InvalidConvexProject } from "./errors.ts";
-import { hasUseNodeDirective } from "./useNode.ts";
 
 /** Where a Convex module runs. */
 export type Environment = "isolate" | "node";
@@ -43,22 +42,31 @@ export const isTypeScriptModule = (relPath: string, source: string): boolean =>
 const mustBeIsolate = (relPath: string): boolean =>
   ["http", "crons", "schema", "auth.config"].includes(relPath.replace(/\.[^/.]+$/, ""));
 
-/** The environment of the module at `relPath`, or the CLI's error text for a module in a wrong place. */
-export const environmentOf = (
-  relPath: string,
-  source: string,
-): { readonly environment: Environment } | { readonly error: string } => {
-  if (hasUseNodeDirective(source)) {
-    return mustBeIsolate(relPath)
-      ? { error: `"use node" directive is not allowed for ${relPath}.` }
-      : { environment: "node" };
-  }
-  return relPath.startsWith("actions/")
-    ? {
-        error: `${relPath} is in the actions/ subfolder but has no "use node" directive. Convex requires the directive for every file in that folder.`,
-      }
-    : { environment: "isolate" };
-};
+/** Only files that mention "use node" need the parser. Never guess the runtime on a parse error. */
+export const environmentOf = Effect.fn(function* (relPath: string, source: string) {
+  const invalid = (message: string) => new InvalidConvexProject({ path: relPath, message });
+  const node =
+    source.includes("use node") &&
+    (yield* Effect.tryPromise({
+      try: async () => {
+        const { parse } = await import("@babel/parser");
+        const { program } = parse(source, {
+          sourceType: "module",
+          // In .ts files, <T>value is a type assertion. Only enable JSX for JSX loaders.
+          plugins: /\.[jt]sx$/.test(relPath) ? ["typescript", "jsx"] : ["typescript"],
+        });
+        return program.directives.some((d) => d.value.value === "use node");
+      },
+      catch: (cause) => invalid(`Cannot determine the runtime for ${relPath}: ${String(cause)}`),
+    }));
+  if (node && mustBeIsolate(relPath))
+    return yield* invalid(`"use node" directive is not allowed for ${relPath}.`);
+  if (!node && relPath.startsWith("actions/"))
+    return yield* invalid(
+      `${relPath} is in the actions/ subfolder but has no "use node" directive. Convex requires the directive for every file in that folder.`,
+    );
+  return node ? ("node" as const) : ("isolate" as const);
+});
 
 /**
  * The files below `dir`, each folder in character code order. A folder with a
@@ -110,11 +118,8 @@ export const findEntryPoints = Effect.fn(function* (dir: string) {
   for (const { file, relPath } of candidates) {
     const source = yield* fs.readFileString(file);
     if (!isTypeScriptModule(relPath, source)) continue;
-    const result = environmentOf(relPath, source);
-    if ("error" in result) {
-      return yield* new InvalidConvexProject({ path: file, message: result.error });
-    }
-    (result.environment === "node" ? node : isolate).push(file);
+    const environment = yield* environmentOf(relPath, source);
+    (environment === "node" ? node : isolate).push(file);
   }
   const entryPoints: EntryPoints = { isolate, node };
   return entryPoints;
