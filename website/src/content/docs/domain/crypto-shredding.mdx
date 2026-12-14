@@ -113,6 +113,84 @@ export const setAddress = Effect.fn(function* (customerId: CustomerId, address: 
 
 Nothing plain is ever stored. A value made with `plain` that reaches an event any other way, such as an import, fails with `Unsealed`. Server code that builds its own events seals the value first, with `vault.seal(Address, customerId, "1 Main St")`.
 
+## Retry a command with a sealed field
+
+If the connection drops after the bank accepts an address, send the same address with the same `commandId`. The bank returns the first receipt and records the address once. Give a correction a new ID.
+
+```typescript
+const send = (address: string) =>
+  bank.SetAddress(
+    { customerId, address: Address.plain(customerId, address) },
+    { commandId: "address-1" },
+  );
+
+yield* send("1 Main St");
+yield* send("1 Main St"); // Returns the first receipt.
+yield* send("2 Main St"); // Fails with CommandIdReused.
+```
+
+### How the receipt recognizes a retry
+
+AES-GCM uses a fresh random initialization vector (IV) each time the Vault seals an address. Even an identical retry produces different ciphertext.
+
+```typescript
+const first = yield* vault.seal(Address, customerId, "1 Main St");
+const retry = yield* vault.seal(Address, customerId, "1 Main St");
+
+first.subject === retry.subject; // true
+first.box === retry.box;         // false
+```
+
+A plain SHA-256 hash would stay the same, but anyone with the receipt could test guesses like these, even after a shred.
+
+```text
+SHA-256("1 Main St") == storedHash  → match
+SHA-256("2 Main St") == storedHash  → no match
+```
+
+The Vault uses **HKDF** to derive a separate receipt key and **HMAC-SHA-256** to compute a digest that requires that key. You manage one key per customer.
+
+```text
+Customer's Vault key
+├── AES-256-GCM + fresh IV → encrypted address
+└── HKDF-SHA-256           → temporary receipt key
+                             └── HMAC-SHA-256 over this customer's input
+```
+
+The model includes the receipt identity and each plain field's position in the HMAC input. For the first address in the example, the model encodes these two arrays together before sealing.
+
+```typescript
+const identity = ["Bank", "ContactDetails", customerId, "address-1"];
+const fields = [[0, Address.plain(customerId, "1 Main St").box]];
+const message = JSON.stringify([identity, fields]);
+```
+
+Changing the command ID changes the digest, so someone reading receipts can't tell whether two commands used the same address. The Vault makes one extra key lookup per subject with plain fields and discards the derived key after use.
+
+### Which retries compare the text
+
+The fingerprint has two parts. The command hash counts each sealed field by subject. The second part hashes the subjects' keyed digests. Here are three sends with the same command ID and shortened example hashes.
+
+```text
+                          command hash . digest hash
+First send   "1 Main St"       72ac    .    b391
+Retry        "1 Main St"       72ac    .    b391   → first receipt
+Correction   "2 Main St"       72ac    .    e804   → CommandIdReused
+```
+
+The model compares the second part only when both sides have it. An older receipt or a retry carrying only pre-sealed boxes can have just the command hash.
+
+```text
+Stored       Retry        Result
+72ac         72ac.b391    First receipt, command hashes match
+72ac.b391    72ac         First receipt, command hashes match
+72ac         91fe.b391    CommandIdReused, command hashes differ
+```
+
+Receipts that predate fingerprints answer any retry. If you mix plain and pre-sealed fields, keep the same fields plain on each retry. Only those fields contribute to the keyed digest.
+
+Shredding the subject's key removes the ability to reproduce their digest. The receipt can stay in place. A [backup of the key store](#know-what-a-restore-brings-back) that restores the key also restores that ability.
+
 ## Open it where it is served
 
 Views, streams and aggregate state hold the sealed value. A [query](/domain/query) opens it with the `Vault`, after checking who is asking.
@@ -532,7 +610,9 @@ export const offboard = Effect.fn(function* (tenantId: string) {
 });
 ```
 
-The key and any record of an earlier shred are removed, and the next seal makes a new key. What was sealed before stays unreadable, and a command that arrives late is stored and opens.
+The key and any record of an earlier shred are removed, and the next seal makes a new key. What was sealed before stays unreadable. A late command with a fresh ID can now be stored and opened.
+
+Use fresh command IDs when the subject returns. The new key produces a different [receipt digest](#how-the-receipt-recognizes-a-retry) even for the same address, so retrying an old command with `Address.plain` can fail with `CommandIdReused`.
 
 ## Test it
 

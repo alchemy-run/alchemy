@@ -1,0 +1,65 @@
+---
+title: Datatype
+description: A property's values are described by an Effect Schema. Which schemas a range can be, how checks become conditions in a query, and what happens to a check a store has no words for.
+---
+
+A property whose values are data takes an Effect Schema as its range. The same Schema is what an expression tests a value against.
+
+## Use a Schema as a range
+
+```typescript title="src/Balance.property.ts"
+export const Cents = Schema.Int;
+
+export class Balance extends Ontology.Property("Balance", Account, Cents).pipe(
+  Ontology.functional,
+) {}
+```
+
+A range is a text, an integer, a decimal number or a boolean. A store keeps each in a column, or a node property, of that type.
+
+## Narrow it with checks
+
+A Schema with a check is a narrower kind of value. Use one as the filler of a restriction:
+
+```typescript title="src/Overdrawn.class.ts"
+export const Negative = Cents.check(Schema.isLessThan(0));
+
+Ontology.some(Balance, Negative);
+```
+
+Comparisons (`isGreaterThan`, `isGreaterThanOrEqualTo`, `isLessThan`, `isLessThanOrEqualTo`, `isBetween`) and lengths (`isMinLength`, `isMaxLength`) have a form every store understands. In SQL they are conditions in the query:
+
+```sql
+SELECT id FROM account WHERE balance < 0;
+```
+
+## List the allowed values
+
+A Schema of literals is a range of exactly those values:
+
+```typescript title="src/Status.property.ts"
+export class Status extends Ontology.Property(
+  "Status",
+  Account,
+  Schema.Literals(["Open", "Closed"]),
+).pipe(Ontology.functional) {}
+
+Ontology.value(Status, "Open");
+```
+
+## Know what a store cannot state
+
+A check written as a function has no form in SQL. A store that compiles expressions to queries fails the read and names the check; it never answers approximately.
+
+```typescript title="src/EvenBalance.class.ts"
+const Even = Cents.check(
+  Schema.makeFilter((n: number) => n % 2 === 0, { expected: "an even amount" }),
+);
+
+yield* store.members(Ontology.and(Account, Ontology.some(Balance, Even)));
+// StoreError: … an even amount
+```
+
+`Ontology.MemoryStore` evaluates the Schema itself, so every check has an answer there.
+
+An OWL export has the same limit. `Ontology.unstated` lists the checks an export leaves out. See [Exporting OWL](/ontology/owl#find-what-an-export-leaves-out).

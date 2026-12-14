@@ -23,6 +23,7 @@ import type {
 } from "@earendil-works/pi-ai";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { LanguageModel, Tool as AiTool, type Prompt, Response, type Toolkit } from "effect/ai";
 import * as Effect from "effect/Effect";
@@ -79,11 +80,10 @@ const stopOf = (
 ): Extract<StopReason, "stop" | "length" | "toolUse"> =>
   reason === "tool-calls" ? "toolUse" : reason === "length" ? "length" : "stop";
 
-/** Pi's system messages replayed: the prompt text and the tools in effect. */
+/** Pi's system prompt with the latest version of each named section. */
 const systemOf = (messages: ReadonlyArray<Message>) => {
   const text: string[] = [];
   const sections = new Map<string, string>();
-  const tools = new Map<string, PiTool>();
   for (const message of messages) {
     if (message.role !== "system") continue;
     const content =
@@ -95,10 +95,8 @@ const systemOf = (messages: ReadonlyArray<Message>) => {
       if (section === null) sections.delete(name);
       else sections.set(name, section);
     }
-    for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
-    for (const tool of message.toolsRemoved ?? []) tools.delete(tool.name);
   }
-  return { prompt: [...text, ...sections.values()].join("\n\n"), tools: [...tools.values()] };
+  return [...text, ...sections.values()].join("\n\n");
 };
 
 /**
@@ -137,7 +135,7 @@ const optionsOf = (signature: string | undefined): { readonly options?: Prompt.P
   });
 
 export const promptOf = (messages: ReadonlyArray<Message>, provider: string): Prompt.RawInput => {
-  const { prompt } = systemOf(messages);
+  const prompt = systemOf(messages);
   const out: Array<Prompt.MessageEncoded> = [];
   if (prompt.length > 0) out.push({ role: "system", content: prompt });
   for (const message of messages) {
@@ -399,7 +397,7 @@ const streamWith =
     const push = (event: AssistantMessageEvent) => events.push(event);
     const { partial, onPart } = makeAssistant(model, push);
 
-    const { tools } = systemOf(context.messages);
+    const tools = getCurrentTools(context.messages);
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- tool calls are not resolved here, so the toolkit's handlers are never needed
     const streamed = languageModel
       .streamText({

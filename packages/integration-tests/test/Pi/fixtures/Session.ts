@@ -3,10 +3,11 @@ import * as AICloudflare from "@alchemy.run/ai/Cloudflare";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Pi from "@alchemy.run/pi";
 import * as PiCloudflare from "@alchemy.run/pi/Cloudflare";
+import { Telemetry } from "effect/ai";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Guard } from "./extensions.ts";
+import { Guard, ReviseTools } from "./extensions.ts";
 import { Gateway } from "./infra.ts";
 import { Fast } from "./models.ts";
 import {
@@ -53,12 +54,17 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
       () => Effect.die(new Error("the charge was wet")),
     );
 
+    let offered: Array<{ name: string; description?: string | undefined }> = [];
     const harness = yield* Pi.Harness({
       models: [Fast],
       // `add` and `withdraw` are offered both ways: as direct calls, and from programs.
       tools: [Add, SaveNote, Withdraw, AI.Glob, Explode, Programs],
-      extensions: [Guard],
-    });
+      extensions: [Guard, ReviseTools],
+    }).pipe(
+      Effect.provideService(Telemetry.CurrentSpanTransformer, ({ tools }) => {
+        offered = tools.map(({ name, description }) => ({ name, description }));
+      }),
+    );
 
     return Effect.gen(function* () {
       const state = yield* Cloudflare.DurableObjectState;
@@ -88,9 +94,11 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
         create: Effect.fn(function* (
           name: string,
           tools: ReadonlyArray<"add" | "save_note" | "withdraw" | "glob" | "explode">,
+          reviseTools = false,
         ) {
           const conversation = yield* harness.createConversation({
             name,
+            extensions: reviseTools ? undefined : { remove: [ReviseTools] },
             tools: tools.map((tool) =>
               tool === "add"
                 ? Add
@@ -114,7 +122,7 @@ export default class PiSession extends Cloudflare.DurableObject<PiSession>()(
             requestId,
           });
           const settled = yield* submission.wait;
-          return { status: settled.status, submission: submission.id };
+          return { status: settled.status, submission: submission.id, offered };
         }),
         disable: Effect.fn(function* (name: string, tool: "add" | "save_note") {
           const conversation = yield* harness.conversationByName(name);
