@@ -84,7 +84,8 @@ const make = Effect.gen(function* () {
       };
       const entry = yield* operations.resolveCached(name.owner, name.repo);
       if (entry === undefined || entry.deletedAt !== null) return yield* RepoNotFound.make(name);
-      return yield* repos.getByName(entry.repoId).getRepoMeta();
+      // The cheap read: no objects aggregate on the push path (RepoObject `readMeta`).
+      return yield* repos.getByName(entry.repoId).readMeta();
     });
 
   const preparePush = (repo: RepoMetaData, input: PushInput) =>
