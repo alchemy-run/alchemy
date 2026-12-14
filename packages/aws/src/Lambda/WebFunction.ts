@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { Assets, ensureLambdaWebCodeAccess } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyDocument, PolicyStatement } from "../IAM/Policy.ts";
+import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -253,6 +254,14 @@ export interface WebFunctionProps extends PlatformProps {
    */
   tags?: Record<string, string>;
   /**
+   * Retention for the function's CloudWatch log groups
+   * (`/aws/lambda/web/<functionName>` and its `.local` group), e.g.
+   * `{ retention: "2 weeks" }` or `{ retention: "forever" }`. Applies in
+   * place. When omitted the groups' existing retention is left untouched
+   * (new groups never expire).
+   */
+  logging?: LogRetentionConfig;
+  /**
    * Bundler configuration for {@link main}: rolldown input options,
    * `output` overrides, `install` for native packages (built for Linux
    * Arm64), `pure`, and the bundle analyzer.
@@ -321,6 +330,12 @@ export interface WebFunction extends Resource<
      * out-of-band changes.
      */
     tags?: Record<string, string>;
+    /**
+     * Retention of the function's log group in days (`undefined` when logs
+     * never expire), observed when `logging.retention` is set. Lets
+     * `alchemy drift` detect out-of-band changes.
+     */
+    logRetentionInDays?: number;
     /**
      * Inline policies Alchemy writes on the execution role (binding grants
      * and the log-group guard), as observed. Lets `alchemy drift` detect
@@ -497,6 +512,15 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  * const internal = yield* AWS.Lambda.WebFunction("Internal", {
  *   main: "./src/server.ts",
  *   authType: "IamAuth",
+ * });
+ * ```
+ *
+ * **Example:** Expiring logs after two weeks
+ * ```typescript
+ * const api = yield* AWS.Lambda.WebFunction("Api", {
+ *   main: "./src/server.ts",
+ *   authType: "ApplicationManaged",
+ *   logging: { retention: "2 weeks" },
  * });
  * ```
  *
@@ -1099,19 +1123,28 @@ export const WebFunctionProvider = () =>
         ...endpointLimits(endpoint),
       });
 
+      const logGroupNames = (functionName: string) => [
+        `/aws/lambda/web/${functionName}`,
+        `/aws/lambda/web/${functionName}.local`,
+      ];
+
       /**
-       * Tags and Alchemy's execution-role inline policies, as observed.
+       * Tags, Alchemy's execution-role inline policies, and log retention, as observed.
        * `read` and `reconcile` share it so a converged function reads
        * unchanged.
        */
       const observeFunctionExtras = Effect.fn(function* ({
         functionArn,
+        functionName,
         roleName,
         policyName,
+        logging,
       }: {
         functionArn: string;
+        functionName: string;
         roleName: string;
         policyName: string;
+        logging: LogRetentionConfig | undefined;
       }) {
         const readInlinePolicy = (PolicyName: string) =>
           iam.getRolePolicy({ RoleName: roleName, PolicyName }).pipe(
@@ -1124,23 +1157,37 @@ export const WebFunctionProvider = () =>
             Effect.succeed({} as Record<string, string>),
           ),
         );
-        const [tags, bindingPolicy, guardPolicy] = yield* Effect.all(
-          [readTags, readInlinePolicy(policyName), readInlinePolicy(LOG_GROUP_GUARD_POLICY)],
+        const logGroupName = logGroupNames(functionName)[0]!;
+        const readLogRetention =
+          logging?.retention === undefined
+            ? Effect.undefined
+            : logs
+                .describeLogGroups({ logGroupNamePrefix: logGroupName })
+                .pipe(
+                  Effect.map(
+                    (result) =>
+                      result.logGroups?.find((group) => group.logGroupName === logGroupName)
+                        ?.retentionInDays,
+                  ),
+                );
+        const [tags, bindingPolicy, guardPolicy, logRetentionInDays] = yield* Effect.all(
+          [
+            readTags,
+            readInlinePolicy(policyName),
+            readInlinePolicy(LOG_GROUP_GUARD_POLICY),
+            readLogRetention,
+          ],
           { concurrency: "unbounded" },
         );
         return {
           tags,
+          logRetentionInDays,
           executionRolePolicies: {
             ...(bindingPolicy === undefined ? {} : { [policyName]: bindingPolicy }),
             ...(guardPolicy === undefined ? {} : { [LOG_GROUP_GUARD_POLICY]: guardPolicy }),
           },
         };
       });
-
-      const logGroupNames = (functionName: string) => [
-        `/aws/lambda/web/${functionName}`,
-        `/aws/lambda/web/${functionName}.local`,
-      ];
 
       /**
        * Alchemy owns the home-Region log groups: it creates them before the
@@ -1152,10 +1199,12 @@ export const WebFunctionProvider = () =>
         id,
         functionName,
         roleName,
+        retention,
       }: {
         id: string;
         functionName: string;
         roleName: string;
+        retention: LogRetentionConfig["retention"] | undefined;
       }) {
         const { accountId, region } = yield* AWSEnvironment.current;
         const document = JSON.stringify({
@@ -1186,9 +1235,10 @@ export const WebFunctionProvider = () =>
         }
         const tags = yield* createInternalTags(id);
         yield* Effect.forEach(logGroupNames(functionName), (logGroupName) =>
-          logs
-            .createLogGroup({ logGroupName, tags })
-            .pipe(Effect.catchTag("ResourceAlreadyExistsException", () => Effect.void)),
+          logs.createLogGroup({ logGroupName, tags }).pipe(
+            Effect.catchTag("ResourceAlreadyExistsException", () => Effect.void),
+            Effect.andThen(syncLogGroupRetention({ logGroupName, retention })),
+          ),
         );
       });
 
@@ -1260,8 +1310,10 @@ export const WebFunctionProvider = () =>
           const endpoint = yield* getEndpoint(functionName, endpointName);
           const extras = yield* observeFunctionExtras({
             functionArn: fn.functionArn,
+            functionName: fn.functionName,
             roleName,
             policyName: names.policyName,
+            logging: olds?.logging,
           });
           const attrs = {
             ...output,
@@ -1328,7 +1380,12 @@ export const WebFunctionProvider = () =>
           const names = yield* createNames(id, news.functionName);
           const { functionName, roleName } = names;
           const roleArn = yield* ensureRole(id, roleName);
-          yield* syncLogGroups({ id, functionName, roleName });
+          yield* syncLogGroups({
+            id,
+            functionName,
+            roleName,
+            retention: isResolved(news.logging) ? news.logging?.retention : undefined,
+          });
 
           const endpoint: WebFunctionEndpointSpec = {
             endpointName: news.endpointName ?? DEFAULT_ENDPOINT_NAME,
@@ -1442,7 +1499,12 @@ export const WebFunctionProvider = () =>
           const egressNetworkConnectorArn = vpc
             ? yield* syncEgress({ id, vpc, session })
             : undefined;
-          yield* syncLogGroups({ id, functionName, roleName });
+          yield* syncLogGroups({
+            id,
+            functionName,
+            roleName,
+            retention: news.logging?.retention,
+          });
 
           // Code: bundle, then upload to the versioned assets bucket Lambda
           // reads revisions from.
@@ -1638,8 +1700,10 @@ export const WebFunctionProvider = () =>
           yield* session.note(`https://${settled.domainName}`);
           const extras = yield* observeFunctionExtras({
             functionArn: fn.functionArn,
+            functionName: fn.functionName,
             roleName,
             policyName: names.policyName,
+            logging: news.logging,
           });
           return {
             ...toAttributes(fn, settled, { roleName, roleArn }, { hash: identityHash }, revisionId),
