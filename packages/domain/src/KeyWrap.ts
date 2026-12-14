@@ -1,8 +1,11 @@
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { Base64 } from "effect/encoding";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { VaultError } from "./VaultError.ts";
@@ -34,11 +37,7 @@ export class KeyWrap extends Context.Service<
 >()("alchemy/Domain/KeyWrap") {}
 
 /** @internal */
-export const toBase64 = (bytes: Uint8Array): string => {
-  let text = "";
-  for (const byte of bytes) text += String.fromCharCode(byte);
-  return btoa(text);
-};
+export const toBase64 = Base64.encode;
 
 /** @internal */
 export const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => {
@@ -54,75 +53,65 @@ const encoder = new TextEncoder();
 export const failed = (subject: string, reason: string) => () =>
   VaultError.make({ subject, reason });
 
+const encryption = Aead.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
+const authentication = Layer.merge(Kdf.layerWebCrypto, Mac.layerWebCrypto).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+);
+type AesKey = Aead.Key<typeof Aead.aes256Gcm>;
+
 /** @internal */
-export const importAes = (subject: string, key: Uint8Array<ArrayBuffer>) =>
-  Effect.tryPromise({
-    try: () => crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]),
-    catch: failed(subject, "its key is not an AES key"),
-  });
+export const importAes = (subject: string, key: Uint8Array) =>
+  Aead.key(Aead.aes256Gcm, key).pipe(Effect.mapError(failed(subject, "its key is not an AES key")));
 
 /** Derive a separate signing key without retaining it past the send. @internal */
 export const receiptMac = (subject: string, key: string, message: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const material = await crypto.subtle.importKey("raw", fromBase64(key), "HKDF", false, [
-        "deriveKey",
-      ]);
-      const signing = await crypto.subtle.deriveKey(
-        {
-          name: "HKDF",
-          hash: "SHA-256",
-          salt: encoder.encode(subject),
-          info: encoder.encode("alchemy/domain/command-receipt/v1"),
-        },
-        material,
-        { name: "HMAC", hash: "SHA-256", length: 256 },
-        false,
-        ["sign"],
-      );
-      return toBase64(
-        new Uint8Array(await crypto.subtle.sign("HMAC", signing, encoder.encode(message))),
-      );
-    },
-    catch: failed(subject, "the command fingerprint could not be computed"),
-  });
+  Effect.gen(function* () {
+    const kdf = yield* Kdf.Kdf;
+    const mac = yield* Mac.Mac;
+    const secret = yield* Effect.fromResult(Base64.decodeLenient(key));
+    const bytes = yield* kdf.derive(Kdf.hkdfSha256, secret, {
+      salt: encoder.encode(subject),
+      info: encoder.encode("alchemy/domain/command-receipt/v1"),
+      length: 32,
+    });
+    // Mac.key copies its input. Clear the temporary HKDF output after import.
+    const signing = yield* Mac.key(Mac.hmacSha256, bytes).pipe(
+      Effect.ensuring(Effect.sync(() => bytes.fill(0))),
+    );
+    return toBase64(yield* mac.sign(signing, encoder.encode(message)));
+  }).pipe(
+    Effect.mapError(failed(subject, "the command fingerprint could not be computed")),
+    Effect.provide(authentication),
+  );
 
 /** Encrypt `plain` for `subject` under `key`: `<iv>.<ciphertext>`, bound to the subject. */
 /** @internal */
-export const encryptFor = Effect.fn(function* (
-  subject: string,
-  key: CryptoKey,
-  plain: Uint8Array<ArrayBuffer>,
-) {
-  const iv = yield* Effect.sync(() => crypto.getRandomValues(new Uint8Array(12)));
-  const sealed = yield* Effect.tryPromise({
-    try: () =>
-      crypto.subtle.encrypt(
-        { name: "AES-GCM", iv, additionalData: encoder.encode(subject) },
-        key,
-        plain,
-      ),
-    catch: failed(subject, "the value could not be encrypted"),
-  });
-  return `${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`;
-});
+export const encryptFor = (subject: string, key: AesKey, plain: Uint8Array) =>
+  Effect.gen(function* () {
+    const aead = yield* Aead.Aead;
+    const random = yield* SecureRandom.SecureRandom;
+    const nonce = yield* random.randomBytes(key.algorithm.nonceLength);
+    const sealed = yield* aead.encrypt(key, plain, { nonce, aad: encoder.encode(subject) });
+    return `${toBase64(nonce)}.${toBase64(sealed)}`;
+  }).pipe(
+    Effect.mapError(failed(subject, "the value could not be encrypted")),
+    Effect.provide(encryption),
+  );
 
 /** What {@link encryptFor} made, or `None` when `key` is not the one it was made under. */
 /** @internal */
-export const decryptFor = (subject: string, key: CryptoKey, iv: string, sealed: string) =>
-  Effect.tryPromise(() =>
-    crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: fromBase64(iv), additionalData: encoder.encode(subject) },
-      key,
-      fromBase64(sealed),
-    ),
-  ).pipe(
-    Effect.map((plain) => Option.some(new Uint8Array(plain))),
-    Effect.orElseSucceed(() => Option.none<Uint8Array<ArrayBuffer>>()),
-  );
+export const decryptFor = (subject: string, key: AesKey, iv: string, sealed: string) =>
+  Effect.gen(function* () {
+    const aead = yield* Aead.Aead;
+    const nonce = yield* Effect.fromResult(Base64.decodeLenient(iv));
+    const ciphertext = yield* Effect.fromResult(Base64.decodeLenient(sealed));
+    return yield* aead.decrypt(key, ciphertext, { nonce, aad: encoder.encode(subject) });
+  }).pipe(Effect.option, Effect.provide(encryption));
 
 /** A new AES-256 key, as base64 text. @internal */
-export const newKey = Effect.sync(() => toBase64(crypto.getRandomValues(new Uint8Array(32))));
+export const newKey = SecureRandom.SecureRandom.use((random) =>
+  random.randomBytes(Aead.aes256Gcm.keyLength),
+).pipe(Effect.map(toBase64), Effect.provide(SecureRandom.layerWebCrypto));
 
 const ROOT = "r1.";
 
@@ -138,18 +127,22 @@ export const rootKeyWrap = <E>(
   root: Effect.Effect<Redacted.Redacted<string>, E, RuntimeContext>,
 ): KeyWrap["Service"] => {
   // Derived once per root value: the same secret is the same AES key.
-  const derived = new Map<string, CryptoKey>();
+  const derived = new Map<string, AesKey>();
   const rootKey = Effect.fn(function* (subject: string) {
     const secret = Redacted.value(
       yield* root.pipe(Effect.mapError(failed(subject, "the root key could not be read"))),
     );
     const known = derived.get(secret);
     if (known !== undefined) return known;
-    const digest = yield* Effect.tryPromise({
-      try: () => crypto.subtle.digest("SHA-256", encoder.encode(secret)),
-      catch: failed(subject, "the root key could not be derived"),
-    });
-    const key = yield* importAes(subject, new Uint8Array(digest));
+    const digest = yield* Digest.Digest.use((digest) =>
+      digest.digest(Digest.sha256, encoder.encode(secret)),
+    ).pipe(
+      Effect.provide(Digest.layerWebCrypto),
+      Effect.catchDefect(() =>
+        Effect.fail(VaultError.make({ subject, reason: "the root key could not be derived" })),
+      ),
+    );
+    const key = yield* importAes(subject, digest);
     derived.set(secret, key);
     return key;
   });
@@ -216,11 +209,11 @@ export const intermediateKeyWrap = (options: {
   const keep = Duration.toMillis(Duration.fromInputUnsafe(options.keep));
   // The key this process wraps new subject keys under.
   let current:
-    | { readonly wrapped: string; readonly key: CryptoKey; readonly until: number }
+    | { readonly wrapped: string; readonly key: AesKey; readonly until: number }
     | undefined;
   // Every intermediate key this process has unwrapped, by what the service wrapped it as.
-  const kept = new Map<string, { readonly key: CryptoKey; readonly until: number }>();
-  const remember = (wrapped: string, key: CryptoKey, until: number) => {
+  const kept = new Map<string, { readonly key: AesKey; readonly until: number }>();
+  const remember = (wrapped: string, key: AesKey, until: number) => {
     kept.delete(wrapped);
     kept.set(wrapped, { key, until });
     if (kept.size > MAX_KEPT) kept.delete(kept.keys().next().value!);

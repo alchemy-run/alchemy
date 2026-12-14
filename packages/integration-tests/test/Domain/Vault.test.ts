@@ -1,6 +1,7 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { memoryKeys } from "@alchemy.run/domain/KeyStore";
 import { Internals } from "@alchemy.run/domain/Model";
 import { resultOfRow, resultRow, reusedBy, storedResult } from "@alchemy.run/domain/Platform";
 import { Story } from "@alchemy.run/domain/Story";
@@ -302,6 +303,33 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
       }).pipe(Effect.provide(Domain.VaultLive.pipe(Layer.provide(keys)))),
     );
   }
+
+  it.live("opens existing Web Crypto boxes and reproduces their receipt MAC", () => {
+    // Captured before switching to effect/crypto, including the root-wrapped key.
+    const wrapped =
+      "r1.URwAabdv7Vmrljx/.123MrIVbmGErwVQKEmDj5WfKUfuz97Wx/me/hs07sxAtgvh4GsPRVM2HzmquvA5I";
+    return Effect.gen(function* () {
+      const box = "v1.iy4gssqgyh9xyYpW.kYOXmrs3s3lHj/Kq9Z28OjbiCdaf";
+      const vault = yield* Domain.Vault;
+      expect(yield* vault.open(Name, { subject: "c-1", box })).toEqual(Option.some("Sam"));
+      expect(yield* vault.mac("c-1", "receipt")).toBe(
+        "6oD30Of/E7J2GGDQxcpYHelPuXaZbydUgB4doFSalVs=",
+      );
+      expect(yield* Effect.flip(vault.mac("c-2", "receipt"))).toMatchObject({ _tag: "VaultError" });
+    }).pipe(
+      Effect.provide(
+        Domain.VaultLive.pipe(
+          Layer.provide(Domain.RootKeyWrap(Redacted.make("test root"))),
+          Layer.provide(
+            Layer.succeed(Domain.KeyStore, {
+              ...memoryKeys(),
+              get: () => Effect.succeed(Option.some(wrapped)),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.live("a key store under a root key holds nothing that opens a value on its own", () =>
     Effect.gen(function* () {
