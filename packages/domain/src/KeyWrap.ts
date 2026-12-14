@@ -64,8 +64,8 @@ export const importAes = (subject: string, key: Uint8Array) =>
   Aead.key(Aead.aes256Gcm, key).pipe(Effect.mapError(failed(subject, "its key is not an AES key")));
 
 /** Derive a separate signing key without retaining it past the send. @internal */
-export const receiptMac = (subject: string, key: string, message: string) =>
-  Effect.gen(function* () {
+export const receiptMac = Effect.fn(
+  function* (subject: string, key: string, message: string) {
     const kdf = yield* Kdf.Kdf;
     const mac = yield* Mac.Mac;
     const secret = yield* Effect.fromResult(Base64.decodeLenient(key));
@@ -79,34 +79,38 @@ export const receiptMac = (subject: string, key: string, message: string) =>
       Effect.ensuring(Effect.sync(() => bytes.fill(0))),
     );
     return toBase64(yield* mac.sign(signing, encoder.encode(message)));
-  }).pipe(
-    Effect.mapError(failed(subject, "the command fingerprint could not be computed")),
-    Effect.provide(authentication),
-  );
+  },
+  (effect, subject) =>
+    Effect.mapError(effect, failed(subject, "the command fingerprint could not be computed")),
+  Effect.provide(authentication),
+);
 
 /** Encrypt `plain` for `subject` under `key`: `<iv>.<ciphertext>`, bound to the subject. */
 /** @internal */
-export const encryptFor = (subject: string, key: AesKey, plain: Uint8Array) =>
-  Effect.gen(function* () {
+export const encryptFor = Effect.fn(
+  function* (subject: string, key: AesKey, plain: Uint8Array) {
     const aead = yield* Aead.Aead;
     const random = yield* SecureRandom.SecureRandom;
     const nonce = yield* random.randomBytes(key.algorithm.nonceLength);
     const sealed = yield* aead.encrypt(key, plain, { nonce, aad: encoder.encode(subject) });
     return `${toBase64(nonce)}.${toBase64(sealed)}`;
-  }).pipe(
-    Effect.mapError(failed(subject, "the value could not be encrypted")),
-    Effect.provide(encryption),
-  );
+  },
+  (effect, subject) => Effect.mapError(effect, failed(subject, "the value could not be encrypted")),
+  Effect.provide(encryption),
+);
 
 /** What {@link encryptFor} made, or `None` when `key` is not the one it was made under. */
 /** @internal */
-export const decryptFor = (subject: string, key: AesKey, iv: string, sealed: string) =>
-  Effect.gen(function* () {
+export const decryptFor = Effect.fn(
+  function* (subject: string, key: AesKey, iv: string, sealed: string) {
     const aead = yield* Aead.Aead;
     const nonce = yield* Effect.fromResult(Base64.decodeLenient(iv));
     const ciphertext = yield* Effect.fromResult(Base64.decodeLenient(sealed));
     return yield* aead.decrypt(key, ciphertext, { nonce, aad: encoder.encode(subject) });
-  }).pipe(Effect.option, Effect.provide(encryption));
+  },
+  Effect.option,
+  Effect.provide(encryption),
+);
 
 /** A new AES-256 key, as base64 text. @internal */
 export const newKey = SecureRandom.SecureRandom.use((random) =>
