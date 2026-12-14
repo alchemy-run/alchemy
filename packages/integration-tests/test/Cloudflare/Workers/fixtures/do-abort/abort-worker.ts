@@ -98,7 +98,9 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
     const engine = yield* WorkflowEngine.WorkflowEngine.pipe(
       Effect.provide(
         makeDurableObjectEngine({
-          declare: () => Effect.succeed(tasks),
+          // Stub methods need the RuntimeContext every request has, which the
+          // engine's untyped namespace leaves out, as the Cloudflare host does.
+          declare: () => Effect.succeed(tasks as never),
           state: Cloudflare.DurableObjectState,
         }),
       ),
