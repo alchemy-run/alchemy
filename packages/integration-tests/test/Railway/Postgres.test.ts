@@ -10,9 +10,6 @@ import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Alchemy from "alchemy";
 import * as Provider from "alchemy/Provider";
-import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
-import { isResourceState, State } from "alchemy/State/State";
-import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -24,6 +21,7 @@ import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectSealedRow, forgetRow, readRow, writeLegacyRow } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -232,53 +230,29 @@ test.provider(
       assert(created.db.tcpProxyDomain !== undefined);
       expect(hostOf(created.db.publicConnectionUri)).toEqual(created.db.tcpProxyDomain);
 
-      // passphraseEncryption seals only Redacted values, so the row it would
-      // write for this database must not carry the password in plaintext.
       const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
         created.db.projectId,
         created.db.environmentId,
         created.db.serviceId,
       );
       assert(password !== undefined && password.length > 0);
-      const address = { stack: stack.name, stage: stack.stage, fqn: "Db" };
-      const readRow = Effect.gen(function* () {
-        const state = yield* yield* State;
-        const row = yield* state.get(address);
-        assert(isResourceState(row) && row.attr !== undefined);
-        return { state, row, attr: row.attr };
-      }).pipe(Effect.provide(stack.state));
-      const current = yield* readRow;
-      const sealed = yield* Effect.gen(function* () {
-        return yield* makeSealingCodec(yield* StateEncryption).encode(address, current.row);
-      }).pipe(Effect.provide(passphraseEncryption({ passphrase: Redacted.make("test") })));
-      expect(sealed).toContain(created.db.serviceId);
-      expect(sealed).not.toContain(password);
+      yield* expectSealedRow(stack, "Db", password);
 
       // A row written before the URIs were Redacted holds plain strings. The
       // next deploy re-observes the database and stores them Redacted.
-      yield* current.state.set({
-        ...address,
-        value: {
-          ...current.row,
-          attr: {
-            ...current.attr,
-            connectionUri: Redacted.value(created.db.connectionUri),
-            publicConnectionUri: Redacted.value(created.db.publicConnectionUri),
-          },
-        },
-      });
-      const { attr: legacy } = yield* readRow;
-      expect(legacy.connectionUri).toEqual(expect.stringContaining(password));
-      expect(legacy.publicConnectionUri).toEqual(expect.stringContaining(password));
-
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri", "publicConnectionUri"]);
       const redeployed = yield* stack.deploy(program);
       expect(redeployed.db.serviceId).toEqual(created.db.serviceId);
       expect(redeployed.db.volumeId).toEqual(created.db.volumeId);
-      const { attr: migrated } = yield* readRow;
-      expect(Redacted.isRedacted(migrated.connectionUri)).toBe(true);
-      expect(Redacted.isRedacted(migrated.publicConnectionUri)).toBe(true);
+      yield* expectSealedRow(stack, "Db", password);
+      const { attr: migrated } = yield* readRow(stack, "Db");
       expect(migrated.serviceId).toEqual(created.db.serviceId);
       expect(migrated.volumeId).toEqual(created.db.volumeId);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("noop");
+
+      // One plain URI is enough to plan the upgrade.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri"]);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("update");
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -316,13 +290,13 @@ test.provider(
 
       const nextName = created.db.name.slice(0, -1) + (created.db.name.endsWith("z") ? "y" : "z");
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.Postgres("Db", { project, environment, name: nextName });
-          return { project, environment, db };
-        }),
-      );
+      const renamed = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment, name: nextName });
+        return { project, environment, db };
+      });
+      const updated = yield* stack.deploy(renamed);
+      yield* expectSealedRow(stack, "Db", password);
 
       expect(updated.db.serviceId).toEqual(created.db.serviceId);
       expect(updated.db.name).toEqual(nextName);
@@ -333,6 +307,14 @@ test.provider(
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);
       expect(fetchedUpdate.name).toEqual(nextName);
+
+      // Without its row, the next deploy adopts the database by name.
+      yield* forgetRow(stack, "Db");
+      const adopted = yield* stack.deploy(renamed);
+      expect(adopted.db.serviceId).toEqual(created.db.serviceId);
+      expect(adopted.db.volumeId).toEqual(created.db.volumeId);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
 
       yield* stack.destroy();
 
@@ -350,7 +332,7 @@ test.provider(
       "provider:railway:service",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 300_000,
   },
 );
 
@@ -363,21 +345,38 @@ test.provider(
       // Railway doesn't fan an existing service out to other environments:
       // the second Postgres attaches to the first's service, which has no
       // instance in its environment until reconcile adds one.
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const staging = yield* Railway.Environment("Staging", { project });
-          const prod = yield* Railway.Postgres("DbProd", { project, environment, public: false });
-          const stage = yield* Railway.Postgres("DbStaging", {
-            project,
-            environment: staging,
-            name: prod.name,
-            public: false,
-          });
-          return { prod, stage };
-        }),
-      );
+      const both = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const staging = yield* Railway.Environment("Staging", { project });
+        const prod = yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        const stage = yield* Railway.Postgres("DbStaging", {
+          project,
+          environment: staging,
+          name: prod.name,
+          public: false,
+        });
+        return { prod, stage };
+      });
+      const created = yield* stack.deploy(both);
       expect(created.stage.serviceId).toEqual(created.prod.serviceId);
+
+      // Without public networking the public URI is empty, still Redacted.
+      for (const [fqn, db] of [
+        ["DbProd", created.prod],
+        ["DbStaging", created.stage],
+      ] satisfies ReadonlyArray<[string, typeof created.prod]>) {
+        expect(Redacted.value(db.publicConnectionUri).length).toEqual(0);
+        const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+          db.projectId,
+          db.environmentId,
+          db.serviceId,
+        );
+        assert(password !== undefined && password.length > 0);
+        yield* expectSealedRow(stack, fqn, password);
+      }
+      const plan = yield* stack.plan(both);
+      expect(plan.resources.DbProd?.action).toEqual("noop");
+      expect(plan.resources.DbStaging?.action).toEqual("noop");
       expect(created.stage.environmentId).not.toEqual(created.prod.environmentId);
 
       const instance = yield* readServiceInstance(

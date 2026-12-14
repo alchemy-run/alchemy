@@ -18,6 +18,7 @@ import * as Schedule from "effect/Schedule";
 import MySQLApi, { Db, Site } from "./fixtures/mysql-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectSealedRow, writeLegacyRow } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -177,13 +178,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.MySQL("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.MySQL("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.MySQL.lookup({
           projectId: created.db.projectId,
@@ -252,6 +252,13 @@ test.provider(
       expect((vars[Railway.MYSQL_URL_SECRET] ?? "").length).toBeGreaterThan(0);
       expect((vars[Railway.MYSQL_PUBLIC_URL_SECRET] ?? "").length).toBeGreaterThan(0);
 
+      const password = vars.MYSQLPASSWORD;
+      assert(password !== undefined && password.length > 0);
+      yield* expectSealedRow(stack, "Db", password);
+      // A row written before the URIs were Redacted holds plain strings.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri", "publicConnectionUri"]);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("update");
+
       const provider = yield* Provider.findProvider(Railway.MySQL);
       yield* Effect.logDebug("MySQL test: provider.list started");
       const listed = yield* provider.list();
@@ -269,13 +276,14 @@ test.provider(
       const nextName = created.db.name.slice(0, -1) + (created.db.name.endsWith("z") ? "y" : "z");
 
       yield* Effect.logDebug("MySQL test: update started");
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.MySQL("Db", { project, environment, name: nextName });
-          return { project, environment, db };
-        }),
-      );
+      const renamed = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.MySQL("Db", { project, environment, name: nextName });
+        return { project, environment, db };
+      });
+      const updated = yield* stack.deploy(renamed);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
 
       yield* Effect.logDebug("MySQL test: update completed");
       expect(updated.db.serviceId).toEqual(created.db.serviceId);

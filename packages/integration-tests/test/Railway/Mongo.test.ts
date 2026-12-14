@@ -17,6 +17,7 @@ import * as Schedule from "effect/Schedule";
 import MongoApi, { Db, Site } from "./fixtures/mongo-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import { expectSealedRow, writeLegacyRow } from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -153,13 +154,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.mongo("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.Mongo.lookup({
           projectId: created.db.projectId,
@@ -229,6 +229,13 @@ test.provider(
       expect(vars.MONGOHOST).toEqual("${{RAILWAY_PRIVATE_DOMAIN}}");
       expect(vars.MONGOPORT).toEqual("27017");
 
+      const password = vars.MONGO_INITDB_ROOT_PASSWORD;
+      assert(password !== undefined && password.length > 0);
+      yield* expectSealedRow(stack, "Db", password);
+      // A row written before the URIs were Redacted holds plain strings.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri", "publicConnectionUri"]);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("update");
+
       const provider = yield* Provider.findProvider(Railway.Mongo);
       const listed = yield* provider.list();
       const found = listed.find((row) => row.serviceId === created.db.serviceId);
@@ -241,13 +248,14 @@ test.provider(
 
       const nextName = created.db.name.slice(0, -1) + (created.db.name.endsWith("z") ? "y" : "z");
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.mongo("Db", { project, environment, name: nextName });
-          return { project, environment, db };
-        }),
-      );
+      const renamed = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", { project, environment, name: nextName });
+        return { project, environment, db };
+      });
+      const updated = yield* stack.deploy(renamed);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
 
       expect(updated.db.serviceId).toEqual(created.db.serviceId);
       expect(updated.db.name).toEqual(nextName);
