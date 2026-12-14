@@ -174,7 +174,7 @@ export const mintTokenFromOidc = (config: {
     Retry.none,
     Effect.timeout(API_TIMEOUT),
     Effect.map((response): DopplerResolvedCredentials => ({
-      token: Redacted.isRedacted(response.token) ? response.token : Redacted.make(response.token),
+      token: response.token,
     })),
     Effect.mapError((cause) =>
       AuthError.make({
