@@ -26,15 +26,14 @@ export class Task extends Cloudflare.DurableObject<Task>()(
       yield* state.storage.put("boots", boots);
       yield* Effect.logInfo("abort fixture: constructor completed", { boots });
       let failedPings = 0;
-      const resetOnce = <A>(method: string, answer: A) =>
-        Effect.gen(function* () {
-          if (yield* state.storage.get<boolean>(`reset:${method}`)) return answer;
-          yield* state.storage.put(`reset:${method}`, true);
-          // An abort drops writes not yet on disk.
-          yield* Effect.promise(() => state.raw.storage.sync());
-          yield* state.abort("simulated reset", { retryAlarm: false });
-          return answer;
-        });
+      const resetOnce = Effect.fn(function* <A>(method: string, answer: A) {
+        if (yield* state.storage.get<boolean>(`reset:${method}`)) return answer;
+        yield* state.storage.put(`reset:${method}`, true);
+        // An abort drops writes not yet on disk.
+        yield* Effect.promise(() => state.raw.storage.sync());
+        yield* state.abort("simulated reset", { retryAlarm: false });
+        return answer;
+      });
       return {
         ping: (fail = false) =>
           Effect.gen(function* () {
