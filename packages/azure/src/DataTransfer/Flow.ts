@@ -19,7 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { reveal, secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -473,7 +473,7 @@ export const FlowProvider = () =>
             streamId: news.streamId,
             streamProtocol: news.streamProtocol,
             streamLatency: news.streamLatency,
-            passphrase: news.passphrase,
+            passphrase: secret(news.passphrase),
             sourceAddresses:
               news.sourceAddresses === undefined
                 ? undefined

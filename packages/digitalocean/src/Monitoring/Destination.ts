@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
+import { toRedacted } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type DestinationProps = {
@@ -94,7 +95,7 @@ const configOf = (props: DestinationProps) => {
         endpoint: o.endpoint,
         credentials: {
           username: o.username,
-          password: typeof o.password === "string" ? o.password : Redacted.value(o.password),
+          password: toRedacted(o.password),
         },
         index_name: o.indexName,
         retention_days: o.retentionDays,

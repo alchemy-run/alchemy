@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { lower, reveal, sameLocation } from "./common.ts";
@@ -238,7 +239,7 @@ export const CertificateProvider = () =>
           tags,
           properties: {
             pfxBlob: reveal(news.pfxBlob),
-            password: reveal(news.password),
+            password: secret(news.password),
             keyVaultId: news.keyVaultId,
             keyVaultSecretName: news.keyVaultSecretName,
             canonicalName: news.canonicalName,

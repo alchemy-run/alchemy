@@ -340,7 +340,7 @@ export const SecretProvider = () =>
       const name = news.name ?? output?.secretName ?? (yield* createObjectName(id));
       const tags = yield* desiredTags(id, news.tags);
       const valueHash = yield* hashValue(news.value);
-      const value = Redacted.isRedacted(news.value) ? Redacted.value(news.value) : news.value;
+      const value = Redacted.isRedacted(news.value) ? news.value : Redacted.make(news.value);
       const attributes: keyvault.AttributesInput = {
         enabled: news.attributes?.enabled ?? true,
         nbf: news.attributes?.notBefore,
@@ -381,7 +381,8 @@ export const SecretProvider = () =>
           ...where,
           tags: tagsChanged ? tags : undefined,
           properties: {
-            value,
+            // The SDK types the PATCH value as a plain string.
+            value: Redacted.value(value),
             contentType: contentTypeChanged ? news.contentType : undefined,
             attributes: attributesChanged ? attributes : undefined,
           },

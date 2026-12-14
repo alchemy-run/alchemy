@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -543,6 +544,25 @@ export const DomainServiceProvider = () =>
                 trustPassword: reveal(trust.trustPassword),
               })),
             };
+      // The request bodies: the SDK takes the passwords `Redacted`. The plain
+      // copies above are only for the diff against the previous props.
+      const ldapsBody =
+        ldapsSettings === undefined || news.ldapsSettings === undefined
+          ? undefined
+          : {
+              ...ldapsSettings,
+              pfxCertificatePassword: secret(news.ldapsSettings.pfxCertificatePassword),
+            };
+      const resourceForestBody =
+        news.resourceForestSettings === undefined
+          ? undefined
+          : {
+              resourceForest: news.resourceForestSettings.resourceForest,
+              settings: news.resourceForestSettings.settings?.map((trust) => ({
+                ...trust,
+                trustPassword: secret(trust.trustPassword),
+              })),
+            };
       const where = {
         subscriptionId,
         resourceGroupName: resourceGroup,
@@ -568,10 +588,10 @@ export const DomainServiceProvider = () =>
             domainConfigurationType: news.domainConfigurationType,
             filteredSync: news.filteredSync,
             syncScope: news.syncScope,
-            ldapsSettings,
+            ldapsSettings: ldapsBody,
             domainSecuritySettings,
             notificationSettings: news.notificationSettings,
-            resourceForestSettings,
+            resourceForestSettings: resourceForestBody,
           },
         });
       }
@@ -627,7 +647,7 @@ export const DomainServiceProvider = () =>
           }) ||
           (ldapsSettings.pfxCertificate !== undefined && certificateChanged)
         ) {
-          changed.ldapsSettings = ldapsSettings;
+          changed.ldapsSettings = ldapsBody;
         }
       }
       if (resourceForestSettings !== undefined) {
@@ -662,7 +682,7 @@ export const DomainServiceProvider = () =>
             JSON.stringify((resourceForestSettings.settings ?? []).map(trustKey).sort()) ||
           passwordsChanged
         ) {
-          changed.resourceForestSettings = resourceForestSettings;
+          changed.resourceForestSettings = resourceForestBody;
         }
       }
       const tagsChanged = tagsDiffer(observed.tags, tags);

@@ -75,7 +75,7 @@ const withStagedPassword = <A, E, R>(
   return Effect.acquireUseRelease(
     Effect.gen(function* () {
       const data = yield* Effect.sync(() =>
-        Buffer.from(options.password, "utf8").toString("base64"),
+        Redacted.make(Buffer.from(options.password, "utf8").toString("base64")),
       );
       yield* secretmanager
         .createProjectsLocationsSecrets({

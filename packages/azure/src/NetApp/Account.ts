@@ -17,6 +17,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -31,6 +32,12 @@ import {
 } from "./Common.ts";
 
 /** Active Directory connection used by SMB and dual-protocol volumes. */
+/** An Active Directory connection as the SDK takes it. */
+const activeDirectoryBody = (directory: NetAppActiveDirectory) => ({
+  ...directory,
+  serverRootCACertificate: secret(directory.serverRootCACertificate),
+});
+
 export interface NetAppActiveDirectory {
   /** Name of an Active Directory machine-account admin. */
   username: string;
@@ -349,7 +356,7 @@ export const AccountProvider = () =>
             tags,
             identity,
             properties: {
-              activeDirectories: news.activeDirectories,
+              activeDirectories: news.activeDirectories?.map(activeDirectoryBody),
               encryption,
               nfsV4IDDomain: news.nfsV4IDDomain,
             },
@@ -372,7 +379,7 @@ export const AccountProvider = () =>
         if (!matchesObserved(news.activeDirectories.map(visibleDirectory), observedDirectories)) {
           // Keep Azure's directory IDs so the connection is updated in place.
           changed.activeDirectories = news.activeDirectories.map((directory, i) => ({
-            ...directory,
+            ...activeDirectoryBody(directory),
             activeDirectoryId: observedDirectories[i]?.activeDirectoryId,
           }));
         }

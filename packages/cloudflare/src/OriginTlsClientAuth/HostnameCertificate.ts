@@ -232,7 +232,7 @@ export const HostnameCertificateProvider = () =>
           .createOriginTlsClientAuthHostnameCertificate({
             zoneId,
             certificate: news.certificate,
-            privateKey: unwrap(news.privateKey),
+            privateKey: news.privateKey,
           })
           .pipe(
             Effect.catchTag("CertificateAlreadyExists", (originalError) =>

@@ -422,7 +422,7 @@ const syncValue = Effect.fn(function* (name: string, value: string | Redacted.Re
   }
   const added = yield* secretmanager.addVersionProjectsSecrets({
     parent: name,
-    payload: { data: Buffer.from(desired, "utf8").toString("base64") },
+    payload: { data: Redacted.make(Buffer.from(desired, "utf8").toString("base64")) },
   });
   return added.name;
 });

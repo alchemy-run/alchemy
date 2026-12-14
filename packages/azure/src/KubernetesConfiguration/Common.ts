@@ -2,6 +2,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { isClusterOwned } from "../ContainerService/Common.ts";
+import { secret } from "../internal/Secret.ts";
 
 export class InvalidClusterId extends Data.TaggedError(
   "Azure.KubernetesConfiguration.InvalidClusterId",
@@ -67,6 +68,14 @@ export const reveal = (value: string | Redacted.Redacted<string>) =>
   Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /** Reveal every value of a secret settings map. */
+/** Protected settings as the SDK takes them, every value `Redacted`. */
+export const redactMap = (
+  settings: Record<string, string | Redacted.Redacted<string>> | undefined,
+): Record<string, Redacted.Redacted<string>> | undefined =>
+  settings === undefined
+    ? undefined
+    : Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, secret(value)]));
+
 export const revealMap = (
   settings: Record<string, string | Redacted.Redacted<string>> | undefined,
 ): Record<string, string> | undefined =>

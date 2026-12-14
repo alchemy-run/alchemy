@@ -15,7 +15,14 @@ import {
 import { createChildName, sameName } from "../ContainerService/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import { type ClusterRef, isHostOwned, parseClusterId, revealMap, sameSecrets } from "./Common.ts";
+import {
+  type ClusterRef,
+  isHostOwned,
+  parseClusterId,
+  redactMap,
+  revealMap,
+  sameSecrets,
+} from "./Common.ts";
 
 /** Where the extension's Helm release is installed. Set one of the two. */
 export interface ExtensionScope {
@@ -319,7 +326,7 @@ const updateDelta = (
     (olds === undefined ||
       !sameSecrets(news.configurationProtectedSettings, olds.configurationProtectedSettings))
   ) {
-    delta.configurationProtectedSettings = revealMap(news.configurationProtectedSettings);
+    delta.configurationProtectedSettings = redactMap(news.configurationProtectedSettings);
   }
   return Object.keys(delta).length === 0 ? undefined : delta;
 };
@@ -407,6 +414,7 @@ export const ExtensionProvider = () =>
             version: autoUpgrade ? undefined : news.version,
             scope: news.scope,
             configurationSettings: news.configurationSettings,
+            // The SDK takes the create map as plain strings (the PATCH map is redacted).
             configurationProtectedSettings: revealMap(news.configurationProtectedSettings),
           },
           identity: news.systemAssignedIdentity ? { type: "SystemAssigned" } : undefined,

@@ -942,7 +942,9 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
     return yield* machines
       .updateSecrets({
         app_name: appName,
-        values,
+        values: Object.fromEntries(
+          Object.entries(values).map(([key, value]) => [key, Redacted.make(value)]),
+        ),
       })
       .pipe(
         Effect.flatMap((response) => bucketSecretVersion(appName, response)),
@@ -954,7 +956,7 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
                 .createSecret({
                   app_name: appName,
                   secret_name: secretName,
-                  value,
+                  value: Redacted.make(value),
                 })
                 .pipe(
                   Effect.flatMap((response) => bucketSecretVersion(appName, response)),
@@ -962,7 +964,7 @@ const putSecretValues = (appName: string, values: Record<string, string>) =>
                     machines
                       .updateSecrets({
                         app_name: appName,
-                        values: { [secretName]: value },
+                        values: { [secretName]: Redacted.make(value) },
                       })
                       .pipe(Effect.flatMap((response) => bucketSecretVersion(appName, response))),
                   ),

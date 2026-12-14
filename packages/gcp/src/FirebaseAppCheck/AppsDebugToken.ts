@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -208,7 +209,7 @@ export const AppsDebugTokenProvider = () =>
         const created = yield* retryTransient(
           firebaseappcheck.createProjectsAppsDebugTokens({
             displayName: desiredDisplay,
-            token: secret,
+            token: Redacted.make(secret),
             parent: app,
           }),
         ).pipe(

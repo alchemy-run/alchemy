@@ -711,7 +711,7 @@ export const ClusterProvider = () =>
       const servicePrincipalProfile = news.servicePrincipal
         ? {
             clientId: news.servicePrincipal.clientId,
-            clientSecret: Redacted.value(news.servicePrincipal.clientSecret),
+            clientSecret: news.servicePrincipal.clientSecret,
           }
         : undefined;
       const platformWorkloadIdentityProfile =
@@ -758,8 +758,7 @@ export const ClusterProvider = () =>
             clusterProfile: {
               domain,
               version: news.version,
-              pullSecret:
-                news.pullSecret === undefined ? undefined : Redacted.value(news.pullSecret),
+              pullSecret: news.pullSecret,
               resourceGroupId: managedResourceGroupId,
               fipsValidatedModules: enabled(news.fipsValidatedModules),
             },

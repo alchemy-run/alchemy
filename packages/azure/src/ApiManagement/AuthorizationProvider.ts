@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
@@ -185,6 +186,13 @@ const revealParameters = (
         ]),
       );
 
+const redactParameters = (
+  parameters: AuthorizationProviderGrantParameters | undefined,
+): Record<string, Redacted.Redacted<string>> | undefined =>
+  parameters === undefined
+    ? undefined
+    : Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, secret(value)]));
+
 const revealGrantTypes = (grantTypes: AuthorizationProviderGrantTypes) => ({
   authorizationCode: revealParameters(grantTypes.authorizationCode),
   clientCredentials: revealParameters(grantTypes.clientCredentials),
@@ -297,7 +305,12 @@ export const AuthorizationProviderProvider = () =>
               properties: {
                 displayName,
                 identityProvider: news.identityProvider,
-                oauth2: { grantTypes },
+                oauth2: {
+                  grantTypes: {
+                    authorizationCode: grantTypes.authorizationCode,
+                    clientCredentials: redactParameters(news.grantTypes.clientCredentials),
+                  },
+                },
               },
             });
       return toAttrs(resourceGroup, serviceName, name, current);

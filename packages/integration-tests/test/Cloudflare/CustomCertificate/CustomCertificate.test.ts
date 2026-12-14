@@ -70,7 +70,12 @@ test.provider(
       // The standard testing zone is not on a Business/Enterprise plan —
       // the distilled call must fail with the typed entitlement tag.
       const error = yield* ssl
-        .createCustomCertificate({ zoneId, certificate, privateKey, type: "sni_custom" })
+        .createCustomCertificate({
+          zoneId,
+          certificate,
+          privateKey: Redacted.make(privateKey),
+          type: "sni_custom",
+        })
         .pipe(
           Effect.retry({
             while: (e) => e._tag === "Forbidden",

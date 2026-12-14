@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -318,7 +319,7 @@ const toBody = (
     body.databaseRoles = news.databaseRoles;
   }
   if (options?.includePassword !== false && news.password !== undefined && !isIamType(userType)) {
-    body.password = news.password;
+    body.password = Redacted.make(news.password);
   }
   if (options?.includeKeepExtraRoles === true && news.keepExtraRoles !== undefined) {
     body.keepExtraRoles = news.keepExtraRoles;

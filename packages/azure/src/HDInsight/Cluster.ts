@@ -553,7 +553,7 @@ const createProperties = (
         }
       : {
           username: sshUser,
-          password: Redacted.value(news.sshPassword ?? news.gatewayPassword),
+          password: news.sshPassword ?? news.gatewayPassword,
         },
   };
   const virtualNetworkProfile = news.virtualNetwork && {

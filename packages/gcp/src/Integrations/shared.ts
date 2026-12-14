@@ -1,3 +1,5 @@
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
+
 export type CredentialType =
   | "CREDENTIAL_TYPE_UNSPECIFIED"
   | "USERNAME_AND_PASSWORD"
@@ -120,9 +122,18 @@ export const credentialBody = (
     ? undefined
     : {
         credentialType: credential.credentialType ?? defaultType,
-        usernameAndPassword: credential.usernameAndPassword,
-        authToken: credential.authToken,
-        jwt: credential.jwt,
+        usernameAndPassword: credential.usernameAndPassword && {
+          ...credential.usernameAndPassword,
+          password: toRedactedOptional(credential.usernameAndPassword.password),
+        },
+        authToken: credential.authToken && {
+          ...credential.authToken,
+          token: toRedactedOptional(credential.authToken.token),
+        },
+        jwt: credential.jwt && {
+          ...credential.jwt,
+          secret: toRedactedOptional(credential.jwt.secret),
+        },
         serviceAccountCredentials: credential.serviceAccountCredentials,
         oidcToken: credential.oidcToken,
       };

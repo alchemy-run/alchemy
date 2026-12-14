@@ -18,6 +18,7 @@ import {
   resourceGroupOf,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { botOwnedByStack, DEFAULT_BOT_LOCATION, reveal, sameArm } from "./Common.ts";
@@ -322,7 +323,7 @@ export const ConnectionProvider = () =>
       const properties = {
         serviceProviderId,
         clientId: news.clientId,
-        clientSecret: reveal(news.clientSecret),
+        clientSecret: secret(news.clientSecret),
         scopes: news.scopes,
         parameters: Object.entries(desiredParameters).map(([key, value]) => ({
           key,

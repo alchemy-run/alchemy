@@ -338,7 +338,7 @@ export const DataCatalogProvider = () =>
           yield* rdc.createCredentials({
             accountId: acct,
             bucketName,
-            token: Redacted.value(news.token),
+            token: news.token,
           });
           credentialStatus = "present";
         }

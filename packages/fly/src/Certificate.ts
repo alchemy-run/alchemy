@@ -406,7 +406,7 @@ const createCustom = (appName: string, hostname: string, fullchain: string, priv
       app_name: appName,
       hostname,
       fullchain,
-      private_key: privateKey,
+      private_key: Redacted.make(privateKey),
     })
     .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 
@@ -422,7 +422,7 @@ const replaceCustom = (appName: string, hostname: string, fullchain: string, pri
       app_name: appName,
       hostname,
       fullchain,
-      private_key: privateKey,
+      private_key: Redacted.make(privateKey),
     });
   });
 

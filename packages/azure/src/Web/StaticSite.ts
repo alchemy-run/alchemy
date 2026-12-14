@@ -21,9 +21,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { changedKeys, lower, reveal, sameLocation } from "./common.ts";
+import { changedKeys, lower, sameLocation } from "./common.ts";
 
 /** Static Web Apps pricing plan. */
 export type StaticSiteSku = "Free" | "Standard" | "Dedicated";
@@ -436,7 +437,7 @@ export const StaticSiteProvider = () =>
         sku: { name: skuName, tier: skuName },
         properties: {
           ...properties,
-          repositoryToken: reveal(news.repositoryToken),
+          repositoryToken: secret(news.repositoryToken),
         },
       });
 

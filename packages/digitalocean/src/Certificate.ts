@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import { setEquals } from "./internal/equal.ts";
 import { ignoreNotFound, noneIfNotFound } from "./internal/notFound.ts";
 import { pollUntil, type PollBudget } from "./internal/poll.ts";
+import { toRedacted } from "./internal/redacted.ts";
 import type { Providers } from "./Providers.ts";
 
 export type { CertificateState } from "@distilled.cloud/digitalocean";
@@ -230,7 +231,7 @@ const createCertificate = (name: string, news: CertificateProps) =>
         : {
             name,
             type: "custom",
-            private_key: news.privateKey,
+            private_key: toRedacted(news.privateKey),
             leaf_certificate: news.leafCertificate,
             certificate_chain: news.certificateChain,
           },

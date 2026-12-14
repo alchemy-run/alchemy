@@ -4,7 +4,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import type { Secret } from "./Secret.ts";
-import { type SecretAuth, makeHttpSecretBinding, unwrapSecretValue } from "./SecretHttp.ts";
+import { type SecretAuth, makeHttpSecretBinding, toSecretValue } from "./SecretHttp.ts";
 import { WriteSecret, type WriteSecretClient } from "./WriteSecret.ts";
 
 /**
@@ -47,7 +47,7 @@ export const secretWriteClient = (
         machines.createSecret({
           app_name: yield* appName,
           secret_name: name,
-          value: unwrapSecretValue(value),
+          value: toSecretValue(value),
         }),
       );
     }),
@@ -55,7 +55,7 @@ export const secretWriteClient = (
       return yield* authorize(
         machines.updateSecrets({
           app_name: yield* appName,
-          values: { [name]: unwrapSecretValue(value) },
+          values: { [name]: toSecretValue(value) },
         }),
       );
     }),

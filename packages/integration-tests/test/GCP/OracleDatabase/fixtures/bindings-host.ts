@@ -1,5 +1,6 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { serveProbes } from "../../bindingHost.ts";
 
 export const location = "us-central1";
@@ -193,7 +194,10 @@ export default class OracleBindingsHost extends GCP.Function<OracleBindingsHost>
         getOdbNetwork: getNetwork(),
         getOdbNetworksOdbSubnet: getSubnet(),
         getAutonomousDatabase: getDb(),
-        generateWallet: generateWallet({ password: WALLET_PASSWORD, type: "SINGLE" }),
+        generateWallet: generateWallet({
+          password: Redacted.make(WALLET_PASSWORD),
+          type: "SINGLE",
+        }),
         stopAutonomousDatabase: stop(),
         startAutonomousDatabase: start(),
         restartAutonomousDatabase: restart(),

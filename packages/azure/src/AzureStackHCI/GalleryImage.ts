@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -276,7 +277,7 @@ export const GalleryImageProvider = () =>
           tags,
           extendedLocation: toExtendedLocation(news.extendedLocation),
           properties: {
-            imagePath: news.imagePath,
+            imagePath: secret(news.imagePath),
             containerId: news.containerId,
             osType: news.osType,
             cloudInitDataSource: news.cloudInitDataSource,

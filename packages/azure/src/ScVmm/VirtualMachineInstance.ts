@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   isMachineStackOwned,
@@ -558,7 +559,15 @@ export const VirtualMachineInstanceProvider = () =>
           extendedLocation: toExtendedLocation(news.extendedLocation),
           properties: {
             infrastructureProfile: news.infrastructureProfile,
-            osProfile: news.osProfile,
+            osProfile:
+              news.osProfile === undefined
+                ? undefined
+                : {
+                    ...news.osProfile,
+                    adminPassword: secret(news.osProfile.adminPassword),
+                    domainPassword: secret(news.osProfile.domainPassword),
+                    productKey: secret(news.osProfile.productKey),
+                  },
             hardwareProfile:
               hardware === undefined
                 ? undefined

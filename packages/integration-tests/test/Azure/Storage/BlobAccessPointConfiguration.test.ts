@@ -70,7 +70,7 @@ test.provider(
               connection: { connectionType: "Endpoint", endpoint: "https://s3.example.com" },
               auth: {
                 authType: "AccessKey",
-                accessKeyId: "alchemy-probe",
+                accessKeyId: Redacted.make("alchemy-probe"),
                 secretAccessKey: Redacted.make("alchemy-probe-secret"),
               },
             },

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { reveal, secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isVaultOwnedByStack, RECOVERY_SERVICES_NAMESPACE } from "./BackupShared.ts";
@@ -205,7 +205,7 @@ export const VaultExtendedInfoProvider = () =>
         reveal(news.integrityKey) ?? current?.integrityKey ?? (yield* generateKey);
       const desired: recoveryservices.VaultExtendedInfo = {
         integrityKey,
-        encryptionKey: reveal(news.encryptionKey) ?? current?.encryptionKey,
+        encryptionKey: secret(news.encryptionKey) ?? current?.encryptionKey,
         encryptionKeyThumbprint: news.encryptionKeyThumbprint ?? current?.encryptionKeyThumbprint,
         algorithm: news.algorithm ?? current?.algorithm ?? "None",
       };

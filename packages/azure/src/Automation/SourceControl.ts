@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -179,6 +180,12 @@ const toToken = (token: SourceControlSecurityToken) => ({
   tokenType: token.tokenType ?? "PersonalAccessToken",
 });
 
+const toRequestToken = (token: SourceControlSecurityToken) => ({
+  accessToken: secret(token.accessToken),
+  refreshToken: secret(token.refreshToken),
+  tokenType: token.tokenType ?? "PersonalAccessToken",
+});
+
 const sameToken = (a: SourceControlSecurityToken | undefined, b: SourceControlSecurityToken) =>
   a !== undefined && JSON.stringify(toToken(a)) === JSON.stringify(toToken(b));
 
@@ -258,7 +265,7 @@ export const SourceControlProvider = () =>
           properties: {
             repoUrl: news.repoUrl,
             sourceType: news.sourceType,
-            securityToken: toToken(news.securityToken),
+            securityToken: toRequestToken(news.securityToken),
             ...desired,
           },
         });
@@ -284,7 +291,7 @@ export const SourceControlProvider = () =>
             properties: {
               ...desired,
               description: desired.description ?? "",
-              securityToken: tokenChanged ? toToken(news.securityToken) : undefined,
+              securityToken: tokenChanged ? toRequestToken(news.securityToken) : undefined,
             },
           });
         }

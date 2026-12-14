@@ -241,7 +241,10 @@ describe(
           const sent = yield* email.SendEmail({
             endpoint: url,
             senderAddress: `DoNotReply@${sender}`,
-            content: { subject: "alchemy GetEmailSendResult binding", plainText: "Get" },
+            content: {
+              subject: "alchemy GetEmailSendResult binding",
+              plainText: Redacted.make("Get"),
+            },
             recipients: { to: [{ address: "alchemy-get-email@example.com" }] },
           });
           const body = yield* call("GetEmailSendResult", { operationId: sent.id });

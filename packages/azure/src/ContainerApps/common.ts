@@ -6,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 import { canonicalJson as fingerprint } from "../internal/Json.ts";
+import { secret } from "../internal/Secret.ts";
 export { fingerprint };
 
 /** Lowercase an optional string, for case-insensitive ARM comparisons. */
@@ -123,11 +124,11 @@ export interface ContainerAppsSecret {
 
 /** The wire shape of secrets (values revealed). */
 export const toSecrets = (secrets: ReadonlyArray<ContainerAppsSecret> | undefined): app.Secret[] =>
-  (secrets ?? []).map((secret) => ({
-    name: secret.name,
-    value: reveal(secret.value),
-    keyVaultUrl: secret.keyVaultUrl,
-    identity: secret.identity,
+  (secrets ?? []).map((entry) => ({
+    name: entry.name,
+    value: secret(entry.value),
+    keyVaultUrl: entry.keyVaultUrl,
+    identity: entry.identity,
   }));
 
 /**

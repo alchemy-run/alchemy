@@ -7,7 +7,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Calls.App" as const;
@@ -148,7 +147,7 @@ export const AppProvider = () =>
         // the create-only secret. Names are not unique on Cloudflare's
         // side, so there is no AlreadyExists race to tolerate.
         const created = yield* calls.createSfuApp({ accountId, name });
-        return toAttributes(created, accountId, toRedacted(created.secret ?? ""));
+        return toAttributes(created, accountId, created.secret ?? Redacted.make(""));
       }
 
       // Sync — the only mutable aspect is `name`; diff observed cloud

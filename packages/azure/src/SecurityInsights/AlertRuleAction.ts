@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -240,7 +241,7 @@ export const AlertRuleActionProvider = () =>
           etag: observed?.etag,
           properties: {
             logicAppResourceId: news.logicAppResourceId,
-            triggerUri,
+            triggerUri: secret(news.triggerUri),
           },
         });
       }

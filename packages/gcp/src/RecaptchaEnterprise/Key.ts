@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -403,7 +404,16 @@ const platformBody = (news: KeyProps, kind: KeyKind) => {
     return { androidSettings: news.androidSettings ?? {} };
   }
   if (kind === "ios") {
-    return { iosSettings: news.iosSettings ?? {} };
+    const settings = news.iosSettings ?? {};
+    return {
+      iosSettings: {
+        ...settings,
+        appleDeveloperId: settings.appleDeveloperId && {
+          ...settings.appleDeveloperId,
+          privateKey: toRedactedOptional(settings.appleDeveloperId.privateKey),
+        },
+      },
+    };
   }
   if (kind === "express") {
     return { expressSettings: {} };

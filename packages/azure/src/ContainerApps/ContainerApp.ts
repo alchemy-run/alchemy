@@ -45,6 +45,7 @@ import { managedIdentityHostBundle, type HostRoleAssignment } from "../AzureBind
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { Token } from "../ContainerRegistry/Token.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -1023,7 +1024,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
     const registry = props.registry;
     if (registry !== undefined) {
       if (registry.tokenPassword !== undefined) {
-        secrets.push({ name: REGISTRY_SECRET, value: registry.tokenPassword });
+        secrets.push({ name: REGISTRY_SECRET, value: secret(registry.tokenPassword) });
       }
       configuration = {
         ...configuration,
@@ -1034,7 +1035,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
           {
             server: registry.loginServer,
             username: registry.tokenName,
-            passwordSecretRef: REGISTRY_SECRET,
+            passwordSecretRef: Redacted.make(REGISTRY_SECRET),
           },
         ],
       };

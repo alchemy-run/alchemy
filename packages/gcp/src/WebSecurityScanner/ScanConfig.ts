@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   getScanConfig,
@@ -373,13 +374,13 @@ const toAuthBody = (
   if (authentication.googleAccount !== undefined) {
     body.googleAccount = {
       username: authentication.googleAccount.username,
-      password: authentication.googleAccount.password,
+      password: toRedactedOptional(authentication.googleAccount.password),
     };
   }
   if (authentication.customAccount !== undefined) {
     body.customAccount = {
       username: authentication.customAccount.username,
-      password: authentication.customAccount.password,
+      password: toRedactedOptional(authentication.customAccount.password),
       loginUrl: authentication.customAccount.loginUrl,
     };
   }

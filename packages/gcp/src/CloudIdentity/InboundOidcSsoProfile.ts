@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
@@ -118,6 +119,11 @@ export class InboundOidcSsoProfileNotResolved extends Data.TaggedError(
   resourceName: string;
 }> {}
 
+const toApiRpConfig = (
+  rp: InboundOidcSsoProfileRpConfig | undefined,
+): cloudidentity.OidcRpConfig | undefined =>
+  rp === undefined ? undefined : { ...rp, clientSecret: toRedactedOptional(rp.clientSecret) };
+
 const rpOf = (rp: cloudidentity.OidcRpConfig | undefined) => {
   if (rp === undefined) return undefined;
   return {
@@ -189,7 +195,7 @@ export const InboundOidcSsoProfileProvider = () =>
         customer,
         displayName,
         idpConfig: news.idpConfig,
-        rpConfig: news.rpConfig,
+        rpConfig: toApiRpConfig(news.rpConfig),
       };
 
       let current = yield* observeProfile({ id, name: output?.name });
@@ -240,7 +246,7 @@ export const InboundOidcSsoProfileProvider = () =>
         const patched = yield* cloudidentity.patchInboundOidcSsoProfiles({
           displayName,
           idpConfig: news.idpConfig,
-          rpConfig: news.rpConfig,
+          rpConfig: toApiRpConfig(news.rpConfig),
           name,
           updateMask,
         });

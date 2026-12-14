@@ -416,7 +416,7 @@ export const SecretProvider = () =>
           .createSecret({
             app_name: appName,
             secret_name: name,
-            value: desiredPlain,
+            value: Redacted.make(desiredPlain),
           })
           .pipe(
             Effect.map(writtenVersion),
@@ -442,7 +442,7 @@ export const SecretProvider = () =>
           version = yield* machines
             .updateSecrets({
               app_name: appName,
-              values: { [name]: desiredPlain },
+              values: { [name]: Redacted.make(desiredPlain) },
             })
             .pipe(
               Effect.map(writtenVersion),

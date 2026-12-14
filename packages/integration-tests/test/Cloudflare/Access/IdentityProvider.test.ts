@@ -474,7 +474,7 @@ test.provider(
             accountId,
             name: NAME,
             type: "oidc",
-            config: oidcConfig,
+            config: { ...oidcConfig, clientSecret: Redacted.make(oidcConfig.clientSecret) },
           }),
         ).pipe(Effect.map((created): LiveIdp => created as LiveIdp)));
       expect(pre.id).toBeTruthy();

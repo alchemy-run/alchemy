@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -441,7 +442,7 @@ const toInsertBody = (
 ): compute.VpnTunnel => {
   const body: compute.VpnTunnel = {
     name: vpnTunnelName,
-    sharedSecret: news.sharedSecret,
+    sharedSecret: Redacted.make(news.sharedSecret),
     ikeVersion: ikeVersionOf(news.ikeVersion),
     description: news.description,
   };

@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
+import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -393,7 +393,7 @@ export const ServiceConnectionMapProvider = () =>
         const created = yield* networkconnectivity
           .createProjectsLocationsServiceConnectionMaps({
             serviceClass: news.serviceClass,
-            token: news.token,
+            token: toRedactedOptional(news.token),
             producerPscConfigs,
             consumerPscConfigs,
             description: news.description,
@@ -446,7 +446,7 @@ export const ServiceConnectionMapProvider = () =>
         const operation = yield* networkconnectivity.patchProjectsLocationsServiceConnectionMaps({
           labels: desiredLabels,
           description: news.description,
-          token: news.token,
+          token: toRedactedOptional(news.token),
           producerPscConfigs,
           consumerPscConfigs,
           etag: current.etag,

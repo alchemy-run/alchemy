@@ -17,6 +17,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createContainerAppsName, getEnvironment, lower, reveal, sameLocation } from "./common.ts";
@@ -256,8 +257,8 @@ export const CertificateProvider = () =>
           location,
           tags,
           properties: {
-            value: reveal(news.value),
-            password: reveal(news.password),
+            value: secret(news.value),
+            password: secret(news.password),
             certificateKeyVaultProperties:
               news.keyVaultUrl === undefined
                 ? undefined

@@ -145,8 +145,8 @@ export const TenantAccessProvider = () =>
           properties: {
             enabled: news.enabled,
             principalId: news.principalId,
-            primaryKey: reveal(news.primaryKey),
-            secondaryKey: reveal(news.secondaryKey),
+            primaryKey: secret(news.primaryKey),
+            secondaryKey: secret(news.secondaryKey),
           },
         }),
       // The configuration cannot be deleted; disable it instead.

@@ -353,7 +353,7 @@ export const MtlsCertificateProvider = () =>
             ca: news.ca,
             certificates: news.certificates,
             name,
-            privateKey: unwrap(news.privateKey),
+            privateKey: news.privateKey,
           })
           .pipe(
             Effect.catchTag("CertificateAlreadyExists", (originalError) =>

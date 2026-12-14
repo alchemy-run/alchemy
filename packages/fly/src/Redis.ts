@@ -575,7 +575,7 @@ export const attachRedisSecrets = Effect.fn(function* (
         status: "credentials missing",
       });
     }
-    const value = url;
+    const value = Redacted.make(url);
     const update = machines
       .updateSecrets({
         app_name: appName,

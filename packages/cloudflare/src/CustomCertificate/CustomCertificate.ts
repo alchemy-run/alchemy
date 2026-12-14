@@ -370,7 +370,7 @@ export const CustomCertificateProvider = () =>
         observed = yield* ssl.createCustomCertificate({
           zoneId,
           certificate: news.certificate,
-          privateKey: news.privateKey ? Redacted.value(news.privateKey) : undefined,
+          privateKey: news.privateKey,
           customCsrId,
           bundleMethod: news.bundleMethod,
           type: news.type,
@@ -403,7 +403,7 @@ export const CustomCertificateProvider = () =>
           ...(certDirty
             ? {
                 certificate: news.certificate,
-                privateKey: news.privateKey ? Redacted.value(news.privateKey) : undefined,
+                privateKey: news.privateKey,
                 customCsrId,
                 deploy: news.deploy,
               }

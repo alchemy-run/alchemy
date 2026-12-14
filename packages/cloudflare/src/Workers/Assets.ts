@@ -13,10 +13,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { PlatformError } from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { reveal } from "../internal/SdkSecret.ts";
 
 const MAX_ASSET_SIZE = 1024 * 1024 * 25; // 25MB
 const MAX_ASSET_COUNT = 20_000;
@@ -565,7 +565,7 @@ export const uploadAssets = Effect.fn(function* (
           workerName,
         });
       }
-      return reveal(session.jwt);
+      return session.jwt;
     }
     if (!session.jwt) {
       return yield* new AssetUploadSessionError({
@@ -573,14 +573,15 @@ export const uploadAssets = Effect.fn(function* (
         workerName,
       });
     }
-    const uploadJwt = reveal(session.jwt);
+    // The upload request sends the token as a plain `Authorization` header.
+    const uploadJwt = Redacted.value(session.jwt);
     let uploaded = 0;
     const total = session.buckets.flat().length;
     yield* note(`Uploaded ${uploaded} of ${total} assets...`);
     // Cloudflare only returns the completion JWT on the last bucket it
     // receives, which under concurrency is not necessarily the last one
     // in the list — so every response is checked.
-    let jwt: string | undefined | null;
+    let jwt: Redacted.Redacted<string> | undefined | null;
     yield* Effect.forEach(
       session.buckets,
       Effect.fn(function* (bucket) {
@@ -588,7 +589,7 @@ export const uploadAssets = Effect.fn(function* (
         uploaded += bucket.length;
         yield* note(`Uploaded ${uploaded} of ${total} assets...`);
         if (result.jwt) {
-          jwt = reveal(result.jwt);
+          jwt = result.jwt;
         }
       }),
       { concurrency: BULK_UPLOAD_CONCURRENCY },

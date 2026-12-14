@@ -13,7 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
+import { reveal, secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createChildName, isServerOwnedByStack, lower } from "./common.ts";
@@ -225,7 +225,13 @@ export const JobTargetGroupProvider = () =>
           sql.JobTargetGroupsCreateOrUpdate({
             ...jobAgentPath(subscriptionId, scope),
             targetGroupName: name,
-            properties: desired,
+            // The SDK marks the refresh credential's resource id sensitive.
+            properties: {
+              members: desired.members.map((member) => ({
+                ...member,
+                refreshCredential: secret(member.refreshCredential),
+              })),
+            },
           }),
         );
       }

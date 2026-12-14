@@ -9,6 +9,7 @@ import { StateStoreError } from "alchemy/State/State";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitForSecretActive } from "../SecretsStore/Secret.ts";
@@ -444,7 +445,14 @@ const ensureSecret = Effect.fn(function* ({
     .createSecret({
       accountId,
       storeId,
-      body: [{ name, scopes: ["workers"], value, comment: "Alchemy Cloudflare State Store" }],
+      body: [
+        {
+          name,
+          scopes: ["workers"],
+          value: Redacted.make(value),
+          comment: "Alchemy Cloudflare State Store",
+        },
+      ],
     })
     .pipe(
       // A concurrent bootstrap created it first; keep theirs.

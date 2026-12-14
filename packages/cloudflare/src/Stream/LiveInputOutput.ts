@@ -4,9 +4,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Stream.LiveInputOutput" as const;
@@ -190,8 +190,8 @@ export const LiveInputOutputProvider = () =>
         const created = yield* stream.createLiveInputOutput({
           accountId,
           liveInputIdentifier: liveInputId,
-          url: news.url,
-          streamKey: news.streamKey,
+          url: Redacted.make(news.url),
+          streamKey: Redacted.make(news.streamKey),
           enabled: news.enabled,
         });
         return toAttributes(created, accountId, liveInputId);
@@ -262,13 +262,6 @@ export const LiveInputOutputProvider = () =>
     }),
   });
 
-type ObservedOutput = {
-  enabled?: boolean | null;
-  streamKey?: string | null;
-  uid?: string | null;
-  url?: string | null;
-};
-
 /**
  * Find an output by uid under a live input, mapping "gone" — either the
  * output missing from the list or the parent live input deleted
@@ -285,14 +278,15 @@ const toAttributes = (
   output:
     | stream.CreateLiveInputOutputResponse
     | stream.UpdateLiveInputOutputResponse
-    | ObservedOutput,
+    | stream.StreamOutput,
   accountId: string,
   liveInputId: string,
 ): LiveInputOutputAttributes => ({
   outputId: output.uid ?? "",
   liveInputId,
   accountId,
-  url: revealOptional(output.url) ?? "",
-  streamKey: revealOptional(output.streamKey) ?? "",
+  // The attributes are plain strings, so the SDK's redacted values are revealed.
+  url: output.url == null ? "" : Redacted.value(output.url),
+  streamKey: output.streamKey == null ? "" : Redacted.value(output.streamKey),
   enabled: output.enabled ?? true,
 });

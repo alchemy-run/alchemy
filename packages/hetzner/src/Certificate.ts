@@ -10,6 +10,7 @@ import { arrayEqualsUnordered } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { waitForAction } from "./actions.ts";
@@ -347,7 +348,7 @@ const ensureCreated = Effect.fn(function* ({
           name,
           type: "uploaded",
           certificate: news.certificate,
-          private_key: news.privateKey,
+          private_key: Redacted.make(news.privateKey),
           labels: desiredLabels,
         }).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 

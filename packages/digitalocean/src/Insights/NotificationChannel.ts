@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
+import { toRedacted } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type NotificationChannelProps = {
@@ -97,7 +98,7 @@ const wireOf = (props: NotificationChannelProps) =>
   "email" in props
     ? { email: props.email }
     : "slack" in props
-      ? { slack: { channel: props.slack.channel, webhook_url: plain(props.slack.webhookUrl) } }
+      ? { slack: { channel: props.slack.channel, webhook_url: toRedacted(props.slack.webhookUrl) } }
       : {
           webhook: {
             url: props.webhook.url,
@@ -105,7 +106,7 @@ const wireOf = (props: NotificationChannelProps) =>
             bearer_token:
               props.webhook.bearerToken === undefined
                 ? undefined
-                : { token: plain(props.webhook.bearerToken) },
+                : { token: toRedacted(props.webhook.bearerToken) },
           },
         };
 

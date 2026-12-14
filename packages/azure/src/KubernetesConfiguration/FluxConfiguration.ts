@@ -14,15 +14,9 @@ import {
 } from "../Arm.ts";
 import { createChildName, sameName, subsetMatches } from "../ContainerService/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  type ClusterRef,
-  isHostOwned,
-  parseClusterId,
-  reveal,
-  revealMap,
-  sameSecrets,
-} from "./Common.ts";
+import { type ClusterRef, isHostOwned, parseClusterId, redactMap, sameSecrets } from "./Common.ts";
 
 /** Git reference to check out. The most specific one set wins. */
 export interface FluxRepositoryRef {
@@ -471,8 +465,8 @@ const toAzureBlob = (blob: FluxAzureBlob | undefined): kc.AzureBlobDefinition | 
         containerName: blob.containerName,
         timeoutInSeconds: blob.timeoutInSeconds,
         syncIntervalInSeconds: blob.syncIntervalInSeconds,
-        accountKey: blob.accountKey === undefined ? undefined : reveal(blob.accountKey),
-        sasToken: blob.sasToken === undefined ? undefined : reveal(blob.sasToken),
+        accountKey: secret(blob.accountKey),
+        sasToken: secret(blob.sasToken),
         managedIdentity:
           blob.managedIdentityClientId === undefined
             ? undefined
@@ -483,10 +477,7 @@ const toAzureBlob = (blob: FluxAzureBlob | undefined): kc.AzureBlobDefinition | 
             : {
                 clientId: blob.servicePrincipal.clientId,
                 tenantId: blob.servicePrincipal.tenantId,
-                clientSecret:
-                  blob.servicePrincipal.clientSecret === undefined
-                    ? undefined
-                    : reveal(blob.servicePrincipal.clientSecret),
+                clientSecret: secret(blob.servicePrincipal.clientSecret),
               },
         localAuthRef: blob.localAuthRef,
       };
@@ -524,7 +515,7 @@ const toProperties = (
   bucket: news.bucket,
   azureBlob: toAzureBlob(news.azureBlob),
   kustomizations: toKustomizations(news.kustomizations),
-  configurationProtectedSettings: revealMap(news.configurationProtectedSettings),
+  configurationProtectedSettings: redactMap(news.configurationProtectedSettings),
   waitForReconciliation: news.waitForReconciliation,
   reconciliationWaitDuration: news.reconciliationWaitDuration,
 });

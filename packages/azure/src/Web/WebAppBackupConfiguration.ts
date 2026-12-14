@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { lower, matchesDesired, reveal, siteWhere } from "./common.ts";
@@ -198,7 +199,7 @@ export const WebAppBackupConfigurationProvider = () =>
         databaseType: db.databaseType,
         name: db.name,
         connectionStringName: db.connectionStringName,
-        connectionString: reveal(db.connectionString),
+        connectionString: secret(db.connectionString),
       }));
 
       // Observe.

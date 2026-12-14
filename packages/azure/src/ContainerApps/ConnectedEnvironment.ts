@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -27,7 +28,6 @@ import {
   fingerprint,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
 } from "./common.ts";
 
@@ -149,7 +149,7 @@ const toProperties = (
   props: ConnectedEnvironmentProps,
 ): app.ConnectedEnvironmentPropertiesInput => ({
   staticIp: props.staticIp,
-  daprAIConnectionString: reveal(props.daprAIConnectionString),
+  daprAIConnectionString: secret(props.daprAIConnectionString),
   customDomainConfiguration: props.customDomainConfiguration,
 });
 

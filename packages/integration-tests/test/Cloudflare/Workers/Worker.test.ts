@@ -2130,7 +2130,7 @@ export default { fetch() { return new Response("${version}"); } };
             accountId,
             scriptName: v1.workerName,
             name: "OUTSIDE",
-            text: "set-outside-alchemy",
+            text: Redacted.make("set-outside-alchemy"),
             type: "secret_text",
           });
 

@@ -369,14 +369,17 @@ export const NetworkFunctionProvider = () =>
               nfviId: news.nfviId,
               allowSoftwareUpdate: news.allowSoftwareUpdate,
               roleOverrideValues: news.roleOverrideValues,
-              configurationType,
-              ...(configurationType === "Secret"
+              ...(secret !== undefined
                 ? {
+                    configurationType: "Secret" as const,
                     secretDeploymentValues: Redacted.isRedacted(secret)
-                      ? Redacted.value(secret)
-                      : secret,
+                      ? secret
+                      : Redacted.make(secret),
                   }
-                : { deploymentValues: news.deploymentValues ?? "{}" }),
+                : {
+                    configurationType: "Open" as const,
+                    deploymentValues: news.deploymentValues ?? "{}",
+                  }),
             },
           }),
         );

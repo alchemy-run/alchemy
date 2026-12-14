@@ -18,6 +18,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -290,7 +291,13 @@ export const StreamingJobProvider = () =>
         dataLocale: news.dataLocale,
         compatibilityLevel: news.compatibilityLevel,
         contentStoragePolicy: news.contentStoragePolicy,
-        jobStorageAccount: news.jobStorageAccount,
+        jobStorageAccount:
+          news.jobStorageAccount === undefined
+            ? undefined
+            : {
+                ...news.jobStorageAccount,
+                accountKey: secret(news.jobStorageAccount.accountKey),
+              },
         cluster: news.clusterId === undefined ? undefined : { id: news.clusterId },
       };
       const identity = news.identity === undefined ? undefined : { type: news.identity };

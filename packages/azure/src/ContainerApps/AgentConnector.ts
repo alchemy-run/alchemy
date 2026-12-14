@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -133,7 +134,7 @@ const toAttrs = (
 
 const toProperties = (props: AgentConnectorProps) => ({
   dataConnectorType: props.dataConnectorType,
-  dataSource: props.dataSource,
+  dataSource: secret(props.dataSource),
   endpoint: props.endpoint,
   identity: props.identity,
   extendedProperties: props.extendedProperties,

@@ -2,6 +2,7 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import type { Certificate, CertificateProps } from "./Certificate.ts";
@@ -109,7 +110,7 @@ export const WorkspaceCertificateProvider = () =>
           ...where(subscriptionId, key),
           properties: {
             data: news.keyVault !== undefined ? undefined : reveal(news.data),
-            password: news.keyVault !== undefined ? undefined : reveal(news.password),
+            password: news.keyVault !== undefined ? undefined : secret(news.password),
             keyVault: news.keyVault,
           },
         }),

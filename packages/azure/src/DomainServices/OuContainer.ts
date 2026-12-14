@@ -15,6 +15,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 
@@ -260,7 +261,7 @@ export const OuContainerProvider = () =>
           ...where,
           accountName: news.accountName,
           spn: news.spn,
-          password,
+          password: secret(news.password),
         });
       }
       observed = yield* waitForProvisioned(
@@ -282,7 +283,7 @@ export const OuContainerProvider = () =>
           ...where,
           accountName: news.accountName,
           spn: news.spn,
-          password,
+          password: secret(news.password),
         });
         observed = yield* waitForProvisioned(
           label,

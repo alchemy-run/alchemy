@@ -7,7 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
+import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectionParent,
@@ -254,6 +254,29 @@ const genericOf = (
   };
 };
 
+const toApiGeneric = (
+  service: WebhookGenericWebService | undefined,
+): dialogflow.GoogleCloudDialogflowCxV3WebhookGenericWebService | undefined =>
+  service === undefined
+    ? undefined
+    : {
+        ...service,
+        oauthConfig:
+          service.oauthConfig === undefined
+            ? undefined
+            : {
+                ...service.oauthConfig,
+                clientSecret: toRedactedOptional(service.oauthConfig.clientSecret),
+              },
+      };
+
+const toApiDirectory = (
+  config: WebhookServiceDirectoryConfig | undefined,
+): dialogflow.GoogleCloudDialogflowCxV3WebhookServiceDirectoryConfig | undefined =>
+  config === undefined
+    ? undefined
+    : { ...config, genericWebService: toApiGeneric(config.genericWebService) };
+
 const directoryOf = (
   config: dialogflow.GoogleCloudDialogflowCxV3WebhookServiceDirectoryConfig | undefined,
 ): WebhookServiceDirectoryConfig | undefined => {
@@ -383,8 +406,8 @@ export const AgentsWebhookProvider = () =>
         displayName,
         timeout: news.timeout,
         disabled,
-        genericWebService: news.genericWebService,
-        serviceDirectory: news.serviceDirectory,
+        genericWebService: toApiGeneric(news.genericWebService),
+        serviceDirectory: toApiDirectory(news.serviceDirectory),
       };
 
       let current = yield* getByName(output?.name ?? name);

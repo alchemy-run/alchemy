@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -21,7 +22,6 @@ import {
   isEnvironmentOwnedByStack,
   lower,
   matchesDesired,
-  reveal,
 } from "./common.ts";
 
 /** An SMB Azure Files share mounted with the storage account key. */
@@ -175,7 +175,7 @@ const toProperties = (props: EnvironmentStorageProps): app.ManagedEnvironmentSto
       ? undefined
       : {
           accountName: props.azureFile.accountName,
-          accountKey: reveal(props.azureFile.accountKey),
+          accountKey: secret(props.azureFile.accountKey),
           shareName: props.azureFile.shareName,
           accessMode: props.azureFile.accessMode ?? "ReadWrite",
         },

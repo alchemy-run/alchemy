@@ -222,7 +222,7 @@ test(
       HttpClientRequest.post(`https://${ids.hostName}/admin/functions/timer-DailyReport`).pipe(
         HttpClientRequest.setHeader(
           "x-functions-key",
-          Redacted.isRedacted(masterKey) ? Redacted.value(masterKey) : masterKey!,
+          masterKey === undefined ? "" : Redacted.value(masterKey),
         ),
         HttpClientRequest.bodyJsonUnsafe({ input: "" }),
       ),

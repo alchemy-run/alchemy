@@ -31,7 +31,7 @@ const makeDataApiExecutor = Effect.fn(function* (options: {
       executeSql({
         database: options.database,
         user: options.user,
-        password: options.password,
+        password: Redacted.make(options.password),
         sqlStatement,
         instance: options.instance,
       }).pipe(

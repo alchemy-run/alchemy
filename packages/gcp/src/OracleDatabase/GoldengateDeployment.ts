@@ -9,6 +9,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -410,7 +411,7 @@ const toCreateBody = (
     oggData: {
       adminUsername: news.oggData.adminUsername || DEFAULT_ADMIN_USERNAME,
       deployment: alphanumericId(news.oggData.deployment),
-      adminPassword: news.oggData.adminPassword,
+      adminPassword: toRedactedOptional(news.oggData.adminPassword),
       adminPasswordSecretVersion: news.oggData.adminPasswordSecretVersion,
       oggVersion: news.oggData.oggVersion,
     },

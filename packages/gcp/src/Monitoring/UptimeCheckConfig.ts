@@ -8,7 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
+import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -547,7 +547,7 @@ const toApiHttpCheck = (check: HttpCheck | undefined): monitoring.HttpCheck | un
     maskHeaders: check.maskHeaders,
     authInfo: check.authInfo && {
       ...check.authInfo,
-      password: revealOptional(check.authInfo.password),
+      password: toRedactedOptional(check.authInfo.password),
     },
     serviceAgentAuthentication: check.serviceAgentAuthentication,
     contentType: check.contentType,

@@ -4,6 +4,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { ALCHEMY_LABEL_PREFIX, stripInternalLabels } from "../Labels.ts";
 
 export const MAX_NAME_LENGTH = 63;
@@ -240,9 +241,24 @@ export const typeParamsBody = (
 ): agentidentity.AuthProviderTypeParams | undefined => {
   if (params === undefined) return undefined;
   return {
-    threeLeggedOauth: params.threeLeggedOauth,
-    twoLeggedOauth: params.twoLeggedOauth,
-    apiKey: params.apiKey,
+    threeLeggedOauth:
+      params.threeLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.threeLeggedOauth,
+            clientSecret: toRedactedOptional(params.threeLeggedOauth.clientSecret),
+          },
+    twoLeggedOauth:
+      params.twoLeggedOauth === undefined
+        ? undefined
+        : {
+            ...params.twoLeggedOauth,
+            clientSecret: toRedactedOptional(params.twoLeggedOauth.clientSecret),
+          },
+    apiKey:
+      params.apiKey === undefined
+        ? undefined
+        : { ...params.apiKey, apiKey: toRedactedOptional(params.apiKey.apiKey) },
     geAuthProvider: params.geAuthProvider === undefined ? undefined : {},
   };
 };

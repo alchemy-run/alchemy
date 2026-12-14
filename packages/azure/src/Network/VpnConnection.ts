@@ -4,9 +4,10 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { reveal, sameId, secretChanged } from "./common.ts";
+import { sameId, secretChanged } from "./common.ts";
 import { networkProvider, subsetDiffers } from "./generic.ts";
 import { routingConfigurationInput, type HubRoutingConfiguration } from "./virtualHubShared.ts";
 
@@ -146,7 +147,7 @@ export const VpnConnectionProvider = () =>
             name: link.name,
             properties: {
               vpnSiteLink: { id: link.vpnSiteLinkId },
-              sharedKey: reveal(link.sharedKey),
+              sharedKey: secret(link.sharedKey),
               vpnConnectionProtocolType: link.protocol ?? "IKEv2",
               connectionBandwidth: link.bandwidthMbps,
               enableBgp: link.enableBgp ?? false,

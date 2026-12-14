@@ -134,7 +134,7 @@ test.provider(
           properties: {
             azureFile: {
               accountName: "alchemymissing",
-              accountKey: "a2V5",
+              accountKey: Redacted.make("a2V5"),
               shareName: "share",
               accessMode: "ReadOnly",
             },

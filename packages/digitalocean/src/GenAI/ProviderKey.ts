@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
+import { toRedacted } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type ProviderKeyProps = {
@@ -94,15 +95,19 @@ export const ProviderKeyProvider = () =>
       if (Option.isNone(observed) || observed.value === undefined || observed.value.deleted_at) {
         const created =
           news.provider === "openai"
-            ? yield* DO.createGenaiOpenaiApiKey({ name, api_key: apiKey })
-            : yield* DO.createGenaiAnthropicApiKey({ name, api_key: apiKey });
+            ? yield* DO.createGenaiOpenaiApiKey({ name, api_key: toRedacted(news.apiKey) })
+            : yield* DO.createGenaiAnthropicApiKey({ name, api_key: toRedacted(news.apiKey) });
         return { providerKeyId: created.api_key_info.uuid, provider: news.provider, name };
       }
       // The key itself is write-only; a change is seen against the props.
       const changed =
         observed.value.name !== name || olds === undefined || secret(olds.apiKey) !== apiKey;
       if (changed) {
-        const update = { api_key_uuid: observed.value.uuid, name, api_key: apiKey };
+        const update = {
+          api_key_uuid: observed.value.uuid,
+          name,
+          api_key: toRedacted(news.apiKey),
+        };
         yield* news.provider === "openai"
           ? DO.updateGenaiOpenaiApiKey(update)
           : DO.updateGenaiAnthropicApiKey(update);

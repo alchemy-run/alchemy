@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createChildName, fieldsMatch, isServerOwnedByStack, lower } from "./common.ts";
@@ -224,7 +225,15 @@ export const JobStepProvider = () =>
           sql.JobStepsCreateOrUpdate({
             ...jobPath(subscriptionId, scope),
             stepName: name,
-            properties: desired,
+            // The SDK marks the job credential's resource id sensitive.
+            properties: {
+              ...desired,
+              credential: secret(desired.credential),
+              output:
+                desired.output === undefined
+                  ? undefined
+                  : { ...desired.output, credential: secret(desired.output.credential) },
+            },
           }),
         );
       }

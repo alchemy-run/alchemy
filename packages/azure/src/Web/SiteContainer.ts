@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { lower, matchesDesired, reveal, siteWhere } from "./common.ts";
@@ -274,7 +275,7 @@ export const SiteContainerProvider = () =>
         const where = {
           ...siteWhere(subscriptionId, resourceGroup, siteName),
           containerName,
-          properties: { ...desired, passwordSecret: password },
+          properties: { ...desired, passwordSecret: secret(news.passwordSecret) },
         };
         observed =
           slot === undefined

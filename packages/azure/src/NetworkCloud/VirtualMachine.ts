@@ -18,6 +18,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -370,8 +371,8 @@ export const VirtualMachineProvider = () =>
             vmImage: news.vmImage,
             vmImageRepositoryCredentials: news.vmImageRepositoryCredentials,
             networkAttachments: news.networkAttachments,
-            networkDataContent: news.networkDataContent,
-            userDataContent: news.userDataContent,
+            networkDataContent: secret(news.networkDataContent),
+            userDataContent: secret(news.userDataContent),
             placementHints: news.placementHints,
             sshPublicKeys: news.sshPublicKeys,
             bootMethod: news.bootMethod,

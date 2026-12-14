@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import { reveal } from "../internal/Secret.ts";
@@ -241,7 +242,7 @@ export const ClientEncryptionKeyProvider = () =>
                   observed?.properties?.resource?.encryptionAlgorithm ??
                   news.encryptionAlgorithm ??
                   DEFAULT_ALGORITHM,
-                wrappedDataEncryptionKey: news.wrappedDataEncryptionKey,
+                wrappedDataEncryptionKey: Redacted.make(news.wrappedDataEncryptionKey),
                 keyWrapMetadata,
               },
             },

@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -298,7 +299,13 @@ const credentialType = (endpointType: string) =>
 const desiredCredentials = (props: EndpointProps) =>
   props.credentials === undefined
     ? undefined
-    : { type: credentialType(props.endpointType), ...props.credentials };
+    : {
+        type: credentialType(props.endpointType),
+        ...props.credentials,
+        // The SDK marks the password and secret-key Key Vault URIs sensitive.
+        passwordUri: secret(props.credentials.passwordUri),
+        secretKeyUri: secret(props.credentials.secretKeyUri),
+      };
 
 const desiredIdentity = (identity: EndpointIdentity | undefined) =>
   identity === undefined

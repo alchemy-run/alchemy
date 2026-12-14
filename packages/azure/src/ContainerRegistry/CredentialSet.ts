@@ -186,7 +186,8 @@ export const CredentialSetProvider = () =>
         {
           name: "Credential1" as const,
           usernameSecretIdentifier: news.usernameSecretIdentifier,
-          passwordSecretIdentifier: news.passwordSecretIdentifier,
+          // The SDK marks the Key Vault secret URI sensitive.
+          passwordSecretIdentifier: Redacted.make(news.passwordSecretIdentifier),
         },
       ];
       const where = {

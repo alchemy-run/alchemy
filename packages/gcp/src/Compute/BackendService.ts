@@ -13,6 +13,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   hasAlchemyLabels,
@@ -426,7 +427,9 @@ const toIap = (
 const toApiIap = (iap: BackendServiceIapProps): compute.BackendServiceIAP => ({
   enabled: iap.enabled,
   ...(iap.oauth2ClientId !== undefined ? { oauth2ClientId: iap.oauth2ClientId } : {}),
-  ...(iap.oauth2ClientSecret !== undefined ? { oauth2ClientSecret: iap.oauth2ClientSecret } : {}),
+  ...(iap.oauth2ClientSecret !== undefined
+    ? { oauth2ClientSecret: toRedacted(iap.oauth2ClientSecret) }
+    : {}),
 });
 
 const sameIap = Effect.fn(function* (

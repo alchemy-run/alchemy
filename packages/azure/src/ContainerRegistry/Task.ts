@@ -16,6 +16,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -258,7 +259,10 @@ const toAttrs = (
 });
 
 /** The step as sent to ARM (`isSecret` values are never read back). */
-const stepInput = (step: TaskStep) => ({ ...step });
+const stepInput = (step: TaskStep) => ({
+  ...step,
+  contextAccessToken: secret(step.contextAccessToken),
+});
 
 /** The comparable part of the step (secrets and tokens are not returned). */
 const comparableStep = (step: TaskStep) => {

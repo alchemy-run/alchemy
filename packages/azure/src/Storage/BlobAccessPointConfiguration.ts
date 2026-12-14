@@ -18,6 +18,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createStorageChildName } from "./StorageOwnership.ts";
@@ -357,8 +358,8 @@ export const BlobAccessPointConfigurationProvider = () =>
       );
       const auth = {
         authType: "AccessKey",
-        accessKeyId: news.accessKeyId,
-        secretAccessKey: news.secretAccessKey,
+        accessKeyId: secret(news.accessKeyId),
+        secretAccessKey: secret(news.secretAccessKey),
         signingRegion: news.signingRegion,
         hostOverride: news.hostOverride,
       };

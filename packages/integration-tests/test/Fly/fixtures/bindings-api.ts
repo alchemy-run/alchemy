@@ -103,7 +103,7 @@ export default class BindingsApi extends Fly.Service<BindingsApi>()(
           return yield* HttpServerResponse.json({
             ok: true,
             name: got.name,
-            hasValue: typeof got.value === "string" && got.value.length > 0,
+            hasValue: got.value !== undefined && Redacted.value(got.value).length > 0,
           });
         }
 

@@ -230,7 +230,7 @@ export const makeWriteSecretClient = Effect.gen(function* () {
       const where = yield* address.at;
       const bundle = yield* setSecret({
         ...where,
-        value: Redacted.isRedacted(value) ? Redacted.value(value) : value,
+        value: Redacted.isRedacted(value) ? value : Redacted.make(value),
         contentType: options?.contentType,
         tags: options?.tags,
         attributes: attributesOf(options),

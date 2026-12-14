@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import type { ServiceDirectoryConfig } from "./Connection.ts";
@@ -291,7 +292,7 @@ const toCustomOauth = (
 ): developerconnect.CustomOAuthConfig | undefined => {
   if (config === undefined) return undefined;
   return compact({
-    clientSecret: config.clientSecret,
+    clientSecret: toRedactedOptional(config.clientSecret),
     serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
     scmProvider: config.scmProvider,
     hostUri: config.hostUri,

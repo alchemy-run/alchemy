@@ -1,6 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
@@ -58,7 +59,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
     const roundTrip = (add: typeof addVersion, read: typeof access, value: string) =>
       Effect.gen(function* () {
         const payload = btoa(value);
-        const version = yield* add({ payload: { data: payload } });
+        const version = yield* add({ payload: { data: Redacted.make(payload) } });
         const accessed = yield* read({
           version: version.name?.split("/").pop(),
         });

@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import { ALCHEMY_LABEL_PREFIX } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { recoverIfInstanceMissing, waitForSqlOperation } from "./operations.ts";
@@ -435,7 +436,7 @@ const toBody = (
     host: news.host ?? current?.host,
     type,
     password:
-      includePassword && news.password !== undefined ? passwordValue(news.password) : undefined,
+      includePassword && news.password !== undefined ? toRedacted(news.password) : undefined,
     // Echoing the observed roles back is rejected ("Invalid request to
     // update database roles"); send roles only when they are declared.
     databaseRoles: news.databaseRoles,

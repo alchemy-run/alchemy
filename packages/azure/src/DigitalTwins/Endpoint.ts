@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -222,7 +223,7 @@ const toAttrs = (
   createdTime: observed.properties.createdTime ?? undefined,
 });
 
-/** The full PUT body for the endpoint (secrets unwrapped). */
+/** The full PUT body for the endpoint. */
 const desiredProperties = (
   news: EndpointProps,
 ): digitaltwins.DigitalTwinsEndpointResourcePropertiesInput => {
@@ -231,7 +232,7 @@ const desiredProperties = (
   const base = {
     authenticationType,
     deadLetterUri: news.deadLetterUri,
-    deadLetterSecret: secretValue(news.deadLetterSecret),
+    deadLetterSecret: secret(news.deadLetterSecret),
     identity: identityBased ? (news.identity ?? { type: "SystemAssigned" }) : undefined,
   };
   switch (news.endpointType) {
@@ -242,8 +243,8 @@ const desiredProperties = (
         ...base,
         endpointType: "EventGrid",
         TopicEndpoint: news.topicEndpoint,
-        accessKey1: secretValue(news.accessKey1),
-        accessKey2: secretValue(news.accessKey2),
+        accessKey1: secret(news.accessKey1),
+        accessKey2: secret(news.accessKey2),
       } as digitaltwins.EventGridInput;
     case "EventHub":
       return {
@@ -251,8 +252,8 @@ const desiredProperties = (
         endpointType: "EventHub",
         endpointUri: news.endpointUri,
         entityPath: news.entityPath,
-        connectionStringPrimaryKey: secretValue(news.primaryConnectionString),
-        connectionStringSecondaryKey: secretValue(news.secondaryConnectionString),
+        connectionStringPrimaryKey: secret(news.primaryConnectionString),
+        connectionStringSecondaryKey: secret(news.secondaryConnectionString),
       };
     case "ServiceBus":
       return {
@@ -260,8 +261,8 @@ const desiredProperties = (
         endpointType: "ServiceBus",
         endpointUri: news.endpointUri,
         entityPath: news.entityPath,
-        primaryConnectionString: secretValue(news.primaryConnectionString),
-        secondaryConnectionString: secretValue(news.secondaryConnectionString),
+        primaryConnectionString: secret(news.primaryConnectionString),
+        secondaryConnectionString: secret(news.secondaryConnectionString),
       };
   }
 };

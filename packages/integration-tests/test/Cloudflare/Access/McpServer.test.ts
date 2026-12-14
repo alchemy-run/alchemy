@@ -745,7 +745,7 @@ test.provider(
       yield* mcp.updateServer({
         accountId,
         id: initial.serverId,
-        authCredentials: "invalid-credential",
+        authCredentials: Redacted.make("invalid-credential"),
       });
       const failure = yield* mcp
         .syncServer({

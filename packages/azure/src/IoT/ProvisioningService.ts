@@ -19,6 +19,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -395,7 +396,7 @@ const identityMatches = (
 
 const hubsInput = (hubs: ProvisioningServiceIotHub[]): dps.IotHubDefinitionDescriptionInput[] =>
   hubs.map((hub) => ({
-    connectionString: reveal(hub.connectionString),
+    connectionString: secret(hub.connectionString),
     hostName: hub.connectionString === undefined ? hub.hostName : undefined,
     location: hub.location,
     applyAllocationPolicy: hub.applyAllocationPolicy,

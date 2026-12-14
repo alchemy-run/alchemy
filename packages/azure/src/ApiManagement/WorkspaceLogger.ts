@@ -2,10 +2,11 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, sameName } from "./Common.ts";
-import { entityLifecycle, sameSecrets, reveal } from "./Entity.ts";
+import { entityLifecycle, sameSecrets } from "./Entity.ts";
 import type { Logger, LoggerProps } from "./Logger.ts";
 
 export interface WorkspaceLoggerProps extends LoggerProps {
@@ -114,7 +115,7 @@ export const WorkspaceLoggerProvider = () =>
               news.credentials === undefined
                 ? undefined
                 : Object.fromEntries(
-                    Object.entries(news.credentials).map(([k, v]) => [k, reveal(v)]),
+                    Object.entries(news.credentials).map(([k, v]) => [k, secret(v)]),
                   ),
             isBuffered: news.isBuffered ?? true,
             resourceId: news.resourceId,

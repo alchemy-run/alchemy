@@ -12,6 +12,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -20,7 +21,6 @@ import {
   isConnectedEnvironmentOwnedByStack,
   lower,
   matchesDesired,
-  reveal,
 } from "./common.ts";
 import type { EnvironmentStorageAzureFile } from "./EnvironmentStorage.ts";
 
@@ -121,7 +121,7 @@ const toProperties = (
 ): app.ConnectedEnvironmentStoragePropertiesInput => ({
   azureFile: {
     accountName: props.azureFile.accountName,
-    accountKey: reveal(props.azureFile.accountKey),
+    accountKey: secret(props.azureFile.accountKey),
     shareName: props.azureFile.shareName,
     accessMode: props.azureFile.accessMode ?? "ReadWrite",
   },

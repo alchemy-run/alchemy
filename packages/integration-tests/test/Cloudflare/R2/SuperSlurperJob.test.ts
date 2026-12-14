@@ -124,8 +124,10 @@ test.provider(
       expect(missing._tag).toBe("SuperSlurperJobOperationFailed");
       expect(missing.message).toBe("Internal Server Error");
       const invalidSecret = {
-        accessKeyId: "00000000000000000000000000000000",
-        secretAccessKey: "0000000000000000000000000000000000000000000000000000000000000000",
+        accessKeyId: Redacted.make("00000000000000000000000000000000"),
+        secretAccessKey: Redacted.make(
+          "0000000000000000000000000000000000000000000000000000000000000000",
+        ),
       };
       const rejected = yield* r2
         .createSuperSlurperJob({

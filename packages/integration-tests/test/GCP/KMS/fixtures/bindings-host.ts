@@ -1,6 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 import { KEY_RING_ID, kmsTestId } from "../common.ts";
@@ -54,7 +55,7 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
     return {
       fetch: serveProbes({
         roundTrip: Effect.gen(function* () {
-          const encrypted = yield* encrypt({ plaintext });
+          const encrypted = yield* encrypt({ plaintext: Redacted.make(plaintext) });
           const decrypted = yield* decrypt({ ciphertext: encrypted.ciphertext });
           return {
             plaintext,

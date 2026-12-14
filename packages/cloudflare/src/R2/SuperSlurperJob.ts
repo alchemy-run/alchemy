@@ -382,8 +382,8 @@ const attributes = (
 });
 
 const credentialsRequest = (secret: SuperSlurperCredentials) => ({
-  accessKeyId: Redacted.value(secret.accessKeyId),
-  secretAccessKey: Redacted.value(secret.secretAccessKey),
+  accessKeyId: secret.accessKeyId,
+  secretAccessKey: secret.secretAccessKey,
 });
 
 const sourceRequest = (source: SuperSlurperSource): r2.SourceJobSchema =>
@@ -392,7 +392,7 @@ const sourceRequest = (source: SuperSlurperSource): r2.SourceJobSchema =>
         ...source,
         secret: {
           clientEmail: Redacted.value(source.secret.clientEmail),
-          privateKey: Redacted.value(source.secret.privateKey),
+          privateKey: source.secret.privateKey,
         },
       }
     : { ...source, secret: credentialsRequest(source.secret) };

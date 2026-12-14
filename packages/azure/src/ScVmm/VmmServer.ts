@@ -21,6 +21,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -262,7 +263,7 @@ export const VmmServerProvider = () =>
             credentials:
               news.username === undefined && news.password === undefined
                 ? undefined
-                : { username: news.username, password: news.password },
+                : { username: news.username, password: secret(news.password) },
           },
         });
         observed = yield* settle;

@@ -145,5 +145,7 @@ export const makeKmsAuth = (
   },
 });
 
-export const unwrapSecretValue = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
+/** A secret the caller passed as a plain string or already redacted, as `Redacted`. */
+export const toSecretValue = (
+  value: Redacted.Redacted<string> | string,
+): Redacted.Redacted<string> => (Redacted.isRedacted(value) ? value : Redacted.make(value));

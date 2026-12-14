@@ -537,10 +537,8 @@ const mutableBody = (news: McpServerProps, name: string) => ({
     : {}),
   ...(news.updatedTools !== undefined ? { updatedTools: news.updatedTools } : {}),
   ...(news.updatedPrompts !== undefined ? { updatedPrompts: news.updatedPrompts } : {}),
-  ...(news.authCredentials !== undefined
-    ? { authCredentials: Redacted.value(news.authCredentials) }
-    : {}),
-  ...(news.clientSecret !== undefined ? { clientSecret: Redacted.value(news.clientSecret) } : {}),
+  ...(news.authCredentials !== undefined ? { authCredentials: news.authCredentials } : {}),
+  ...(news.clientSecret !== undefined ? { clientSecret: news.clientSecret } : {}),
 });
 
 /**

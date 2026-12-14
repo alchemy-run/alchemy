@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { DEFAULT_BOT_LOCATION, isSubset, reveal, sameArm } from "./Common.ts";
@@ -379,7 +380,7 @@ export const BotProvider = () =>
             msaAppId: news.msaAppId,
             msaAppTenantId,
             msaAppMSIResourceId: news.msaAppMSIResourceId,
-            developerAppInsightsApiKey: appInsightsApiKey,
+            developerAppInsightsApiKey: secret(news.developerAppInsightsApiKey),
             luisKey,
           },
         });
@@ -393,7 +394,7 @@ export const BotProvider = () =>
           }
         }
         if (appInsightsApiKey !== reveal(olds?.developerAppInsightsApiKey)) {
-          delta.developerAppInsightsApiKey = appInsightsApiKey;
+          delta.developerAppInsightsApiKey = secret(news.developerAppInsightsApiKey);
         }
         if (luisKey !== reveal(olds?.luisKey)) delta.luisKey = luisKey;
         const skuChanged = observed.sku?.name !== sku;

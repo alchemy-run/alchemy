@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -28,7 +29,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -203,9 +203,9 @@ const toProperties = (props: SessionPoolProps): app.SessionPoolPropertiesInput =
   scaleConfiguration: props.scaleConfiguration,
   dynamicPoolConfiguration: props.dynamicPoolConfiguration,
   customContainerTemplate: props.customContainerTemplate,
-  secrets: props.secrets?.map((secret) => ({
-    name: secret.name,
-    value: reveal(secret.value),
+  secrets: props.secrets?.map((entry) => ({
+    name: entry.name,
+    value: secret(entry.value),
   })),
   sessionNetworkConfiguration:
     props.sessionNetworkStatus === undefined ? undefined : { status: props.sessionNetworkStatus },

@@ -3,6 +3,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { subsetMatches } from "./Common.ts";
@@ -143,7 +144,7 @@ const desiredOf = (news: IdentityProviderProps) => ({
   signupPolicyName: news.signupPolicyName,
   signinPolicyName: news.signinPolicyName,
   profileEditingPolicyName: news.profileEditingPolicyName,
-  passwordResetPolicyName: news.passwordResetPolicyName,
+  passwordResetPolicyName: secret(news.passwordResetPolicyName),
   clientLibrary: news.clientLibrary,
 });
 

@@ -427,8 +427,8 @@ const toRequestDestination = (accountId: string, destination: LegacyPipelineDest
   batch: destination.batch ?? {},
   compression: { type: destination.compression },
   credentials: {
-    accessKeyId: Redacted.value(destination.credentials.accessKeyId),
-    secretAccessKey: Redacted.value(destination.credentials.secretAccessKey),
+    accessKeyId: destination.credentials.accessKeyId,
+    secretAccessKey: destination.credentials.secretAccessKey,
     endpoint: destination.credentials.endpoint ?? `https://${accountId}.r2.cloudflarestorage.com`,
   },
   path: {

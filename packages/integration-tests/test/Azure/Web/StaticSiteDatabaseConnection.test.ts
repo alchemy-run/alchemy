@@ -152,7 +152,7 @@ test.provider(
           properties: {
             resourceId: `/subscriptions/${subscriptionId}/resourceGroups/${group.resourceGroupName}/providers/Microsoft.Sql/servers/probe/databases/probe`,
             region: "centralus",
-            connectionString: connectionString("probe", "probe", 30),
+            connectionString: Redacted.make(connectionString("probe", "probe", 30)),
           },
         })
         .pipe(Effect.flip);

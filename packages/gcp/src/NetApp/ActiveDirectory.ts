@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -390,7 +391,7 @@ export const ActiveDirectoryProvider = () =>
         dns: news.dns,
         netBiosPrefix: news.netBiosPrefix,
         username: news.username,
-        password: news.password,
+        password: toRedactedOptional(news.password),
         site: news.site,
         organizationalUnit: news.organizationalUnit,
         administrators: news.administrators,

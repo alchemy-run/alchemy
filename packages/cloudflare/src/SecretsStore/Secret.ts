@@ -217,7 +217,7 @@ export const SecretProviderLive = () =>
               {
                 name,
                 scopes,
-                value: Redacted.value(news.value),
+                value: news.value,
                 comment: news.comment,
               },
             ],
@@ -261,7 +261,7 @@ export const SecretProviderLive = () =>
         secretId: observed.id,
         scopes,
         comment: news.comment,
-        value: Redacted.value(news.value),
+        value: news.value,
       });
       const status = yield* waitForSecretActive(
         { accountId, storeId, secretId: observed.id },

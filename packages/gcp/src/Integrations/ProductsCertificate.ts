@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -271,7 +272,11 @@ export const ProductsCertificateProvider = () =>
             displayName,
             description,
             requestorId: news.requestorId,
-            rawCertificate: news.rawCertificate,
+            rawCertificate: news.rawCertificate && {
+              ...news.rawCertificate,
+              encryptedPrivateKey: toRedactedOptional(news.rawCertificate.encryptedPrivateKey),
+              passphrase: toRedactedOptional(news.rawCertificate.passphrase),
+            },
           })
           .pipe(Effect.catchTag("Conflict", () => findOwned(parent, id)));
         current = created ?? (yield* findOwned(parent, id));

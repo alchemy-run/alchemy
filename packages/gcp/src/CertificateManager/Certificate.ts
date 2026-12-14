@@ -11,6 +11,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -521,7 +522,7 @@ const toCreateBody = (
   const material = selfManagedOf(news);
   body.selfManaged = {
     pemCertificate: material.pemCertificate,
-    pemPrivateKey: material.pemPrivateKey,
+    pemPrivateKey: toRedactedOptional(material.pemPrivateKey),
   };
   return body;
 };

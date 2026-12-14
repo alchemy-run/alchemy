@@ -524,7 +524,7 @@ const putSecret = (appName: string, name: string, value: string) =>
     .createSecret({
       app_name: appName,
       secret_name: name,
-      value,
+      value: Redacted.make(value),
     })
     .pipe(
       Effect.map(secretVersion),
@@ -532,7 +532,7 @@ const putSecret = (appName: string, name: string, value: string) =>
         machines
           .updateSecrets({
             app_name: appName,
-            values: { [name]: value },
+            values: { [name]: Redacted.make(value) },
           })
           .pipe(Effect.map(secretVersion)),
       ),

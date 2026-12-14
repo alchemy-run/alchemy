@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
+import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type McpServerProps = {
@@ -108,7 +109,7 @@ export const McpServerProvider = () =>
       const observed = yield* observe(serverRef);
       let server: ApiMcpServer;
       if (Option.isNone(observed)) {
-        const apiKey = secretText(news.apiKey);
+        const apiKey = toRedactedOrUndefined(news.apiKey);
         const created = yield* DO.createMcpServer({
           serverRef,
           endpoint: news.endpoint,

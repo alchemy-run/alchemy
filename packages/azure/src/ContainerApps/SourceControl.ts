@@ -13,15 +13,10 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import {
-  fingerprint,
-  isContainerAppOwnedByStack,
-  lower,
-  matchesDesired,
-  reveal,
-} from "./common.ts";
+import { fingerprint, isContainerAppOwnedByStack, lower, matchesDesired } from "./common.ts";
 
 /** The source control of a container app is a singleton named `current`. */
 const SOURCE_CONTROL_NAME = "current";
@@ -182,16 +177,19 @@ const toProperties = (props: SourceControlProps): app.SourceControlProperties =>
                 ? undefined
                 : {
                     ...gh.registryInfo,
-                    registryPassword: reveal(gh.registryInfo.registryPassword),
+                    registryPassword: secret(gh.registryInfo.registryPassword),
                   },
             azureCredentials:
               gh.azureCredentials === undefined
                 ? undefined
                 : {
                     ...gh.azureCredentials,
-                    clientSecret: reveal(gh.azureCredentials.clientSecret),
+                    // The SDK marks the client and tenant ids sensitive too.
+                    clientId: secret(gh.azureCredentials.clientId),
+                    tenantId: secret(gh.azureCredentials.tenantId),
+                    clientSecret: secret(gh.azureCredentials.clientSecret),
                   },
-            githubPersonalAccessToken: reveal(gh.githubPersonalAccessToken),
+            githubPersonalAccessToken: secret(gh.githubPersonalAccessToken),
           },
   };
 };

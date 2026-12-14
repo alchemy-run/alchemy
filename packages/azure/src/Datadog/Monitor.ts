@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { canonicalJson, getMonitor, sameName } from "./common.ts";
@@ -386,6 +387,10 @@ export const MonitorProvider = () =>
             userInfo: news.userInfo,
             datadogOrganizationProperties: {
               ...org,
+              linkingAuthCode: news.organization?.linkingAuthCode,
+              linkingClientId: secret(news.organization?.linkingClientId),
+              apiKey: news.organization?.apiKey,
+              applicationKey: news.organization?.applicationKey,
               cspm: news.cspm,
               resourceCollection: news.resourceCollection,
             },

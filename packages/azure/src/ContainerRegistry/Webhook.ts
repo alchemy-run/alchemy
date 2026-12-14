@@ -17,6 +17,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createRegistryName, getRegistry, normalizeLocation, sameName, sameSet } from "./Common.ts";
@@ -143,6 +144,9 @@ const reveal = (value: string | Redacted.Redacted<string>) =>
 const revealHeaders = (headers: Record<string, string | Redacted.Redacted<string>> | undefined) =>
   Object.fromEntries(Object.entries(headers ?? {}).map(([key, value]) => [key, reveal(value)]));
 
+const redactHeaders = (headers: Record<string, string | Redacted.Redacted<string>> | undefined) =>
+  Object.fromEntries(Object.entries(headers ?? {}).map(([key, value]) => [key, secret(value)]));
+
 const sameHeaders = (
   observed: Record<string, string | undefined> | undefined,
   desired: Record<string, string>,
@@ -252,8 +256,8 @@ export const WebhookProvider = () =>
           location: location ?? "",
           tags,
           properties: {
-            serviceUri,
-            customHeaders,
+            serviceUri: secret(news.serviceUri),
+            customHeaders: redactHeaders(news.customHeaders),
             actions: news.actions,
             scope,
             status,
@@ -266,9 +270,9 @@ export const WebhookProvider = () =>
         const callback = yield* containerregistry.GetWebhookCallbackConfig(where);
         const props = observed.properties;
         const changed: containerregistry.WebhookPropertiesUpdateParameters = {};
-        if (callback.serviceUri !== serviceUri) changed.serviceUri = serviceUri;
+        if (callback.serviceUri !== serviceUri) changed.serviceUri = secret(news.serviceUri);
         if (!sameHeaders(callback.customHeaders, customHeaders)) {
-          changed.customHeaders = customHeaders;
+          changed.customHeaders = redactHeaders(news.customHeaders);
         }
         if (!sameSet(props?.actions, news.actions)) {
           changed.actions = news.actions;

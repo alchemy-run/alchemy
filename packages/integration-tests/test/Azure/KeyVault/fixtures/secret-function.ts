@@ -141,10 +141,13 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
 
           case "/set":
             return yield* respond(
-              Effect.map(setSecret({ value, contentType: "text/plain" }), (bundle) => ({
-                version: versionOf(bundle.id),
-                contentType: bundle.contentType,
-              })),
+              Effect.map(
+                setSecret({ value: Redacted.make(value), contentType: "text/plain" }),
+                (bundle) => ({
+                  version: versionOf(bundle.id),
+                  contentType: bundle.contentType,
+                }),
+              ),
             );
           case "/update":
             return yield* respond(
@@ -234,7 +237,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
             return yield* respond(
               Effect.gen(function* () {
                 const blob = yield* request.text;
-                const bundle = yield* restore({ value: blob });
+                const bundle = yield* restore({ value: Redacted.make(blob) });
                 return { name: nameOf(bundle.id) };
               }),
             );

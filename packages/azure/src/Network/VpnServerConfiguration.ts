@@ -3,9 +3,10 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import type * as Redacted from "effect/Redacted";
 import { collectAll, orUndefinedIfNotFound, userTags } from "../Arm.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { reveal, secretChanged } from "./common.ts";
+import { secretChanged } from "./common.ts";
 import { idsOf, networkProvider, subsetDiffers } from "./generic.ts";
 
 /** A certificate trusted (or revoked) for point-to-site clients. */
@@ -158,7 +159,7 @@ export const VpnServerConfigurationProvider = () =>
           vpnClientRootCertificates: news.vpnClientRootCertificates ?? [],
           vpnClientRevokedCertificates: news.vpnClientRevokedCertificates ?? [],
           radiusServerAddress: news.radiusServerAddress,
-          radiusServerSecret: reveal(news.radiusServerSecret),
+          radiusServerSecret: secret(news.radiusServerSecret),
           aadAuthenticationParameters: news.aad && {
             aadTenant: news.aad.tenant,
             aadAudience: news.aad.audience,

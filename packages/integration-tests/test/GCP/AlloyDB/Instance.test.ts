@@ -6,6 +6,7 @@ import * as alloydb from "@distilled.cloud/gcp/alloydb_v1";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { interruptDestroy } from "../../interruptDestroy.ts";
@@ -166,7 +167,7 @@ const appliedMigrations = (instance: string) =>
     .executeSqlProjectsLocationsClustersInstances({
       database: "postgres",
       user: "postgres",
-      password: MIGRATIONS_PASSWORD,
+      password: Redacted.make(MIGRATIONS_PASSWORD),
       sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
       instance,
     })

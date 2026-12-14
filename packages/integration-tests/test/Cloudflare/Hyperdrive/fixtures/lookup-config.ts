@@ -21,7 +21,7 @@ export const outOfBandConfig = (accountId: string, name: string, origin: PublicO
           port: origin.port ?? 5432,
           database: origin.database,
           user: origin.user,
-          password: Redacted.value(origin.password),
+          password: origin.password,
         },
       })
       .pipe(

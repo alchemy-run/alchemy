@@ -307,18 +307,21 @@ export const ConfigurationGroupValueProvider = () =>
             location: observed?.location ?? location,
             tags,
             properties: {
-              configurationType,
               configurationGroupSchemaResourceReference: {
                 idType: "Open",
                 id: news.configurationGroupSchemaId,
               },
-              ...(configurationType === "Secret"
+              ...(secret !== undefined
                 ? {
+                    configurationType: "Secret" as const,
                     secretConfigurationValue: Redacted.isRedacted(secret)
-                      ? Redacted.value(secret)
-                      : secret,
+                      ? secret
+                      : Redacted.make(secret),
                   }
-                : { configurationValue: news.configurationValue ?? "{}" }),
+                : {
+                    configurationType: "Open" as const,
+                    configurationValue: news.configurationValue ?? "{}",
+                  }),
             },
           }),
         );

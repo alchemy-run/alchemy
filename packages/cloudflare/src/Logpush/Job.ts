@@ -9,7 +9,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import { listAllZones } from "../Zone/lookup.ts";
 
@@ -396,7 +395,9 @@ export const JobProvider = () =>
         zoneId: (news.zoneId as string | undefined) ?? undefined,
       };
       const name = yield* createJobName(id, news.name);
-      const destinationConf = revealDestination(news.destinationConf);
+      const destinationConf = Redacted.isRedacted(news.destinationConf)
+        ? news.destinationConf
+        : Redacted.make(news.destinationConf);
       const body = buildMutableBody(news, name, destinationConf);
 
       // 1. Observe — by cached id first, falling back to a list scan by
@@ -441,7 +442,7 @@ export const JobProvider = () =>
       }
       return {
         ...attrs,
-        destinationConf: Redacted.make(destinationConf),
+        destinationConf,
         name: attrs.name || name,
       };
     }),
@@ -503,7 +504,7 @@ const findByName = (scope: Scope, name: string, dataset: Dataset | undefined) =>
  * The mutable body shared by create and update (PUT) requests.
  */
 interface JobMutableBody {
-  destinationConf: string;
+  destinationConf: Redacted.Redacted<string>;
   enabled: boolean;
   filter: string | undefined;
   kind: "" | "edge" | undefined;
@@ -512,7 +513,7 @@ interface JobMutableBody {
   maxUploadRecords: number | undefined;
   name: string;
   outputOptions: OutputOptions | undefined;
-  ownershipChallenge: string | undefined;
+  ownershipChallenge: Redacted.Redacted<string> | undefined;
 }
 
 const revealDestination = (value: string | Redacted.Redacted<string>): string =>
@@ -521,7 +522,7 @@ const revealDestination = (value: string | Redacted.Redacted<string>): string =>
 const buildMutableBody = (
   news: JobProps,
   name: string,
-  destinationConf: string,
+  destinationConf: Redacted.Redacted<string>,
 ): JobMutableBody => ({
   destinationConf,
   enabled: news.enabled ?? false,
@@ -532,7 +533,8 @@ const buildMutableBody = (
   maxUploadRecords: news.maxUploadRecords,
   name,
   outputOptions: news.outputOptions,
-  ownershipChallenge: news.ownershipChallenge,
+  ownershipChallenge:
+    news.ownershipChallenge === undefined ? undefined : Redacted.make(news.ownershipChallenge),
 });
 
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
@@ -648,7 +650,7 @@ const toAttributes = (
     zoneId: scope.zoneId,
     name: observed.name ?? "",
     dataset: observed.dataset,
-    destinationConf: toRedacted(observed.destinationConf),
+    destinationConf: observed.destinationConf,
     enabled: observed.enabled ?? false,
     kind: observed.kind ?? "",
     errorMessage: undef(observed.errorMessage),

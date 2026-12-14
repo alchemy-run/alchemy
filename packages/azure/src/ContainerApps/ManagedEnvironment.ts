@@ -20,6 +20,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -29,7 +30,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   toIdentity,
   type ContainerAppsIdentity,
@@ -449,7 +449,7 @@ const mutableProperties = (
               ? undefined
               : {
                   customerId: props.appLogsConfiguration.logAnalyticsConfiguration.customerId,
-                  sharedKey: reveal(props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey),
+                  sharedKey: secret(props.appLogsConfiguration.logAnalyticsConfiguration.sharedKey),
                 },
         },
   peerAuthentication:

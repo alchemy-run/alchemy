@@ -1,6 +1,7 @@
 import type * as aci from "@distilled.cloud/azure/containerinstance";
 import type * as Redacted from "effect/Redacted";
-import { createContainerAppsName, reveal } from "../ContainerApps/common.ts";
+import { createContainerAppsName } from "../ContainerApps/common.ts";
+import { secret } from "../internal/Secret.ts";
 
 export {
   fingerprint,
@@ -146,7 +147,7 @@ export const identityMatches = (
 /** Placeholder for a secure env value, which Azure never echoes back. */
 const SECURE = "<secure>";
 
-/** The wire shape of containers (secure values revealed). */
+/** The wire shape of containers. */
 export const toContainers = (
   containers: ReadonlyArray<ContainerInstanceContainer>,
 ): aci.ContainerInput[] =>
@@ -163,7 +164,7 @@ export const toContainers = (
         })),
         ...Object.entries(c.secureEnvironment ?? {}).map(([name, value]) => ({
           name,
-          secureValue: reveal(value),
+          secureValue: secret(value),
         })),
       ],
       resources: {
@@ -245,18 +246,18 @@ export interface ContainerInstanceLogAnalytics {
   logType?: aci.LogAnalyticsLogType;
 }
 
-/** The wire shape of registry credentials (passwords revealed). */
+/** The wire shape of registry credentials. */
 export const toRegistryCredentials = (
   credentials: ReadonlyArray<ContainerInstanceRegistryCredential> | undefined,
 ): aci.ImageRegistryCredential[] | undefined =>
   credentials?.map((c) => ({
     server: c.server,
     username: c.username,
-    password: reveal(c.password),
+    password: secret(c.password),
     identity: c.identity,
   }));
 
-/** The wire shape of Log Analytics diagnostics (key revealed). */
+/** The wire shape of Log Analytics diagnostics. */
 export const toDiagnostics = (
   logAnalytics: ContainerInstanceLogAnalytics | undefined,
 ): aci.ContainerGroupDiagnostics | undefined =>
@@ -265,7 +266,7 @@ export const toDiagnostics = (
     : {
         logAnalytics: {
           workspaceId: logAnalytics.workspaceId,
-          workspaceKey: reveal(logAnalytics.workspaceKey) ?? "",
+          workspaceKey: secret(logAnalytics.workspaceKey),
           logType: logAnalytics.logType,
         },
       };

@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
@@ -774,7 +775,13 @@ const toCreateBody = (
     body.secondaryConfig = news.secondaryConfig;
   }
   if (news.initialUser !== undefined) {
-    body.initialUser = news.initialUser;
+    body.initialUser = {
+      ...news.initialUser,
+      password:
+        news.initialUser.password === undefined
+          ? undefined
+          : Redacted.make(news.initialUser.password),
+    };
   }
   if (news.automatedBackupPolicy !== undefined) {
     body.automatedBackupPolicy = news.automatedBackupPolicy;

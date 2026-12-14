@@ -1,5 +1,6 @@
 import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as GCPBindings from "../GCPBindings.ts";
 import { grantFor, type BindingIam } from "../HttpBinding.ts";
 import { revealOptional } from "../internal/SdkSecret.ts";
@@ -63,10 +64,12 @@ export const makeSecretHelpers = Effect.gen(function* () {
     addVersion: (value) =>
       Effect.gen(function* () {
         const data = yield* Effect.sync(() =>
-          (typeof value === "string"
-            ? Buffer.from(value, "utf8")
-            : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-          ).toString("base64"),
+          Redacted.make(
+            (typeof value === "string"
+              ? Buffer.from(value, "utf8")
+              : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+            ).toString("base64"),
+          ),
         );
         const version = yield* addVersion({ payload: { data }, parent: yield* secretName });
         return version.name ?? "";

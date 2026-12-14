@@ -10,6 +10,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
+import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -315,10 +316,10 @@ const toBody = (
     description,
     type: "SELF_MANAGED",
     certificate: material.certificate,
-    privateKey: material.privateKey,
+    privateKey: toRedactedOptional(material.privateKey),
     selfManaged: {
       certificate: material.certificate,
-      privateKey: material.privateKey,
+      privateKey: toRedactedOptional(material.privateKey),
     },
   };
 };

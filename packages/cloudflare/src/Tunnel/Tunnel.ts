@@ -264,7 +264,7 @@ export const TunnelProvider = () =>
       // resource if the generator's output for this id ever drifts.
       const name = yield* createTunnelName(id, news.name ?? output?.tunnelName);
       const configSrc = news.configSrc ?? output?.configSrc ?? "cloudflare";
-      const tunnelSecret = news.tunnelSecret ? Redacted.value(news.tunnelSecret) : undefined;
+      const tunnelSecret = news.tunnelSecret;
       const acct = output?.accountId ?? accountId;
 
       // Observe — re-fetch the cached tunnel; fall back to a name

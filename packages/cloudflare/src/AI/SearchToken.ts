@@ -182,7 +182,7 @@ export const SearchTokenProvider = () =>
       const body = {
         name,
         cfApiId: news.cfApiId as string,
-        cfApiKey: Redacted.value(news.cfApiKey as Redacted.Redacted<string>),
+        cfApiKey: news.cfApiKey as Redacted.Redacted<string>,
         // Cloudflare defaults an omitted `legacy` to `true`, and legacy
         // (account-level instance) tokens cannot be managed via the per-token
         // routes — GET/DELETE `/ai-search/tokens/{id}` return 401, so they can
@@ -210,7 +210,7 @@ export const SearchTokenProvider = () =>
         olds === undefined ||
         olds.cfApiKey === undefined ||
         !isResolved(olds.cfApiKey) ||
-        Redacted.value(olds.cfApiKey) !== body.cfApiKey;
+        Redacted.value(olds.cfApiKey) !== Redacted.value(body.cfApiKey);
       const dirty =
         keyRotated ||
         observed.name !== name ||

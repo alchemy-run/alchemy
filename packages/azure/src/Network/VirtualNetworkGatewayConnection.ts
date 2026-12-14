@@ -3,6 +3,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound, userTags } from "../Arm.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { reveal, sameId, secretChanged } from "./common.ts";
@@ -166,7 +167,7 @@ export const VirtualNetworkGatewayConnectionProvider = () =>
               ? undefined
               : { id: news.expressRouteCircuitId },
           authorizationKey: reveal(news.authorizationKey),
-          sharedKey: reveal(news.sharedKey),
+          sharedKey: secret(news.sharedKey),
           connectionProtocol:
             news.connectionType === "ExpressRoute"
               ? undefined

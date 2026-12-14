@@ -3,6 +3,7 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { subsetMatches } from "./Common.ts";
@@ -180,7 +181,7 @@ const desiredProperties = (news: PortalConfigProps): apim.PortalConfigProperties
   delegation: {
     ...defaults.delegation,
     ...news.delegation,
-    validationKey: reveal(news.delegation?.validationKey),
+    validationKey: secret(news.delegation?.validationKey),
   },
   cors: { ...defaults.cors, ...news.cors },
   csp: { ...defaults.csp, ...news.csp },

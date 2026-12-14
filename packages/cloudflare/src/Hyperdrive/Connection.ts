@@ -562,9 +562,6 @@ const findByName = (name: string) =>
 
 export const defaultPort = (scheme: Scheme): number => (scheme === "mysql" ? 3306 : 5432);
 
-const unwrap = (v: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
 const toRequestBody = (props: Props) => ({
   origin: toRequestOrigin(props.origin),
   caching: props.caching,
@@ -711,16 +708,15 @@ const isInSync = (
 };
 
 /**
- * Build the request body shape that the distilled `createConfig`/`updateConfig`
- * methods accept. Secrets are unwrapped here because the distilled TS types
- * declare `password`/`access_client_secret` as plain strings even though the
- * runtime schema also accepts `Redacted<string>`.
+ * Build the request body shape that the distilled `createHyperdrive`/
+ * `replaceHyperdrive` methods accept. The SDK types `accessClientId` as a
+ * plain string, so it is revealed here; the secrets stay `Redacted`.
  */
 const toRequestOrigin = (origin: Origin) => {
   if ("serviceId" in origin) {
     return {
       database: origin.database,
-      password: unwrap(origin.password),
+      password: origin.password,
       scheme: origin.scheme,
       serviceId: origin.serviceId,
       user: origin.user,
@@ -728,11 +724,11 @@ const toRequestOrigin = (origin: Origin) => {
   }
   if ("accessClientId" in origin) {
     return {
-      accessClientId: unwrap(origin.accessClientId),
-      accessClientSecret: unwrap(origin.accessClientSecret),
+      accessClientId: Redacted.value(origin.accessClientId),
+      accessClientSecret: origin.accessClientSecret,
       database: origin.database,
       host: origin.host,
-      password: unwrap(origin.password),
+      password: origin.password,
       scheme: origin.scheme,
       user: origin.user,
     };
@@ -740,7 +736,7 @@ const toRequestOrigin = (origin: Origin) => {
   return {
     database: origin.database,
     host: origin.host,
-    password: unwrap(origin.password),
+    password: origin.password,
     port: origin.port ?? defaultPort(origin.scheme),
     scheme: origin.scheme,
     user: origin.user,

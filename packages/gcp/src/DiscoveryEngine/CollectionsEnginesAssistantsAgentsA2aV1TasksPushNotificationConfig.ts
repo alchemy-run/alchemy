@@ -6,7 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
+import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import { lastSegment, parentBefore, parseResourceName, toResourceId } from "./internal.ts";
 
@@ -174,7 +174,7 @@ export const CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigP
     reconcile: Effect.fn(function* ({ id, news, output }) {
       const env = yield* GcpEnvironment.current;
       const configId = yield* toResourceId(id, news.configId, output?.configId);
-      const token = news.token;
+      const token = toRedactedOptional(news.token);
       const fallbackName = output?.name ?? resourceName(news.parent, configId);
 
       let current = yield* getByName(news.tenant, fallbackName);
@@ -192,7 +192,7 @@ export const CollectionsEnginesAssistantsAgentsA2aV1TasksPushNotificationConfigP
                   news.schemes !== undefined || news.credentials !== undefined
                     ? {
                         schemes: news.schemes,
-                        credentials: news.credentials,
+                        credentials: toRedactedOptional(news.credentials),
                       }
                     : undefined,
               },

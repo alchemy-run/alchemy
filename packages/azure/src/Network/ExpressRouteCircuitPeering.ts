@@ -4,9 +4,10 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { ref, reveal, secretChanged, waitNetworkProvisionedSlow } from "./common.ts";
+import { ref, secretChanged, waitNetworkProvisionedSlow } from "./common.ts";
 import { networkProvider, subsetDiffers, type NetworkPath } from "./generic.ts";
 
 /** Microsoft peering settings: the public prefixes and ASN you advertise. */
@@ -185,7 +186,7 @@ export const ExpressRouteCircuitPeeringProvider = () => {
         primaryPeerAddressPrefix: news.primaryPeerAddressPrefix,
         secondaryPeerAddressPrefix: news.secondaryPeerAddressPrefix,
         vlanId: news.vlanId,
-        sharedKey: reveal(news.sharedKey),
+        sharedKey: secret(news.sharedKey),
         microsoftPeeringConfig: microsoftConfig(news.microsoftPeering),
         routeFilter: ref(news.routeFilterId),
         ipv6PeeringConfig: news.ipv6 && {

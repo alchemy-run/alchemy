@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as hci from "@distilled.cloud/azure/azurestackhci";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
 import {
   customLocationId,
@@ -115,7 +116,7 @@ test.provider(
           },
           properties: {
             osType: "Linux",
-            imagePath: "https://example.invalid/probe.vhdx",
+            imagePath: Redacted.make("https://example.invalid/probe.vhdx"),
           },
         })
         .pipe(Effect.flip);

@@ -2,6 +2,7 @@ import * as network from "@distilled.cloud/azure/network";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import { collectAll, orUndefinedIfNotFound, userTags } from "../Arm.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { sameSet } from "./common.ts";
@@ -152,7 +153,7 @@ export const AuthenticationPolicyProvider = () =>
             clientId: news.clientId,
             jwksUri: news.jwksUri,
             audience: news.audience,
-            clientSecret: news.clientSecretUrl,
+            clientSecret: secret(news.clientSecretUrl),
             scope: news.scopes,
             sessionTimeout:
               news.sessionTimeoutSeconds === undefined

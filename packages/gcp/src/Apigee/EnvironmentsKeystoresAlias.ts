@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -397,7 +398,7 @@ export const EnvironmentsKeystoresAliasProvider = () =>
             format: news.format ?? DEFAULT_FORMAT,
             ignoreNewlineValidation: news.ignoreNewlineValidation,
             ignoreExpiryValidation: news.ignoreExpiryValidation,
-            _password: news.password,
+            _password: news.password === undefined ? undefined : Redacted.make(news.password),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

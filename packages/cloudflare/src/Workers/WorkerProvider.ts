@@ -2976,7 +2976,11 @@ export const LiveWorkerProvider = () =>
         if (assets) {
           yield* Effect.logInfo(`Cloudflare Worker version: uploading assets for ${parentName}`);
           const { jwt } = yield* uploadAssets(accountId, parentName, assets, session);
-          metadataAssets = { jwt, config: mergeAssetsConfigFiles(assets.config, assets) };
+          // `PutScriptMetadataAssets.jwt` is a plain string in the SDK.
+          metadataAssets = {
+            jwt: Redacted.value(jwt),
+            config: mergeAssetsConfigFiles(assets.config, assets),
+          };
           metadataBindings.push({ type: "assets", name: "ASSETS" });
         }
         appendAlchemyAndEnvBindings(metadataBindings, news, accountId, parentName);
@@ -3888,7 +3892,8 @@ export const LiveWorkerProvider = () =>
               dispatchNamespace,
             );
             metadataAssets = {
-              jwt,
+              // `PutScriptMetadataAssets.jwt` is a plain string in the SDK.
+              jwt: Redacted.value(jwt),
               // Same `_headers`/`_redirects` fold as the keep path above.
               config: mergeAssetsConfigFiles(assets.config, assets),
             };

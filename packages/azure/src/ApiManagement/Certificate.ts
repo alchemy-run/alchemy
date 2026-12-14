@@ -13,6 +13,7 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
+import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
@@ -240,7 +241,7 @@ export const CertificateProvider = () =>
           certificateId: name,
           properties: {
             data: news.keyVault !== undefined ? undefined : reveal(news.data),
-            password: news.keyVault !== undefined ? undefined : reveal(news.password),
+            password: news.keyVault !== undefined ? undefined : secret(news.password),
             keyVault: news.keyVault,
           },
         });
