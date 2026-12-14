@@ -10,10 +10,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { PlatformError, SystemError } from "effect/PlatformError";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { authenticatedRegistry, scopedBuildx } from "./Runtime.ts";
 
@@ -93,93 +90,6 @@ describe("Docker.materialize", (it) => {
         expect(yield* fs.readFileString(path.join(ctx, "nested", "hello.txt"))).toBe("hi");
       }),
     { tags: ["unit", "provider:docker", "local"] },
-  );
-});
-
-const recordingDocker = (bin = "podman") => {
-  const calls: Array<ReadonlyArray<string>> = [];
-  const spawner = Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make((command) => {
-      if (command._tag === "StandardCommand") {
-        calls.push([
-          command.command,
-          ...command.args.map((arg) => (typeof arg === "string" ? arg : "<redacted>")),
-        ]);
-      }
-      const exitCode = Effect.succeed(ChildProcessSpawner.ExitCode(0));
-      return Effect.succeed(
-        ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(1),
-          exitCode,
-          exitStatus: Effect.map(exitCode, (code): ChildProcessSpawner.ExitStatus => ({
-            _tag: "Exited",
-            code,
-          })),
-          isRunning: Effect.succeed(false),
-          kill: () => Effect.void,
-          stdin: Sink.drain,
-          stdout: Stream.empty,
-          stderr: Stream.empty,
-          all: Stream.empty,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-          unref: Effect.succeed(Effect.void),
-        }),
-      );
-    }),
-  );
-  const dockerLayer = Layer.provide(
-    dockerLive({ bin }),
-    Layer.mergeAll(
-      NodeServices.layer,
-      FetchHttpClient.layer,
-      spawner,
-      ConfigProvider.layer(ConfigProvider.fromUnknown({})),
-    ),
-  );
-  return { calls, dockerLayer };
-};
-
-describe("Docker.volume.create", (it) => {
-  it.effect(
-    "passes volume name positionally rather than as --name for Docker and Podman compatibility",
-    () =>
-      Effect.gen(function* () {
-        const { calls, dockerLayer } = recordingDocker("podman");
-        yield* Effect.gen(function* () {
-          const docker = yield* Docker;
-          yield* docker.volume.create({ name: "example" });
-          yield* docker.volume.create({
-            name: "app-data",
-            driver: "local",
-            opt: { o: "bind", type: "none" },
-            label: { app: "web" },
-            context: "prod",
-          });
-        }).pipe(Effect.provide(dockerLayer));
-
-        expect(calls).toEqual([
-          ["podman", "volume", "create", "example"],
-          [
-            "podman",
-            "--context",
-            "prod",
-            "volume",
-            "create",
-            "--driver",
-            "local",
-            "--opt",
-            "o=bind",
-            "--opt",
-            "type=none",
-            "--label",
-            "app=web",
-            "app-data",
-          ],
-        ]);
-      }),
-    { tags: ["unit", "provider:docker", "provider:docker:volume", "local"] },
   );
 });
 

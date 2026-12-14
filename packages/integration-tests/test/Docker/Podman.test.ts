@@ -68,6 +68,24 @@ describe.skipIf(!podman)(
       }),
     );
 
+    // Podman takes the volume name only as a positional argument; it
+    // rejects Docker's legacy `--name` flag.
+    test.provider("creates, reads and removes a volume", (stack) =>
+      Effect.gen(function* () {
+        const docker = yield* Docker.Docker;
+        yield* stack.destroy();
+        const volume = yield* stack.deploy(
+          Docker.Volume("podman-volume", { labels: { "com.alchemy.test": "podman" } }),
+        );
+        const observed = yield* docker.volume.inspect(volume.name);
+        expect(observed.Name).toBe(volume.name);
+        expect(observed.Labels?.["com.alchemy.test"]).toBe("podman");
+        yield* stack.destroy();
+        const gone = yield* docker.volume.inspect(volume.name).pipe(Effect.flip);
+        expect(gone.reason._tag).toBe("NotFound");
+      }).pipe(Effect.provide(Docker.dockerLive({ bin: podman ?? "podman" }))),
+    );
+
     // `podman push` prints no `digest:` line, so the digest comes from the
     // image's RepoDigests after the push.
     test.provider("reports the pushed digest of a built image", (stack) =>
