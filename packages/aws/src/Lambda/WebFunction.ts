@@ -362,6 +362,45 @@ export type WebFunctionShape = Main<WebFunctionServices>;
 /** HTTP-only host context: `serve` registers the `fetch` handler. */
 export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
 
+/** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
+const requireHomeRegion = (
+  id: string,
+  vpc: WebFunctionVpc | undefined,
+  regions: string[] | undefined,
+) =>
+  vpc !== undefined && regions !== undefined && regions.length > 0
+    ? Effect.fail(
+        new WebFunctionVpcRequiresHomeRegion({
+          functionId: id,
+          message: `AWS.Lambda.WebFunction "${id}": \`vpc\` can't be combined with \`regions\`: Lambda routes VPC egress only for single-Region endpoints`,
+        }),
+      )
+    : Effect.void;
+
+/** The settings Lambda limits, as numbers (Outputs resolve at deploy). */
+const checkWebFunctionProps = (id: string, props: WebFunctionProps) =>
+  Effect.gen(function* () {
+    const number = (value: unknown) => (typeof value === "number" ? value : undefined);
+    yield* requireHomeRegion(
+      id,
+      props.vpc,
+      Array.isArray(props.regions) ? props.regions : undefined,
+    );
+    yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
+      rateLimit: number(props.rateLimit),
+      maxEnvironments: number(props.maxEnvironments),
+      maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
+      timeoutSeconds:
+        props.timeout === undefined || Output.isOutput(props.timeout)
+          ? undefined
+          : toTimeoutSeconds(props.timeout),
+      canary:
+        props.canary === undefined || number(props.canary.weight) === undefined
+          ? undefined
+          : props.canary,
+    });
+  });
+
 /**
  * An AWS Lambda Web Function: a serverless HTTP server. Lambda runs your
  * Node.js server in execution environments that each serve many concurrent
@@ -610,45 +649,6 @@ export type WebFunctionRuntimeContext = Omit<HostRuntimeContext, "run">;
  *
  * @resource
  */
-/** `vpc` and `regions` together: VPC egress needs a single-Region endpoint. */
-const requireHomeRegion = (
-  id: string,
-  vpc: WebFunctionVpc | undefined,
-  regions: string[] | undefined,
-) =>
-  vpc !== undefined && regions !== undefined && regions.length > 0
-    ? Effect.fail(
-        new WebFunctionVpcRequiresHomeRegion({
-          functionId: id,
-          message: `AWS.Lambda.WebFunction "${id}": \`vpc\` can't be combined with \`regions\`: Lambda routes VPC egress only for single-Region endpoints`,
-        }),
-      )
-    : Effect.void;
-
-/** The settings Lambda limits, as numbers (Outputs resolve at deploy). */
-const checkWebFunctionProps = (id: string, props: WebFunctionProps) =>
-  Effect.gen(function* () {
-    const number = (value: unknown) => (typeof value === "number" ? value : undefined);
-    yield* requireHomeRegion(
-      id,
-      props.vpc,
-      Array.isArray(props.regions) ? props.regions : undefined,
-    );
-    yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
-      rateLimit: number(props.rateLimit),
-      maxEnvironments: number(props.maxEnvironments),
-      maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
-      timeoutSeconds:
-        props.timeout === undefined || Output.isOutput(props.timeout)
-          ? undefined
-          : toTimeoutSeconds(props.timeout),
-      canary:
-        props.canary === undefined || number(props.canary.weight) === undefined
-          ? undefined
-          : props.canary,
-    });
-  });
-
 export const WebFunction: Platform<
   WebFunction,
   WebFunctionServices,
