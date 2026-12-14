@@ -42,15 +42,19 @@ export type CustomPageProps = {
   type: CustomPageType;
   /**
    * The HTML served for the page. With `contractVersion` set, it is a Liquid
-   * template: variables such as `app_name` and `idps` (login) or `app`,
-   * `user`, `ray_id` and `policy_evaluation` (denial pages) are available,
-   * output is HTML-escaped, and scripts are stripped.
+   * template. Each type gets its own variables: `app_name`, `app_domain`,
+   * `org`, `idps` and `message` (login); `app`, `ray_id`, `user` and
+   * `policy_evaluation` (denial pages); `app`, `requesting_tool` and `user`
+   * (interstitial). Output is HTML-escaped, missing variables render empty,
+   * and JavaScript is not allowed.
    */
   customHtml: string;
   /**
-   * Version of the Liquid template contract `customHtml` is written against.
-   * Set it (>= 1) to render `customHtml` as a sanitized Liquid template; omit
-   * it to serve a legacy page verbatim.
+   * Version of the Liquid template contract `customHtml` is written against,
+   * as reported by Cloudflare's template validator
+   * (`cf zero-trust access custom-pages validate`). Set it (>= 1) to render
+   * `customHtml` as a sanitized Liquid template; omit it to serve a legacy
+   * page verbatim.
    */
   contractVersion?: number;
 };
@@ -71,8 +75,28 @@ export type CustomPage = Resource<
     contractVersion: number | undefined;
   },
   never,
-  Providers
+  Providers,
+  CustomPageLookup
 >;
+
+/**
+ * Props for {@link CustomPage.lookup}: find an Access custom page this stack
+ * doesn't manage, by its id or its name.
+ */
+export type CustomPageLookup =
+  | {
+      /**
+       * The UUID of the existing custom page.
+       */
+      customPageId: string;
+    }
+  | {
+      /**
+       * The name of the existing custom page. Names are not unique; the
+       * first page with this exact name is used.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Zero Trust Access custom page. Replaces the built-in Access
@@ -103,9 +127,10 @@ export type CustomPage = Resource<
  * ```typescript
  * const login = yield* Cloudflare.Access.CustomPage("Login", {
  *   type: "login",
- *   contractVersion: 1,
+ *   contractVersion: 2,
  *   customHtml: `<html><body>
  *     <h1>Sign in to {{ app_name }}</h1>
+ *     {% if message.text.size > 0 %}<p role="status">{{ message.text }}</p>{% endif %}
  *     <cf-access-authbox></cf-access-authbox>
  *   </body></html>`,
  * });
@@ -115,10 +140,11 @@ export type CustomPage = Resource<
  * ```typescript
  * const denied = yield* Cloudflare.Access.CustomPage("Denied", {
  *   type: "identity_denied",
- *   contractVersion: 1,
+ *   contractVersion: 2,
  *   customHtml: `<html><body>
- *     <h1>{{ user.email }} can't open {{ app.name }}</h1>
- *     <p>Ray ID: {{ ray_id }}</p>
+ *     <h1>You can't open {{ app.name }}</h1>
+ *     {% if user.email %}<p>Signed in as {{ user.email }}.</p>{% endif %}
+ *     {% if ray_id %}<p>Ray ID: {{ ray_id }}</p>{% endif %}
  *   </body></html>`,
  * });
  * ```
@@ -139,6 +165,19 @@ export type CustomPage = Resource<
  * const page = yield* Cloudflare.Access.CustomPage("Forbidden", {
  *   type: "forbidden",
  *   customHtml: "<html><body><h1>Still denied</h1></body></html>",
+ * });
+ * ```
+ *
+ * ### Looking up an existing page
+ * `CustomPage.lookup` references a page Alchemy doesn't manage (created in
+ * the dashboard or by another stack), found by `customPageId` or `name`. It
+ * is read during plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Show an existing page on the organization
+ * ```typescript
+ * const forbidden = Cloudflare.Access.CustomPage.lookup({ name: "Forbidden" });
+ * yield* Cloudflare.Access.Organization("Org", {
+ *   customPages: { forbidden: forbidden.customPageId },
  * });
  * ```
  *
@@ -181,6 +220,18 @@ export const CustomPageProvider = () =>
         return { action: "replace" } as const;
       }
       // name/customHtml converge via PUT.
+    }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const customPageId =
+        "customPageId" in props
+          ? props.customPageId
+          : (yield* findPageByName(accountId, props.name))?.uid;
+      if (!customPageId) return undefined;
+      const page = yield* zeroTrust
+        .getAccessCustomPage({ accountId, customPageId })
+        .pipe(Effect.catchTag("AccessCustomPageNotFound", () => Effect.undefined));
+      return page?.uid ? toAttrs(page, accountId) : undefined;
     }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;

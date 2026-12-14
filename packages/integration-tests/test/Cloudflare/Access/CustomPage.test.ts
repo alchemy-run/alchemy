@@ -156,7 +156,7 @@ test.provider.skipIf(!entitled)(
             );
             const login = yield* Cloudflare.Access.CustomPage("LoginPage", {
               type: "login",
-              contractVersion: 1,
+              contractVersion: 2,
               customHtml: LOGIN_HTML,
             });
             const app = yield* Cloudflare.Access.Application("CustomPagesApp", {
@@ -170,13 +170,13 @@ test.provider.skipIf(!entitled)(
 
       const { login, app } = yield* deployApp(true);
       expect(login.type).toEqual("login");
-      expect(login.contractVersion).toEqual(1);
+      expect(login.contractVersion).toEqual(2);
 
       const page = yield* zeroTrust.getAccessCustomPage({
         accountId,
         customPageId: login.customPageId,
       });
-      expect(page.contractVersion).toEqual(1);
+      expect(page.contractVersion).toEqual(2);
       expect(page.customHtml).toEqual(LOGIN_HTML);
 
       const assigned = yield* zeroTrust.getAccessApplicationForAccount({

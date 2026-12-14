@@ -1,6 +1,8 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
+import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** Secret the per-operation AddSecretVersion / AccessSecretVersion bind. */
@@ -20,6 +22,15 @@ export const WriteOnlySecret = GCP.SecretManager.Secret("WriteOnlySecret", {});
 /** Secret only {@link GCP.SecretManager.ReadWriteSecret} binds. */
 export const ReadWriteOnlySecret = GCP.SecretManager.Secret("ReadWriteOnlySecret", {});
 
+/** Value of {@link MountedSecret}, which the host mounts as a file. */
+export const MOUNTED_VALUE = "mounted-value";
+export const MOUNT_PATH = "/etc/mounted";
+
+/** Secret only {@link GCP.SecretManager.MountSecret} binds; created with a version. */
+export const MountedSecret = GCP.SecretManager.Secret("MountedSecret", {
+  value: MOUNTED_VALUE,
+});
+
 /** Payload the test seeds into {@link ReadOnlySecret}. */
 export const SEEDED = "seeded-value";
 
@@ -38,6 +49,11 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
     const reader = yield* GCP.SecretManager.ReadSecret(ReadOnlySecret);
     const writer = yield* GCP.SecretManager.WriteSecret(WriteOnlySecret);
     const both = yield* GCP.SecretManager.ReadWriteSecret(ReadWriteOnlySecret);
+    const mounted = yield* GCP.SecretManager.MountSecret(yield* MountedSecret, {
+      path: MOUNT_PATH,
+      fileName: "token",
+    });
+    const fs = yield* FileSystem.FileSystem;
 
     const roundTrip = (add: typeof addVersion, read: typeof access, value: string) =>
       Effect.gen(function* () {
@@ -49,7 +65,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         return {
           version: version.name,
           accessedName: accessed.name,
-          data: accessed.payload?.data,
+          data: reveal(accessed.payload?.data ?? ""),
           payload,
         };
       });
@@ -58,6 +74,9 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
       fetch: serveProbes({
         ops: roundTrip(addVersion, access, "per-op-global"),
         opsRegional: roundTrip(addRegional, accessRegional, "per-op-regional"),
+        mountSecret: Effect.gen(function* () {
+          return { file: mounted.file, text: yield* fs.readFileString(mounted.file) };
+        }),
         read: Effect.gen(function* () {
           const latest = yield* reader.access();
           const bytes = yield* reader.accessBytes("latest");
@@ -102,5 +121,6 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
     Effect.provide(GCP.SecretManager.ReadSecretHttp),
     Effect.provide(GCP.SecretManager.WriteSecretHttp),
     Effect.provide(GCP.SecretManager.ReadWriteSecretHttp),
+    Effect.provide(GCP.SecretManager.MountSecretLive),
   ),
 ) {}

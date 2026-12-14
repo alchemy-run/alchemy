@@ -6,6 +6,10 @@ import * as netapp from "@distilled.cloud/gcp/netapp_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectProbe } from "../bindingHost.ts";
+import { expectFound } from "../lookup.ts";
+import { missingTag } from "./entitlement.ts";
+import NetAppMountHost from "./fixtures/mount-host.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -44,7 +48,7 @@ test.provider(
           name: `projects/${project}/locations/us-central1/volumes/alchemy-netapp-missing`,
         }),
       );
-      expect(error._tag).toEqual("NotFound");
+      expect(error._tag).toEqual(missingTag);
 
       const page = yield* netapp.listProjectsLocationsVolumes({
         parent: `projects/${project}/locations/-`,
@@ -81,6 +85,10 @@ test.provider.skipIf(!runLifecycle)(
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.NetApp.Volume.lookup({ volumeId: created.volumeId, location: created.location }),
+        created,
       );
 
       expect(created.name).toContain("/volumes/");
@@ -122,5 +130,34 @@ test.provider.skipIf(!runLifecycle)(
       const gone = yield* waitUntilGone(created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:netapp", "live"], timeout: 900_000 },
+  {
+    tags: ["provider:gcp", "provider:gcp:netapp", "live"],
+    timeout: 900_000,
+    // The regional pool quota fits one 2 TiB pool at a time.
+    exclusive: "gcp:netapp-pool",
+  },
+);
+
+test.provider.skipIf(!runLifecycle)(
+  "a Cloud Run service mounts the volume over NFS",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const out = yield* stack.deploy(
+        Effect.gen(function* () {
+          const host = yield* NetAppMountHost;
+          return { uri: host.uri };
+        }),
+      );
+      const result = yield* expectProbe<{ text: string }>(out.uri!, "mountVolume");
+      expect(result.text).toEqual("written over NFS");
+
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:gcp", "provider:gcp:netapp", "provider:gcp:run", "live"],
+    timeout: 1_800_000,
+    exclusive: "gcp:netapp-pool",
+  },
 );

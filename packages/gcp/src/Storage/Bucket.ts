@@ -72,7 +72,36 @@ export type BucketProps = {
    * Omitting it removes the configuration.
    */
   website?: BucketWebsite;
+  /**
+   * Cross-Origin Resource Sharing (CORS) rules, applied in order.
+   * Omitting it (or passing `[]`) removes every rule from the bucket.
+   * @default []
+   */
+  cors?: BucketCorsRule[];
 };
+
+export interface BucketCorsRule {
+  /**
+   * Origins allowed to make cross-origin requests, e.g.
+   * `["https://example.com"]`. `"*"` means any origin.
+   */
+  origin?: string[];
+  /**
+   * HTTP methods that receive CORS response headers, e.g.
+   * `["GET", "HEAD", "PUT"]`. `"*"` means any method.
+   */
+  method?: string[];
+  /**
+   * Response headers, beyond the simple response headers, the browser may
+   * expose to the page, e.g. `["Content-Type", "x-goog-resumable"]`.
+   */
+  responseHeader?: string[];
+  /**
+   * Seconds the browser may cache a preflight response
+   * (`Access-Control-Max-Age`).
+   */
+  maxAgeSeconds?: number;
+}
 
 export interface BucketWebsite {
   /**
@@ -112,10 +141,25 @@ export type Bucket = Resource<
     hierarchicalNamespace: boolean;
     /** Static website configuration, if set. */
     website: BucketWebsite | undefined;
+    /** Cross-Origin Resource Sharing (CORS) rules, if set. */
+    cors: BucketCorsRule[] | undefined;
   },
   never,
-  Providers
+  Providers,
+  BucketLookup
 >;
+
+/**
+ * Props for {@link Bucket.lookup}: find a bucket this stack doesn't manage
+ * by its identifiers.
+ */
+export interface BucketLookup {
+  /**
+   * Globally-unique bucket name. Must be 3-63 characters, lowercase, and
+   * DNS compatible.
+   */
+  bucketName: string;
+}
 
 /**
  * A Google Cloud Storage bucket.
@@ -164,6 +208,25 @@ export type Bucket = Resource<
  * });
  * ```
  *
+ * ### Allowing browser uploads with CORS
+ * **Example:** Direct uploads from a web app
+ * ```typescript
+ * const uploads = yield* GCP.Storage.Bucket("uploads", {
+ *   uniformBucketLevelAccess: true,
+ *   cors: [
+ *     {
+ *       origin: ["https://app.example.com"],
+ *       method: ["HEAD", "GET", "PUT"],
+ *       responseHeader: ["Content-Type", "x-goog-resumable"],
+ *       maxAgeSeconds: 3600,
+ *     },
+ *   ],
+ * });
+ * ```
+ *
+ * Removing `cors` from the props removes every rule from the bucket,
+ * including rules added outside Alchemy.
+ *
  * ### Updating a Bucket
  * **Example:** Change labels
  * ```typescript
@@ -202,6 +265,16 @@ export type Bucket = Resource<
  * });
  * ```
  * `forceDestroy: true` deletes objects before the bucket. `alchemy destroy` waits until the bucket is gone.
+ *
+ * ### Looking up an existing bucket
+ * `Bucket.lookup` references a bucket Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared bucket.
+ *
+ * **Example:** Reference an existing bucket
+ * ```typescript
+ * const bucket = GCP.Storage.Bucket.lookup({ bucketName: "my-bucket" });
+ * ```
  *
  * @resource
  * @category Storage
@@ -242,7 +315,28 @@ const toAttrs = (bucket: storage.Bucket) => ({
   uniformBucketLevelAccess: bucket.iamConfiguration?.uniformBucketLevelAccess?.enabled === true,
   hierarchicalNamespace: bucket.hierarchicalNamespace?.enabled === true,
   website: toWebsite(bucket.website),
+  cors: toCors(bucket.cors),
 });
+
+const toCors = (cors: storage.BucketCorsItemList | undefined): BucketCorsRule[] | undefined => {
+  if (cors === undefined || cors.length === 0) return undefined;
+  return cors.map((rule) => ({
+    ...(rule.origin !== undefined ? { origin: [...rule.origin] } : {}),
+    ...(rule.method !== undefined ? { method: [...rule.method] } : {}),
+    ...(rule.responseHeader !== undefined ? { responseHeader: [...rule.responseHeader] } : {}),
+    ...(rule.maxAgeSeconds !== undefined ? { maxAgeSeconds: rule.maxAgeSeconds } : {}),
+  }));
+};
+
+const corsKey = (cors: readonly BucketCorsRule[] | undefined) =>
+  JSON.stringify(
+    (cors ?? []).map((rule) => ({
+      maxAgeSeconds: rule.maxAgeSeconds ?? 0,
+      method: rule.method ?? [],
+      origin: rule.origin ?? [],
+      responseHeader: rule.responseHeader ?? [],
+    })),
+  );
 
 const toWebsite = (website: storage.BucketWebsite | undefined): BucketWebsite | undefined =>
   website === undefined ||
@@ -367,6 +461,12 @@ export const BucketProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ bucketName }) {
+      const existing = yield* getByName(bucketName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const bucketName = yield* toName(id, olds?.bucketName, output?.bucketName);
       const existing = yield* getByName(bucketName);
@@ -409,24 +509,23 @@ export const BucketProvider = () =>
       if (current === undefined) {
         const created = yield* storage
           .insertBuckets({
+            name: bucketName,
+            location,
+            storageClass,
+            versioning: { enabled: versioning },
+            labels: desiredLabels,
+            hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
+            website: desiredWebsite,
+            cors: news.cors,
+            iamConfiguration: configureIam
+              ? {
+                  uniformBucketLevelAccess: {
+                    enabled: uniformBucketLevelAccess,
+                  },
+                }
+              : undefined,
             project: env.project,
             projection: "full",
-            body: {
-              name: bucketName,
-              location,
-              storageClass,
-              versioning: { enabled: versioning },
-              labels: desiredLabels,
-              hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
-              website: desiredWebsite,
-              iamConfiguration: configureIam
-                ? {
-                    uniformBucketLevelAccess: {
-                      enabled: uniformBucketLevelAccess,
-                    },
-                  }
-                : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(bucketName)));
         current = created ?? undefined;
@@ -449,43 +548,43 @@ export const BucketProvider = () =>
       const websiteChanged =
         observedWebsite?.mainPageSuffix !== desiredWebsite?.mainPageSuffix ||
         observedWebsite?.notFoundPage !== desiredWebsite?.notFoundPage;
+      const desiredCors = news.cors ?? [];
+      const corsChanged = corsKey(current.cors) !== corsKey(desiredCors);
 
       if (
         labelsChanged ||
         storageClassChanged ||
         versioningChanged ||
         ublChanged ||
-        websiteChanged
+        websiteChanged ||
+        corsChanged
       ) {
         const nextLabels: Record<string, string | null> = { ...desiredLabels };
         for (const key of removed) {
           nextLabels[key] = null;
         }
         current = yield* storage.patchBuckets({
+          storageClass,
+          versioning: { enabled: versioning },
+          labels: nextLabels as unknown as Record<string, string>,
+          iamConfiguration: ublChanged
+            ? {
+                uniformBucketLevelAccess: {
+                  enabled: uniformBucketLevelAccess,
+                },
+              }
+            : undefined,
+          website: websiteChanged
+            ? ((desiredWebsite === undefined
+                ? null
+                : {
+                    mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
+                    notFoundPage: desiredWebsite.notFoundPage ?? null,
+                  }) as unknown as storage.BucketWebsite)
+            : undefined,
+          cors: corsChanged ? desiredCors : undefined,
           bucket: bucketName,
           projection: "full",
-          body: {
-            storageClass,
-            versioning: { enabled: versioning },
-            labels: nextLabels as unknown as Record<string, string>,
-            iamConfiguration: ublChanged
-              ? {
-                  uniformBucketLevelAccess: {
-                    enabled: uniformBucketLevelAccess,
-                  },
-                }
-              : undefined,
-            // PATCH merges nested objects and clears a field only when it
-            // is sent as JSON null.
-            website: websiteChanged
-              ? ((desiredWebsite === undefined
-                  ? null
-                  : {
-                      mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
-                      notFoundPage: desiredWebsite.notFoundPage ?? null,
-                    }) as unknown as storage.BucketWebsite)
-              : undefined,
-          },
         });
       }
 

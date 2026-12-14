@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -93,18 +94,12 @@ export type RegionSslCertificate = Resource<
     type: RegionSslCertificateType;
     /** User description with the Alchemy ownership prefix stripped. */
     description: string | undefined;
-    /** PEM certificate returned by the API. */
+    /** PEM certificate returned by the API (self-managed certificates only; omitted for Google-managed certificates, which rotate automatically). */
     certificate: string | undefined;
-    /** RFC3339 expiry, if known. */
-    expireTime: string | undefined;
-    /** Subject alternative names on the certificate. */
+    /** Subject alternative names on the certificate (self-managed certificates only). */
     subjectAlternativeNames: string[];
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
-    /** Provisioning status of a managed certificate. */
-    managedStatus: string | undefined;
-    /** Per-domain status of a managed certificate. */
-    managedDomainStatus: Record<string, string>;
     /** Server-defined URL. */
     selfLink: string | undefined;
     /** Server-assigned numeric id. */
@@ -115,8 +110,31 @@ export type RegionSslCertificate = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionSslCertificateLookup
 >;
+
+/**
+ * Props for {@link RegionSslCertificate.lookup}: find a region ssl
+ * certificate this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface RegionSslCertificateLookup {
+  /**
+   * Certificate name (RFC1035, 1-63 chars).
+   */
+  sslCertificateName: string;
+  /**
+   * Region the certificate lives in (e.g. `us-central1`). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine SSL certificate for HTTPS load balancing.
@@ -146,6 +164,19 @@ export type RegionSslCertificate = Resource<
  *   description: "prod frontend",
  *   certificate: pemCertificate,
  *   privateKey: pemPrivateKey,
+ * });
+ * ```
+ *
+ * ### Looking up an existing region ssl certificate
+ * `RegionSslCertificate.lookup` references a region ssl certificate Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared region ssl certificate.
+ *
+ * **Example:** Reference an existing region ssl certificate
+ * ```typescript
+ * const regionSslCertificate = GCP.Compute.RegionSslCertificate.lookup({
+ *   sslCertificateName: "my-ssl-certificate",
  * });
  * ```
  *
@@ -294,22 +325,20 @@ const toBody = (
 
 const toAttrs = (cert: compute.SslCertificate, project: string) => {
   const parsed = parseDescription(cert.description);
+  const type = asType(cert.type);
   return {
     sslCertificateName: cert.name ?? cert.id ?? "",
     project,
     region: lastSegment(cert.region).toLowerCase(),
-    type: asType(cert.type),
+    type,
     description: parsed.description,
-    certificate: cert.certificate,
-    expireTime: cert.expireTime,
-    subjectAlternativeNames: cert.subjectAlternativeNames ?? [],
+    // For Google-managed certificates, Google populates and rotates
+    // `certificate` and `subjectAlternativeNames` asynchronously, and
+    // `expireTime`, `managedStatus`, and `managedDomainStatus` change on
+    // issuance and every renewal — storing them would read as drift.
+    certificate: type === "SELF_MANAGED" ? cert.certificate : undefined,
+    subjectAlternativeNames: type === "SELF_MANAGED" ? (cert.subjectAlternativeNames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    managedStatus: cert.managed?.status,
-    managedDomainStatus: Object.fromEntries(
-      Object.entries(cert.managed?.domainStatus ?? {}).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    ),
     selfLink: cert.selfLink,
     sslCertificateId: cert.id,
     creationTimestamp: cert.creationTimestamp,
@@ -413,6 +442,14 @@ export const RegionSslCertificateProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ sslCertificateName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, sslCertificateName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const sslCertificateName = yield* toName(
@@ -463,11 +500,7 @@ export const RegionSslCertificateProvider = () =>
 
       if (current === undefined) {
         const created = yield* compute
-          .insertRegionSslCertificates({
-            project: env.project,
-            region,
-            body: desired,
-          })
+          .insertRegionSslCertificates({ ...desired, project: env.project, region })
           .pipe(
             Effect.flatMap((operation) =>
               waitRegionOperation(env.project, region, operation, {

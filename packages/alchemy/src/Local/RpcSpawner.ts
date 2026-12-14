@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpServer from "effect/http/HttpServer";
@@ -30,6 +31,7 @@ import { pipedColorEnv } from "../Util/Terminal.ts";
 import { traceParentEnv } from "../Util/TraceParent.ts";
 import { SPAWNER_URL_ENV_KEY } from "./RpcProviderProxy.ts";
 import { RPC_SERVER_ENVIRONMENT_KEY, type RpcServerEnvironment } from "./RpcServerEnvironment.ts";
+import { makeRpcToken, matchRpcToken, rpcSubpath, withRpcToken } from "./RpcToken.ts";
 
 export class RpcSpawner extends Context.Service<
   RpcSpawner,
@@ -40,6 +42,10 @@ export class RpcSpawner extends Context.Service<
 
 class InvalidServerEntryUrl extends Data.TaggedError("InvalidServerEntryUrl")<{
   cause: unknown;
+}> {}
+
+class RpcServerExitedBeforeReady extends Data.TaggedError("RpcServerExitedBeforeReady")<{
+  message: string;
 }> {}
 
 /**
@@ -77,6 +83,9 @@ const SidecarLogLineSchema = Schema.Struct({
  */
 export const LOGS_PATH = "/logs";
 
+/** The {@link LOGS_PATH} endpoint of a spawner URL, keeping its token. */
+export const spawnerLogsUrl = (spawnerUrl: string): string => rpcSubpath(spawnerUrl, LOGS_PATH);
+
 /** Options for the {@link RpcSpawner} that forks sidecar processes. */
 export type RpcSpawnerOptions = Pick<RpcServerEnvironment, "profile" | "envFile"> & {
   /**
@@ -90,10 +99,23 @@ export type RpcSpawnerOptions = Pick<RpcServerEnvironment, "profile" | "envFile"
 export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: RpcSpawnerOptions) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
-  const cache = yield* Cache.make({
-    lookup: (serverEntryUrl: string) => spawn(serverEntryUrl).pipe(Scope.provide(scope)),
-    capacity: Infinity,
-  });
+  const cache = yield* Cache.makeWith(
+    (serverEntryUrl: string) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          const childScope = yield* Scope.fork(scope);
+          return yield* restore(spawn(serverEntryUrl).pipe(Scope.provide(childScope))).pipe(
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit) ? Scope.close(childScope, exit) : Effect.void,
+            ),
+          );
+        }),
+      ),
+    {
+      capacity: Infinity,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
 
   // Sidecar output hub. During `alchemy dev` this process (the outer dev
   // command) shares the tty with the exec child, and the exec child owns the
@@ -207,20 +229,34 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
         timedShutdownStep(`stopped sidecar pid ${handle.pid}`),
       ),
     );
-    const url = yield* Deferred.await(stdout.address);
+    const url = yield* Effect.raceFirst(
+      Deferred.await(stdout.address),
+      // `exitCode` fails when a signal killed the child, so map both outcomes.
+      handle.exitCode.pipe(
+        Effect.exit,
+        Effect.flatMap(
+          (exit) =>
+            new RpcServerExitedBeforeReady({
+              message: `RPC server "${serverEntryUrl}" ${Exit.isSuccess(exit) ? `exited with code ${exit.value}` : "was killed"} before reporting its address.`,
+            }),
+        ),
+      ),
+    );
     const ws = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        const ws = new WebSocket(new URL("/parent", url));
-        // Keep the parent link active so no idle timer on either end can
-        // close it; the sidecar ignores messages on this link.
-        const heartbeat = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("heartbeat");
-        }, 30_000);
-        heartbeat.unref?.();
-        ws.addEventListener("close", () => clearInterval(heartbeat));
-        return ws;
-      }),
+      Effect.sync(() => new WebSocket(rpcSubpath(url, "/parent"))),
       (ws) => Effect.sync(() => ws.close()),
+    );
+    // Keep the parent link active so no idle timer on either end can
+    // close it; the sidecar ignores messages on this link.
+    yield* Effect.sleep("30 seconds").pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (ws.readyState === WebSocket.OPEN) ws.send("heartbeat");
+          return ws.readyState;
+        }),
+      ),
+      Effect.repeat({ while: (state) => state !== WebSocket.CLOSED }),
+      Effect.forkScoped,
     );
     return {
       url,
@@ -239,7 +275,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
   const register = Effect.fn(function* (
     serverEntryUrl: string,
     attempt = 0,
-  ): Effect.fn.Return<string, PlatformError> {
+  ): Effect.fn.Return<string, PlatformError | RpcServerExitedBeforeReady> {
     const child = yield* Cache.get(cache, serverEntryUrl);
     if (yield* child.isRunning) {
       return child.url;
@@ -259,6 +295,8 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
   });
 
   const server = yield* HttpServer.HttpServer;
+  // Only callers that were handed the spawner's URL reach it: see `RpcToken.ts`.
+  const token = yield* makeRpcToken;
 
   const encoder = new TextEncoder();
   // The first heartbeat flushes the response headers immediately; the
@@ -280,7 +318,10 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
       const request = yield* HttpServerRequest;
       // `request.url` is relative under Node and absolute under Bun —
       // normalize to the pathname before matching.
-      const pathname = new URL(request.url, "http://localhost").pathname;
+      const pathname = matchRpcToken(new URL(request.url, "http://localhost").pathname, token);
+      if (pathname === undefined) {
+        return HttpServerResponse.text("Unauthorized", { status: 401 });
+      }
       if (pathname === LOGS_PATH) {
         // Long-lived NDJSON stream of sidecar output. The subscriber (exec
         // child) routes these lines through its logger, which the renderer
@@ -301,6 +342,9 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
           { contentType: "application/x-ndjson" },
         );
       }
+      if (pathname !== "" || request.method !== "POST") {
+        return HttpServerResponse.text("Not Found", { status: 404 });
+      }
       const decoded = yield* Effect.result(
         request.json.pipe(Effect.flatMap(Schema.decodeUnknownEffect(RpcSpawnPayload))),
       );
@@ -318,13 +362,17 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
       if (entry._tag === "Failure" || entry.success.protocol !== "file:") {
         return HttpServerResponse.text("serverEntryUrl must be a valid file URL.", { status: 400 });
       }
-      const url = yield* register(entry.success.href);
-      return HttpServerResponse.text(url);
+      return yield* register(entry.success.href).pipe(
+        Effect.map((url) => HttpServerResponse.text(url)),
+        Effect.catchTag("RpcServerExitedBeforeReady", ({ message }) =>
+          Effect.succeed(HttpServerResponse.text(message, { status: 500 })),
+        ),
+      );
     }),
   );
 
   return RpcSpawner.of({
-    url: HttpServer.formatAddress(server.address),
+    url: withRpcToken(HttpServer.formatAddress(server.address), token),
   });
 });
 
@@ -400,7 +448,7 @@ export const forwardSidecarLogs: Effect.Effect<void, never, HttpClient.HttpClien
     Effect.flatMap((spawnerUrl) => {
       const streamOnce = Effect.gen(function* () {
         const client = yield* HttpClient.HttpClient;
-        const response = yield* client.get(new URL(LOGS_PATH, spawnerUrl).toString());
+        const response = yield* client.get(spawnerLogsUrl(spawnerUrl));
         yield* response.stream.pipe(
           Stream.decodeText,
           Stream.splitLines,

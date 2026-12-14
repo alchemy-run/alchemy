@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import type { Digest } from "effect/crypto/Digest";
 import type { SecureRandom } from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { FileSystem } from "effect/FileSystem";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -27,7 +28,7 @@ import type { ResourceBinding, ResourceLike } from "./Resource.ts";
 import type { SecretsEntry, SecretsOption } from "./Secrets/Provider.ts";
 import { StackContext } from "./StackContext.ts";
 import { Stage } from "./Stage.ts";
-import type { State } from "./State/State.ts";
+import { State } from "./State/State.ts";
 import { stackConfigLayer } from "./Util/ConfigProvider.ts";
 import { effectClass, taggedFunction } from "./Util/effect.ts";
 import type { PlatformServices } from "./Util/PlatformServices.ts";
@@ -283,13 +284,44 @@ export class StateScope extends Context.Service<StateScope, Scope.Scope>()(
 ) {}
 
 /**
+ * Whether {@link build} starts the state store's init while the providers
+ * build, so a deploy that plans next doesn't wait for one after the other.
+ * Set by the operations that read state after building (deploy planning);
+ * everything else keeps the store lazy, so building a stack never touches
+ * state unless something asks for it.
+ *
+ * @internal
+ */
+export const StartStateEarly: Context.Reference<boolean> = Context.Reference(
+  "alchemy/Stack/StartStateEarly",
+  { defaultValue: () => false },
+);
+
+/**
+ * Fork `state`'s init when its layer builds and hand `State`'s consumers that
+ * run's result, instead of running the store's effect again. The fiber lives
+ * in the state layer's scope, so a provider or program failure that ends the
+ * build interrupts it, and its own failure only surfaces when the planner
+ * joins it.
+ */
+const startedEarly = (state: Layer.Layer<State, never, StackServices>) =>
+  Layer.effect(
+    State,
+    Effect.gen(function* () {
+      const init = yield* State;
+      const fiber = yield* Effect.forkScoped(init);
+      return Fiber.join(fiber);
+    }),
+  ).pipe(Layer.provide(state));
+
+/**
  * Build a stack's providers, state store, secrets config and `Stack` spec,
  * without running its program. Destroy needs nothing more: it plans from state
  * alone, and every row records the provider mode that deletes it.
  */
 export const build = <ROut = never>(options: MakeStackProps<ROut>) =>
-  Effect.all([Effect.scope, Effect.serviceOption(StateScope)]).pipe(
-    Effect.flatMap(([scope, stateScope]) => {
+  Effect.all([Effect.scope, Effect.serviceOption(StateScope), StartStateEarly]).pipe(
+    Effect.flatMap(([scope, stateScope, startStateEarly]) => {
       if (options.state == null) {
         return Effect.die(
           new Error(
@@ -315,7 +347,7 @@ export const build = <ROut = never>(options: MakeStackProps<ROut>) =>
           ),
         );
       }
-      const state = options.state;
+      const state = startStateEarly ? startedEarly(options.state) : options.state;
       return options.providers.pipe(
         Layer.provideMerge(
           Option.match(stateScope, {
