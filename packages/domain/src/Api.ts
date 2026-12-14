@@ -436,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -1407,8 +1411,9 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
     const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
