@@ -51,12 +51,12 @@ test.provider(
             forceDestroy: true,
           });
           const association = yield* ZoneVpcAssociation("SecondaryAssoc", {
-            hostedZoneId: zone.id,
+            hostedZoneId: zone.hostedZoneId,
             vpcId: secondary.vpcId,
             vpcRegion: VPC_REGION,
           });
           const authorization = yield* VpcAssociationAuthorization("SecondaryAuth", {
-            hostedZoneId: zone.id,
+            hostedZoneId: zone.hostedZoneId,
             vpcId: secondary.vpcId,
             vpcRegion: VPC_REGION,
           });
@@ -64,19 +64,19 @@ test.provider(
         }),
       );
 
-      expect(deployed.association.hostedZoneId).toBe(deployed.zone.id);
+      expect(deployed.association.hostedZoneId).toBe(deployed.zone.hostedZoneId);
       expect(deployed.association.vpcId).toBe(deployed.secondary.vpcId);
       expect(deployed.authorization.vpcId).toBe(deployed.secondary.vpcId);
 
       // Out-of-band: the zone reports both VPCs.
-      const detail = yield* route53.getHostedZone({ Id: deployed.zone.id });
+      const detail = yield* route53.getHostedZone({ Id: deployed.zone.hostedZoneId });
       const vpcIds = (detail.VPCs ?? []).map((vpc) => vpc.VPCId);
       expect(vpcIds).toContain(deployed.secondary.vpcId);
       expect(vpcIds).toHaveLength(2);
 
       // Out-of-band: the authorization is listed for the zone.
       const authorizations = yield* route53.listVPCAssociationAuthorizations({
-        HostedZoneId: deployed.zone.id,
+        HostedZoneId: deployed.zone.hostedZoneId,
       });
       expect((authorizations.VPCs ?? []).map((vpc) => vpc.VPCId)).toContain(
         deployed.secondary.vpcId,
@@ -106,19 +106,19 @@ test.provider(
       );
 
       const detailAfter = yield* route53.getHostedZone({
-        Id: remaining.zone.id,
+        Id: remaining.zone.hostedZoneId,
       });
       const vpcIdsAfter = (detailAfter.VPCs ?? []).map((vpc) => vpc.VPCId);
       expect(vpcIdsAfter).not.toContain(remaining.secondary.vpcId);
       expect(vpcIdsAfter).toHaveLength(1);
 
       const authorizationsAfter = yield* route53.listVPCAssociationAuthorizations({
-        HostedZoneId: remaining.zone.id,
+        HostedZoneId: remaining.zone.hostedZoneId,
       });
       expect(authorizationsAfter.VPCs ?? []).toHaveLength(0);
 
       yield* stack.destroy();
-      yield* assertZoneGone(deployed.zone.id);
+      yield* assertZoneGone(deployed.zone.hostedZoneId);
     }),
   {
     tags: ["provider:aws", "provider:aws:ec2", "provider:aws:route53", "live"],

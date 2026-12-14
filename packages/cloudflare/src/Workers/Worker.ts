@@ -2076,10 +2076,8 @@ const withDeclarationRef = <P extends Pick<ResourceClass<Worker>, "ref">>(platfo
  * **Example:** Entrypoint props
  *
  * The options form attaches properties the target entrypoint reads from
- * `this.ctx.props`. `Output` values resolve at deploy time. `alchemy dev`
- * delivers `props` to the local workerd; the deploy API's binding schema
- * does not carry the field yet, so `props` are dropped at upload while the
- * binding itself deploys correctly.
+ * `this.ctx.props`. `Output` values resolve at deploy time. The binding
+ * fixes these props for every call made through it.
  * ```typescript
  * env: {
  *   VENDOR: Cloudflare.WorkerEntrypoint(vendorWorker, {

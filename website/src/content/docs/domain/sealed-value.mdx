@@ -92,6 +92,35 @@ export const join = Effect.fn(function* (memberId: string, name: string) {
 
 A value made with `plain` is never stored. Code that builds an event itself seals the value first, with `vault.seal(Name, memberId, "Sam")`.
 
+## Retry a command
+
+Give each join request a `commandId` and keep it across retries. If the first response gets lost, sending the same name again returns the original receipt.
+
+```typescript
+const members = yield* Member;
+const joinAs = (name: string, commandId: string) =>
+  members.send(
+    new Join({ memberId, name: Name.plain(memberId, name) }),
+    { commandId },
+  );
+
+yield* joinAs("Sam", "join-1");
+yield* joinAs("Sam", "join-1"); // Returns the first receipt.
+```
+
+Changing the name under the same ID fails with `CommandIdReused`. Give the correction a new ID.
+
+```typescript
+const result = yield* joinAs("Samuel", "join-1").pipe(Effect.flip);
+result._tag; // "CommandIdReused"
+
+yield* joinAs("Samuel", "join-2"); // A new command.
+```
+
+The [receipt fingerprint](/domain/crypto-shredding#how-the-receipt-recognizes-a-retry) depends on the subject's key. After shredding with `reuse: true`, use a fresh command ID even if the member returns with the same name.
+
+Older receipts and pre-sealed values can limit [which retries compare the text](/domain/crypto-shredding#which-retries-compare-the-text). Keep the same fields plain on each retry.
+
 ## Open it
 
 A [query](/domain/query), a [policy](/domain/policy), a [saga](/domain/saga) step or a [projection](/domain/projection) opens a sealed value with `Domain.Vault`.
