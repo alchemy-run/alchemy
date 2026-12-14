@@ -175,21 +175,21 @@ export type Functions = Resource<
   "Convex.Functions",
   FunctionsProps,
   FunctionsAttributes,
-  { kind: "workflow" },
+  { kind: "strategy" },
   Providers
 >;
 
-/** Run a deployment workflow around one or more sequential pushes of this app. */
-export interface PushWorkflow {
-  /** Read-only. Include configuration and inputs outside the watched files. */
-  fingerprint: (
+/** Control when Alchemy pushes this app during deployment. */
+export interface PushStrategy {
+  /** Read-only. Return a stable key for extra inputs such as build settings. */
+  inputKey: (
     target: FunctionsTarget & { rootDir: string },
   ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
-  /** Yield push directly in this fiber. A failure ends the deployment even if caught.
+  /** Yield push at least once, sequentially in this fiber. A failed push ends the deployment even if caught.
    * Trusted code only: receives stack credentials or the self-hosted admin key. */
-  deploy: (
-    target: FunctionsTarget & { rootDir: string },
+  run: (
     push: Effect.Effect<void, Provider.ProviderError>,
+    target: FunctionsTarget & { rootDir: string },
   ) => Effect.Effect<
     void,
     Provider.ProviderError,
@@ -197,45 +197,45 @@ export interface PushWorkflow {
   >;
 }
 
-// A plugin may load another copy of this package. Keep the workflow on
+// A plugin may load another copy of this package. Keep the strategy on
 // the live resource, outside its props and persisted bindings.
-const Workflow = Symbol.for("@alchemy.run/convex/PushWorkflow");
-const workflowOn = (resource: object): PushWorkflow | undefined =>
-  Object.getOwnPropertyDescriptor(resource, Workflow)?.value;
+const Strategy = Symbol.for("@alchemy.run/convex/PushStrategy");
+const strategyOn = (resource: object): PushStrategy | undefined =>
+  Object.getOwnPropertyDescriptor(resource, Strategy)?.value;
 
-/** Attach one workflow to a Functions resource. */
-export const withPush =
-  (workflow: PushWorkflow) =>
+/** Attach one push strategy to a Functions resource. */
+export const withPushStrategy =
+  (strategy: PushStrategy) =>
   <E, R>(resource: Effect.Effect<Functions, E, R>) =>
     Effect.tap(resource, (fn) =>
       Effect.gen(function* () {
-        const existing = workflowOn(fn);
-        if (existing === workflow) return;
+        const existing = strategyOn(fn);
+        if (existing === strategy) return;
         if (existing)
           return yield* Effect.die(
             new InvalidConvexProject({
               path: fn.FQN,
-              message: "Only one push workflow is allowed per Convex.Functions.",
+              message: "Only one push strategy is allowed per Convex.Functions.",
             }),
           );
-        Object.defineProperty(fn, Workflow, { value: workflow });
-        yield* fn.bind("workflow", { kind: "workflow" });
+        Object.defineProperty(fn, Strategy, { value: strategy });
+        yield* fn.bind("strategy", { kind: "strategy" });
       }),
     );
 
-const workflowFor = Effect.fn(function* (
+const strategyFor = Effect.fn(function* (
   fqn: string,
   bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
 ) {
   if (!bindings.length) return undefined;
   const resource = (yield* Stack).resources[fqn];
-  const workflow = resource && workflowOn(resource);
-  if (!workflow)
+  const strategy = resource && strategyOn(resource);
+  if (!strategy)
     return yield* new InvalidConvexProject({
       path: fqn,
-      message: "Missing push workflow for Convex.Functions.",
+      message: "Missing push strategy for Convex.Functions.",
     });
-  return workflow;
+  return strategy;
 });
 
 const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex.Functions");
@@ -299,8 +299,8 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * });
  * ```
  *
- * Use `withPush` to prepare inputs and run effects after a successful commit.
- * Changes to the workflow's fingerprint trigger a push. Each push bundles
+ * Use `withPushStrategy` to prepare inputs and run effects after a successful commit.
+ * A change to `inputKey` triggers `run(push, target)`. Each push bundles
  * the current files. Once code goes live its variables must stay in place,
  * even if a later step fails. Deploy again to finish a partial deployment.
  *
@@ -763,8 +763,8 @@ const fromFolder = (id: string, props: FunctionsDeclaration) => {
     : constructed(id, [functions]).pipe(Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })));
 };
 
-// A workflow needs the target and project location, never the app's variables.
-const workflowTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
+// A push strategy needs the target and project location, never the app's variables.
+const strategyTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
   deployment
     ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
     : { rootDir, backend };
@@ -776,12 +776,10 @@ const contentHash = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
   salt: Redacted.Redacted<string>,
-  workflow: PushWorkflow | undefined,
+  strategy: PushStrategy | undefined,
 ) {
-  const fingerprint =
-    workflow && props.memo !== false
-      ? yield* workflow.fingerprint(workflowTarget(props))
-      : undefined;
+  const inputKey =
+    strategy && props.memo !== false ? yield* strategy.inputKey(strategyTarget(props)) : undefined;
   const files =
     props.memo === false
       ? undefined
@@ -796,8 +794,8 @@ const contentHash = Effect.fn(function* (
       .update(
         JSON.stringify({
           files,
-          workflow:
-            fingerprint === undefined ? undefined : envHash({ fingerprint }, Redacted.value(salt)),
+          strategy:
+            inputKey === undefined ? undefined : envHash({ inputKey }, Redacted.value(salt)),
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(desired, Redacted.value(salt)),
@@ -894,8 +892,8 @@ export const FunctionsProvider = () =>
             return deletes.length ? update : undefined;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (news.memo === false || deletes.length) return update;
-          const workflow = yield* workflowFor(fqn, newBindings);
-          const hash = yield* contentHash(news, desired, output.salt, workflow).pipe(
+          const strategy = yield* strategyFor(fqn, newBindings);
+          const hash = yield* contentHash(news, desired, output.salt, strategy).pipe(
             Effect.provide(services),
           );
           return { action: hash === output.hash ? "noop" : "update" } as const;
@@ -907,11 +905,11 @@ export const FunctionsProvider = () =>
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
-          const workflow = yield* workflowFor(fqn, bindings);
+          const strategy = yield* strategyFor(fqn, bindings);
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, desired, salt, workflow).pipe(
+          const hash = yield* contentHash(news, desired, salt, strategy).pipe(
             Effect.provide(services),
           );
 
@@ -992,15 +990,15 @@ export const FunctionsProvider = () =>
                           ),
                         ),
                 }).pipe(Effect.provide(services));
-                if (!workflow && after.length) yield* remove(target);
+                if (!strategy && after.length) yield* remove(target);
               }),
             );
 
-          if (workflow) {
-            yield* runPush(fqn, commit, (push) => workflow.deploy(workflowTarget(news), push)).pipe(
+          if (strategy) {
+            yield* runPush(fqn, commit, (push) => strategy.run(push, strategyTarget(news))).pipe(
               Effect.scoped,
             );
-            // Intermediate code can still need these names. Wait for the entire workflow.
+            // Intermediate code can still need these names. Wait for the entire strategy.
             if (after.length) yield* withTarget(news, remove);
           } else yield* commit(true);
 

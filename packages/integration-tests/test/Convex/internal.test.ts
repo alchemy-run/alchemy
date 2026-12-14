@@ -104,7 +104,7 @@ it.effect(
 );
 
 it.effect(
-  "a workflow can push in sequence, but the capability expires on return",
+  "a strategy can push in sequence, but the capability expires on return",
   () =>
     Effect.gen(function* () {
       const calls: boolean[] = [];
@@ -124,7 +124,7 @@ it.effect(
 );
 
 it.effect(
-  "a workflow cannot succeed without a push or push from child fibers",
+  "a strategy cannot succeed without a push or push from child fibers",
   () =>
     Effect.gen(function* () {
       const commit = () => Effect.die("Unexpected push");

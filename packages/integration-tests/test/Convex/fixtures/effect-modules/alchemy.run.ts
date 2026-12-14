@@ -39,14 +39,13 @@ export default Alchemy.Stack(
       bundler: { includeSourcesContent: true },
     }).pipe(
       // Optional. Check that a request reaches the query through the new HTTP route.
-      Convex.withPush({
-        fingerprint: () => Effect.succeed(site),
-        deploy: (_, push) =>
-          Effect.gen(function* () {
-            yield* push;
-            const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-            yield* client.get(`${site}/channels/general/messages`).pipe(Effect.orDie);
-          }),
+      Convex.withPushStrategy({
+        inputKey: () => Effect.succeed(site),
+        run: Effect.fn(function* (push) {
+          yield* push;
+          const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
+          yield* client.get(`${site}/channels/general/messages`).pipe(Effect.orDie);
+        }),
       }),
     );
     return { site };

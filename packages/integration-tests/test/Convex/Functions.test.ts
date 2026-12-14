@@ -431,12 +431,12 @@ test.provider(
 );
 
 test.provider(
-  "runs a push workflow and stops on a failed push",
+  "runs a push strategy and stops on a failed push",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
-      const name = yield* testName("functions-workflow");
-      const rootDir = yield* scratchApp("functions-workflow");
+      const name = yield* testName("functions-strategy");
+      const rootDir = yield* scratchApp("functions-strategy");
       const events: string[] = [];
       const deploy = (revision: string) =>
         Effect.gen(function* () {
@@ -447,9 +447,10 @@ test.provider(
             rootDir,
             env: { APP_KEY: "managed" },
           }).pipe(
-            Convex.withPush({
-              fingerprint: () => Effect.succeed(revision),
-              deploy: Effect.fn(function* (_, push) {
+            Convex.withPushStrategy({
+              inputKey: () => Effect.succeed(revision),
+              run: Effect.fn(function* (push, target) {
+                expect(target.rootDir).toBe(rootDir);
                 events.push("prepare");
                 yield* push;
                 if (revision === "install") {
