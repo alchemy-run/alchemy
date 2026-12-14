@@ -121,7 +121,7 @@ export const digest = actionGeneric({
  * installs an external package from the npm registry. Only its name and
  * version are read on this machine.
  */
-export const addExternalPackage = Effect.fn(function* (appDir: string) {
+export const addExternalPackage = Effect.fn(function* (appDir: string, spec = "7.0.0") {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const packageDir = path.join(appDir, "node_modules/is-number");
@@ -140,7 +140,7 @@ export const addExternalPackage = Effect.fn(function* (appDir: string) {
       name: "convex-push-request-test-fixture",
       private: true,
       type: "module",
-      dependencies: { convex: "1.51.2", "is-number": "7.0.0" },
+      dependencies: { convex: "1.51.2", "is-number": spec },
     }),
   );
   yield* fs.writeFileString(path.join(appDir, "convex/nodeTools.ts"), NODE_MODULE);

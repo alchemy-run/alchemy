@@ -8,9 +8,9 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import type { AnyLocalComponent, Component } from "../../Component.ts";
+import type { AnyComponent } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
-import type { FunctionKind } from "../../Function.ts";
+import type { FunctionDeclaration, FunctionKind } from "../../Function.ts";
 import type { ServedHttp } from "../../Http.ts";
 import { FunctionSource, type ServedFunction } from "../../Serve.ts";
 import { schema as schemaOf, type Table } from "../../Table.ts";
@@ -108,39 +108,22 @@ export interface AppSpec extends PartSpec {
   readonly bundler?: BundlerOptions;
 }
 
-export interface FunctionInput {
-  readonly served: ServedFunction;
-  /** Function paths provided by this implementation's Layer at deploy. */
-  readonly implemented: ReadonlyArray<string>;
-}
-
 /** The functions, tables and jobs of the app or a local component. */
 export interface PartInput {
-  readonly functions: ReadonlyArray<FunctionInput>;
+  readonly functions: ReadonlyArray<ServedFunction>;
   readonly schema?: ReadonlyArray<Table<any, any, any>> | undefined;
   readonly crons?: ReadonlyArray<CronJob> | undefined;
 }
-
-/** A mounted component, including the functions its Layers implement for a local component. */
-export type ComponentInput =
-  | { readonly component: Component<unknown> }
-  | { readonly component: AnyLocalComponent; readonly part: PartInput };
 
 /** The app as `Convex.Functions` gets it. */
 export interface AppInput extends PartInput {
   readonly http?: ServedHttp | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
-  readonly components?: ReadonlyArray<ComponentInput> | undefined;
+  readonly components?: ReadonlyArray<AnyComponent> | undefined;
   readonly node?: NodeOptions | undefined;
   readonly bundler?: BundlerOptions | undefined;
 }
-
-const KEY_PREFIX = "Convex.Function/";
-
-/** The function paths among the keys of a built Layer's context. */
-export const implementedPaths = (keys: Iterable<string>): ReadonlyArray<string> =>
-  [...keys].filter((key) => key.startsWith(KEY_PREFIX)).map((key) => key.slice(KEY_PREFIX.length));
 
 /**
  * The schema of `tables` as Convex exports it: the JSON text that the
@@ -181,11 +164,15 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
   if (
     app.functions.length === 0 &&
-    [app.schema, app.crons, app.http, app.auth, app.components].every((prop) => prop === undefined)
+    !app.schema?.length &&
+    !app.crons?.length &&
+    !app.components?.length &&
+    app.http === undefined &&
+    app.auth === undefined
   ) {
     return yield* invalid(
       "functions",
-      "`functions` is empty. Supply a served function, schema, cron jobs, HTTP routes, auth or components.",
+      "`functions` is empty. Supply a served function, table, HTTP routes, auth or a component.",
     );
   }
 
@@ -259,9 +246,9 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const owner = component === undefined ? "" : ` of the component "${component}"`;
     const at = (prop: string) =>
       component === undefined ? prop : `components.${component}.${prop}`;
-    const kindOf = new Map<string, FunctionKind>();
+    const declarations = new Map<string, FunctionDeclaration>();
     const groups = new Map<string, { node: boolean; functions: Array<FunctionSpec> }>();
-    for (const { served, implemented } of part.functions) {
+    for (const served of part.functions) {
       const { main, fn, runtime } = served[FunctionSource];
       const { module, name } = splitPath(fn.path);
       const label = `the module "${module}"${owner}`;
@@ -277,19 +264,13 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `"${module}" cannot be the name of a Convex module${owner}: use letters, digits, _ and /, and not ${RESERVED_MODULES.join(", ")}, _generated, _deps or a path ending in /schema.`,
         );
       }
-      if (kindOf.has(fn.path)) {
+      if (declarations.has(fn.path)) {
         return yield* invalid(
           at("functions"),
           `Duplicate function "${fn.path}"${owner}. List each path once.`,
         );
       }
-      kindOf.set(fn.path, fn.kind);
-      if (!implemented.includes(fn.path)) {
-        return yield* invalid(
-          main,
-          `The Layer for "${fn.path}"${owner} does not implement that function.`,
-        );
-      }
+      declarations.set(fn.path, fn);
       const node = runtime === "node";
       if (node && component !== undefined) {
         return yield* invalid(
@@ -342,19 +323,25 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     if (part.crons !== undefined) {
       for (const { name, function: fn } of part.crons) {
         const { path } = fn;
-        const kind = kindOf.get(path);
+        const target = declarations.get(path);
         // The types of `crons` say the same when `functions` is written next to it.
-        if (kind === undefined) {
+        if (target === undefined) {
           return yield* invalid(
             at("crons"),
             `The cron job "${name}"${owner} runs "${path}", which is missing from \`functions\`${owner}.`,
           );
         }
         // The type of `Convex.cronJob` says the same for a declaration.
-        if (kind === "query") {
+        if (target.kind === "query") {
           return yield* invalid(
             at("crons"),
             `The cron job "${name}"${owner} runs "${path}", which is a query. Convex schedules only mutations and actions.`,
+          );
+        }
+        if (target !== fn) {
+          return yield* invalid(
+            at("crons"),
+            `The cron job "${name}"${owner} refers to a different declaration of "${path}". Use the declaration served in \`functions\`.`,
           );
         }
       }
@@ -381,7 +368,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
   const components: Array<ComponentSpec> = [];
   const mountNames = new Set<string>();
   for (const input of app.components ?? []) {
-    const { name } = input.component;
+    const { name } = input;
     if (mountNames.has(name)) {
       return yield* invalid(
         "components",
@@ -389,7 +376,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       );
     }
     mountNames.add(name);
-    if ("part" in input) {
+    if ("functions" in input) {
       // Convex's rule for the name of a component. It is also the name of a folder.
       if (!COMPONENT_NAME.test(name)) {
         return yield* invalid(
@@ -397,16 +384,16 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
           `"${name}" cannot be the name of a component: use letters, digits and _.`,
         );
       }
-      if (input.part.functions.length === 0) {
+      if (input.functions.length === 0) {
         return yield* invalid(
           `components.${name}.functions`,
           `The component "${name}" has no functions. List at least one served function.`,
         );
       }
-      components.push({ name, ...(yield* describePart(input.part, name)) });
+      components.push({ name, ...(yield* describePart(input, name)) });
       continue;
     }
-    const { from } = input.component;
+    const { from } = input;
     if (from.startsWith(".") || from.startsWith("/")) {
       return yield* invalid(
         "components",

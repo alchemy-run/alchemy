@@ -14,14 +14,13 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
-import { unwrapRedacted } from "alchemy/Util/data";
 import { yieldDeclared } from "alchemy/Util/effect";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import type { AuthConfig } from "convex/server";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
-import type * as Context from "effect/Context";
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -39,14 +38,18 @@ import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
-import { type EnvChange, envHash, planEnvSync, removedEnvNames } from "./internal/env.ts";
+import {
+  type EnvChange,
+  envHash,
+  planEnvSync,
+  removedEnvNames,
+  resolveEnv,
+} from "./internal/env.ts";
 import { moduleInputs } from "./internal/layers/memo.ts";
 import {
   type AppSpec,
   type BundlerOptions,
-  type ComponentInput,
   describeModules,
-  implementedPaths,
   packageDirOf,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
@@ -276,6 +279,10 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * pins esbuild to the version used by the Convex CLI in the integration tests.
  *
  * ### Environment Variables
+ * A Layer constructor reads `Config` on the deploying machine. Alchemy
+ * rejects names set by both a Layer and `env`. To read a value supplied
+ * through `env`, read it in the handler.
+ *
  * New and changed values are set before the push, because `auth.config.ts`
  * may read them. A name you remove is deleted after the push succeeds, so one
  * deploy can stop reading a variable and drop it. If Convex refuses the push, Alchemy restores the
@@ -615,53 +622,47 @@ const fromFunctions = (id: string, props: FunctionsDeclaration) =>
     }
     const layers = new Set<FunctionsLayer>();
     const parts = [
-      functions,
-      ...(components ?? []).filter((part) => "functions" in part).map((part) => part.functions),
+      { name: undefined, functions },
+      ...(components ?? []).filter((part) => "functions" in part),
     ];
     for (const part of parts) {
-      for (const served of part) {
+      for (const served of part.functions) {
         if (!isServedFunction(served)) {
           return yield* invalid(
             "functions",
             "Each entry in `functions` must be an export of Convex.serve(fn, layer, { main: import.meta.url }). Pass HTTP routes as `http`.",
           );
         }
-        const { layer } = served[FunctionSource];
-        layers.add(layer);
+        layers.add(served[FunctionSource].layer);
       }
     }
     const { boundEnv, implementations } = yield* constructed(id, layers);
-    const inputs = (served: ServedFunction) => {
-      const { implemented, bound } = implementations.get(served[FunctionSource].layer)!;
-      return { served, implemented, bound };
-    };
-    const componentInputs: Array<ComponentInput> = [];
-    for (const component of components ?? []) {
-      if (!("functions" in component)) {
-        componentInputs.push({ component });
-        continue;
+    for (const { name, functions } of parts) {
+      for (const served of functions) {
+        const { fn, layer } = served[FunctionSource];
+        const { context, bound } = implementations.get(layer)!;
+        if (!Context.isKey(fn) || Context.getOrUndefined(context, fn) === undefined) {
+          const owner = name === undefined ? "" : ` of the component "${name}"`;
+          return yield* invalid(
+            "functions",
+            `The Layer for "${fn.path}"${owner} does not implement that function.`,
+          );
+        }
+        if (name !== undefined && bound.length > 0) {
+          return yield* invalid(
+            `components.${name}.functions`,
+            `The Layer for "${fn.path}" of the component "${name}" reads \`Config\` or binds a resource at deploy (${bound.join(", ")}). Read it in a function of the app and pass it to the component as an argument.`,
+          );
+        }
       }
-      const entries = component.functions.map(inputs);
-      const binding = entries.find((entry) => entry.bound.length > 0);
-      if (binding !== undefined) {
-        const { path } = binding.served[FunctionSource].fn;
-        return yield* invalid(
-          `components.${component.name}.functions`,
-          `The Layer for "${path}" of the component "${component.name}" reads \`Config\` or binds a resource at deploy (${binding.bound.join(", ")}). Read it in a function of the app and pass it to the component as an argument.`,
-        );
-      }
-      componentInputs.push({
-        component,
-        part: { functions: entries, schema: component.schema, crons: component.crons },
-      });
     }
     const app = yield* describeModules({
-      functions: functions.map(inputs),
+      functions,
       schema,
       crons,
       http,
       auth,
-      components: components === undefined ? undefined : componentInputs,
+      components,
       node,
       bundler,
     });
@@ -723,7 +724,7 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
     // One Layer at a time, so that `bound` holds the names of that Layer.
     const implementations = new Map<
       FunctionsLayer,
-      { implemented: readonly string[]; bound: string[] }
+      { context: Context.Context<unknown>; bound: string[] }
     >();
     for (const layer of functions) {
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the stack in context provides the providers and Stack the constructors name
@@ -739,10 +740,7 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
         Effect.provideService(ConfigProvider.ConfigProvider, capturing),
         Effect.orDie,
       );
-      implementations.set(layer, {
-        implemented: implementedPaths(context.mapUnsafe.keys()),
-        bound,
-      });
+      implementations.set(layer, { context, bound });
     }
     return { boundEnv: env, implementations };
   });
@@ -765,8 +763,6 @@ const fromFolder = (id: string, props: FunctionsDeclaration) => {
     : constructed(id, [functions]).pipe(Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })));
 };
 
-const plain = ({ env, boundEnv }: ProviderProps) => unwrapRedacted({ ...env, ...boundEnv });
-
 // A workflow needs the target and project location, never the app's variables.
 const workflowTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
   deployment
@@ -778,6 +774,7 @@ const urlOf = (props: FunctionsProps) => (props.deployment ?? props.backend).url
 /** The content identity: watched files, target, data revision and variables. */
 const contentHash = Effect.fn(function* (
   props: ProviderProps,
+  desired: Record<string, string>,
   salt: Redacted.Redacted<string>,
   workflow: PushWorkflow | undefined,
 ) {
@@ -803,7 +800,7 @@ const contentHash = Effect.fn(function* (
             fingerprint === undefined ? undefined : envHash({ fingerprint }, Redacted.value(salt)),
           url: urlOf(props),
           revision: props.backend?.dataRevision,
-          env: envHash(plain(props), Redacted.value(salt)),
+          env: envHash(desired, Redacted.value(salt)),
           // Absent for a hand-written folder, whose files are hashed above.
           app,
           esbuild: version,
@@ -895,9 +892,10 @@ export const FunctionsProvider = () =>
           const update = { action: "update" as const, ...(deletes.length ? { deletes } : {}) };
           if (!isResolved<ProviderProps>(news) || !isResolved(newBindings))
             return deletes.length ? update : undefined;
+          const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (news.memo === false || deletes.length) return update;
           const workflow = yield* workflowFor(fqn, newBindings);
-          const hash = yield* contentHash(news, output.salt, workflow).pipe(
+          const hash = yield* contentHash(news, desired, output.salt, workflow).pipe(
             Effect.provide(services),
           );
           return { action: hash === output.hash ? "noop" : "update" } as const;
@@ -910,10 +908,12 @@ export const FunctionsProvider = () =>
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
           const workflow = yield* workflowFor(fqn, bindings);
-          const desired = plain(news);
+          const desired = yield* resolveEnv(news.env, news.boundEnv);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, salt, workflow).pipe(Effect.provide(services));
+          const hash = yield* contentHash(news, desired, salt, workflow).pipe(
+            Effect.provide(services),
+          );
 
           const url = originOf(urlOf(news));
           const managed = output?.url === url ? output.envNames : [];

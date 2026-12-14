@@ -1,5 +1,5 @@
 // Ported from convex 1.48.0, src/bundler/external.ts and src/bundler/index.ts (externalPackageVersions),
-// with the comparison of real paths from 1.51.1.
+// with real-path comparisons from 1.51.1 and local package protocols from 1.51.2.
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -39,6 +39,9 @@ export const packageNameOf = (importPath: string): string =>
     .join("/");
 
 const BUNDLED_VERSION_PREFIXES = [
+  "workspace:",
+  "link:",
+  "portal:",
   "file:",
   "git+file://",
   "http://",
@@ -51,7 +54,7 @@ const BUNDLED_VERSION_PREFIXES = [
 
 /**
  * Whether the server installs the package. `convex` is always bundled, and so
- * is a package whose `package.json` version is a file, git or http address.
+ * are local packages and dependencies installed from git or HTTP.
  */
 export const shouldMarkExternal = (
   packageName: string,

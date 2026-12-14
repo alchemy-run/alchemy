@@ -1,7 +1,9 @@
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
+import provider from "@alchemy.run/convex/package.json" with { type: "json" };
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
+import cli from "convex/package.json" with { type: "json" };
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -31,6 +33,9 @@ layer(PlatformServices)("convex push request", (it) => {
     "the production build reproduces the CLI file byte for byte",
     () =>
       Effect.gen(function* () {
+        // On upgrades, review the CLI rules mirrored in internal/bundle and extend the fixtures.
+        expect(provider.devDependencies.convex).toBe(cli.version);
+        expect(provider.dependencies.esbuild).toBe(cli.dependencies.esbuild);
         const appDir = yield* scratchApp("push-request", PUSH_REQUEST_FIXTURE_DIR);
         yield* addExternalPackage(appDir);
         const fromCli = yield* requestFromCli(appDir);
@@ -93,6 +98,27 @@ layer(PlatformServices)("convex push request", (it) => {
         expect(withSources(sourceMapOf("notes.js"))).toBe(true);
         expect(withSources(sourceMapOf("auth.config.js"))).toBe(false);
         expect(withSources(request.appDefinition.schema?.sourceMap)).toBe(false);
+      }),
+    local,
+  );
+
+  it.effect(
+    "local dependencies stay in the bundle even when all registry packages are external",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-local");
+        yield* fs.writeFileString(
+          path.join(appDir, "convex.json"),
+          '{"node":{"externalPackages":["*"]}}',
+        );
+        for (const spec of ["workspace:*", "link:../local", "portal:../local"]) {
+          yield* addExternalPackage(appDir, spec);
+          const { request, text } = yield* build(appDir);
+          expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
+          expect(request.nodeDependencies).toEqual([]);
+        }
       }),
     local,
   );

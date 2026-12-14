@@ -19,8 +19,12 @@ const emptyList = Convex.serve(
 );
 export const selected = [emptyList] as const;
 
-// @ts-expect-error a Layer for other functions must fail at deploy too
-export const missing = Convex.serve(AddMessage, Layer.empty, here);
+export class OtherAdd extends Convex.Mutation<OtherAdd>()("messages:add", {
+  args: Schema.Struct({}),
+}) {}
+const otherLive = Layer.succeed(OtherAdd, () => Effect.void);
+// @ts-expect-error a Layer for a different declaration with the same path
+export const missing = Convex.serve(AddMessage, otherLive, here);
 
 export class CountMessages extends Convex.Query<CountMessages>()("stats:count", {
   args: Schema.Struct({}),

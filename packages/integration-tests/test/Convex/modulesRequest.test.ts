@@ -8,19 +8,19 @@ import { moduleInputs } from "@alchemy.run/convex/internal/layers/memo";
 import {
   type AppInput,
   type AppSpec,
-  type ComponentInput,
   describeModules,
   packageDirOf,
 } from "@alchemy.run/convex/internal/layers/modules";
-import { FunctionSource } from "@alchemy.run/convex/Serve";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { Audit, AuditWithJob } from "./fixtures/effect-modules/src/audit/component.ts";
 import { logFunctions } from "./fixtures/effect-modules/src/audit/log.live.ts";
 import { Append, Mark } from "./fixtures/effect-modules/src/audit/log.ts";
@@ -43,6 +43,7 @@ import {
 } from "./fixtures/effect-modules/src/invalid-crons.ts";
 import {
   CountMessages,
+  OtherAdd,
   anotherList,
   badPath,
   nodeAction,
@@ -77,13 +78,7 @@ const chunksOf = (request: PushRequest) =>
     .map((module) => module.path)
     .filter((path) => path.startsWith("_deps/"));
 
-/** Arguments before the check that each served function belongs to its Layer. */
-type App = Omit<AppInput, "functions" | "components"> & {
-  readonly functions?: ReadonlyArray<Convex.ServedFunction>;
-  readonly components?: ReadonlyArray<Convex.AnyComponent>;
-};
-
-const listed = (served: Convex.ServedFunction) => [served[FunctionSource].fn.path];
+type App = Partial<AppInput>;
 
 /** The whole fixture app: three modules of functions, the table, the jobs and the routes. */
 const APP: App = {
@@ -93,29 +88,7 @@ const APP: App = {
   http: AppHttp,
 };
 
-/** Model the paths provided by each Layer without running its constructors. */
-const specOf = (
-  app: App,
-  implemented: (served: Convex.ServedFunction) => ReadonlyArray<string> = listed,
-) => {
-  const input = (served: Convex.ServedFunction) => ({ served, implemented: implemented(served) });
-  return describeModules({
-    ...app,
-    functions: (app.functions ?? []).map(input),
-    components: app.components?.map((component): ComponentInput =>
-      "functions" in component
-        ? {
-            component,
-            part: {
-              functions: component.functions.map(input),
-              schema: component.schema,
-              crons: component.crons,
-            },
-          }
-        : { component },
-    ),
-  });
-};
+const specOf = (app: App) => describeModules({ functions: [], ...app });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
 
@@ -538,10 +511,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           ["messages:list", "anotherList"],
         ]);
         expect(yield* specOf({ functions: [add, anotherList] })).toEqual(spec);
-        const selected = yield* specOf({ functions: [anotherList] }, () => [
-          "messages:add",
-          "messages:list",
-        ]);
+        const selected = yield* specOf({ functions: [anotherList] });
         expect(selected.modules[0]?.functions.map((fn) => fn.path)).toEqual(["messages:list"]);
         const built = yield* buildPushRequest({ spec, appDir: MODULES_DIR });
         expect(modulesOf(built)).toEqual(["isolate messages.js"]);
@@ -571,7 +541,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "rejects duplicate or invalid paths, missing implementations and incompatible runtimes",
+    "rejects duplicate or invalid paths and incompatible runtimes",
     () =>
       Effect.gen(function* () {
         const refused = (functions: ReadonlyArray<Convex.ServedFunction>) =>
@@ -584,12 +554,34 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           '"notes/schema" cannot be the name of a Convex module',
         );
         expect(yield* refused([badPath])).toContain('Invalid function path "messages:not-valid"');
-        expect(yield* refusal(specOf({ functions: [list] }, () => ["messages:add"]))).toContain(
-          'The Layer for "messages:list" does not implement that function.',
-        );
         expect(yield* refused([nodeQuery])).toContain("Convex runs only actions in Node.js");
         expect(yield* refused([add, nodeAction])).toContain("must use the same runtime");
         expect(yield* refused([])).toContain("`functions` is empty");
+        for (const empty of [{ components: [] }, { schema: [] }, { crons: [] }]) {
+          expect(yield* refusal(specOf({ functions: [], ...empty }))).toContain(
+            "`functions` is empty",
+          );
+        }
+      }),
+    local,
+  );
+
+  it.effect(
+    "a shared Layer keeps independent declarations with the same path separate",
+    () =>
+      Effect.gen(function* () {
+        const spec = { args: Schema.Struct({}), returns: Schema.String };
+        class App extends Convex.Query<App>()("items:list", spec) {}
+        class Part extends Convex.Query<Part>()("items:list", { ...spec, internal: true }) {}
+        const appHandler = () => Effect.succeed("app");
+        const partHandler = () => Effect.succeed("component");
+        const app = Layer.succeed(App, appHandler);
+        const part = Layer.succeed(Part, partHandler);
+        for (const layer of [Layer.mergeAll(app, part), Layer.mergeAll(part, app)]) {
+          const context = yield* Layer.build(layer);
+          expect(Context.get(context, App)).toBe(appHandler);
+          expect(Context.get(context, Part)).toBe(partHandler);
+        }
       }),
     local,
   );
@@ -616,6 +608,10 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         // A job for a function that no module of the push serves.
         expect(yield* refused({ functions: messages, crons: UnknownFunction })).toContain(
           'The cron job "haunt" runs "ghost:run", which is missing from `functions`.',
+        );
+        const wrongTarget = Convex.cronJob("wrong", Duration.hours(1), OtherAdd);
+        expect(yield* refused({ functions: messages, crons: [wrongTarget] })).toContain(
+          'The cron job "wrong" refers to a different declaration of "messages:add"',
         );
         // The job targets a function absent from the list.
         expect(yield* refused({ crons: AppCrons })).toContain(
@@ -940,12 +936,6 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         expect(
           yield* refused({ components: [Convex.Component("empty", { functions: [] })] }),
         ).toContain('The component "empty" has no functions.');
-        // The component also checks the Layer of each served function.
-        expect(
-          yield* refusal(specOf({ components: [Audit] }, (module) => listed(module).slice(1))),
-        ).toContain(
-          'The Layer for "log:append" of the component "audit" does not implement that function.',
-        );
       }),
     local,
   );

@@ -114,10 +114,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
   props: LocalComponentProps<Fns>,
 ): LocalComponent<Fns> => {
   const run = Effect.fn(function* <F extends FunctionDeclaration>(fn: F, args: Args<F>) {
-    const listed = props.functions.some((served) => {
-      const target = served[FunctionSource].fn;
-      return target.path === fn.path && target.kind === fn.kind && !target.internal;
-    });
+    const listed = props.functions.some((served) => served[FunctionSource].fn === fn);
     if (!listed || fn.internal) {
       return yield* Effect.die(
         new Error(

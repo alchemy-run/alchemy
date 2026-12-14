@@ -213,7 +213,7 @@ layer(PlatformServices)("convex bundle rules", (it) => {
   );
 
   it.effect(
-    "convex and packages from a file, git or http address are always bundled",
+    "convex, local packages and dependencies from git or HTTP are always bundled",
     () =>
       Effect.sync(() => {
         expect(shouldMarkExternal("ms", "2.1.3", ["ms"])).toBe(true);
@@ -229,8 +229,9 @@ layer(PlatformServices)("convex bundle rules", (it) => {
         ]) {
           expect(shouldMarkExternal("local", version, ["*"])).toBe(false);
         }
-        // A workspace package has no special case in the CLI.
-        expect(shouldMarkExternal("local", "workspace:*", ["*"])).toBe(true);
+        for (const version of ["workspace:*", "link:../local", "portal:../local"]) {
+          expect(shouldMarkExternal("local", version, ["local"])).toBe(false);
+        }
       }),
     { tags },
   );

@@ -1,4 +1,23 @@
 import { createHmac } from "node:crypto";
+import { unwrapRedacted } from "alchemy/Util/data";
+import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
+import { InvalidConvexProject } from "./bundle/errors.ts";
+
+type Env = Record<string, string | Redacted.Redacted<string>>;
+
+/** Check names after resolving both records, before hashing or writing either one. */
+export const resolveEnv = Effect.fn(function* (env: Env = {}, boundEnv: Env = {}) {
+  for (const name of Object.keys(boundEnv)) {
+    if (Object.hasOwn(env, name)) {
+      return yield* new InvalidConvexProject({
+        path: `env.${name}`,
+        message: `Environment variable "${name}" is set both in env and by a Layer. Supply it in one place only.`,
+      });
+    }
+  }
+  return unwrapRedacted({ ...env, ...boundEnv });
+});
 
 /**
  * What to send to `update_environment_variables`. Only names in `managed` are

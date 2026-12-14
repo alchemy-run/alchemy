@@ -1,10 +1,28 @@
-import { planEnvSync } from "@alchemy.run/convex/internal/env";
+import { planEnvSync, resolveEnv } from "@alchemy.run/convex/internal/env";
 import { PushOutcomeUnknown } from "@alchemy.run/convex/internal/push";
 import { runPush } from "@alchemy.run/convex/internal/runPush";
 import { expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const tags = ["unit", "provider:convex", "local"];
+
+it.effect(
+  "a Layer cannot overwrite an explicit deployment variable",
+  () =>
+    Effect.gen(function* () {
+      const bound = { PREFIX: Redacted.make("captured") };
+      const error = yield* resolveEnv({ PREFIX: "explicit" }, bound).pipe(Effect.flip);
+      expect(error.path).toBe("env.PREFIX");
+      expect(error.message).not.toContain("captured");
+      expect(error.message).not.toContain("explicit");
+      expect(yield* resolveEnv({ MODE: "prod" }, bound)).toEqual({
+        MODE: "prod",
+        PREFIX: "captured",
+      });
+    }),
+  { tags },
+);
 
 it.effect(
   "planEnvSync writes changes first, removes dropped names after, and can undo the writes",
