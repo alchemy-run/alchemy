@@ -5,12 +5,7 @@
  * the same wrap against the real ones.
  */
 import * as Domain from "@alchemy.run/domain";
-import {
-  intermediateKeyWrap,
-  rootKeyWrap,
-  VaultCrypto,
-  VaultCryptoLive,
-} from "@alchemy.run/domain/KeyWrap";
+import { intermediateKeyWrap, rootKeyWrap, VaultCryptoLive } from "@alchemy.run/domain/KeyWrap";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -24,8 +19,7 @@ const Name = Domain.Sealed(Schema.String);
 
 /** A key service that counts what it is asked: a root key wrap, as KMS is. */
 const keyService = Effect.gen(function* () {
-  const crypto = yield* VaultCrypto;
-  const service = rootKeyWrap(crypto, Effect.succeed(Redacted.make("9d".repeat(32))));
+  const service = yield* rootKeyWrap(Effect.succeed(Redacted.make("9d".repeat(32))));
   const calls = { make: 0, unwrap: 0 };
   // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a root key wrap over a constant needs no runtime
   const make = service.make as (
@@ -39,7 +33,7 @@ const keyService = Effect.gen(function* () {
   return {
     calls,
     /** One process's wrap over the service: its memory is its own. */
-    process: (keep: string | undefined) => {
+    process: Effect.fn(function* (keep: string | undefined) {
       const direct = {
         make: (subject: string) =>
           Effect.suspend(() => {
@@ -52,7 +46,7 @@ const keyService = Effect.gen(function* () {
             return unwrap(subject, wrapped);
           }),
       };
-      const intermediate = intermediateKeyWrap(crypto, {
+      const intermediate = yield* intermediateKeyWrap({
         keep: (keep ?? "0 millis") as never,
         // What a root key wrap stores has `.` in it: an intermediate key's wrapped text has none.
         make: (subject) =>
@@ -75,9 +69,11 @@ const keyService = Effect.gen(function* () {
             }
           : intermediate,
       );
-    },
+    }),
   };
-}).pipe(Effect.provide(VaultCryptoLive));
+});
+
+const testServices = Layer.merge(Domain.MemoryKeyStore, VaultCryptoLive);
 
 /** A Vault as one process has it, over keys every process shares. */
 const vaultIn = (wrap: Layer.Layer<Domain.KeyWrap>, store: Domain.KeyStore["Service"]) =>
@@ -94,10 +90,10 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
       const service = yield* keyService;
-      expect(yield* inVault(runCases("kept"), service.process("1 hour"), store)).toEqual(
+      expect(yield* inVault(runCases("kept"), yield* service.process("1 hour"), store)).toEqual(
         Object.fromEntries(caseNames.map((name) => [name, true])),
       );
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 
   it.live("a process calls the key service once, however many subjects it seals and opens", () =>
@@ -115,7 +111,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
           expect(opened.map(Option.getOrNull)).toEqual(subjects.map((s) => `name of ${s}`));
           return boxes;
         }),
-        service.process("1 hour"),
+        yield* service.process("1 hour"),
         store,
       );
       expect(service.calls).toEqual({ make: 1, unwrap: 0 });
@@ -127,11 +123,11 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
           const opened = yield* Effect.forEach(sealed, (box) => vault.open(Name, box));
           expect(opened.every(Option.isSome)).toBe(true);
         }),
-        service.process("1 hour"),
+        yield* service.process("1 hour"),
         store,
       );
       expect(service.calls).toEqual({ make: 1, unwrap: 1 });
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 
   it.live("without it, every seal and open is a call", () =>
@@ -146,20 +142,20 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
             yield* vault.open(Name, box);
           }
         }),
-        service.process(undefined),
+        yield* service.process(undefined),
         store,
       );
       // Each subject: one call to make its key, one to open with it.
       expect(service.calls).toEqual({ make: 3, unwrap: 3 });
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 
   it.live("a shred takes effect at once in a process that holds the intermediate key", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
       const service = yield* keyService;
-      const first = service.process("1 hour");
-      const second = service.process("1 hour");
+      const first = yield* service.process("1 hour");
+      const second = yield* service.process("1 hour");
       const seal = Effect.gen(function* () {
         const vault = yield* Domain.Vault;
         return [yield* vault.seal(Name, "c-1", "Sam"), yield* vault.seal(Name, "c-2", "Alex")];
@@ -181,14 +177,14 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
       // The other subject sealed under the same intermediate key still opens, with no new call.
       expect(yield* inVault(open(alex), second, store)).toEqual(Option.some("Alex"));
       expect(service.calls).toEqual(callsBefore);
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 
   it.effect("an intermediate key is kept no longer than `keep`", () =>
     Effect.gen(function* () {
       const store = yield* Domain.KeyStore;
       const service = yield* keyService;
-      const wrap = service.process("60 millis");
+      const wrap = yield* service.process("60 millis");
       const seal = (subject: string) =>
         Effect.flatMap(Domain.Vault, (vault) => vault.seal(Name, subject, "Sam"));
       const first = yield* inVault(seal("c-1"), wrap, store);
@@ -207,7 +203,7 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
       );
       expect(opened).toEqual(Option.some("Sam"));
       expect(service.calls).toEqual({ make: 2, unwrap: 1 });
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 
   it.live("keys stored either way open with the option on or off", () =>
@@ -218,16 +214,16 @@ describe("Domain Vault with an intermediate key", { tags: ["unit", "local"] }, (
         Effect.flatMap(Domain.Vault, (vault) => vault.seal(Name, subject, subject));
       const open = (box: Domain.Sealed.Value<string>) =>
         Effect.flatMap(Domain.Vault, (vault) => vault.open(Name, box));
-      const direct = yield* inVault(seal("c-1"), service.process(undefined), store);
-      const kept = yield* inVault(seal("c-2"), service.process("1 hour"), store);
+      const direct = yield* inVault(seal("c-1"), yield* service.process(undefined), store);
+      const kept = yield* inVault(seal("c-2"), yield* service.process("1 hour"), store);
       // Turned on: a key stored before still opens.
-      expect(yield* inVault(open(direct), service.process("1 hour"), store)).toEqual(
+      expect(yield* inVault(open(direct), yield* service.process("1 hour"), store)).toEqual(
         Option.some("c-1"),
       );
       // Turned off again: a key stored under an intermediate key still opens.
-      expect(yield* inVault(open(kept), service.process(undefined), store)).toEqual(
+      expect(yield* inVault(open(kept), yield* service.process(undefined), store)).toEqual(
         Option.some("c-2"),
       );
-    }).pipe(Effect.provide(Domain.MemoryKeyStore)),
+    }).pipe(Effect.provide(testServices)),
   );
 });

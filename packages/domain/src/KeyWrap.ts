@@ -34,7 +34,12 @@ export class KeyWrap extends Context.Service<
       wrapped: string,
     ) => Effect.Effect<string, VaultError, RuntimeContext>;
   }
->()("alchemy/Domain/KeyWrap") {}
+>()("alchemy/Domain/KeyWrap") {
+  /** Supply crypto once while constructing a key wrap. @internal */
+  static layer<E, R>(make: Effect.Effect<KeyWrap["Service"], E, R>) {
+    return Layer.effect(KeyWrap, make).pipe(Layer.provide(VaultCryptoLive));
+  }
+}
 
 /** @internal */
 export const toBase64 = Base64.encode;
@@ -141,10 +146,10 @@ const ROOT = "r1.";
  *
  * @internal
  */
-export const rootKeyWrap = <E>(
-  { newKey, encryptFor, decryptFor, digest: hashes }: VaultCrypto["Service"],
+export const rootKeyWrap = Effect.fn(function* <E>(
   root: Effect.Effect<Redacted.Redacted<string>, E, RuntimeContext>,
-): KeyWrap["Service"] => {
+) {
+  const { newKey, encryptFor, decryptFor, digest: hashes } = yield* VaultCrypto;
   // Derived once per root value: the same secret is the same AES key.
   const derived = new Map<string, AesKey>();
   const rootKey = Effect.fn(function* (subject: string) {
@@ -164,7 +169,7 @@ export const rootKeyWrap = <E>(
     derived.set(secret, key);
     return key;
   });
-  return {
+  return KeyWrap.of({
     make: Effect.fn(function* (subject) {
       const key = yield* newKey;
       const wrapped = yield* encryptFor(subject, yield* rootKey(subject), fromBase64(key));
@@ -184,8 +189,8 @@ export const rootKeyWrap = <E>(
       }
       return toBase64(key.value);
     }),
-  };
-};
+  });
+});
 
 /** How a KMS key wrap keeps an intermediate key. See `DomainAWS.KmsKeyWrap`. */
 export interface IntermediateKeyOptions {
@@ -212,21 +217,16 @@ const MAX_KEPT = 1000;
  *
  * @internal
  */
-export const intermediateKeyWrap = (
-  { newKey, encryptFor, decryptFor }: VaultCrypto["Service"],
-  options: {
-    readonly keep: Duration.Input;
-    /** A new intermediate key (base64), and what the service wrapped it as (no `.` in it). */
-    readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
-    /** The intermediate key (base64) inside what the service wrapped. */
-    readonly unwrap: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
-    /** Unwrap a key stored before the intermediate key was turned on. */
-    readonly direct: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
-  },
-): {
+export const intermediateKeyWrap = Effect.fn(function* (options: {
+  readonly keep: Duration.Input;
+  /** A new intermediate key (base64), and what the service wrapped it as (no `.` in it). */
   readonly make: (subject: string) => Effect.Effect<WrappedKey, VaultError>;
+  /** The intermediate key (base64) inside what the service wrapped. */
   readonly unwrap: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
-} => {
+  /** Unwrap a key stored before the intermediate key was turned on. */
+  readonly direct: (subject: string, wrapped: string) => Effect.Effect<string, VaultError>;
+}) {
+  const { newKey, encryptFor, decryptFor } = yield* VaultCrypto;
   const keep = Duration.toMillis(Duration.fromInputUnsafe(options.keep));
   // The key this process wraps new subject keys under.
   let current:
@@ -257,13 +257,13 @@ export const intermediateKeyWrap = (
     return key;
   });
   return {
-    make: Effect.fn(function* (subject) {
+    make: Effect.fn(function* (subject: string) {
       const intermediate = yield* writing(subject);
       const key = yield* newKey;
       const sealed = yield* encryptFor(subject, intermediate.key, fromBase64(key));
       return { key, wrapped: `${INTERMEDIATE}${intermediate.wrapped}.${sealed}` };
     }),
-    unwrap: Effect.fn(function* (subject, wrapped) {
+    unwrap: Effect.fn(function* (subject: string, wrapped: string) {
       if (!wrapped.startsWith(INTERMEDIATE)) return yield* options.direct(subject, wrapped);
       const [, intermediate, iv, sealed] = wrapped.split(".");
       if (intermediate === undefined || iv === undefined || sealed === undefined) {
@@ -279,7 +279,7 @@ export const intermediateKeyWrap = (
       return toBase64(key.value);
     }),
   };
-};
+});
 
 /** Whether a stored key was wrapped under an intermediate key. @internal */
 export const isIntermediate = (wrapped: string): boolean => wrapped.startsWith(INTERMEDIATE);

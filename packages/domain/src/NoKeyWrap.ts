@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { KeyWrap, VaultCrypto, VaultCryptoLive } from "./KeyWrap.ts";
+import type * as Layer from "effect/Layer";
+import { KeyWrap, VaultCrypto } from "./KeyWrap.ts";
 
 /**
  * Keys stored as they are, with no root key over them. Whoever can read the
@@ -9,12 +9,11 @@ import { KeyWrap, VaultCrypto, VaultCryptoLive } from "./KeyWrap.ts";
  * @layer
  * @provides Domain.KeyWrap
  */
-export const NoKeyWrap: Layer.Layer<KeyWrap> = Layer.effect(
-  KeyWrap,
+export const NoKeyWrap: Layer.Layer<KeyWrap> = KeyWrap.layer(
   Effect.map(VaultCrypto, ({ newKey }) =>
     KeyWrap.of({
       make: () => Effect.map(newKey, (key) => ({ key, wrapped: key })),
       unwrap: (_, wrapped) => Effect.succeed(wrapped),
     }),
   ),
-).pipe(Layer.provide(VaultCryptoLive));
+);
