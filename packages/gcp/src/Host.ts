@@ -1,5 +1,6 @@
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
+import * as iam from "@distilled.cloud/gcp/iam_v1";
+import type * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import type { ResourceBinding } from "alchemy/Resource";
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
@@ -66,14 +67,40 @@ export type GcpHostBinding = {
   iam?: GcpIamGrant[];
   /**
    * Cloud SQL connection names (`project:region:instance`) to mount as
-   * Unix sockets under `/cloudsql` (Cloud Run services only).
+   * Unix sockets under `/cloudsql` (Cloud Run services, jobs and worker
+   * pools).
    */
   cloudSqlInstances?: string[];
+  /**
+   * Volumes to mount into the host's main container (Cloud Run services,
+   * jobs and worker pools); see the `Mount*` bindings, e.g.
+   * `GCP.Storage.MountBucket`.
+   */
+  volumes?: BoundVolume[];
   /**
    * Sidecar containers to add to the host's revision (Cloud Run services
    * and containers only); see `GCP.Run.bindContainer`.
    */
   containers?: BoundContainer[];
+};
+
+/**
+ * A volume a `Mount*` binding attaches to a Cloud Run host: the volume's
+ * source, and where the host's main container mounts it. Alchemy names
+ * the volume after its mount path.
+ */
+export type BoundVolume = {
+  /** The Cloud Run volume, without its `name`. */
+  source: Omit<cloudrun.GoogleCloudRunV2Volume, "name">;
+  /** Absolute path in the main container the volume is mounted at. */
+  mountPath: string;
+  /**
+   * VPC network the volume is reached over (NFS). The host gets Direct VPC
+   * egress on it unless it declares its own `vpcAccess`.
+   */
+  network?: string;
+  /** Subnetwork for that egress, when it isn't named like the network. */
+  subnetwork?: string;
 };
 
 /**
@@ -121,7 +148,7 @@ export const defaultComputeServiceAccount = (project: string) =>
   );
 
 /** 64-bit FNV-1a, hex. Deterministic and dependency-free. */
-const fnv1a64 = (input: string): string => {
+export const fnv1a64 = (input: string): string => {
   let hash = 0xcbf29ce484222325n;
   for (let index = 0; index < input.length; index++) {
     hash ^= BigInt(input.charCodeAt(index));
@@ -235,11 +262,9 @@ export const ensureHostServiceAccount = (options: {
     if (existing?.email === undefined || existing.email.length === 0) {
       created = yield* iam
         .createProjectsServiceAccounts({
+          accountId,
+          serviceAccount: { displayName: ALCHEMY_HOST_SA_DISPLAY_NAME },
           name: `projects/${options.project}`,
-          body: {
-            accountId,
-            serviceAccount: { displayName: ALCHEMY_HOST_SA_DISPLAY_NAME },
-          },
         })
         .pipe(
           Effect.as(true),

@@ -39,6 +39,7 @@ import { ChildProcess } from "effect/process";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { testName } from "../../names.ts";
 import { workerName as configuredWorkerName } from "./fixtures/configured-store.ts";
 
 /**
@@ -52,8 +53,9 @@ const { test } = Test.make({ providers: Cloudflare.providers() });
 
 const tags = ["provider:cloudflare", "provider:cloudflare:statestore", "live"];
 const stage = Test.defaultStage().replaceAll("_", "-");
-const storeWorker = (name: string) => `alchemy-state-store-${name}-${stage}`;
-/** A store `--name`, which allows 20 characters: unique per stage. */
+/** A store Worker name, unique per stage and short enough for previews (54). */
+const storeWorker = (name: string) => testName(`alchemy-state-store-${name}`);
+/** A store name for the old release's `--name`, which allows 20 characters: unique per stage. */
 const storeName = (prefix: string) =>
   `${prefix}-${crypto.createHash("sha256").update(stage).digest("hex").slice(0, 8)}`;
 
@@ -208,14 +210,57 @@ test.provider(
   { tags, timeout: 300_000 },
 );
 
+/**
+ * Whether the store Worker's invocation logs are on, once Cloudflare reports
+ * `expected`. A just-replaced Worker's settings take a while to read back.
+ * Cloudflare omits a disabled configuration.
+ */
+const invocationLogs = (accountId: string, workerName: string, expected: boolean) =>
+  workers.getScriptScriptAndVersionSetting({ accountId, scriptName: workerName }).pipe(
+    Effect.map(
+      ({ observability }) =>
+        (observability?.enabled && observability.logs?.invocationLogs) ?? false,
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "WorkerNotFound" || e._tag === "WorkerHasNoVersions",
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+    Effect.repeat({
+      until: (on) => on === expected,
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+  );
+
+test.provider(
+  "a store's observability follows the option, and the default without it",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("observability");
+      yield* teardownStateStore({ workerName });
+
+      yield* bootstrap({ workerName, observability: { enabled: false } });
+      expect(yield* invocationLogs(accountId, workerName, false)).toBe(false);
+
+      yield* bootstrap({ workerName, force: true });
+      expect(yield* invocationLogs(accountId, workerName, true)).toBe(true);
+
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+    }),
+  { tags, timeout: 300_000 },
+);
+
 test.provider(
   "a Worker name workers.dev can't serve fails before anything is created",
   () =>
     Effect.gen(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      // Cloudflare uploads a 64-character Worker name, but a workers.dev label
-      // holds 63.
-      const workerName = `${storeWorker("too-long")}-`.padEnd(64, "x");
+      // The store enables workers.dev previews, and Cloudflare rejects a
+      // script name over 54 characters with previews enabled.
+      const workerName = `${storeWorker("too-long")}-`.padEnd(55, "x");
       const message = `Invalid Cloudflare State Store Worker name '${workerName}'`;
       expectFailure(yield* Effect.exit(open({ workerName })), message);
       expectFailure(yield* Effect.exit(bootstrap({ workerName })), message);
@@ -252,6 +297,28 @@ test.provider(
       expect(yield* observeSecrets(accountId, workerName)).toEqual({ token: [], key: [] });
 
       yield* stack.destroy();
+    }),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
+  "a store accepts writes right after its first deploy",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("fresh");
+      // Teardown deletes the Worker, so the deploy creates a new Durable
+      // Object namespace. For seconds after that, calls to objects new to it
+      // fail with workerd's "internal error"; the store must ride that out.
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+
+      const state = yield* open({ workerName });
+      yield* state.set({ stack: "fresh", stage: "test", fqn: "a", value: record("a") });
+      expect(yield* state.get({ stack: "fresh", stage: "test", fqn: "a" })).toEqual(record("a"));
+      expect(yield* state.listStacks()).toContain("fresh");
+
+      yield* teardownStateStore({ workerName });
     }),
   { tags, timeout: 300_000 },
 );
@@ -348,6 +415,11 @@ test.provider(
       const secrets = yield* observeSecrets(accountId, workerName);
       expect(secrets.key).toHaveLength(1);
       expect(secrets.token).toEqual(token);
+      // `a` is still encrypted under the lost key. AES-CTR decrypts it to
+      // random bytes rather than failing, so it reads as absent instead of
+      // failing the request on `JSON.parse`.
+      expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "a" })).toBeUndefined();
+      expect(yield* restarted.getReplacedResources({ stack: "no-key", stage: "test" })).toEqual([]);
       yield* restarted.set({ stack: "no-key", stage: "test", fqn: "b", value: record("b") });
       expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "b" })).toEqual(
         record("b"),
@@ -519,7 +591,7 @@ const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Eff
   );
 
 test.provider(
-  "in CI, `alchemy state bootstrap` deploys the store the config names, which --backend can't address",
+  "in CI, `alchemy state bootstrap` deploys the store the config names",
   () =>
     Effect.gen(function* () {
       const environment = yield* yield* CloudflareEnvironment;
@@ -539,12 +611,16 @@ test.provider(
             }
           : {};
 
-      // A CI run of the stack can't deploy it, and names the command that can.
+      // A CI run of the stack can't deploy it, and names the command that can:
+      // `--name` is the store's full Worker name.
       const missing = yield* inCI(
         env,
         Effect.exit(Alchemist.State.store(source).pipe(Effect.provide(alchemist))),
       );
-      expectFailure(missing, `Run 'alchemy state bootstrap --profile`);
+      expectFailure(
+        missing,
+        `Run 'alchemy state bootstrap --backend cloudflare --name ${workerName} --profile`,
+      );
       expect(yield* scriptExists(accountId, workerName)).toBe(false);
 
       const { version } = yield* inCI(
@@ -598,6 +674,8 @@ const installOldAlchemy = Effect.gen(function* () {
         `@alchemy.run/cloudflare@${OLD_ALCHEMY}`,
         "effect@4.0.7",
         "@effect/platform-node@4.0.7",
+        // platform-node asks for `^4.0.7`, and 4.1 needs effect 4.1.
+        "@effect/platform-node-shared@4.0.7",
         "@effect/platform-bun@4.0.7",
       ],
       { cwd: oldAlchemyDir, stdout: "pipe", stderr: "pipe" },
@@ -647,7 +725,7 @@ test.provider(
       const workerName = `alchemy-state-store-${name}`;
       yield* teardownStateStore({ workerName });
 
-      const state = yield* open({ name });
+      const state = yield* open({ workerName });
       yield* state.set({ stack: "new", stage: "test", fqn: "a", value: record("a") });
       const secrets = yield* observeSecrets(accountId, workerName);
       const uploaded = yield* scriptModifiedOn(accountId, workerName);
@@ -709,7 +787,7 @@ test.provider(
       // Stacks opening it right away, while edge locations may still serve
       // the old version, neither fail as out of date nor redeploy it.
       for (const _ of [1, 2, 3]) {
-        const reopened = yield* open({ name });
+        const reopened = yield* open({ workerName });
         expect(yield* reopened.get({ stack: "old", stage: "test", fqn: "a" })).toEqual(record("a"));
       }
       expect(yield* scriptModifiedOn(accountId, workerName)).toEqual(upgradedOn);
@@ -758,7 +836,7 @@ test.provider(
       yield* legacy.set({ stack: "v7", stage: "test", fqn: "a", value: record("a") });
 
       // Without `--yes` (and nobody to confirm), the deploy stops and says so.
-      const unapproved = yield* Effect.exit(open({ name }));
+      const unapproved = yield* Effect.exit(open({ workerName }));
       expectFailure(
         unapproved,
         `is out of date (expected v${STATE_STORE_VERSION}, observed v${OLD_STATE_STORE_VERSION})`,
@@ -768,7 +846,7 @@ test.provider(
 
       // With `--yes`, it upgrades the store in place.
       const context = yield* Effect.serviceOption(AlchemyContext);
-      const upgraded = yield* open({ name }).pipe(
+      const upgraded = yield* open({ workerName }).pipe(
         Effect.provideService(AlchemyContext, {
           dotAlchemy: Option.isSome(context) ? context.value.dotAlchemy : ".alchemy",
           dev: false,

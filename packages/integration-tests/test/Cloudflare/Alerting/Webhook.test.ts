@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as pathe from "pathe";
+import { testName } from "../../names.ts";
 import { expectUrlContains } from "../Utils/Http.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
@@ -57,26 +58,27 @@ test.provider(
         webhookId: webhook.webhookId,
       });
       expect(actual.name).toEqual(webhook.name);
-      expect(actual.url).toEqual(receiver.url);
+      // Cloudflare masks the URL in responses, keeping only its origin.
+      expect(actual.url).toEqual(`${new URL(receiver.url!).origin}/...`);
 
       // Phase 3: rename (mutable prop) — same id, new name.
       const renamed = yield* stack.deploy(
         Effect.gen(function* () {
           const worker = yield* Receiver();
           return yield* Cloudflare.Alerting.NotificationWebhook("AlertWebhook", {
-            name: "alchemy-test-alerting-webhook-renamed",
+            name: testName("alchemy-test-alerting-webhook-renamed"),
             url: worker.url.as<string>(),
           });
         }),
       );
       expect(renamed.webhookId).toEqual(webhook.webhookId);
-      expect(renamed.name).toEqual("alchemy-test-alerting-webhook-renamed");
+      expect(renamed.name).toEqual(testName("alchemy-test-alerting-webhook-renamed"));
 
       const afterRename = yield* alerting.getDestinationWebhook({
         accountId,
         webhookId: webhook.webhookId,
       });
-      expect(afterRename.name).toEqual("alchemy-test-alerting-webhook-renamed");
+      expect(afterRename.name).toEqual(testName("alchemy-test-alerting-webhook-renamed"));
 
       yield* stack.destroy();
 
@@ -119,7 +121,8 @@ test.provider(
       const match = all.find((w) => w.webhookId === webhook.webhookId);
       expect(match).toBeDefined();
       expect(match!.name).toEqual(webhook.name);
-      expect(match!.url).toEqual(webhook.url);
+      // `list` has only Cloudflare's masked URL, which keeps the origin.
+      expect(match!.url).toEqual(`${new URL(webhook.url).origin}/...`);
 
       yield* stack.destroy();
 

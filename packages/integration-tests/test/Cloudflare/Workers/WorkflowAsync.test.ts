@@ -87,8 +87,11 @@ class WorkflowEngineNotReady extends Data.TaggedError("WorkflowEngineNotReady")<
   readonly message: string;
 }> {}
 
+// A run started right after a first deploy can reach a host still serving the
+// placeholder script `precreate` uploaded, which has no Workflow class yet.
 const isEngineNotReady = (message: string | undefined) =>
   message === "Worker not found." ||
+  message === 'The RPC receiver does not implement the method "run".' ||
   (message?.startsWith("The entrypoint name ") === true &&
     message.includes(" was not found in this worker."));
 
@@ -672,6 +675,7 @@ test.provider(
                       MY_WORKFLOW: Cloudflare.Workflow<{ value: string }>("RemoteGreeting", {
                         className: "MyWorkflow",
                         scriptName: host.workerName,
+                        workflowName: host.env.MY_WORKFLOW.workflowName,
                       }),
                     },
                   }),
@@ -865,7 +869,8 @@ test.provider(
       const explicit = yield* physicalName(scratch);
       const original = yield* scratch.deploy(namedHost());
       const generated = yield* readWorkflowName(original.workerName);
-      expect(generated).toBe(yield* generateWorkflowName(original.workerName, "MyWorkflow"));
+      // Named after the resource and its instance, not the host and class.
+      expect(generated).not.toBe(yield* generateWorkflowName(original.workerName, "MyWorkflow"));
       const first = yield* workflows.getWorkflow({
         accountId,
         workflowName: generated,
@@ -940,21 +945,76 @@ test.provider(
       const settled = yield* stack.plan(jurisdictionHost("eu"));
       expect(settled.resources.MyWorkflow?.action).toEqual("noop");
 
+      // The replacement has a name of its own, so it is created before the old one goes.
       const replacePlan = yield* stack.plan(jurisdictionHost("us"));
       const replaceChange = replacePlan.resources.MyWorkflow!;
       expect(replaceChange.action).toEqual("replace");
-      if (replaceChange.action === "replace") expect(replaceChange.deleteFirst).toBe(true);
+      if (replaceChange.action === "replace") expect(replaceChange.deleteFirst).not.toBe(true);
 
-      yield* stack.deploy(jurisdictionHost("us"));
+      const usHost = yield* stack.deploy(jurisdictionHost("us"));
+      const usName = yield* readWorkflowName(usHost.workerName);
+      expect(usName).not.toBe(workflowName);
+      const us = yield* workflows.getWorkflow({ accountId, workflowName: usName });
+      expect(us.jurisdiction).toBe("us");
+      yield* expectWorkflowGone(accountId, workflowName);
+
+      // Back to the first jurisdiction: a third name, never one deleted moments
+      // before, so the run started right after the deploy completes.
+      const back = yield* stack.deploy(jurisdictionHost("eu"));
+      const backName = yield* readWorkflowName(back.workerName);
+      expect([workflowName, usName]).not.toContain(backName);
+      expect(
+        (yield* workflows.getWorkflow({ accountId, workflowName: backName })).jurisdiction,
+      ).toBe("eu");
+      expect((yield* runWorkflowToCompletion(back.url!)).status).toBe("complete");
+
+      yield* stack.destroy();
+      yield* expectWorkflowGone(accountId, backName);
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:cloudflare",
+      "provider:cloudflare:worker",
+      "provider:cloudflare:workflow",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+const namedJurisdictionHost = (
+  workflowName: string,
+  jurisdiction: Cloudflare.Workflows.WorkflowJurisdiction,
+) =>
+  Cloudflare.Worker("NamedJurisdictionHost", {
+    main: namedWorkflowMain,
+    env: {
+      MY_WORKFLOW: Cloudflare.Workflow("NamedWorkflow", {
+        className: "MyWorkflow",
+        workflowName,
+        jurisdiction,
+      }),
+    },
+  });
+
+test.provider(
+  "an explicitly named workflow replaces itself when its jurisdiction changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workflowName = yield* physicalName(stack);
+
+      yield* stack.deploy(namedJurisdictionHost(workflowName, "eu"));
+      const created = yield* workflows.getWorkflow({ accountId, workflowName });
+      expect(created.jurisdiction).toBe("eu");
+
+      // The delete-first replacement reads its own previous generation under
+      // the same explicit name; that is not a foreign workflow.
+      yield* stack.deploy(namedJurisdictionHost(workflowName, "us"));
       const us = yield* workflows.getWorkflow({ accountId, workflowName });
       expect(us.id).not.toBe(created.id);
       expect(us.jurisdiction).toBe("us");
-
-      const unrestricted = yield* stack.deploy(jurisdictionHost());
-      const removed = yield* workflows.getWorkflow({ accountId, workflowName });
-      expect(removed.id).not.toBe(us.id);
-      expect(removed.jurisdiction ?? undefined).toBeUndefined();
-      expect(yield* readWorkflowName(unrestricted.workerName)).toBe(workflowName);
 
       yield* stack.destroy();
       yield* expectWorkflowGone(accountId, workflowName);

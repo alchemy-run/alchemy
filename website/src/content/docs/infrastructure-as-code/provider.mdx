@@ -148,9 +148,11 @@ The shape is one of:
 
 - **`{ action: "noop" }`** — properties differ trivially; don't
   call `update`.
-- **`{ action: "update", stables?: [...] }`** — apply an in-place
-  update. `stables` lists props that are guaranteed not to change
-  during this update.
+- **`{ action: "update", stables?: [...], deletes?: [...] }`** — apply an
+  in-place update. `stables` lists props that are guaranteed not to change
+  during this update. `deletes` lists what the update destroys inside the
+  resource (stored data, for example) as `{ name, type }` items, which the
+  plan draws under the resource's row like deleted resources.
 - **`{ action: "replace", deleteFirst?: boolean }`** — destroy and
   recreate (see [Resource Lifecycle › Replace](/infrastructure-as-code/resource-lifecycle#replace)).
   Set `deleteFirst: true` for resources that can't coexist with
@@ -292,6 +294,37 @@ resources with no enumeration API (singletons, existence-only
 resources) return an empty array. Providers can opt out of nuke
 with `nuke.singleton` (delete only resets always-present config)
 or `nuke.skip` (the resource can never actually be deleted).
+
+### `lookup`
+
+Optional. Finds a resource this stack does not manage and returns its
+`Attributes`, or `undefined` when nothing matches. It backs
+[`Resource.lookup`](/infrastructure-as-code/references#look-up-a-resource-alchemy-doesnt-manage).
+The resource type declares what `lookup` takes as its sixth type
+parameter, because the key differs per resource: a Worker is found by
+its script name, a VPC service by its id or name.
+
+```typescript
+export type Worker = Resource<
+  "Cloudflare.Worker",
+  WorkerProps,
+  WorkerAttributes,
+  WorkerBinding,
+  Providers,
+  { name: string }
+>;
+
+lookup: Effect.fn(function* ({ name }) {
+  const script = yield* getScript(name).pipe(
+    Effect.catchTag("WorkerNotFound", () => Effect.undefined),
+  );
+  return script ? toAttributes(script) : undefined;
+}),
+```
+
+`lookup` is read-only and always runs on the live provider, even
+under `alchemy dev`. The engine never writes a state row for a
+looked-up resource, so `destroy` cannot touch it.
 
 ### `tail` / `logs`
 

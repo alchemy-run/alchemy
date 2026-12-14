@@ -1,0 +1,188 @@
+---
+title: DNS & custom domains
+description: Serve a domain from an Azure DNS zone, point names at Azure resources with alias records, delegate a subdomain, and put a custom domain with TLS on a Web App.
+---
+
+import Records from "../../../../components/diagrams/Records.astro";
+
+An **Azure DNS zone** serves one domain's records from Azure's name
+servers. A **record set** holds every record of one type under one name,
+like all the `A` records for `www`. Azure doesn't check that you own the
+domain when you create the zone. The zone answers public queries once your
+registrar delegates the domain to the zone's name servers.
+
+<Records
+  title="contoso.com · DNS zone"
+  columns={["name", "type", "value"]}
+  keys={2}
+  group={0}
+  rows={[
+    ["@", "A", "alias → Front Door endpoint"],
+    ["@", "MX", "10 contoso-com.mail.protection…"],
+    ["asuid.www", "TXT", "customDomainVerificationId"],
+    ["dev", "NS", "dev.contoso.com's name servers"],
+    ["www", "CNAME", "api.azurewebsites.net"],
+  ]}
+  query={{ label: "www.contoso.com", rows: [4] }}
+  caption="Each row is one record set: one name, one type. A lookup of www.contoso.com finds the CNAME to the Web App. The TXT record beside it is what App Service checks before it binds the name."
+/>
+
+## Host a domain
+
+```typescript
+// src/dns.ts
+import * as Azure from "@alchemy.run/azure";
+
+export const Zone = Azure.Dns.Zone("Contoso", { name: "contoso.com" });
+```
+
+Return `zone.nameServers` from your Stack and enter them at your
+registrar:
+
+```typescript
+const zone = yield* Zone;
+return { nameServers: zone.nameServers };
+```
+
+A zone is global, so it has no region.
+
+:::caution[Changing `name` replaces the zone]
+The new zone can get different name servers. Update the delegation at the
+registrar, or the domain stops resolving.
+:::
+
+## Add records
+
+```typescript
+const zone = yield* Zone;
+yield* Azure.Dns.RecordSet("Www", {
+  zoneName: zone.zoneName,
+  recordType: "A",
+  name: "www",
+  ttl: 300,
+  aRecords: ["203.0.113.10", "203.0.113.11"],
+});
+```
+
+`name` is relative to the zone. Use `@` for the apex. Each type has its
+own field: `aaaaRecords`, `mxRecords`, `txtRecords`, `cname`, and so on.
+
+## Point a name at an Azure resource
+
+An **alias** record set follows a resource instead of holding an address.
+When the resource's address changes, Azure updates the record:
+
+```typescript
+const ip = yield* Azure.Network.PublicIpAddress("Ingress");
+yield* Azure.Dns.RecordSet("Apex", {
+  zoneName: zone.zoneName,
+  recordType: "A",
+  name: "@",
+  targetResourceId: ip.publicIpAddressId,
+});
+```
+
+Aliases work for `A`, `AAAA` and `CNAME`. A `CNAME` can't sit at the apex,
+so use an alias `A` record there.
+
+## Delegate a subdomain
+
+Give `dev.contoso.com` its own zone, then point the parent at it with an
+`NS` record set:
+
+```typescript
+const parent = yield* Zone;
+const dev = yield* Azure.Dns.Zone("Dev", { name: "dev.contoso.com" });
+yield* Azure.Dns.RecordSet("DevDelegation", {
+  zoneName: parent.zoneName,
+  recordType: "NS",
+  name: "dev",
+  nsRecords: dev.nameServers,
+});
+```
+
+## Put a domain on a Web App
+
+App Service checks two records before it binds a name: a `CNAME` to the
+app's `defaultHostName`, and an `asuid.<name>` `TXT` record holding the
+app's `customDomainVerificationId`. Make the binding's `hostName` depend
+on both, so they're created first:
+
+```typescript
+// alchemy.run.ts
+import * as Alchemy from "alchemy";
+import * as Azure from "@alchemy.run/azure";
+import * as Output from "alchemy/Output";
+import * as Effect from "effect/Effect";
+import { Zone } from "./src/dns.ts";
+
+export default Alchemy.Stack(
+  "MyApp",
+  { providers: Azure.providers() },
+  Effect.gen(function* () {
+    const zone = yield* Zone;
+    const api = yield* Azure.Web.WebApp("Api", { main: "./src/api.ts" });
+
+    const cname = yield* Azure.Dns.RecordSet("WwwCname", {
+      zoneName: zone.zoneName,
+      recordType: "CNAME",
+      name: "www",
+      cname: api.defaultHostName,
+    });
+    const verify = yield* Azure.Dns.RecordSet("WwwVerify", {
+      zoneName: zone.zoneName,
+      recordType: "TXT",
+      name: "asuid.www",
+      txtRecords: [api.customDomainVerificationId.as<string>()],
+    });
+    yield* Azure.Web.HostNameBinding("Www", {
+      siteName: api.siteName,
+      hostName: Output.map(
+        Output.all(cname.recordSetName, verify.recordSetName),
+        () => "www.contoso.com",
+      ),
+    });
+  }),
+);
+```
+
+## Serve it over HTTPS
+
+App Service issues a free managed certificate for a bound name. A TLS
+binding needs a Basic or higher plan, so give the Web App one. Then bind
+the certificate by its thumbprint with `sslState: "SniEnabled"`:
+
+```typescript
+const plan = yield* Azure.Web.AppServicePlan("Plan", { sku: "B1" });
+const api = yield* Azure.Web.WebApp("Api", {
+  main: "./src/api.ts",
+  serverFarmId: plan.appServicePlanId,
+});
+// …the CNAME, TXT and HostNameBinding above
+const cert = yield* Azure.Web.Certificate("WwwCert", {
+  canonicalName: "www.contoso.com",
+  serverFarmId: plan.appServicePlanId,
+});
+yield* Azure.Web.HostNameBinding("WwwTls", {
+  siteName: api.siteName,
+  hostName: "www.contoso.com",
+  sslState: "SniEnabled",
+  thumbprint: cert.thumbprint,
+});
+```
+
+See [App Service](/azure/compute/app-service) for plans.
+
+## Domains on Front Door
+
+A Front Door custom domain validates with a `_dnsauth.<name>` `TXT`
+record and gets a managed certificate. See
+[Front Door & CDN](/azure/networking/front-door#use-your-own-domain).
+
+## Where next
+
+- [Private access](/azure/networking/private-access) — private DNS zones
+  that only your networks resolve.
+- [Front Door & CDN](/azure/networking/front-door) — a global entry point
+  for a domain.
+- [Dns reference](/providers/azure/dns) — every prop.

@@ -19,10 +19,12 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
+import { railwayApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -79,7 +81,11 @@ const readService = Query.fn((id: string) => {
 
 const readServiceInstance = Query.fn((environmentId: string, serviceId: string) => {
   const instance = RailwayApi.serviceInstance({ environmentId, serviceId });
-  return { serviceId: instance.serviceId, image: instance.source.image };
+  return {
+    serviceId: instance.serviceId,
+    image: instance.source.image,
+    deletedAt: instance.deletedAt,
+  };
 });
 
 const readVolumeInstance = Query.fn((id: string) => {
@@ -89,6 +95,7 @@ const readVolumeInstance = Query.fn((id: string) => {
     volumeId: volume.volumeId,
     mountPath: volume.mountPath,
     serviceId: volume.serviceId,
+    deletedAt: volume.deletedAt,
   };
 });
 
@@ -105,7 +112,9 @@ const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
   ),
 );
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -187,6 +196,14 @@ test.provider(
           const db = yield* Railway.Postgres("Db", { project, environment });
           return { project, environment, db };
         }),
+      );
+      yield* expectFound(
+        Railway.Postgres.lookup({
+          projectId: created.db.projectId,
+          environmentId: created.db.environmentId,
+          serviceId: created.db.serviceId,
+        }),
+        created.db,
       );
 
       expect(created.db.serviceId).toEqual(expect.any(String));
@@ -285,6 +302,77 @@ test.provider(
   },
 );
 
+test.provider(
+  "a postgres another environment created gets its instance in this one",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Railway doesn't fan an existing service out to other environments:
+      // the second Postgres attaches to the first's service, which has no
+      // instance in its environment until reconcile adds one.
+      const created = yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const staging = yield* Railway.Environment("Staging", { project });
+          const prod = yield* Railway.Postgres("DbProd", { project, environment, public: false });
+          const stage = yield* Railway.Postgres("DbStaging", {
+            project,
+            environment: staging,
+            name: prod.name,
+            public: false,
+          });
+          return { prod, stage };
+        }),
+      );
+      expect(created.stage.serviceId).toEqual(created.prod.serviceId);
+      expect(created.stage.environmentId).not.toEqual(created.prod.environmentId);
+
+      const instance = yield* readServiceInstance(
+        created.stage.environmentId,
+        created.stage.serviceId,
+      );
+      expect(instance.serviceId).toEqual(created.stage.serviceId);
+      expect(instance.image).toEqual(expect.stringContaining("postgres-ssl"));
+
+      const volume = yield* readVolumeInstance(created.stage.volumeInstanceId);
+      expect(volume.serviceId).toEqual(created.stage.serviceId);
+      expect(volume.mountPath).toEqual("/var/lib/postgresql/data");
+
+      // Dropping the staging Postgres must only delete its instance.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          yield* Railway.Environment("Staging", { project });
+          return yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        }),
+      );
+      const prodInstance = yield* readServiceInstance(
+        created.prod.environmentId,
+        created.prod.serviceId,
+      );
+      expect(prodInstance.serviceId).toEqual(created.prod.serviceId);
+      expect(prodInstance.deletedAt).toBeNull();
+      const prodVolume = yield* readVolumeInstance(created.prod.volumeInstanceId);
+      expect(prodVolume.serviceId).toEqual(created.prod.serviceId);
+      expect(prodVolume.deletedAt).toBeNull();
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(created.prod.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
 // Runtime fixture failures must not prevent the independent resource lifecycle test.
 describe(
   "ConnectPostgres runtime integrations",
@@ -302,6 +390,7 @@ describe(
   },
   () => {
     const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+      limit: railwayApi,
       providers: Railway.providers(),
     });
 

@@ -8,12 +8,13 @@ import type * as Redacted from "effect/Redacted";
 import type { SecurityGroupId } from "../EC2/SecurityGroup.ts";
 import type { SubnetId } from "../EC2/Subnet.ts";
 import type { Secret } from "../SecretsManager/Secret.ts";
+import type { Branch } from "./Branch.ts";
 import type { DBCluster } from "./DBCluster.ts";
 import type { DBInstance } from "./DBInstance.ts";
 import type { DBProxy } from "./DBProxy.ts";
 import type { DBProxyEndpoint } from "./DBProxyEndpoint.ts";
 
-export type ConnectResource = DBCluster | DBInstance | DBProxy | DBProxyEndpoint;
+export type ConnectResource = Branch | DBCluster | DBInstance | DBProxy | DBProxyEndpoint;
 
 export interface ConnectionInfo {
   host: string;
@@ -72,7 +73,7 @@ export interface SecretConnectOptions extends ConnectOptionsBase {
   auth?: "secret";
   /**
    * Secret whose JSON payload carries `username` and `password`. Required
-   * for a proxy. For a `DBInstance` or `DBCluster` it defaults to the
+   * for a proxy or a branch. For a `DBInstance` or `DBCluster` it defaults to the
    * database's RDS-managed master user secret (`manageMasterUserPassword:
    * true`); a managed secret encrypted with a customer-managed KMS key also
    * needs `kms:Decrypt` on that key.
@@ -98,8 +99,8 @@ export interface IamConnectOptions extends ConnectOptionsBase {
 export type ConnectOptions = SecretConnectOptions | IamConnectOptions;
 
 /**
- * Runtime binding that resolves connection settings for an Aurora cluster,
- * RDS instance, proxy, or proxy endpoint using a Secrets Manager secret or
+ * Runtime binding that resolves connection settings for an Aurora cluster or
+ * branch, RDS instance, proxy, or proxy endpoint using a Secrets Manager secret or
  * IAM database authentication.
  *
  * Binding it yields an Effect (not a callable) that resolves a
@@ -174,6 +175,22 @@ export type ConnectOptions = SecretConnectOptions | IamConnectOptions;
  * // runtime — long-lived pools should wire info.refreshPassword into the
  * // driver's lazy-password hook so each new connection gets a fresh token
  * const info = yield* connect;
+ * ```
+ *
+ * ### Connecting to a Branch
+ * A branch has the database users of the cluster it was forked from, so the
+ * same secret or IAM user works at the branch's own endpoint.
+ *
+ * **Example:** Connect to an Aurora Branch
+ * ```typescript
+ * const branch = yield* AWS.RDS.Branch("Preview", { cluster: db.cluster });
+ * // a branch has no managed secret of its own — pass the cluster's
+ * const connect = yield* AWS.RDS.Connect(branch, {
+ *   secret: db.secret,
+ *   database: "app",
+ *   subnetIds: [subnetA.subnetId, subnetB.subnetId],
+ *   securityGroupIds: [appSecurityGroup.groupId],
+ * });
  * ```
  *
  * @binding

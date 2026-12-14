@@ -1,0 +1,86 @@
+---
+title: Data lake on Cloudflare
+description: Keep an ontology's data lake on Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+On Cloudflare, an ontology's [data lake](/ontology/data-lake) is an Iceberg table of an R2 Data Catalog. A Worker writes rows to a Pipelines stream, and a pipeline delivers them to the table.
+
+<DAG
+  nodes={[
+    { id: "worker", label: "Worker", type: "AccountHistory", layer: 0 },
+    { id: "stream", label: "Statements", type: "Basin.Stream", layer: 1 },
+    { id: "table", label: "bank.facts", type: "Iceberg table in R2", layer: 2 },
+  ]}
+  edges={[
+    { from: "worker", to: "stream", label: "rows" },
+    { from: "stream", to: "table", label: "pipeline" },
+  ]}
+  caption="The projection writes a row per statement. The pipeline commits them to the table."
+/>
+
+## Declare the lake
+
+`OntologyCloudflare.DataLake` declares everything the lake needs: an R2 Bucket with a Data Catalog, the stream rows are sent to, and the pipeline that commits them to the table `facts`, in a namespace named after the ontology.
+
+```typescript title="alchemy.run.ts"
+import * as OntologyCloudflare from "@alchemy.run/ontology/Cloudflare";
+
+const lake = yield* OntologyCloudflare.DataLake(BankOntology, { token });
+```
+
+`token` is a Cloudflare API token that may write the R2 Data Catalog. The sink commits with it.
+
+## Write the model's events to it
+
+`OntologyCloudflare.Writer` is the `Lake.Writer` that sends rows to the stream:
+
+```typescript title="src/AccountHistory.live.ts"
+export const AccountHistoryLive = Lake.toLayer(AccountHistory, BankOntology).pipe(
+  Layer.provide(OntologyCloudflare.Writer(lake.stream)),
+  Layer.provide(Cloudflare.Basin.WriteStreamBinding),
+);
+```
+
+A stream delivers a row at least once, and the lake's views read a row written twice as one. The sink makes the table on its first commit, with a column per field of `Lake.Row`.
+
+## Read it with Trino
+
+The table is Iceberg, read through the catalog's REST endpoint by any engine that speaks it. Give Trino the catalog, and `OntologyTrino.Engine` answers the ontology's reads over it:
+
+```properties title="etc/catalog/r2.properties"
+connector.name=iceberg
+iceberg.catalog.type=rest
+iceberg.rest-catalog.uri=<catalog.catalogUri>
+iceberg.rest-catalog.warehouse=<catalog.name>
+iceberg.rest-catalog.security=OAUTH2
+iceberg.rest-catalog.oauth2.token=<an API token>
+fs.native-s3.enabled=true
+s3.endpoint=https://<account id>.r2.cloudflarestorage.com
+s3.region=auto
+s3.path-style-access=true
+s3.aws-access-key=<R2 access key id>
+s3.aws-secret-key=<R2 secret access key>
+```
+
+```typescript title="src/BankLake.ts"
+import * as OntologyTrino from "@alchemy.run/ontology/Trino";
+
+export const BankLake = Lake.EngineStore(BankOntology, {
+  from: `"r2"."bank"."facts"`,
+}).pipe(
+  Layer.provide(
+    OntologyTrino.Engine({
+      url: "https://trino.internal:8443",
+      user: "bank",
+      catalog: "views",
+      schema: "bank",
+    }),
+  ),
+);
+```
+
+`from` names the table in the `r2` catalog. `catalog` and `schema` are where Trino keeps the lake's views, which can be any catalog of yours that holds views.
+
+See [Pipelines](/cloudflare/data/pipelines) for streams, sinks and catalogs.

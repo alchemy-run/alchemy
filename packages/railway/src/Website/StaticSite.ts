@@ -26,7 +26,7 @@ import {
 export interface StaticSiteProps
   extends
     Omit<Command.BuildProps, "env">,
-    Pick<FrameworkSiteProps, "project" | "environment" | "domain" | "tags" | "env"> {
+    Pick<FrameworkSiteProps, "project" | "environment" | "name" | "domain" | "tags" | "env"> {
   /**
    * Local dev configuration. When `alchemy dev` runs with `dev.command`,
    * the build is skipped and `command` is spawned as a long-lived child
@@ -209,8 +209,12 @@ export const StaticSite = (id: string, props: StaticSiteProps) =>
       ? yield* props.environment
       : (props.environment ?? project);
     const service = yield* Service(id, {
+      // Run the site's own entrypoint: clear a start command the service had
+      // before the site took it over, which Railway would otherwise keep.
+      startCommand: null,
       project,
       environment,
+      name: props.name,
       main: servePath,
       port: WEBSITE_PORT,
       healthcheck: "/health",
