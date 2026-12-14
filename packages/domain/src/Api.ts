@@ -92,13 +92,6 @@ export interface Options<
   readonly streams?: S;
   /** The queries a client may ask. Every query of the model by default. */
   readonly queries?: Q;
-  /**
-   * Run RPCs in each HTTP POST in request order, including their middleware.
-   * Defaults to concurrent execution. A long-lived stream holds up later
-   * lines in the same POST. Separate POSTs, WebSockets and in-process calls
-   * remain independent.
-   */
-  readonly orderedHttpBatches?: boolean;
 }
 
 /** What an Api over `M` serves, from the names it lists. */
@@ -443,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -1394,7 +1391,6 @@ const build = (
   unresolved: ReadonlyArray<Unservable>,
   group: RpcGroup.RpcGroup<Rpc.Any>,
   annotations: Annotations,
-  orderedHttpBatches: boolean,
 ): unknown => {
   const client = Effect.gen(function* () {
     // Read once, here: the consistency of every command sent without one.
@@ -1415,12 +1411,9 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    // Effect 4.2 forwards these options to RpcServer.make but omits concurrency
-    // from the HTTP signature.
-    const options: (Parameters<typeof RpcServer.toHttpEffect>[1] & { concurrency: 1 }) | undefined =
-      orderedHttpBatches ? { concurrency: 1 } : undefined;
-    const rpc = RpcServer.toHttpEffect(group, options).pipe(Effect.flatten, Effect.provide(layer));
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
     const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
@@ -1646,7 +1639,6 @@ export const make = <
     unresolved,
     RpcGroup.make(...serves.flatMap(rpcsOf)) as unknown as RpcGroup.RpcGroup<Rpc.Any>,
     annotations,
-    options.orderedHttpBatches ?? false,
   ) as ApiClass<Name, ReadonlyArray<ServedBy<M, C, V, S, Q>>>;
 };
 

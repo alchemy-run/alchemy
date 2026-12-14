@@ -4,10 +4,8 @@ import { describe, expect, it } from "@alchemy.run/test";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiError from "effect/http-api/HttpApiError";
@@ -358,77 +356,42 @@ class NotesApi extends Domain.Api("NotesApi", {
 
 const World = Notes.layer(NoteViewLive).pipe(Layer.provideMerge(InMemory));
 
-class OrderedNotesApi extends Domain.Api("OrderedNotesApi", {
-  model: Notes,
-  orderedHttpBatches: true,
-}) {}
-
-describe("Domain Api HTTP batches", { tags: ["unit", "local"] }, () => {
-  const batch = (ordered: boolean) =>
+describe("Domain Api HTTP dispatcher", { tags: ["unit", "local"] }, () => {
+  it.live("one dispatcher assigns distinct clients to successive POSTs with the same RPC id", () =>
     Effect.gen(function* () {
-      const api = ordered ? OrderedNotesApi : NotesApi;
-      const firstStarted = yield* Deferred.make<void>();
-      const releaseFirst = yield* Deferred.make<void>();
-      const started: Array<string> = [];
-      const server = yield* api.pipe(
-        Effect.provideService(AuthorSession, (effect, { requestId }) =>
-          Effect.gen(function* () {
-            const id = String(requestId);
-            started.push(id);
-            if (id === "1") {
-              yield* Deferred.succeed(firstStarted, undefined);
-              yield* Deferred.await(releaseFirst);
-            }
-            const result = yield* Effect.provideService(effect, Author, id);
-            if (!ordered && id === "2") yield* Deferred.succeed(releaseFirst, undefined);
-            return result;
-          }),
-        ),
+      const clients = new Set<number>();
+      const server = yield* NotesApi.pipe(
+        Effect.provideService(AuthorSession, (effect, { client, headers }) => {
+          clients.add(client.id);
+          return Effect.provideService(effect, Author, headers["x-author"]!);
+        }),
       );
       const handler = HttpEffect.toWebHandler(server.fetch);
-      const post = (...ids: Array<string>) =>
-        Effect.promise(async () => {
-          const body =
-            ids
-              .map((id) =>
-                JSON.stringify({
-                  _tag: "Request",
-                  id,
-                  tag: "Write",
-                  headers: [],
-                  payload: { input: { id: id === "3" ? "other" : "note", text: id } },
-                }),
-              )
-              .join("\n") + "\n";
-          const response = await handler(
+      for (const author of ["sam", "kim"]) {
+        const response = yield* Effect.promise(() =>
+          handler(
             new Request("http://notes.test/", {
               method: "POST",
-              headers: { "content-type": "application/ndjson" },
-              body,
+              headers: { "content-type": "application/ndjson", "x-author": author },
+              body:
+                JSON.stringify({
+                  _tag: "Request",
+                  id: "1",
+                  tag: "Write",
+                  headers: [],
+                  payload: { input: { id: "note", text: author } },
+                }) + "\n",
             }),
-          );
-          return (await response.text())
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line));
+          ),
+        );
+        expect(yield* Effect.promise(() => response.json())).toMatchObject({
+          requestId: "1",
+          exit: { _tag: "Success", value: { reply: { by: author } } },
         });
-      const pending = yield* post("1", "2").pipe(Effect.forkScoped);
-      yield* Deferred.await(firstStarted);
-      if (ordered) {
-        // A separate POST can finish while the first line is still in middleware.
-        expect(yield* post("3")).toMatchObject([{ exit: { _tag: "Success" } }]);
-        expect(started).toEqual(["1", "3"]);
-        yield* Deferred.succeed(releaseFirst, undefined);
       }
-      const replies = yield* Fiber.join(pending);
-      // Receipt versions record commit order independently of response framing.
-      expect(
-        Object.fromEntries(replies.map(({ requestId, exit }) => [requestId, exit.value.version])),
-      ).toEqual(ordered ? { "1": 1, "2": 2 } : { "1": 2, "2": 1 });
-    }).pipe(Effect.scoped, Effect.provide(World));
-
-  it.live("ordered batches run middleware and commit writes in request order", () => batch(true));
-  it.live("by default a later line can finish while the first waits", () => batch(false));
+      expect(clients.size).toBe(2);
+    }).pipe(Effect.provide(World)),
+  );
 });
 
 describe("Domain Api in process", { tags: ["unit", "local"] }, () => {
