@@ -338,7 +338,7 @@ const route53Program = (cfZoneId: string, version: 1 | 2) =>
     const zone = yield* AWS.Route53.HostedZone("Zone", { name: R53_ZONE });
     yield* delegate(cfZoneId, R53_ZONE, zone.nameServers, 4);
 
-    const dns = yield* DNS.resolve(AWS.Route53.Adapter({ hostedZoneId: zone.id }));
+    const dns = yield* DNS.resolve(AWS.Route53.Adapter({ hostedZoneId: zone.hostedZoneId }));
     const target = version === 1 ? TARGET_1 : TARGET_2;
 
     // An address target: the Route 53 adapter declares an
@@ -355,7 +355,7 @@ const route53Program = (cfZoneId: string, version: 1 | 2) =>
     // AWS alias target that needs no billable resource.
     const originAlias = {
       hostname: Output.map(origin.records, () => R53.origin),
-      route53Alias: { hostedZoneId: zone.id, evaluateTargetHealth: false },
+      route53Alias: { hostedZoneId: zone.hostedZoneId, evaluateTargetHealth: false },
     };
     yield* dns.alias("Www", { name: R53.www, ipv6: true, target: originAlias });
     // An alias that turns dual-stack on redeploy: `Upgrade` becomes
@@ -436,7 +436,7 @@ describe("AWS.Route53 adapter", () => {
         yield* stack.destroy();
 
         const zone = yield* stack.deploy(route53Program(cfZoneId, 1));
-        const zoneId = zone.id;
+        const zoneId = zone.hostedZoneId;
 
         // Publicly delegated from the Cloudflare zone.
         expect(

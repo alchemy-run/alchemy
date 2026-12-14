@@ -1,11 +1,15 @@
 import * as Domain from "@alchemy.run/domain";
 import * as DurableObjects from "@alchemy.run/domain/DurableObjects";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { memoryKeys } from "@alchemy.run/domain/KeyStore";
 import { Internals } from "@alchemy.run/domain/Model";
+import { resultOfRow, resultRow, reusedBy, storedResult } from "@alchemy.run/domain/Platform";
 import { Story } from "@alchemy.run/domain/Story";
+import { commandFingerprint } from "@alchemy.run/domain/Vault";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as WebCrypto from "effect/crypto/WebCrypto";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -121,6 +125,62 @@ const dieOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
 
 describe("Domain Vault", { tags: ["unit", "local"] }, () => {
+  it.live("receipt hashes bind nested fields to their subject, position and receipt", () =>
+    Effect.gen(function* () {
+      const vault = yield* Domain.Vault;
+      const identity = ["People", "Customer", "c-1", "r-1"] as const;
+      const a = Name.plain("a", "Sam");
+      const b = Name.plain("b", "Alex");
+      const c = Name.plain("a", "Lee");
+      const input = { names: [a, b], other: c };
+      const fingerprint = (value: unknown) =>
+        commandFingerprint(value, Option.some(vault), identity);
+      const first = yield* fingerprint(input);
+      expect(first).toMatch(/^[a-f0-9]{64}\.[a-f0-9]{64}$/);
+      expect(yield* fingerprint({ other: c, names: [a, b] })).toBe(first);
+      expect(yield* fingerprint({ names: [c, b], other: a })).not.toBe(first);
+      expect(yield* fingerprint({ names: [a, Name.plain("b", "Al")], other: c })).not.toBe(first);
+      const sealed = yield* vault.seal(Name, "a", "Sam");
+      const mixed = yield* fingerprint([a, sealed]);
+      expect(yield* fingerprint([a, yield* vault.seal(Name, "a", "Sam")])).toBe(mixed);
+      expect(yield* fingerprint([sealed, a])).not.toBe(mixed);
+      for (const index of identity.keys()) {
+        const changed: [string, string, string, string] = [...identity];
+        changed[index] += "-2";
+        const next = yield* commandFingerprint(input, Option.some(vault), changed);
+        expect(next.split(".")[1]).not.toBe(first.split(".")[1]);
+      }
+
+      // SHA-256 of the original command with each box replaced by { sealed: subject }.
+      const legacy = "c244f251af86b629842d165ff1fba8630b61cc217e1cd03d4259aa4a2dc2464b";
+      expect(first.split(".")[0]).toBe(legacy);
+      const receipt = (hash?: string) => resultOfRow(resultRow(storedResult(1, 1, null, hash)));
+      const meta = { commandId: "r-1", context: {}, fingerprint: first };
+      expect(receipt(first)).toEqual(storedResult(1, 1, null, first));
+      expect(reusedBy(receipt(), meta)).toBe(false);
+      expect(reusedBy(receipt(legacy), meta)).toBe(false);
+      expect(reusedBy(receipt(first), { ...meta, fingerprint: legacy })).toBe(false);
+      expect(reusedBy(receipt("0".repeat(64)), meta)).toBe(true);
+
+      yield* vault.shred("b", { reuse: true });
+      expect(yield* fingerprint(input)).not.toBe(first);
+      yield* vault.shred("a");
+      expect((yield* Effect.flip(fingerprint(input)))._tag).toBe("SubjectShredded");
+    }).pipe(Effect.provide(Sealing)),
+  );
+
+  it.live("the story Vault forgets its receipt key on shred", () =>
+    Effect.gen(function* () {
+      const vault = yield* Domain.Vault;
+      const before = yield* vault.mac("a", "message");
+      expect(yield* vault.mac("a", "message")).toBe(before);
+      yield* vault.shred("a");
+      expect((yield* Effect.flip(vault.mac("a", "message")))._tag).toBe("SubjectShredded");
+      yield* vault.shred("a", { reuse: true });
+      expect(yield* vault.mac("a", "message")).not.toBe(before);
+    }).pipe(Effect.provide(Domain.VaultTest)),
+  );
+
   for (const platform of ["in memory", "Durable Objects"] as const) {
     describe(platform, () => {
       it.live("a command's plain value is sealed before anything is stored", () =>
@@ -153,8 +213,15 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
             const register = () =>
               api.Register({ id: "c-1", name: Name.plain("c-1", "Sam") }, { commandId: "r-1" });
             const first = yield* register();
-            // Each send seals the name with a fresh IV: the fingerprint leaves it out.
+            // Each send seals the name with a fresh IV.
             expect(yield* register()).toEqual(first);
+            const changed = yield* api
+              .Register({ id: "c-1", name: Name.plain("c-1", "Samuel") }, { commandId: "r-1" })
+              .pipe(Effect.flip);
+            expect(changed._tag).toBe("CommandIdReused");
+            const vault = yield* Domain.Vault;
+            const name = yield* vault.seal(Name, "c-1", "Sam");
+            expect(yield* api.Register({ id: "c-1", name }, { commandId: "r-1" })).toEqual(first);
             // A value sealed for another subject is another input.
             const reused = yield* api
               .Register({ id: "c-1", name: Name.plain("c-2", "Sam") }, { commandId: "r-1" })
@@ -237,6 +304,59 @@ describe("Domain Vault", { tags: ["unit", "local"] }, () => {
       }).pipe(Effect.provide(Domain.VaultLive.pipe(Layer.provide(keys)))),
     );
   }
+
+  it.live("the Vault and key wrap use the crypto services captured at initialization", () =>
+    Effect.gen(function* () {
+      const vault = yield* Domain.Vault;
+      // Any layer rebuilt during an operation would pick up this caller's Web Crypto.
+      let reads = 0;
+      const caller = new Proxy(globalThis.crypto, {
+        get(target, key) {
+          reads++;
+          const value = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const first = yield* vault.seal(Name, "a", "Sam");
+        const second = yield* vault.seal(Name, "a", "Sam");
+        expect(second.box).not.toBe(first.box);
+        expect(yield* vault.open(Name, first)).toEqual(Option.some("Sam"));
+        const mac = yield* vault.mac("a", "receipt");
+        expect(yield* vault.mac("a", "receipt")).toBe(mac);
+      }).pipe(Effect.provideService(WebCrypto.WebCrypto, caller));
+      expect(reads).toBe(0);
+    }).pipe(
+      Effect.provide(Domain.VaultLive.pipe(Layer.provide(vaults["memory, under a root key"]))),
+    ),
+  );
+
+  it.live("opens existing Web Crypto boxes and reproduces their receipt MAC", () => {
+    // Captured before switching to effect/crypto, including the root-wrapped key.
+    const wrapped =
+      "r1.URwAabdv7Vmrljx/.123MrIVbmGErwVQKEmDj5WfKUfuz97Wx/me/hs07sxAtgvh4GsPRVM2HzmquvA5I";
+    return Effect.gen(function* () {
+      const box = "v1.iy4gssqgyh9xyYpW.kYOXmrs3s3lHj/Kq9Z28OjbiCdaf";
+      const vault = yield* Domain.Vault;
+      expect(yield* vault.open(Name, { subject: "c-1", box })).toEqual(Option.some("Sam"));
+      expect(yield* vault.mac("c-1", "receipt")).toBe(
+        "6oD30Of/E7J2GGDQxcpYHelPuXaZbydUgB4doFSalVs=",
+      );
+      expect(yield* Effect.flip(vault.mac("c-2", "receipt"))).toMatchObject({ _tag: "VaultError" });
+    }).pipe(
+      Effect.provide(
+        Domain.VaultLive.pipe(
+          Layer.provide(Domain.RootKeyWrap(Redacted.make("test root"))),
+          Layer.provide(
+            Layer.succeed(Domain.KeyStore, {
+              ...memoryKeys(),
+              get: () => Effect.succeed(Option.some(wrapped)),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.live("a key store under a root key holds nothing that opens a value on its own", () =>
     Effect.gen(function* () {
