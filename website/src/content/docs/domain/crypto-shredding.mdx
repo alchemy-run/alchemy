@@ -131,19 +131,65 @@ yield* send("2 Main St"); // Fails with CommandIdReused.
 
 ### How the receipt recognizes a retry
 
-Each time the Vault seals `"1 Main St"`, AES-GCM uses a fresh random initialization vector (IV). The ciphertext changes even for an identical retry. A plain SHA-256 hash of the address would stay the same, but anyone with the receipt could hash a list of addresses and look for a match, even after a shred.
+AES-GCM uses a fresh random initialization vector (IV) each time the Vault seals an address. Even an identical retry produces different ciphertext.
 
-The Vault uses **HMAC-SHA-256**, a digest that takes a secret key as well as the input. It uses **HKDF** to derive a separate key for receipts from the customer's encryption key. The Vault discards the derived key after use. You still manage one key per customer.
+```typescript
+const first = yield* vault.seal(Address, customerId, "1 Main St");
+const retry = yield* vault.seal(Address, customerId, "1 Main St");
 
-The digest covers the model, aggregate, instance, command ID and the positions and values of that subject's `plain` fields. A different command ID produces a different digest, so someone reading receipts can't tell whether two commands used the same address.
+first.subject === retry.subject; // true
+first.box === retry.box;         // false
+```
 
-For each subject with `plain` fields, the Vault makes one extra key lookup and computes one digest. The receipt stores a hash of those digests alongside the command hash. The command hash includes each sealed field's subject.
+A plain SHA-256 hash would stay the same, but anyone with the receipt could test guesses like these, even after a shred.
+
+```text
+SHA-256("1 Main St") == storedHash  → match
+SHA-256("2 Main St") == storedHash  → no match
+```
+
+The Vault uses **HKDF** to derive a separate receipt key and **HMAC-SHA-256** to compute a digest that requires that key. You manage one key per customer.
+
+```text
+Customer's Vault key
+├── AES-256-GCM + fresh IV → encrypted address
+└── HKDF-SHA-256           → temporary receipt key
+                             └── HMAC-SHA-256 over this customer's input
+```
+
+The model includes the receipt identity and each plain field's position in the HMAC input. For the first address in the example, the model encodes these two arrays together before sealing.
+
+```typescript
+const identity = ["Bank", "ContactDetails", customerId, "address-1"];
+const fields = [[0, Address.plain(customerId, "1 Main St").box]];
+const message = JSON.stringify([identity, fields]);
+```
+
+Changing the command ID changes the digest, so someone reading receipts can't tell whether two commands used the same address. The Vault makes one extra key lookup per subject with plain fields and discards the derived key after use.
 
 ### Which retries compare the text
 
-The model compares the keyed part only when both the receipt and the retry have it. Older receipts with only a command hash and retries carrying only pre-sealed boxes compare sealed fields by subject alone. Receipts that predate fingerprints answer any retry. If you mix plain and pre-sealed fields, keep the same fields plain on each retry.
+The fingerprint has two parts. The command hash counts each sealed field by subject. The second part hashes the subjects' keyed digests. Here are three sends with the same command ID and shortened example hashes.
 
-Shredding the subject's key also removes the ability to reproduce their digest. The receipt can stay in place. A [backup of the key store](#know-what-a-restore-brings-back) that restores the key also restores that ability.
+```text
+                          command hash . digest hash
+First send   "1 Main St"       72ac    .    b391
+Retry        "1 Main St"       72ac    .    b391   → first receipt
+Correction   "2 Main St"       72ac    .    e804   → CommandIdReused
+```
+
+The model compares the second part only when both sides have it. An older receipt or a retry carrying only pre-sealed boxes can have just the command hash.
+
+```text
+Stored       Retry        Result
+72ac         72ac.b391    First receipt, command hashes match
+72ac.b391    72ac         First receipt, command hashes match
+72ac         91fe.b391    CommandIdReused, command hashes differ
+```
+
+Receipts that predate fingerprints answer any retry. If you mix plain and pre-sealed fields, keep the same fields plain on each retry. Only those fields contribute to the keyed digest.
+
+Shredding the subject's key removes the ability to reproduce their digest. The receipt can stay in place. A [backup of the key store](#know-what-a-restore-brings-back) that restores the key also restores that ability.
 
 ## Open it where it is served
 

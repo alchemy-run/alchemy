@@ -94,11 +94,32 @@ A value made with `plain` is never stored. Code that builds an event itself seal
 
 ## Retry a command
 
-When you supply a `commandId` for an aggregate command, retrying the same input returns the first receipt even though encryption produces fresh ciphertext. Changing a `plain` value under the same subject and command ID fails with `CommandIdReused`.
+Give each join request a `commandId` and keep it across retries. If the first response gets lost, sending the same name again returns the original receipt.
 
-The [receipt fingerprint](/domain/crypto-shredding#how-the-receipt-recognizes-a-retry) depends on the subject's key. After shredding with `reuse: true`, use a fresh command ID when the subject returns. The new key produces a different digest even for identical text.
+```typescript
+const members = yield* Member;
+const joinAs = (name: string, commandId: string) =>
+  members.send(
+    new Join({ memberId, name: Name.plain(memberId, name) }),
+    { commandId },
+  );
 
-Older receipts with only a command hash and commands carrying only pre-sealed boxes compare sealed fields by subject alone. Receipts that predate fingerprints still answer any retry. For commands mixing plain and pre-sealed values, only the plain fields contribute to the keyed digest. Retry with the same fields in plain form to keep that digest stable.
+yield* joinAs("Sam", "join-1");
+yield* joinAs("Sam", "join-1"); // Returns the first receipt.
+```
+
+Changing the name under the same ID fails with `CommandIdReused`. Give the correction a new ID.
+
+```typescript
+const result = yield* joinAs("Samuel", "join-1").pipe(Effect.flip);
+result._tag; // "CommandIdReused"
+
+yield* joinAs("Samuel", "join-2"); // A new command.
+```
+
+The [receipt fingerprint](/domain/crypto-shredding#how-the-receipt-recognizes-a-retry) depends on the subject's key. After shredding with `reuse: true`, use a fresh command ID even if the member returns with the same name.
+
+Older receipts and pre-sealed values can limit [which retries compare the text](/domain/crypto-shredding#which-retries-compare-the-text). Keep the same fields plain on each retry.
 
 ## Open it
 
