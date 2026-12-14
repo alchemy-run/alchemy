@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { type Callbacks, makeCallback } from "../Callback.ts";
-import { RpcCallError } from "../Rpc.ts";
 import type { RuntimeContext } from "../RuntimeContext.ts";
 import {
   CurrentActivity,
@@ -87,18 +86,15 @@ export const makeDurableObjectEngine = <Host, State>(
             ? Effect.succeed(namespace)
             : Effect.die(new Error(`Workflow ${workflowName} is not registered`));
         });
-      const call = <A = void>(
+      // An object that resets breaks the stub its call was made on, so each
+      // attempt of a retried call gets a new one.
+      const callExecution = <A = void>(
         workflowName: string,
         executionId: string,
         invoke: (stub: Stub) => Effect.Effect<unknown, unknown>,
       ) =>
-        namespaceOf(workflowName).pipe(
-          Effect.flatMap((namespace) =>
-            callRpc<A>(
-              Effect.sync(() => namespace.getByName(executionId)),
-              invoke,
-            ),
-          ),
+        Effect.flatMap(namespaceOf(workflowName), (namespace) =>
+          call<A>(Effect.suspend(() => invoke(namespace.getByName(executionId)))),
         );
 
       const engine: WorkflowEngine.WorkflowEngine["Service"] = WorkflowEngine.makeUnsafe({
@@ -130,10 +126,11 @@ export const makeDurableObjectEngine = <Host, State>(
                   executionId: options.parent.executionId,
                 }
               : null;
-            const encodedPayload = JSON.stringify(payload);
-            const encodedParent = JSON.stringify(parent);
-            const result = yield* call<string | null>(workflow._tag, options.executionId, (stub) =>
-              stub.start(options.executionId, encodedPayload, encodedParent),
+            const result = yield* callExecution<string | null>(
+              workflow._tag,
+              options.executionId,
+              (stub) =>
+                stub.start(options.executionId, JSON.stringify(payload), JSON.stringify(parent)),
             );
             if (options.discard) return undefined;
             return result === null
@@ -143,7 +140,7 @@ export const makeDurableObjectEngine = <Host, State>(
 
         poll: (workflow, executionId) =>
           Effect.gen(function* () {
-            const polled = yield* call<{
+            const polled = yield* callExecution<{
               readonly started: boolean;
               readonly result: string | null;
             }>(workflow._tag, executionId, (stub) => stub.poll());
@@ -153,13 +150,13 @@ export const makeDurableObjectEngine = <Host, State>(
           }),
 
         interrupt: (workflow, executionId) =>
-          call(workflow._tag, executionId, (stub) => stub.interrupt()),
+          callExecution(workflow._tag, executionId, (stub) => stub.interrupt()),
 
         interruptUnsafe: (workflow, executionId) =>
-          call(workflow._tag, executionId, (stub) => stub.interruptUnsafe()),
+          callExecution(workflow._tag, executionId, (stub) => stub.interruptUnsafe()),
 
         resume: (workflow, executionId) =>
-          call(workflow._tag, executionId, (stub) => stub.resume()),
+          callExecution(workflow._tag, executionId, (stub) => stub.resume()),
 
         // An activity's result is stored the first time it completes and
         // replayed on every run after that.
@@ -230,7 +227,7 @@ export const makeDurableObjectEngine = <Host, State>(
             ) {
               return yield* current.value.complete(options.deferredName, exit);
             }
-            yield* call(options.workflowName, options.executionId, (stub) =>
+            yield* callExecution(options.workflowName, options.executionId, (stub) =>
               stub.deferredDone(options.deferredName, exit),
             );
           }),
@@ -608,20 +605,12 @@ const reportDefects = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 /**
  * Call an execution's Durable Object. Every method is idempotent, so a call
  * that fails in transit (an instance resetting, or still running the previous
- * script during a deploy) is retried for about a minute. Acquire a fresh stub
- * for each attempt: native exceptions can permanently break the previous one.
- * Only RPC transport failures enter this loop; local defects escape immediately.
- * An explicit overload returned by the transport gets no further engine attempts.
- * The transport may have its own retry policy before returning that failure.
+ * script during a deploy) is retried for about a minute.
  */
-const callRpc = <A = void>(
-  stub: Effect.Effect<Stub>,
-  invoke: (stub: Stub) => Effect.Effect<unknown, unknown>,
-): Effect.Effect<A> =>
-  stub.pipe(
-    Effect.flatMap(invoke),
+const call = <A = void>(effect: Effect.Effect<unknown, unknown>): Effect.Effect<A> =>
+  effect.pipe(
+    Effect.catchDefect((defect) => Effect.fail(defect)),
     Effect.retry({
-      while: (error) => error instanceof RpcCallError && !isOverloaded(error.cause),
       schedule: Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("2 seconds")]),
       times: 35,
     }),
@@ -632,8 +621,6 @@ const callRpc = <A = void>(
         : Effect.succeed(value as A),
     ),
   );
-
-const isOverloaded = Schema.is(Schema.Struct({ overloaded: Schema.Literal(true) }));
 
 interface Stub {
   readonly [method: string]: (...args: ReadonlyArray<unknown>) => Effect.Effect<unknown, unknown>;
