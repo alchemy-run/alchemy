@@ -1,9 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { placeholderResetReason } from "@alchemy.run/cloudflare/Workers/Placeholder";
+import { makeDurableObjectEngine } from "alchemy/Workers/DurableObjectEngine";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Schema from "effect/Schema";
+import { Workflow, WorkflowEngine } from "effect/workflow";
 
 /**
  * Durable Object for `DurableObjectAbort.test.ts`.
@@ -50,10 +53,25 @@ export class Task extends Cloudflare.DurableObject<Task>()(
             yield* state.abort(placeholderResetReason, { retryAlarm: false });
             return "unreachable";
           }),
+        // The workflow engine's `resume`, answered on its first call by an
+        // object that resets (as one does when its code is updated).
+        resume: () =>
+          Effect.gen(function* () {
+            if (yield* state.storage.get<boolean>("resetOnResume")) return;
+            yield* state.storage.put("resetOnResume", true);
+            yield* Effect.promise(() => state.raw.storage.sync());
+            yield* state.abort("simulated reset", { retryAlarm: false });
+          }),
       };
     });
   }),
 ) {}
+
+/** A workflow whose executions the engine reaches as `Task` objects. */
+const Resumed = Workflow.make("Resumed", {
+  payload: { id: Schema.String },
+  idempotencyKey: ({ id }) => id,
+});
 
 /**
  * Fixture worker for `DurableObjectAbort.test.ts`.
@@ -65,7 +83,9 @@ export class Task extends Cloudflare.DurableObject<Task>()(
  * `GET /ping` reports constructor-run count. `GET /fail-ping` throws an
  * application error over native RPC without resetting the object. `GET /abort` invokes
  * `state.abort` on the DO (the RPC fails because the isolate is reset)
- * and returns `"aborted"`.
+ * and returns `"aborted"`. `GET /engine-resume` resumes a workflow execution
+ * through the Durable Object workflow engine, on an object that resets on the
+ * first call.
  */
 export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
   "AbortWorker",
@@ -74,6 +94,16 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
   },
   Effect.gen(function* () {
     const tasks = yield* Task;
+    // The Durable Object workflow engine, reaching each execution as a `Task`.
+    const engine = yield* WorkflowEngine.WorkflowEngine.pipe(
+      Effect.provide(
+        makeDurableObjectEngine({
+          declare: () => Effect.succeed(tasks),
+          state: Cloudflare.DurableObjectState,
+        }),
+      ),
+    );
+    yield* engine.register(Resumed, () => Effect.void);
     const describeError = (error: unknown) =>
       error instanceof Error
         ? {
@@ -130,6 +160,15 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
             Effect.matchCause({
               onFailure: (cause) => HttpServerResponse.text(Cause.pretty(cause), { status: 500 }),
               onSuccess: (answer) => HttpServerResponse.text(answer),
+            }),
+          );
+        }
+
+        if (url.pathname === "/engine-resume") {
+          return yield* engine.resume(Resumed, url.searchParams.get("name") ?? "default").pipe(
+            Effect.matchCause({
+              onFailure: (cause) => HttpServerResponse.text(Cause.pretty(cause), { status: 500 }),
+              onSuccess: () => HttpServerResponse.text("resumed"),
             }),
           );
         }
