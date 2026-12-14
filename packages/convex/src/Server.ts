@@ -9,24 +9,44 @@
  * ```
  */
 export * from "./Action.ts";
+export type { AuthConfig, AuthProvider } from "convex/server";
 export {
-  type EnvironmentVariable,
-  environmentVariable,
-  type AuthValue,
-  type AuthProvider,
-  type AuthConfig,
-} from "./AuthConfig.ts";
-export * from "./Component.ts";
+  Component,
+  type LocalComponent,
+  type ComponentProps,
+  type LocalComponentProps,
+  type AnyComponent,
+} from "./Component.ts";
 export { type CronJob, cronJob } from "./CronJob.ts";
-export * from "./Function.ts";
 export {
-  type HttpServices,
-  type HttpRoutes,
-  type HttpModuleProps,
-  type AnyHttpModule,
-  type HttpModuleClass,
-  HttpModule,
-} from "./HttpModule.ts";
+  type Codec,
+  type FunctionKind,
+  Reader,
+  Writer,
+  Scheduler,
+  Auth,
+  type RunnerShape,
+  Runner,
+  type ServicesOf,
+  type Handler,
+  type FunctionDeclaration,
+  type FunctionSpec,
+  type Success,
+  type Failure,
+  type Args,
+  convexErrorData,
+  decodeFailure,
+  decodeSuccess,
+  encodeArgs,
+  run,
+  callQuery,
+  callMutation,
+  callAction,
+  type ScheduleOptions,
+  schedule,
+  identity,
+} from "./Function.ts";
+export { type HttpRoutes, type ServedHttp, http } from "./Http.ts";
 export * from "./Mutation.ts";
 export * from "./Query.ts";
 export {

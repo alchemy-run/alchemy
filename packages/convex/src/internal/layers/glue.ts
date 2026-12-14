@@ -27,17 +27,6 @@ export const isModuleName = (module: string): boolean =>
   !module.endsWith("/schema") &&
   !module.split("/").some((part) => part === "_generated" || part === "_deps");
 
-/** The reserved words of a module: an export with one of these names is exported by alias. */
-const RESERVED_WORDS = new Set(
-  "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(
-    " ",
-  ),
-);
-
-/** Whether `name` can be the name of a `const`: an identifier that is not a reserved word. */
-export const isBindingName = (name: string): boolean =>
-  IDENTIFIER.test(name) && !RESERVED_WORDS.has(name);
-
 /** The module and the export name of a function path such as `messages:list`. */
 export const splitPath = (path: string) => {
   const colon = path.lastIndexOf(":");

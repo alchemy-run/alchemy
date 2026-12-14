@@ -1,9 +1,9 @@
-import { type AnyChildComponents, componentsGeneric, type FunctionReference } from "convex/server";
+import { type AnyChildComponents, componentsGeneric } from "convex/server";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { CronJob } from "./CronJob.ts";
 import {
-  ActionRunner,
+  Runner,
   answerOf,
   type Args,
   encodeArgs,
@@ -18,19 +18,10 @@ import { type DeclarationsOf, FunctionSource, type ServedFunction } from "./Serv
 import type { Table } from "./Table.ts";
 
 /**
- * References to the functions of a component whose type is not known: any
- * path is a reference to a function of any kind, with any arguments. It is
- * the type that Convex gives to `componentsGeneric()`.
- */
-export type AnyComponentReference = {
-  readonly [name: string]: AnyComponentReference;
-} & FunctionReference<any, any>;
-
-/**
  * A Convex component from a package that the app mounts: `app.use(...)` in a
  * hand-written `convex.config.ts`.
  */
-export interface Component<Api = AnyComponentReference> {
+export interface Component<Api> {
   /** The name the app uses to mount and call this component. */
   readonly name: string;
   /** The import specifier of the component's definition, such as `@convex-dev/rate-limiter/convex.config`. */
@@ -70,7 +61,7 @@ type RunnerOf<Kind extends FunctionKind> = Kind extends "query"
   ? QueryRunner
   : Kind extends "mutation"
     ? MutationRunner
-    : ActionRunner;
+    : Runner;
 
 /** The app can call only the public functions served by this component. */
 export type ComponentFunctions<Fns extends ReadonlyArray<ServedFunction>> = Extract<
@@ -98,10 +89,6 @@ export interface LocalComponent<
 
 /** A component in `components` of `Convex.Functions`: from a package, or defined by the app. */
 export type AnyComponent = Component<unknown> | AnyLocalComponent;
-
-/** Whether a component is defined by the app. */
-export const isLocalComponent = (component: AnyComponent): component is AnyLocalComponent =>
-  "functions" in component;
 
 /** A node of Convex's proxy of the mounted components: a reference, and the path to deeper ones. */
 type ComponentNode = AnyChildComponents[string][string];
@@ -150,8 +137,8 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
         return yield* answerOf(fn, () => runMutation(reference, encoded));
       }
       case "action": {
-        const runAction = yield* ActionRunner;
-        return yield* answerOf(fn, () => runAction(reference, encoded));
+        const runner = yield* Runner;
+        return yield* answerOf(fn, () => runner.runAction(reference, encoded));
       }
     }
   });
@@ -171,7 +158,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  *
  * A component from a package has `from`: the import specifier of its
  * definition. `Api` is the type of its functions, which the package exports.
- * Without it every reference is untyped. A handler calls a function through
+ * Without it the API is unknown. A handler calls a function through
  * `api`, with `Convex.callQuery` and its siblings.
  *
  * A component that the app defines has the props of the app: `functions`,
@@ -210,10 +197,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  * components: [Audit]
  * ```
  */
-export function Component<Api = AnyComponentReference>(
-  name: string,
-  props: ComponentProps,
-): Component<Api>;
+export function Component<Api>(name: string, props: ComponentProps): Component<Api>;
 export function Component<const Fns extends ReadonlyArray<ServedFunction>>(
   name: string,
   props: LocalComponentProps<Fns>,

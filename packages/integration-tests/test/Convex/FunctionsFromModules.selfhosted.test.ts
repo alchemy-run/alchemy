@@ -59,19 +59,8 @@ const INSTANCE_SECRET = Redacted.make(
   "4361726c4d6172784361726c4d6172784361726c4d6172784361726c4d617278",
 );
 
-type Push = Pick<
-  Convex.FunctionsDeclaration,
-  | "functions"
-  | "schema"
-  | "crons"
-  | "http"
-  | "auth"
-  | "components"
-  | "node"
-  | "env"
-  | "memo"
-  | "rootDir"
->;
+type WithoutTarget<T> = T extends unknown ? Omit<T, "backend" | "deployment"> : never;
+type Push = WithoutTarget<Convex.FunctionsDeclaration>;
 
 /** A default-runtime module, a Node.js module, a module in a folder, and the table. */
 const APP = {
@@ -489,7 +478,7 @@ test.provider(
 );
 
 test.provider(
-  "a missing implementation or HTTP class in the function list fails before a push",
+  "a missing implementation or HTTP router in the function list fails before a push",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -566,7 +555,7 @@ test.provider(
       const keys = makeKeys("test-key");
       const stranger = makeKeys("test-key");
       const push =
-        (issuer: string, env: Record<string, string>) =>
+        (issuer: string) =>
         (containerId: Output.Output<string>): Push => ({
           functions: [identityQuery],
           auth: {
@@ -575,27 +564,18 @@ test.provider(
                 type: "customJwt",
                 // A value that is known only at deploy, as the output of another resource.
                 issuer: Output.map(containerId, () => issuer),
-                // The backend reads the key set from the deployment's variable.
-                jwks: Convex.environmentVariable("AUTH_JWKS"),
+                jwks: keys.jwks,
                 algorithm: "RS256",
                 applicationID: AUDIENCE,
               },
             ],
           },
-          env,
         });
-
-      // The backend evaluates `process.env.AUTH_JWKS`. Without the variable it refuses the push.
-      const exit = yield* stack
-        .deploy(app("auth", backend, push("https://none.tokens.example.com", {})))
-        .pipe(Effect.exit);
-      const message = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "";
-      expect(message).toContain("AUTH_JWKS");
 
       // Each way gets an issuer of its own, so the second push must replace the first config.
       for (const revision of REVISIONS) {
         const issuer = `https://${revision}.tokens.example.com`;
-        yield* stack.deploy(app("auth", backend, push(issuer, { AUTH_JWKS: keys.jwks })));
+        yield* stack.deploy(app("auth", backend, push(issuer)));
         const answers = {
           noToken: yield* whoami(backend),
           signed: yield* whoami(backend, keys.token({ iss: issuer, sub: "user-1", aud: AUDIENCE })),
@@ -753,13 +733,13 @@ test.provider(
                 {
                   type: "customJwt",
                   issuer,
-                  jwks: Convex.environmentVariable("AUTH_JWKS"),
+                  jwks: keys.jwks,
                   algorithm: "RS256",
                   applicationID: AUDIENCE,
                 },
               ],
             },
-            env: { AUDIT_PROBE: revision, AUTH_JWKS: keys.jwks },
+            env: { AUDIT_PROBE: revision },
           }),
         );
         // A mutation of the app appends through the component, in its own transaction.
@@ -878,6 +858,7 @@ test.provider(
       const bound = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-component", {
+            rootDir: MODULES_DIR,
             backend: NOWHERE,
             components: [Convex.Component("bound", { functions: declaredFunctions })],
           }),
@@ -896,6 +877,7 @@ test.provider(
       const node = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-component", {
+            rootDir: MODULES_DIR,
             backend: NOWHERE,
             components: [Convex.Component("names", { functions: [camelCaseAction] })],
           }),

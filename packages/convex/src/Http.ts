@@ -1,0 +1,72 @@
+import {
+  type HttpRouter as ConvexHttpRouter,
+  httpActionGeneric,
+  httpRouter,
+  ROUTABLE_HTTP_METHODS,
+} from "convex/server";
+import * as ConfigProvider from "effect/ConfigProvider";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Etag from "effect/http/Etag";
+import type * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as Layer from "effect/Layer";
+import type * as Path from "effect/Path";
+import type { ServicesOf } from "./Function.ts";
+import { actionServices, deploymentVariables } from "./internal/runtime.ts";
+
+/**
+ * The routes of {@link http}: a Layer that adds routes to Effect's
+ * `HttpRouter`, such as `HttpRouter.add("GET", "/health", ...)` or the Layer
+ * of an `HttpApi`. Merge several with `Layer.mergeAll`.
+ */
+export type HttpRoutes = Layer.Layer<
+  never,
+  never,
+  | HttpRouter.HttpRouter
+  | Etag.Generator
+  | FileSystem.FileSystem
+  | HttpPlatform.HttpPlatform
+  | Path.Path
+  | HttpRouter.Request<"Requires", ServicesOf<"action">>
+  | HttpRouter.Request<"GlobalRequires", ServicesOf<"action">>
+  | HttpRouter.Request<"Error", any>
+  | HttpRouter.Request<"GlobalError", any>
+>;
+
+/** A Convex router exported from a source file for a direct push. */
+export type ServedHttp = ConvexHttpRouter & { readonly main: string };
+
+/**
+ * Adapt Effect routes to a Convex router. Convex registers a catch-all for
+ * each method. Effect matches the path and returns 404 for unknown routes.
+ * In a conventional `convex/http.ts`, export
+ * `http(routes)` as the default. For a direct push, name the source file.
+ *
+ * ```typescript
+ * const routes = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));
+ * export const appHttp = Convex.http(routes, { main: import.meta.url });
+ * ```
+ */
+export function http(routes: HttpRoutes): ConvexHttpRouter;
+export function http(routes: HttpRoutes, options: { main: string }): ServedHttp;
+export function http(routes: HttpRoutes, options?: { main: string }): ConvexHttpRouter {
+  const app = routes.pipe(
+    Layer.provideMerge(Layer.succeed(ConfigProvider.ConfigProvider, deploymentVariables)),
+    Layer.provide(HttpServer.layerServices),
+  );
+  // Made at the first request: Convex evaluates the module to list its routes.
+  const makeHandler = () => HttpRouter.toWebHandler(app, { disableLogger: true }).handler;
+  let handler: ReturnType<typeof makeHandler> | undefined;
+  const action = httpActionGeneric((ctx, request) => {
+    // Bindings check this to skip their deploy-time wiring.
+    globalThis.__ALCHEMY_RUNTIME__ = true;
+    handler ??= makeHandler();
+    return handler(request, actionServices(ctx));
+  });
+  const router = httpRouter();
+  for (const method of ROUTABLE_HTTP_METHODS) {
+    router.route({ pathPrefix: "/", method, handler: action });
+  }
+  return options ? Object.assign(router, { main: options.main }) : router;
+}

@@ -71,7 +71,7 @@ List the functions to deploy. You can spread ordinary arrays into the list. A pu
 import * as Convex from "@alchemy.run/convex";
 import * as Duration from "effect/Duration";
 import { Audit } from "./src/audit/component.ts";
-import { auditFunctions } from "./src/audited.ts";
+import { record, recent } from "./src/audited.ts";
 import { digest } from "./src/digest.ts";
 import { Counter, hitFunctions } from "./src/hits.ts";
 import { AppHttp } from "./src/http.ts";
@@ -81,21 +81,50 @@ import { AddMessage, Messages } from "./src/messages.ts";
 // Inside the stack
 yield* Convex.Functions("Functions", {
   deployment,
-  functions: [add, list, digest, ...auditFunctions, ...hitFunctions],
+  functions: [add, list, digest, record, recent, ...hitFunctions],
   schema: [Messages],
   crons: [
     Convex.cronJob("tick", Duration.hours(1), AddMessage, { channel: "general", body: "tick" }),
   ],
   http: AppHttp,
+  auth: { providers: [{ domain: "https://accounts.example.com", applicationID: "convex" }] },
   components: [Audit, Counter],
 });
 ```
 
 Keep Node.js actions in a separate file. The `digest` export serves `digest:sha256` using `Convex.serve(Sha256, DigestLive, { main: import.meta.url, runtime: "node" })`.
 
+## HTTP routes and authentication
+
+Effect matches each route inside a Convex HTTP action. Convex registers one catch-all path per method, so the dashboard shows `/*`. The request supplies the Convex context. Here `Convex.run` uses its `runQuery` to call `messages:list` with the declared argument and result types.
+
+```typescript title="src/http.ts"
+import * as Convex from "@alchemy.run/convex/Server";
+import * as Effect from "effect/Effect";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { ListMessages } from "./messages.ts";
+
+const routes = HttpRouter.add(
+  "GET",
+  "/channels/:channel/messages",
+  Effect.gen(function* () {
+    const { channel = "" } = yield* HttpRouter.params;
+    const messages = yield* Convex.run(ListMessages, { channel });
+    return yield* HttpServerResponse.json(messages.map((message) => message.body));
+  }),
+);
+
+export const AppHttp = Convex.http(routes, { main: import.meta.url });
+```
+
+For a direct push, `main` tells Alchemy where to find each exported function or router. In a conventional folder, use `export default Convex.http(routes)` in `convex/http.ts` and `Convex.serve(fn, layer)` for the functions. Omit `import.meta.url` in both files because Convex isolates reject it.
+
+The `auth` option takes Convex's public provider settings, including outputs from other resources. Alchemy stores these settings in state and bundles them with the app. For a provider that reads a deployment environment variable, keep a conventional `convex/auth.config.ts`.
+
 ## Local and npm components
 
-The audit log owns its table and has its own function list. The counter comes from the `@convex-dev/sharded-counter` package. Each component declares its mount name once. A cron job's name is unique within its app or component.
+The audit log owns its table and has its own function list. The counter comes from the `@convex-dev/sharded-counter` package. Without its `ComponentApi` type, you can mount the component but TypeScript rejects calls through `Counter.api`. Each component declares its mount name once. A cron job's name is unique within its app or component.
 
 ```typescript title="src/audit/component.ts"
 import * as Convex from "@alchemy.run/convex/Server";

@@ -1,4 +1,4 @@
-// A Node.js module and the HTTP class in one file. A deploy refuses it: the
+// A Node.js module and the HTTP router in one file. A deploy refuses it: the
 // routes run in the default runtime, and their bundle would hold this whole
 // file.
 import { createHash } from "node:crypto";
@@ -25,7 +25,7 @@ export const nodeSide = Convex.serve(
   { main: import.meta.url, runtime: "node" },
 );
 
-export class HttpInNodeFile extends Convex.HttpModule<HttpInNodeFile>()(
-  { main: import.meta.url },
+export const HttpInNodeFile = Convex.http(
   HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
-) {}
+  { main: import.meta.url },
+);

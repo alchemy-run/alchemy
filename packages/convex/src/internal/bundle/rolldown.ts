@@ -163,7 +163,7 @@ export const bundle = Effect.fn(function* (input: Options) {
       transform: {
         define: {
           "process.env.NODE_ENV": '"production"',
-          // The class location is deploy-time metadata. Convex isolates reject import.meta.
+          // Only the bundler needs the source location. Convex isolates reject import.meta.
           ...(virtual && isolate ? { "import.meta.url": "undefined" } : {}),
         },
       },

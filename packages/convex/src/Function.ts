@@ -70,12 +70,6 @@ export class MutationRunner extends Context.Service<
   GenericActionCtx<any>["runMutation"]
 >()("Convex.MutationRunner") {}
 
-/** Runs an action by its reference. An action has it. See {@link callAction}. */
-export class ActionRunner extends Context.Service<
-  ActionRunner,
-  GenericActionCtx<any>["runAction"]
->()("Convex.ActionRunner") {}
-
 /**
  * What each kind of function may use. A query only reads; a mutation reads,
  * writes and schedules, all in one transaction; an action calls other
@@ -87,7 +81,7 @@ export type ServicesOf<Kind extends FunctionKind> = Kind extends "query"
   ? Reader | Auth | QueryRunner
   : Kind extends "mutation"
     ? Reader | Writer | Scheduler | Auth | QueryRunner | MutationRunner
-    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner | ActionRunner;
+    : Runner | Scheduler | Auth | RuntimeContext | QueryRunner | MutationRunner;
 
 type ValueOf<S> = S extends Codec ? S["Type"] : void;
 type FailureOf<S> = S extends Codec ? S["Type"] : never;
@@ -272,8 +266,12 @@ export const callMutation = <
 export const callAction = <Reference extends FunctionReference<"action", "public" | "internal">>(
   reference: Reference,
   ...args: OptionalRestArgs<Reference>
-): Effect.Effect<FunctionReturnType<Reference>, never, ActionRunner> =>
-  ActionRunner.use((runAction) => Effect.promise(() => runAction(reference, ...args)));
+): Effect.Effect<FunctionReturnType<Reference>, never, Runner> =>
+  Runner.use((runner) =>
+    Effect.promise(
+      () => runner.runAction(reference, args[0] ?? {}) as Promise<FunctionReturnType<Reference>>,
+    ),
+  );
 
 export interface ScheduleOptions {
   /** How long to wait. @default 0 */

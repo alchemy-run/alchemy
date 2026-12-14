@@ -1,11 +1,22 @@
 import {
   type BaseRuntimeContext,
+  RuntimeContext,
   sanitizeKey,
   unpackEnvValue,
   unwrapRedactedMarker,
 } from "alchemy/RuntimeContext";
+import type { GenericActionCtx } from "convex/server";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import {
+  Auth,
+  MutationRunner,
+  QueryRunner,
+  Runner,
+  Scheduler,
+  type ServicesOf,
+} from "../Function.ts";
 
 /**
  * `Config` over the deployment's environment variables. Effect's default
@@ -39,3 +50,17 @@ export const runtimeContext: BaseRuntimeContext = {
   // here only names the key.
   set: (key) => Effect.succeed(key),
 };
+
+/** HTTP actions and ordinary actions run with the same Convex services. */
+export const actionServices = (ctx: GenericActionCtx<any>): Context.Context<ServicesOf<"action">> =>
+  Context.make(Auth, ctx.auth).pipe(
+    Context.add(Scheduler, ctx.scheduler),
+    Context.add(Runner, {
+      runQuery: (reference, args) => ctx.runQuery(reference, args),
+      runMutation: (reference, args) => ctx.runMutation(reference, args),
+      runAction: (reference, args) => ctx.runAction(reference, args),
+    }),
+    Context.add(RuntimeContext, runtimeContext),
+    Context.add(QueryRunner, (reference, ...args) => ctx.runQuery(reference, ...args)),
+    Context.add(MutationRunner, (reference, ...args) => ctx.runMutation(reference, ...args)),
+  );

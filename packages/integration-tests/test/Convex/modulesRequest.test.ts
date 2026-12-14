@@ -30,7 +30,7 @@ import { Append, Mark } from "./fixtures/effect-modules/src/audit/log.ts";
 import { auditFunctions, Recent } from "./fixtures/effect-modules/src/audited.ts";
 import { AppCrons } from "./fixtures/effect-modules/src/crons.ts";
 import { digest } from "./fixtures/effect-modules/src/digest.ts";
-import { Counter, hitFunctions, UntypedCounter } from "./fixtures/effect-modules/src/hits.ts";
+import { Counter, hitFunctions, SecondCounter } from "./fixtures/effect-modules/src/hits.ts";
 import { AppHttp } from "./fixtures/effect-modules/src/http.ts";
 import { whoami } from "./fixtures/effect-modules/src/identity.ts";
 import {
@@ -108,7 +108,7 @@ const specOf = (
     ...app,
     functions: (app.functions ?? []).map(input),
     components: app.components?.map((component): ComponentInput =>
-      Convex.isLocalComponent(component)
+      "functions" in component
         ? {
             component,
             part: {
@@ -153,6 +153,15 @@ const refusal = <A, E extends Refusal, R>(effect: Effect.Effect<A, E, R>) =>
  * never run: the check is that each marked line is an error.
  */
 export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
+  Convex.Functions("FolderEffect", Effect.succeed({ backend, rootDir: "." })),
+  // @ts-expect-error the provider's serialized app is not a declaration
+  Convex.Functions("Raw", { backend, rootDir: ".", app: { modules: [] } }),
+  // @ts-expect-error a conventional project needs its directory
+  Convex.Functions("NoSource", { backend }),
+  // @ts-expect-error a folder uses its own schema
+  Convex.Functions("Mixed", { backend, rootDir: ".", functions: MessagesLive, schema: [Messages] }),
+  // @ts-expect-error folder bundling options belong in convex.json
+  Convex.Functions("NoApp", { backend, rootDir: ".", bundler: {} }),
   // A module under its own name, and a name with a folder.
   Convex.Functions("Valid", {
     backend,
@@ -160,6 +169,12 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     schema: [Messages],
     crons: AppCrons,
     http: AppHttp,
+  }),
+  Convex.Functions("RoutesOnly", { backend, http: AppHttp }),
+  Convex.Functions("MissingHttpSource", {
+    backend,
+    // @ts-expect-error a folder export has no source file for a direct push
+    http: Convex.http(Layer.empty),
   }),
   Convex.Functions("HttpInFunctions", {
     backend,
@@ -211,7 +226,7 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   Convex.Functions("ValidComponents", {
     backend,
     functions: hitFunctions,
-    components: [Counter, UntypedCounter] as const,
+    components: [Counter, SecondCounter] as const,
   }),
   Convex.Functions("InvalidComponent", {
     backend,
@@ -226,8 +241,8 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
   Convex.callMutation(Counter.api.public.count, { name: "hits" }),
   // @ts-expect-error the component has no such function
   Counter.api.public.nothing,
-  // Without the type of the package every path is taken, and no argument is checked.
-  Convex.callMutation(UntypedCounter.api.public.add, { anything: true }),
+  // @ts-expect-error an npm mount without an API type has no callable references
+  Convex.callMutation(SecondCounter.api.public.add, { anything: true }),
   // A component that the app defines, next to one from a package.
   Convex.Functions("ValidLocalComponent", {
     backend,
@@ -253,6 +268,14 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     // @ts-expect-error a query cannot run a mutation of the component
     Effect.fn(function* () {
       yield* Audit.run(Append, { action: "messages:add", detail: "hello" });
+      return [];
+    }),
+  ),
+  Layer.succeed(
+    Recent,
+    // @ts-expect-error a query cannot mutate an npm component either
+    Effect.fn(function* () {
+      yield* Convex.callMutation(Counter.api.public.add, { name: "hits", count: 1 });
       return [];
     }),
   ),
@@ -282,11 +305,11 @@ export const refusedByTheTypes = (): ReadonlyArray<unknown> => [
     functions: [whoami],
     auth: {
       providers: [
-        // @ts-expect-error Convex takes RS256 and ES256
         {
           type: "customJwt",
           issuer: "https://issuer.example",
-          jwks: Convex.environmentVariable("AUTH_JWKS"),
+          jwks: "https://issuer.example/keys",
+          // @ts-expect-error Convex takes RS256 and ES256
           algorithm: "HS256",
         },
       ],
@@ -349,6 +372,20 @@ const EXPORTED_SCHEMA = {
 };
 
 layer(PlatformServices)("convex push request from served functions", (it) => {
+  it.effect(
+    "a folder and a direct push both export a native Convex HTTP router",
+    () =>
+      Effect.sync(() => {
+        for (const router of [Convex.http(Layer.empty), AppHttp]) {
+          expect(router.lookup("/channels/general/messages", "GET")?.slice(1)).toEqual([
+            "GET",
+            "/*",
+          ]);
+        }
+      }),
+    local,
+  );
+
   it.effect(
     "requires a package above the module before inferring a root directory",
     () =>
@@ -465,12 +502,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           ].join("\n"),
         );
         expect(yield* text("http.ts")).toBe(
-          [
-            `import { AppHttp } from "../../../../../src/http.ts";`,
-            ``,
-            `export default AppHttp.serve();`,
-            ``,
-          ].join("\n"),
+          `export { AppHttp as default } from "../../../../../src/http.ts";\n`,
         );
         const folder = yield* folderPushRequest(input);
         const rolldown = yield* rolldownPushRequest({ ...input, name: "request-modules-rolldown" });
@@ -714,7 +746,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
   );
 
   it.effect(
-    "the auth config preserves deployment environment references in a single module",
+    "the auth config uses the resolved Convex providers in a single module",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -723,11 +755,11 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
             {
               type: "customJwt",
               issuer: "https://issuer.example",
-              jwks: Convex.environmentVariable("AUTH_JWKS"),
+              jwks: "https://issuer.example/keys",
               algorithm: "RS256",
               applicationID: "app",
             },
-            { domain: Convex.environmentVariable("AUTH_DOMAIN"), applicationID: "convex" },
+            { domain: "https://accounts.example", applicationID: "convex" },
           ],
         };
         // `Convex.Functions` adds the config to the spec, where its outputs are resolved.
@@ -738,16 +770,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         const input = { spec: yield* specWith(auth), rootDir: MODULES_DIR, name: "request-auth" };
         const appDir = yield* writeGeneratedApp(input);
         expect(yield* fs.readFileString(`${appDir}/convex/auth.config.ts`)).toBe(
-          [
-            "// `auth.config.ts` of the app. Alchemy wrote it from `auth` of `Convex.Functions`.",
-            `export default {`,
-            `  providers: [`,
-            `    { "type": "customJwt", "issuer": "https://issuer.example", "jwks": process.env.AUTH_JWKS, "algorithm": "RS256", "applicationID": "app" },`,
-            `    { "domain": process.env.AUTH_DOMAIN, "applicationID": "convex" },`,
-            `  ],`,
-            `};`,
-            ``,
-          ].join("\n"),
+          `export default ${JSON.stringify(auth)};\n`,
         );
         const folder = yield* folderPushRequest(input);
         const rolldown = yield* rolldownPushRequest({ ...input, name: "request-auth-rolldown" });
@@ -756,8 +779,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
           // As Convex's bundler: the auth config is the last module.
           expect(request.appDefinition.changedModules.at(-1)?.path).toBe("auth.config.js");
           const source = sourceOf(request, "auth.config.js");
-          // The backend reads the variable: the bundle holds its name, and no import.
-          expect(source).toContain("process.env.AUTH_JWKS");
+          expect(source).toContain("https://issuer.example/keys");
           expect(source).toContain("https://issuer.example");
           expect(source).not.toContain("import");
         }
@@ -765,21 +787,14 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         const asTheCli = yield* buildPushRequest({ appDir });
         expect(textOf(asTheCli) === (yield* requestFromCli(appDir))).toBe(true);
 
-        // What cannot be written after `process.env.`, and a value that is not a text.
-        const dashed: Convex.AuthConfig = {
-          providers: [{ domain: Convex.environmentVariable("AUTH-DOMAIN"), applicationID: "app" }],
-        };
         const notText: Convex.AuthConfig = JSON.parse(
           `{"providers":[{"domain":"https://issuer.example","applicationID":7}]}`,
         );
         for (const build of BUILDERS) {
           const refused = (config: Convex.AuthConfig) =>
             refusal(specWith(config).pipe(Effect.flatMap((spec) => build({ ...input, spec }))));
-          expect(yield* refused(dashed)).toContain(
-            'InvalidConvexProject: "AUTH-DOMAIN" cannot be the name of an environment variable',
-          );
           expect(yield* refused(notText)).toContain(
-            '`applicationID` of the auth provider 1 is 7. It must be a text, or `Convex.environmentVariable("NAME")`.',
+            "Expected a string for auth.providers[0].applicationID.",
           );
         }
       }),
@@ -873,7 +888,7 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
     () =>
       Effect.gen(function* () {
         const functions = messageFunctions;
-        const components = [AuditWithJob, Counter, UntypedCounter] as const;
+        const components = [AuditWithJob, Counter, SecondCounter] as const;
         const mark = Convex.cronJob("mark", Duration.hours(1), AddMessage, {
           channel: "general",
           body: "mark",
@@ -883,8 +898,8 @@ layer(PlatformServices)("convex push request from served functions", (it) => {
         const spec = yield* specOf({ functions, components, crons });
         expect(spec.components?.map((c) => c.name)).toEqual([
           "auditWithJob",
+          "secondCounter",
           "shardedCounter",
-          "untypedCounter",
         ]);
         expect(spec.crons?.jobs.map((job) => job.name)).toEqual(["mark", "tick", "weekly"]);
         expect(

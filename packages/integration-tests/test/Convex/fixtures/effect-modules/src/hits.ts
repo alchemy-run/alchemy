@@ -1,5 +1,4 @@
-// A component from npm, and a module whose functions call it. The type of
-// the component's functions comes from its own package.
+// The counter package supplies both its Convex configuration and its API type.
 import * as Convex from "@alchemy.run/convex/Server";
 import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
 import * as Effect from "effect/Effect";
@@ -10,8 +9,8 @@ export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 
-/** The same package without its type: every path is a reference, and nothing is checked. */
-export const UntypedCounter = Convex.Component("untypedCounter", {
+/** A second mount can be installed without granting typed access to its functions. */
+export const SecondCounter = Convex.Component("secondCounter", {
   from: "@convex-dev/sharded-counter/convex.config",
 });
 

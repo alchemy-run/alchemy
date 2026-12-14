@@ -3,25 +3,18 @@
  * path determines its Convex module. Its source export determines what to
  * bundle. Components have their own paths, tables and schedules.
  */
+import type { AuthConfig } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { type AuthConfig, type AuthValue, isEnvironmentVariable } from "../../AuthConfig.ts";
 import type { AnyLocalComponent, Component } from "../../Component.ts";
 import { type CronJob, type CronJobSpec, cronJobSpecs } from "../../CronJob.ts";
 import type { FunctionKind } from "../../Function.ts";
-import { type AnyHttpModule, isHttpModule } from "../../HttpModule.ts";
+import type { ServedHttp } from "../../Http.ts";
 import { FunctionSource, isServedFunction, type ServedFunction } from "../../Serve.ts";
 import { schema as schemaOf, type Table } from "../../Table.ts";
 import { InvalidConvexProject } from "../bundle/errors.ts";
-import {
-  type GlueModule,
-  IDENTIFIER,
-  isBindingName,
-  isModuleName,
-  RESERVED_MODULES,
-  splitPath,
-} from "./glue.ts";
+import { type GlueModule, IDENTIFIER, isModuleName, RESERVED_MODULES, splitPath } from "./glue.ts";
 
 /** An exported implementation and the declaration it serves. */
 export interface FunctionSpec {
@@ -38,11 +31,11 @@ export interface ModuleSpec {
   readonly functions: ReadonlyArray<FunctionSpec>;
 }
 
-/** Where the class of the HTTP routes is. */
+/** Source of the HTTP router. */
 export interface HttpSpec {
-  /** The file that exports the class, as an absolute real path. */
+  /** The file that exports the router, as an absolute real path. */
   readonly main: string;
-  /** The export of `main` that holds the class. */
+  /** The export of `main` that holds the router. */
   readonly name: string;
 }
 
@@ -134,7 +127,7 @@ export type ComponentInput =
 
 /** The app as `Convex.Functions` gets it. */
 export interface AppInput extends PartInput {
-  readonly http?: AnyHttpModule | undefined;
+  readonly http?: ServedHttp | undefined;
   /** The auth config, whose values can still be outputs of other resources. Only its presence is read here. */
   readonly auth?: unknown;
   readonly components?: ReadonlyArray<ComponentInput> | undefined;
@@ -201,7 +194,7 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     main: string,
     label: string,
     node: boolean,
-    target: ServedFunction | AnyHttpModule,
+    target: ServedFunction | ServedHttp,
   ) {
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
@@ -241,7 +234,15 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
       exact.length > 0
         ? exact
         : entries.filter(([, value]) => {
-            if (isHttpModule(target)) return isHttpModule(value);
+            if (!isServedFunction(target))
+              return (
+                typeof value === "object" &&
+                value !== null &&
+                "isRouter" in value &&
+                value.isRouter === true &&
+                "main" in value &&
+                value.main === target.main
+              );
             if (!isServedFunction(value)) return false;
             const left = target[FunctionSource];
             const right = value[FunctionSource];
@@ -461,7 +462,7 @@ const COMPONENT_NAME = /^[A-Za-z0-9_]+$/;
 /** How a builder names the files that a generated module imports. */
 export interface GlueImports {
   /**
-   * The import specifier of the file `target` of a class, seen from the
+   * The import specifier of the file `target` of an export, seen from the
    * generated module `module`. `component` is the name of the component
    * whose folder holds the module, and absent for a module of the app.
    */
@@ -502,63 +503,19 @@ export const glueOf = (
     })),
   );
 
-/** The name of a variable, as it can stand after `process.env.` in a module. */
-const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-/**
- * Checks the values of the auth config. It runs at the push, when an output
- * of another resource is a value.
- */
+/** Resource outputs resolve at push time. Only public strings belong in the auth module. */
 const checkAuth = Effect.fn(function* (auth: AuthConfig | undefined) {
   for (const [index, provider] of (auth?.providers ?? []).entries()) {
     for (const [key, value] of Object.entries(provider)) {
-      const invalid = (message: string) =>
-        new InvalidConvexProject({ path: `auth.providers[${index}].${key}`, message });
-      const checked: unknown = value;
-      if (isEnvironmentVariable(checked)) {
-        if (!VARIABLE_NAME.test(checked.environmentVariable)) {
-          return yield* invalid(
-            `"${checked.environmentVariable}" cannot be the name of an environment variable: use letters, digits and _, and start with a letter or _.`,
-          );
-        }
-      } else if (typeof checked !== "string") {
-        return yield* invalid(
-          `\`${key}\` of the auth provider ${index + 1} is ${JSON.stringify(checked)}. It must be a text, or \`Convex.environmentVariable("NAME")\`.`,
-        );
+      if (value !== undefined && typeof value !== "string") {
+        return yield* new InvalidConvexProject({
+          path: `auth.providers[${index}].${key}`,
+          message: `Expected a string for auth.providers[${index}].${key}.`,
+        });
       }
     }
   }
 });
-
-/**
- * `auth.config` of the functions folder, from the providers as data. A value
- * that names a variable becomes `process.env.<name>`, which the backend
- * evaluates with the variables of the deployment.
- */
-const authGlue = (auth: AuthConfig): GlueModule => {
-  const text = (value: AuthValue) =>
-    isEnvironmentVariable(value)
-      ? `process.env.${value.environmentVariable}`
-      : JSON.stringify(value);
-  return {
-    module: "auth.config",
-    node: false,
-    text: [
-      `// \`auth.config.ts\` of the app. Alchemy wrote it from \`auth\` of \`Convex.Functions\`.`,
-      `export default {`,
-      `  providers: [`,
-      ...auth.providers.map(
-        (provider) =>
-          `    { ${Object.entries(provider)
-            .map(([key, value]) => `${JSON.stringify(key)}: ${text(value)}`)
-            .join(", ")} },`,
-      ),
-      `  ],`,
-      `};`,
-      ``,
-    ].join("\n"),
-  };
-};
 
 /**
  * `convex.config` of the functions folder: the app with its components.
@@ -603,13 +560,6 @@ const definitionGlue = (name: string): GlueModule => ({
   ].join("\n"),
 });
 
-/** A name for the imported class that no export of the generated module has. */
-const localName = (preferred: string, taken: ReadonlySet<string>) => {
-  let name = isBindingName(preferred) ? preferred : "Module";
-  while (taken.has(name)) name += "_";
-  return name;
-};
-
 /**
  * `schema` of the functions folder, from the schema as Convex exports it. The
  * backend evaluates a schema module and calls `export` on its default
@@ -653,10 +603,6 @@ const cronsGlue = (jobs: ReadonlyArray<CronJobSpec>): GlueModule => {
   };
 };
 
-/** The import clause of the class `name` of a file, bound to `local`. */
-const imported = (name: string, local: string) =>
-  name === "default" ? local : local === name ? `{ ${local} }` : `{ ${name} as ${local} }`;
-
 /**
  * The modules of functions, the schema and the jobs of the app or of a
  * component. Only listed functions become exports of the generated module.
@@ -684,20 +630,23 @@ const partGlue = (
 
 /** The modules of the functions folder of the app for `spec`. */
 export function moduleGlue(spec: AppSpec, imports: GlueImports): ReadonlyArray<GlueModule> {
-  const http = (where: HttpSpec): GlueModule => {
-    const local = localName(where.name, new Set());
-    const lines = [
-      `import ${imported(where.name, local)} from ${JSON.stringify(imports.file("http", where.main))};`,
-      ``,
-      `export default ${local}.serve();`,
-      ``,
-    ];
-    return { module: "http", node: false, text: lines.join("\n") };
-  };
+  const http = ({ name, main }: HttpSpec): GlueModule => ({
+    module: "http",
+    node: false,
+    text: `export { ${name} as default } from ${JSON.stringify(imports.file("http", main))};\n`,
+  });
   return [
     ...partGlue(spec, (module, target) => imports.file(module, target)),
     ...(spec.http === undefined ? [] : [http(spec.http)]),
-    ...(spec.auth === undefined ? [] : [authGlue(spec.auth)]),
+    ...(spec.auth === undefined
+      ? []
+      : [
+          {
+            module: "auth.config",
+            node: false,
+            text: `export default ${JSON.stringify({ providers: spec.auth.providers })};\n`,
+          },
+        ]),
     ...((spec.components ?? []).length === 0
       ? []
       : [configGlue(spec.components ?? [], imports.definition)]),

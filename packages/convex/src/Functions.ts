@@ -6,7 +6,7 @@ import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
 import * as Output from "alchemy/Output";
 import * as Provider from "alchemy/Provider";
-import { Resource } from "alchemy/Resource";
+import { Resource, type ResourceClass } from "alchemy/Resource";
 import {
   type BaseRuntimeContext,
   packEnvValueKeepRedacted,
@@ -15,6 +15,7 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
+import type { AuthConfig } from "convex/server";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -27,11 +28,10 @@ import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import type { AuthConfig } from "./AuthConfig.ts";
-import { type AnyComponent, isLocalComponent } from "./Component.ts";
+import type { AnyComponent } from "./Component.ts";
 import { type Credentials, fromDeployment } from "./Credentials.ts";
 import type { CronJob } from "./CronJob.ts";
-import type { AnyHttpModule } from "./HttpModule.ts";
+import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
 import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
@@ -109,9 +109,13 @@ export type FunctionsTarget =
       deployment?: never;
     };
 
-export type FunctionsProps = FunctionsTarget & {
-  /** Folder holding the app's `convex/` directory and a `package.json` listing `convex`. */
-  rootDir: string;
+export type FunctionsProps = FunctionsTarget &
+  PushOptions & {
+    /** Folder holding the app's `convex/` directory and a `package.json` listing `convex`. */
+    rootDir: string;
+  };
+
+type PushOptions = {
   /**
    * Environment variables for the deployment. New and changed values are set
    * before the push, because `auth.config.ts` may read them. A name removed
@@ -142,13 +146,10 @@ export type FunctionsProps = FunctionsTarget & {
    * @default false
    */
   allowUnstagingSchema?: boolean;
-  /**
-   * An app without a `convex/` folder, as plain data: what `functions`,
-   * `schema`, `crons`, `http`, `auth`, `components`, `node` and `bundler` of
-   * {@link FunctionsDeclaration} hold. Alchemy writes the modules of the
-   * push from it.
-   * @internal
-   */
+};
+
+// Only the provider sees the serializable description of the direct app.
+type ProviderProps = FunctionsProps & {
   app?: AppSpec;
 };
 
@@ -230,7 +231,7 @@ const workflowFor = Effect.fn(function* (
   return workflow;
 });
 
-const FunctionsResource = Resource<Functions>("Convex.Functions");
+const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex.Functions");
 
 /**
  * Sets a deployment's environment variables, then bundles and pushes its
@@ -416,11 +417,12 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * ```
  *
  * **Example:** HTTP routes and an auth provider
+ * Export `const AppHttp = Convex.http(routes, { main: import.meta.url })` from the routes file.
  * ```typescript
  * yield* Convex.Functions("Functions", {
  *   deployment,
  *   functions: [add, list],
- *   http: Http,
+ *   http: AppHttp,
  *   auth: {
  *     providers: [
  *       { domain: "https://accounts.example.com", applicationID: "my-app" },
@@ -471,30 +473,60 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
  * @resource
  * @product Functions
  */
-export const Functions = Object.assign((id: string, props: FunctionsDeclaration) => {
-  const { functions, schema, crons, http, auth, components, node, bundler } = props;
-  const direct =
-    "modules" in props ||
-    Array.isArray(functions) ||
-    [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
-  return FunctionsResource(
-    id,
-    // A declaration's Layer never reaches state: only its bound variables do.
-    (direct ? fromFunctions(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
-  );
-}, FunctionsResource) as typeof FunctionsResource &
-  (<const Id extends string, const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
-    id: Id,
+export const Functions = Object.assign(
+  <R>(
+    id: string,
+    props: FunctionsDeclaration | Effect.Effect<InputProps<FunctionsProps>, never, R>,
+  ) => {
+    if (Effect.isEffect(props)) return FunctionsResource(id, props);
+    if ("app" in props)
+      return Effect.die(
+        new InvalidConvexProject({ path: "app", message: "Pass a folder or served functions." }),
+      );
+    const { functions, schema, crons, http, auth, components, node, bundler } = props;
+    const direct =
+      "modules" in props ||
+      Array.isArray(functions) ||
+      [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
+    return FunctionsResource(
+      id,
+      // A declaration's Layer never reaches state: only its bound variables do.
+      (direct ? fromFunctions(id, props) : fromFolder(id, props)) as InputProps<FunctionsProps>,
+    );
+  },
+  FunctionsResource,
+) as ResourceClass<Functions> &
+  (<const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
+    id: string,
     props: FunctionsDeclaration<Fns>,
   ) => Effect.Effect<Functions, never, Providers>);
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 
+/** A folder supplies the exports. A Layer here only captures config and bindings. */
+type Folder = InputProps<FunctionsProps> & {
+  functions?: FunctionsLayer;
+} & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions">]?: never };
+
 /** Deploy either a conventional project or an explicit list of served functions. */
 export type FunctionsDeclaration<
   Fns extends ReadonlyArray<ServedFunction> = ReadonlyArray<ServedFunction>,
-> = Omit<InputProps<FunctionsProps>, "rootDir" | "app"> & {
+> =
+  | Folder
+  | (InputProps<FunctionsTarget & PushOptions> &
+      Direct<Fns> &
+      (
+        | { functions: Fns }
+        | { http: ServedHttp }
+        | ({ rootDir: Input<string> } & (
+            | { schema: NonNullable<Direct<Fns>["schema"]> }
+            | { auth: Input<AuthConfig> }
+            | { components: ReadonlyArray<AnyComponent> }
+          ))
+      ));
+
+type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
   /**
    * Package holding the app and its `convex` dependency. For a list of functions
    * this defaults to the package of the first function by path, or of the HTTP routes.
@@ -505,16 +537,9 @@ export type FunctionsDeclaration<
    * A push replaces all functions, so include every path you want to keep.
    * Multiple functions can share a Layer. Alchemy builds it once at deploy
    * to capture resource bindings and config, and only exposes the paths listed here.
-   *
-   * With a hand-written `convex/` folder, pass the Layer itself when its
-   * constructors bind resources or read config. The folder supplies the exports.
    */
-  functions?: Fns | FunctionsLayer;
-  /**
-   * `schema.ts` of an app without a `convex/` folder: every table of the
-   * app. Alchemy writes the schema module from the tables at deploy. No file
-   * of the app is bundled for it.
-   */
+  functions?: Fns;
+  /** The tables that make up the generated schema. */
   schema?: ReadonlyArray<Table<any, any, any>>;
   /**
    * `crons.ts` of an app without a `convex/` folder: every scheduled job,
@@ -524,14 +549,13 @@ export type FunctionsDeclaration<
    * resource's props, and so of the state.
    */
   crons?: ReadonlyArray<CronJob<DeclarationsOf<Fns>["path"]>>;
-  /** `http.ts` of an app without a `convex/` folder: the class made with `Convex.HttpModule`. */
-  http?: AnyHttpModule;
+  /** `http.ts` of an app without a `convex/` folder: the router made with `Convex.http`. */
+  http?: ServedHttp;
   /**
    * `auth.config.ts` of an app without a `convex/` folder: the providers
-   * whose tokens the deployment takes. A value is a text, which can be the
-   * output of another resource, or `Convex.environmentVariable("NAME")` for a
-   * value that the backend reads from a variable of the deployment. A text
-   * is a part of the state.
+   * whose tokens the deployment takes. Use public values or outputs from
+   * other resources. These values are saved in state and bundled with the app.
+   * For deployment-only environment lookups, use a conventional `auth.config.ts`.
    */
   auth?: Input<AuthConfig>;
   /**
@@ -578,7 +602,7 @@ const fromFunctions = (id: string, props: FunctionsDeclaration) =>
     const layers = new Map<FunctionsLayer, number>();
     const parts = [
       functions,
-      ...(components ?? []).filter(isLocalComponent).map((part) => part.functions),
+      ...(components ?? []).filter((part) => "functions" in part).map((part) => part.functions),
     ];
     for (const part of parts) {
       for (const served of part) {
@@ -603,7 +627,7 @@ const fromFunctions = (id: string, props: FunctionsDeclaration) =>
     };
     const componentInputs: Array<ComponentInput> = [];
     for (const component of components ?? []) {
-      if (!isLocalComponent(component)) {
+      if (!("functions" in component)) {
         componentInputs.push({ component });
         continue;
       }
@@ -759,7 +783,7 @@ const urlOf = (props: FunctionsProps) =>
 
 /** The content identity: watched files, target, data revision and variables. */
 const contentHash = Effect.fn(function* (
-  props: FunctionsProps,
+  props: ProviderProps,
   salt: Redacted.Redacted<string>,
   workflow: PushWorkflow | undefined,
 ) {

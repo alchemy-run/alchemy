@@ -1,5 +1,4 @@
-// One file with everything of a module: the declaration, the Layer and the
-// class. It imports `node:crypto`, so the module runs in Node.js.
+// A Node.js action can call the same query as the HTTP route.
 import { createHash } from "node:crypto";
 import * as Convex from "@alchemy.run/convex/Server";
 import * as Effect from "effect/Effect";
