@@ -10,7 +10,6 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readTags, syncTags, toWireTags } from "./internal.ts";
 
@@ -39,7 +38,7 @@ export interface NamespaceProps {
    * together with `adminUserPassword`, or set `manageAdminPassword` to have
    * Redshift store a generated password in Secrets Manager.
    */
-  adminUsername?: string;
+  adminUsername?: Redacted.Redacted<string>;
   /**
    * Administrator password. Ignored when `manageAdminPassword` is true.
    */
@@ -140,7 +139,7 @@ export interface NamespaceLookup {
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
  *   dbName: "analytics",
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   adminUserPassword: Redacted.make("SuperSecret123!"),
  * });
  * ```
@@ -149,7 +148,7 @@ export interface NamespaceLookup {
  * ```typescript
  * const namespace = yield* RedshiftServerless.Namespace("Analytics", {
  *   dbName: "analytics",
- *   adminUsername: "admin",
+ *   adminUsername: Redacted.make("admin"),
  *   manageAdminPassword: true,
  * });
  * // namespace.adminPasswordSecretArn -> the generated secret's ARN
@@ -307,7 +306,7 @@ export const NamespaceProvider = () =>
               .createNamespace({
                 namespaceName: name,
                 dbName: news.dbName,
-                adminUsername: redactOptional(news.adminUsername),
+                adminUsername: news.adminUsername,
                 // Redshift generates the password when it manages it; passing
                 // one alongside manageAdminPassword is rejected.
                 adminUserPassword: news.manageAdminPassword ? undefined : news.adminUserPassword,

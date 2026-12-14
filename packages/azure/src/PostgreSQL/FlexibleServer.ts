@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -753,9 +754,6 @@ const generatePassword = Effect.sync(() =>
   Redacted.make(`Aa1-${Buffer.from(crypto.randomBytes(24)).toString("base64url")}`),
 );
 
-const reveal = (value: Redacted.Redacted<string> | string | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const lower = (value: string | undefined) => value?.toLowerCase();
 
 /** ARM reports PostgreSQL server locations by display name (`Central US`). */
@@ -1156,7 +1154,7 @@ export const FlexibleServerProvider = () =>
         // PATCH a bounded number of times if it does not converge.
         let passwordPending =
           news.administratorLoginPassword !== undefined &&
-          reveal(news.administratorLoginPassword) !== reveal(applied);
+          !Equal.equals(news.administratorLoginPassword, applied);
         const isApplied = (server: ObservedServer) =>
           !hasDelta(serverDelta(server, news, sku, tags, env.tenantId));
         // Poll until the change is applied. A server that stays `Ready`

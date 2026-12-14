@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -18,7 +19,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -38,7 +38,7 @@ export interface StreamingJobStorageAccount {
    * props.
    * @default not set
    */
-  accountKey?: string;
+  accountKey?: Redacted.Redacted<string>;
   /**
    * How the job authenticates to the account.
    * @default "ConnectionString"
@@ -296,7 +296,7 @@ export const StreamingJobProvider = () =>
             ? undefined
             : {
                 ...news.jobStorageAccount,
-                accountKey: secret(news.jobStorageAccount.accountKey),
+                accountKey: news.jobStorageAccount.accountKey,
               },
         cluster: news.clusterId === undefined ? undefined : { id: news.clusterId },
       };

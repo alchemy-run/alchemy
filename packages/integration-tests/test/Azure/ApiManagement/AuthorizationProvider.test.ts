@@ -68,9 +68,9 @@ const program = (provider?: { name: string; displayName: string; resourceUri: st
           identityProvider: "aad",
           grantTypes: {
             clientCredentials: {
-              resourceUri: provider.resourceUri,
-              scopes: `${provider.resourceUri}/.default`,
-              loginUri: "https://login.windows.net",
+              resourceUri: Redacted.make(provider.resourceUri),
+              scopes: Redacted.make(`${provider.resourceUri}/.default`),
+              loginUri: Redacted.make("https://login.windows.net"),
               tenantId: Redacted.make("00000000-0000-4000-8000-000000000022"),
             },
           },

@@ -4,9 +4,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { redactOptional } from "../internal/Sensitive.ts";
 
 export interface ProjectProps {
   /**
@@ -19,11 +19,11 @@ export interface ProjectProps {
    * generated from the app, stage, and logical ID. The name is mutable — it
    * converges via `UpdateProject` without replacement.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the project.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Glossary term identifiers to attach to the project.
    */
@@ -39,7 +39,7 @@ export interface Project extends Resource<
     /** The identifier of the domain the project lives in. */
     domainId: string;
     /** The name of the project. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** The status of the project (`ACTIVE` once settled). */
     projectStatus: string | undefined;
     /** The identifier of the domain unit the project belongs to. */
@@ -67,7 +67,7 @@ export type ProjectLookup =
       /** The domain the project belongs to. */
       domainId: string;
       /** The name of the existing project. */
-      name: string;
+      name: Redacted.Redacted<string>;
     };
 
 /**
@@ -87,7 +87,7 @@ export type ProjectLookup =
  *
  * const project = yield* DataZone.Project("analytics", {
  *   domainId: domain.domainId,
- *   description: "Analytics team project",
+ *   description: Redacted.make("Analytics team project"),
  * });
  * ```
  *
@@ -95,7 +95,7 @@ export type ProjectLookup =
  * ```typescript
  * const project = yield* DataZone.Project("analytics", {
  *   domainId: domain.domainId,
- *   name: "analytics-team",
+ *   name: Redacted.make("analytics-team"),
  *   glossaryTerms: [term.id],
  * });
  * ```
@@ -107,7 +107,7 @@ export type ProjectLookup =
  *
  * **Example:** Reference an existing project
  * ```typescript
- * const sales = AWS.DataZone.Project.lookup({ domainId, name: "sales" });
+ * const sales = AWS.DataZone.Project.lookup({ domainId, name: Redacted.make("sales") });
  * ```
  *
  * @resource
@@ -137,7 +137,7 @@ export const ProjectProvider = () =>
     Project,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: ProjectProps) {
-        return props.name ?? (yield* createPhysicalName({ id, maxLength: 64 }));
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 64 }));
       });
 
       // A deleted project — or a project inside a deleted domain — is
@@ -155,17 +155,15 @@ export const ProjectProvider = () =>
           );
       });
 
-      const findByName = Effect.fn(function* (domainId: string, name: string) {
-        const found = yield* datazone
-          .listProjects({ domainIdentifier: domainId, name: Redacted.make(name) })
-          .pipe(
-            Effect.catchTags({
-              ResourceNotFoundException: () => Effect.undefined,
-              AccessDeniedException: () => Effect.undefined,
-            }),
-          );
+      const findByName = Effect.fn(function* (domainId: string, name: Redacted.Redacted<string>) {
+        const found = yield* datazone.listProjects({ domainIdentifier: domainId, name }).pipe(
+          Effect.catchTags({
+            ResourceNotFoundException: () => Effect.undefined,
+            AccessDeniedException: () => Effect.undefined,
+          }),
+        );
         const summary = (found?.items ?? []).find(
-          (s) => Redacted.value(s.name) === name && s.projectStatus !== "DELETING",
+          (s) => Equal.equals(s.name, name) && s.projectStatus !== "DELETING",
         );
         return summary?.id;
       });
@@ -200,7 +198,7 @@ export const ProjectProvider = () =>
       const toAttributes = (project: datazone.GetProjectOutput | datazone.CreateProjectOutput) => ({
         projectId: project.id,
         domainId: project.domainId,
-        name: Redacted.value(project.name),
+        name: project.name,
         projectStatus: project.projectStatus,
         domainUnitId: project.domainUnitId,
         createdBy: project.createdBy,
@@ -266,8 +264,8 @@ export const ProjectProvider = () =>
             project = yield* retryWhileUserProfilePropagates(
               datazone.createProject({
                 domainIdentifier: domainId,
-                name: Redacted.make(name),
-                description: redactOptional(news.description),
+                name,
+                description: news.description,
                 glossaryTerms: news.glossaryTerms,
               }),
             );
@@ -279,18 +277,16 @@ export const ProjectProvider = () =>
             const observedTerms = project.glossaryTerms ?? [];
             const desiredTerms = news.glossaryTerms ?? [];
             const drifted =
-              Redacted.value(project.name) !== name ||
-              (project.description === undefined
-                ? undefined
-                : Redacted.value(project.description)) !== (news.description ?? undefined) ||
+              !Equal.equals(project.name, name) ||
+              !Equal.equals(project.description, news.description) ||
               observedTerms.length !== desiredTerms.length ||
               desiredTerms.some((t) => !observedTerms.includes(t));
             if (drifted) {
               yield* datazone.updateProject({
                 domainIdentifier: domainId,
                 identifier: project.id,
-                name: Redacted.make(name),
-                description: redactOptional(news.description),
+                name,
+                description: news.description,
                 glossaryTerms: news.glossaryTerms,
               });
               project = (yield* getProjectOrUndefined(domainId, project.id)) ?? project;

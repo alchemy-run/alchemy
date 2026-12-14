@@ -2,10 +2,12 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 import type { NamedValue, NamedValueProps } from "./NamedValue.ts";
 
 export interface WorkspaceNamedValueProps extends NamedValueProps {
@@ -115,7 +117,11 @@ export const WorkspaceNamedValueProvider = () =>
           ...where(subscriptionId, key),
           properties: {
             displayName: news.displayName ?? key.namedValueName,
-            value: news.keyVault !== undefined ? undefined : reveal(news.value),
+            // The API takes the value as a plain string.
+            value:
+              news.keyVault !== undefined || news.value === undefined
+                ? undefined
+                : Redacted.value(news.value),
             secret: secretOf(news),
             keyVault: news.keyVault,
             tags: news.tags ?? [],
@@ -130,7 +136,7 @@ export const WorkspaceNamedValueProvider = () =>
       inSync: (news, observed, olds) => {
         const props = observed.properties;
         if (props === undefined) return false;
-        const value = reveal(news.value);
+        const value = news.value;
         return (
           props.displayName === (news.displayName ?? observed.name) &&
           (props.secret ?? false) === secretOf(news) &&
@@ -138,7 +144,7 @@ export const WorkspaceNamedValueProvider = () =>
           (news.keyVault !== undefined
             ? props.keyVault?.secretIdentifier === news.keyVault.secretIdentifier
             : props.secret
-              ? olds !== undefined && reveal(olds.value) === value
+              ? olds !== undefined && Equal.equals(olds.value, value)
               : props.value === value)
         );
       },

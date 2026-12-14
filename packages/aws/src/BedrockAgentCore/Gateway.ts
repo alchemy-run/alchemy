@@ -5,9 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createGatewayName,
@@ -28,7 +29,7 @@ export interface GatewayProps {
   /**
    * A description of the gateway.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role the gateway assumes to invoke its targets. Must
    * trust `bedrock-agentcore.amazonaws.com`.
@@ -286,7 +287,7 @@ export const GatewayProvider = () =>
             const created = yield* control
               .createGateway({
                 name,
-                description: redactOptional(props.description),
+                description: props.description,
                 roleArn: props.roleArn,
                 protocolType,
                 protocolConfiguration: props.protocolConfiguration,
@@ -320,8 +321,8 @@ export const GatewayProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (revealOptional(gateway.description) ?? undefined) !==
-              (props.description ?? revealOptional(gateway.description)) ||
+            (props.description !== undefined &&
+              !Equal.equals(gateway.description, props.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
             (gateway.protocolType ?? "MCP") !== protocolType ||
@@ -338,7 +339,7 @@ export const GatewayProvider = () =>
               .updateGateway({
                 gatewayIdentifier: gateway.gatewayId,
                 name,
-                description: redactOptional(props.description),
+                description: props.description,
                 roleArn: props.roleArn,
                 protocolType,
                 protocolConfiguration: props.protocolConfiguration,

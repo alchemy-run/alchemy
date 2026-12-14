@@ -35,7 +35,7 @@ export type ApplicationsAuthorizedCertificateRawData = {
    * Unencrypted PEM-encoded RSA private key (2048 bits or fewer), including
    * header and footer. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
 };
 
 export type ApplicationsAuthorizedCertificateProps = {
@@ -74,7 +74,7 @@ export type ApplicationsAuthorizedCertificateProps = {
   /**
    * Unencrypted PEM-encoded RSA private key. Input-only.
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Nested certificate payload. Top-level `publicCertificate` /
    * `privateKey` take precedence when both are set.
@@ -171,7 +171,7 @@ const rawDataOf = (props: ApplicationsAuthorizedCertificateProps) => {
   }
   return {
     publicCertificate,
-    privateKey: privateKey === undefined ? undefined : Redacted.make(privateKey),
+    privateKey,
   };
 };
 

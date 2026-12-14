@@ -7,7 +7,6 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readB2biTags, syncB2biTags } from "./internal.ts";
 
@@ -25,11 +24,11 @@ export interface PartnershipProps {
   /**
    * The email address associated with the trading partner.
    */
-  email: string;
+  email: Redacted.Redacted<string>;
   /**
    * The phone number associated with the trading partner, in E.164 format.
    */
-  phone?: string;
+  phone?: Redacted.Redacted<string>;
   /**
    * A list of capability IDs (see {@link Capability}) enabled for this
    * partnership.
@@ -91,7 +90,7 @@ export interface PartnershipLookup {
  * const partnership = yield* B2BI.Partnership("AcmeToPartner", {
  *   profileId: profile.profileId,
  *   name: "acme-partner",
- *   email: "edi@partner.example",
+ *   email: Redacted.make("edi@partner.example"),
  *   capabilities: [capability.capabilityId],
  * });
  * ```
@@ -189,8 +188,8 @@ export const PartnershipProvider = () =>
             const created = yield* b2bi.createPartnership({
               profileId: news.profileId,
               name: news.name,
-              email: Redacted.make(news.email),
-              phone: redactOptional(news.phone),
+              email: news.email,
+              phone: news.phone,
               capabilities: news.capabilities ?? [],
               capabilityOptions: news.capabilityOptions,
             });

@@ -42,11 +42,11 @@ export default DeadlineTestFunction.make(
     // The farm + queue the bindings are bound to. No fleet is associated,
     // so submitted jobs stay READY and never provision workers.
     const farm = yield* Deadline.Farm("BindingsFarm", {
-      description: "alchemy deadline bindings fixture farm",
+      description: Redacted.make("alchemy deadline bindings fixture farm"),
     });
     const queue = yield* Deadline.Queue("BindingsQueue", {
       farmId: farm.farmId,
-      description: "alchemy deadline bindings fixture queue",
+      description: Redacted.make("alchemy deadline bindings fixture queue"),
       jobRunAsUser: { runAs: "WORKER_AGENT_USER" },
     });
     const QueueId = yield* queue.queueId;

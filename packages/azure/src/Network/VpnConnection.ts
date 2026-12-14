@@ -4,7 +4,6 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { sameId, secretChanged } from "./common.ts";
@@ -21,7 +20,7 @@ export interface VpnLinkConnectionSpec {
    * IPsec pre-shared key. Azure never returns it, so a change is detected
    * against the previous deploy's value. If omitted, Azure generates one.
    */
-  sharedKey?: string | Redacted.Redacted<string>;
+  sharedKey?: Redacted.Redacted<string>;
   /**
    * IKE protocol version.
    * @default "IKEv2"
@@ -147,7 +146,7 @@ export const VpnConnectionProvider = () =>
             name: link.name,
             properties: {
               vpnSiteLink: { id: link.vpnSiteLinkId },
-              sharedKey: secret(link.sharedKey),
+              sharedKey: link.sharedKey,
               vpnConnectionProtocolType: link.protocol ?? "IKEv2",
               connectionBandwidth: link.bandwidthMbps,
               enableBgp: link.enableBgp ?? false,

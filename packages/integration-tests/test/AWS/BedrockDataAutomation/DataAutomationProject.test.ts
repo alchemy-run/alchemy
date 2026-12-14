@@ -78,7 +78,7 @@ test.provider(
       const project = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationProject("TestProject", {
-            projectDescription: "alchemy test project",
+            projectDescription: Redacted.make("alchemy test project"),
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT", "PAGE"]),
             tags: { Environment: "test" },
           });
@@ -106,7 +106,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationProject("TestProject", {
-            projectDescription: "alchemy test project v2",
+            projectDescription: Redacted.make("alchemy test project v2"),
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT", "PAGE", "ELEMENT"]),
             tags: { Environment: "test" },
           });
@@ -139,20 +139,22 @@ test.provider(
         Effect.gen(function* () {
           const blueprint = yield* Blueprint("CustomBlueprint", {
             type: "DOCUMENT",
-            schema: JSON.stringify({
-              $schema: "http://json-schema.org/draft-07/schema#",
-              description: "Extract receipt fields",
-              class: "receipt",
-              type: "object",
-              definitions: {},
-              properties: {
-                total_amount: {
-                  type: "string",
-                  inferenceType: "explicit",
-                  instruction: "The total amount on the receipt",
+            schema: Redacted.make(
+              JSON.stringify({
+                $schema: Redacted.make("http://json-schema.org/draft-07/schema#"),
+                description: "Extract receipt fields",
+                class: "receipt",
+                type: "object",
+                definitions: {},
+                properties: {
+                  total_amount: {
+                    type: "string",
+                    inferenceType: "explicit",
+                    instruction: "The total amount on the receipt",
+                  },
                 },
-              },
-            }),
+              }),
+            ),
           });
           const project = yield* DataAutomationProject("CustomProject", {
             standardOutputConfiguration: documentStandardOutput(["DOCUMENT"]),

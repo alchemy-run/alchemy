@@ -11,7 +11,6 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   inFleetWiseRegion,
@@ -53,7 +52,7 @@ export interface ConditionBasedCollectionScheme {
    * The logical expression that triggers collection, e.g.
    * `$variable.\`Vehicle.OutsideAirTemperature\` >= 105.0`.
    */
-  expression: string | Redacted.Redacted<string>;
+  expression: Redacted.Redacted<string>;
   /**
    * Minimum time between two triggers, e.g. `"1 second"`. A bare number
    * is milliseconds. Sent to FleetWise as whole milliseconds
@@ -137,7 +136,7 @@ export interface SignalFetchInformation {
    */
   conditionLanguageVersion?: number;
   /** The actions (expressions) evaluated when the fetch triggers. */
-  actions: (string | Redacted.Redacted<string>)[];
+  actions: Redacted.Redacted<string>[];
 }
 
 const toWireCollectionScheme = (scheme: CollectionScheme): iotfleetwise.CollectionScheme =>
@@ -149,7 +148,7 @@ const toWireCollectionScheme = (scheme: CollectionScheme): iotfleetwise.Collecti
       }
     : {
         conditionBasedCollectionScheme: {
-          expression: asRedacted(scheme.conditionBasedCollectionScheme.expression),
+          expression: scheme.conditionBasedCollectionScheme.expression,
           minimumTriggerIntervalMs: toWireMillis(
             scheme.conditionBasedCollectionScheme.minimumTriggerInterval,
           ),
@@ -184,7 +183,7 @@ const toWireSignalsToFetch = (
           }
         : { conditionBased: signal.signalFetchConfig.conditionBased },
     conditionLanguageVersion: signal.conditionLanguageVersion,
-    actions: signal.actions.map(asRedacted),
+    actions: signal.actions,
   }));
 
 export interface CampaignProps {
@@ -352,7 +351,7 @@ export interface CampaignLookup {
  *   targetArn: fleet.fleetArn,
  *   collectionScheme: {
  *     conditionBasedCollectionScheme: {
- *       expression: "$variable.`Vehicle.Speed` > 120.0",
+ *       expression: Redacted.make("$variable.`Vehicle.Speed` > 120.0"),
  *       minimumTriggerInterval: "5 seconds",
  *       triggerMode: "RISING_EDGE",
  *     },

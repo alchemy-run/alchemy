@@ -5,10 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -61,7 +61,7 @@ export type ChannelConnectionProps = {
    * during create to bind the channel to this provider project, then
    * discarded. Omit when the API no longer requires it.
    */
-  activationToken?: string;
+  activationToken?: Redacted.Redacted<string>;
   /**
    * User labels. Alchemy ownership labels are merged in automatically.
    * The ChannelConnection API has no update method, so changing labels
@@ -286,7 +286,7 @@ export const ChannelConnectionProvider = () =>
             ...compact({
               name,
               channel,
-              activationToken: toRedactedOptional(news.activationToken),
+              activationToken: news.activationToken,
               labels: desiredLabels,
             }),
             parent: parentOf(env.project, location),

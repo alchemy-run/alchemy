@@ -39,7 +39,7 @@ const program = (values?: { plainName: string; plain: string; secret: string; la
       serviceName: service.serviceName,
       name: values.plainName,
       displayName: values.plainName,
-      value: values.plain,
+      value: Redacted.make(values.plain),
       tags: values.labels,
     });
     const secret = yield* Azure.ApiManagement.NamedValue("BackendKey", {

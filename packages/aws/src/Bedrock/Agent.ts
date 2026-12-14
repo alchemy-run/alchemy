@@ -75,7 +75,7 @@ export interface AgentProps {
    * interact with users. Must be at least 40 characters for the agent to be
    * preparable.
    */
-  instruction: string;
+  instruction: Redacted.Redacted<string>;
   /**
    * A description of the agent.
    */
@@ -181,8 +181,7 @@ export interface AgentLookup {
  *
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction:
- *     "You are a helpful assistant that answers questions concisely.",
+ *   instruction: Redacted.make("You are a helpful assistant that answers questions concisely."),
  * });
  * ```
  *
@@ -190,7 +189,7 @@ export interface AgentLookup {
  * ```typescript
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction: "You are a careful, policy-compliant support agent.",
+ *   instruction: Redacted.make("You are a careful, policy-compliant support agent."),
  *   idleSessionTTL: "30 minutes",
  *   guardrailConfiguration: {
  *     guardrailIdentifier: guardrail.guardrailId,
@@ -205,7 +204,7 @@ export interface AgentLookup {
  * // through the GetAgentMemory binding.
  * const agent = yield* Bedrock.Agent("assistant", {
  *   foundationModel: "us.anthropic.claude-3-5-sonnet-20240620-v1:0",
- *   instruction: "You are a helpful assistant that remembers past sessions.",
+ *   instruction: Redacted.make("You are a helpful assistant that remembers past sessions."),
  *   memoryConfiguration: {
  *     enabledMemoryTypes: ["SESSION_SUMMARY"],
  *     storage: "30 days",
@@ -475,7 +474,7 @@ export const AgentProvider = () =>
               bedrock.createAgent({
                 agentName: name,
                 foundationModel: news.foundationModel,
-                instruction: Redacted.make(news.instruction),
+                instruction: news.instruction,
                 description: news.description,
                 agentResourceRoleArn: roleArn,
                 idleSessionTTLInSeconds: toWireSeconds(news.idleSessionTTL),
@@ -494,7 +493,7 @@ export const AgentProvider = () =>
               agentId: agent.agentId,
               agentName: name,
               foundationModel: news.foundationModel,
-              instruction: Redacted.make(news.instruction),
+              instruction: news.instruction,
               description: news.description,
               agentResourceRoleArn: roleArn,
               idleSessionTTLInSeconds: toWireSeconds(news.idleSessionTTL),

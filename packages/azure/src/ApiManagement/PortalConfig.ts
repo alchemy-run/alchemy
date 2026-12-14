@@ -2,12 +2,12 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { subsetMatches } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 
 export type PortalCspMode = apim.PortalConfigCspPropertiesMode;
 
@@ -181,7 +181,7 @@ const desiredProperties = (news: PortalConfigProps): apim.PortalConfigProperties
   delegation: {
     ...defaults.delegation,
     ...news.delegation,
-    validationKey: secret(news.delegation?.validationKey),
+    validationKey: news.delegation?.validationKey,
   },
   cors: { ...defaults.cors, ...news.cors },
   csp: { ...defaults.csp, ...news.csp },
@@ -230,7 +230,7 @@ export const PortalConfigProvider = () =>
           subsetMatches(
             { ...desired, delegation: { ...desired.delegation, validationKey: undefined } },
             observed.properties,
-          ) && reveal(news.delegation?.validationKey) === reveal(olds?.delegation?.validationKey)
+          ) && Equal.equals(news.delegation?.validationKey, olds?.delegation?.validationKey)
         );
       },
       toAttrs: (_subscriptionId, key, observed) => ({

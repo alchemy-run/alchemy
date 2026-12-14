@@ -6,7 +6,6 @@
  * @internal
  */
 import * as customHostnames from "@distilled.cloud/cloudflare/custom-hostnames";
-import * as Redacted from "effect/Redacted";
 import type { Attributes, Ssl } from "./CustomHostname.ts";
 
 export interface ObservedSsl {
@@ -165,7 +164,7 @@ export const buildSslBody = (ssl: Ssl | undefined) => ({
   cloudflareBranding: ssl?.cloudflareBranding,
   wildcard: ssl?.wildcard,
   customCertificate: ssl?.customCertificate,
-  customKey: ssl?.customKey === undefined ? undefined : Redacted.make(ssl.customKey),
+  customKey: ssl?.customKey,
   customCsrId: ssl?.customCsrId,
   settings: ssl?.settings,
 });

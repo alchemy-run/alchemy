@@ -7,8 +7,9 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deadlineArnOf,
@@ -38,7 +39,7 @@ export interface FarmProps {
   /**
    * A description of the farm.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of the KMS key used to encrypt farm data. Changing it replaces the
    * farm.
@@ -121,7 +122,7 @@ export type FarmLookup =
  * ```typescript
  * const farm = yield* AWS.Deadline.Farm("RenderFarm", {
  *   displayName: "studio-renders",
- *   description: "Production render farm",
+ *   description: Redacted.make("Production render farm"),
  *   costScaleFactor: 1.5,
  *   tags: { team: "vfx" },
  * });
@@ -252,7 +253,7 @@ export const FarmProvider = () =>
           if (state === undefined) {
             const created = yield* deadline.createFarm({
               displayName,
-              description: redactOptional(news.description),
+              description: news.description,
               kmsKeyArn: news.kmsKeyArn,
               costScaleFactor: news.costScaleFactor,
               tags: desiredTags,
@@ -271,14 +272,14 @@ export const FarmProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (revealOptional(described.description) ?? "")) ||
+              !Equal.equals(news.description, described.description)) ||
             (news.costScaleFactor !== undefined &&
               news.costScaleFactor !== described.costScaleFactor);
           if (needsUpdate) {
             yield* deadline.updateFarm({
               farmId: state.attrs.farmId,
               displayName,
-              description: redactOptional(news.description),
+              description: news.description,
               costScaleFactor: news.costScaleFactor,
             });
             yield* session.note(`Updated farm ${displayName}`);

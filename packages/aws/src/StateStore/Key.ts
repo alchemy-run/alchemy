@@ -7,8 +7,8 @@ import type { SealingScope, StateEncryptionService } from "alchemy/State/StateEn
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { revealOptional } from "../internal/Sensitive.ts";
 
 /**
  * The KMS key an `AWS.stateEncryption()` layer encrypts with. The AWS state
@@ -242,11 +242,12 @@ export const kmsKeyring = (
         ),
       ),
       Effect.flatMap((result) => {
-        const plaintext = revealOptional(result.Plaintext);
+        // The data key seals state with local AES, which needs its raw bytes.
+        const plaintext = result.Plaintext;
         return plaintext === undefined || result.CiphertextBlob === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no data key" }))
           : Effect.succeed({
-              plaintext,
+              plaintext: Redacted.value(plaintext),
               wrapped: Buffer.from(result.CiphertextBlob).toString("base64"),
             });
       }),
@@ -265,10 +266,10 @@ export const kmsKeyring = (
       }),
     ).pipe(
       Effect.flatMap((result) => {
-        const plaintext = revealOptional(result.Plaintext);
+        const plaintext = result.Plaintext;
         return plaintext === undefined
           ? Effect.fail(new StateStoreError({ message: "KMS returned no plaintext" }))
-          : Effect.succeed(plaintext);
+          : plaintext.pipe(Redacted.value, Effect.succeed);
       }),
       Effect.mapError(
         (error) =>

@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -22,7 +23,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { canonical, getCluster, lower, normalizeLocation, reveal } from "./Common.ts";
+import { canonical, getCluster, lower, normalizeLocation } from "./Common.ts";
 
 /** Workload type of an HDInsight cluster. */
 export type ClusterKind =
@@ -471,7 +472,7 @@ const immutableSignature = (props: ClusterProps) =>
     tier: props.tier ?? "Standard",
     zones: props.zones,
     sshUsername: props.sshUsername ?? "sshuser",
-    sshPassword: reveal(props.sshPassword),
+    sshPassword: props.sshPassword,
     sshPublicKey: props.sshPublicKey,
     headNode: props.headNode?.vmSize ?? DEFAULT_VM_SIZE,
     workerNode: props.workerNode?.vmSize ?? DEFAULT_VM_SIZE,
@@ -728,7 +729,7 @@ export const ClusterProvider = () =>
       const gateway = yield* hdinsight.GetClusterGatewaySettings(where);
       if (
         gateway.restAuthCredential_username !== gatewayUsername ||
-        reveal(gateway.restAuthCredential_password) !== Redacted.value(news.gatewayPassword)
+        !Equal.equals(gateway.restAuthCredential_password, news.gatewayPassword)
       ) {
         yield* hdinsight.UpdateClusterGatewaySettings({
           ...where,

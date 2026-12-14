@@ -32,7 +32,7 @@ export const ExchangeDebugTokenHttp = Layer.effect(
       return Effect.fn(`GCP.FirebaseAppCheck.ExchangeDebugToken(${debugToken.LogicalId})`)(
         function* (request?: ExchangeDebugTokenRequest) {
           return yield* exchange({
-            debugToken: Redacted.make((yield* secret) ?? ""),
+            debugToken: (yield* secret) ?? Redacted.make(""),
             limitedUse: request?.limitedUse === true ? true : undefined,
             app: yield* app,
           });

@@ -6,6 +6,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -295,9 +296,6 @@ const generatePassword = Effect.sync(() =>
   Redacted.make(`Aa1-${Buffer.from(crypto.randomBytes(24)).toString("base64url")}`),
 );
 
-const reveal = (value: Redacted.Redacted<string> | string | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const sortedKey = (values: readonly string[] | undefined) => [...(values ?? [])].sort().join(",");
 
 const usesNativeAuth = (props: MongoClusterProps) =>
@@ -338,7 +336,9 @@ const toAttrs = (
   password: Redacted.Redacted<string> | undefined,
 ): MongoCluster["Attributes"] => {
   const props = cluster.properties ?? {};
-  const template = reveal(props.connectionString);
+  // The host and user are parsed out of the connection string template.
+  const template =
+    props.connectionString === undefined ? undefined : Redacted.value(props.connectionString);
   const user = props.administrator?.userName;
   return {
     mongoClusterName: name,
@@ -581,7 +581,7 @@ export const MongoClusterProvider = () =>
       let password = news.administratorPassword ?? applied;
       let passwordPending =
         news.administratorPassword !== undefined &&
-        reveal(news.administratorPassword) !== reveal(applied);
+        !Equal.equals(news.administratorPassword, applied);
 
       // Observe.
       let observed = yield* get;

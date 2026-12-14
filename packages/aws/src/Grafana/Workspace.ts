@@ -6,10 +6,11 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { syncGrafanaTags, toTagRecord } from "./internal.ts";
@@ -24,11 +25,11 @@ export interface WorkspaceProps {
    * A name for the workspace. If omitted, a deterministic physical name is
    * generated.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description for the workspace.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Whether the workspace can access AWS resources in only the current
    * account (`CURRENT_ACCOUNT`) or throughout an organization
@@ -54,7 +55,7 @@ export interface WorkspaceProps {
    * notification channels. Required when `permissionType` is
    * `CUSTOMER_MANAGED`.
    */
-  workspaceRoleArn?: string;
+  workspaceRoleArn?: Redacted.Redacted<string>;
   /**
    * AWS services the workspace can query as data sources (e.g.
    * `PROMETHEUS`, `CLOUDWATCH`, `XRAY`).
@@ -225,9 +226,9 @@ export const WorkspaceProvider = () =>
               accountAccessType: news!.accountAccessType ?? "CURRENT_ACCOUNT",
               permissionType: news!.permissionType ?? "SERVICE_MANAGED",
               authenticationProviders: news!.authenticationProviders,
-              workspaceName: redactOptional(news!.name),
-              workspaceDescription: redactOptional(news!.description),
-              workspaceRoleArn: redactOptional(news!.workspaceRoleArn),
+              workspaceName: news!.name,
+              workspaceDescription: news!.description,
+              workspaceRoleArn: news!.workspaceRoleArn,
               workspaceDataSources: news!.dataSources,
               grafanaVersion: news!.grafanaVersion,
               tags: desiredTags,
@@ -236,17 +237,17 @@ export const WorkspaceProvider = () =>
           } else {
             // 3. Sync mutable settings via updateWorkspace when drifted.
             const drifted =
-              (news!.name ?? undefined) !== revealOptional(ws.name) ||
-              (news!.description ?? undefined) !== revealOptional(ws.description) ||
+              !Equal.equals(news!.name, ws.name) ||
+              !Equal.equals(news!.description, ws.description) ||
               JSON.stringify([...(news!.dataSources ?? [])].sort()) !==
                 JSON.stringify([...(ws.dataSources ?? [])].sort());
             if (drifted) {
               yield* grafana.updateWorkspace({
                 workspaceId: ws.id,
-                workspaceName: redactOptional(news!.name),
-                workspaceDescription: redactOptional(news!.description),
+                workspaceName: news!.name,
+                workspaceDescription: news!.description,
                 workspaceDataSources: news!.dataSources,
-                workspaceRoleArn: redactOptional(news!.workspaceRoleArn),
+                workspaceRoleArn: news!.workspaceRoleArn,
               });
               ws = yield* waitActive(ws.id);
             }

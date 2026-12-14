@@ -5,10 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -28,7 +28,7 @@ export interface LexiconProps {
    * The lexicon content, a W3C Pronunciation Lexicon Specification (PLS)
    * XML document. Updatable in place — `PutLexicon` is a true upsert.
    */
-  content: string;
+  content: Redacted.Redacted<string>;
 }
 
 export interface Lexicon extends Resource<
@@ -82,11 +82,11 @@ export interface LexiconLookup {
  * ```typescript
  * const lexicon = yield* AWS.Polly.Lexicon("Acronyms", {
  *   lexiconName: "acronyms",
- *   content: `<?xml version="1.0" encoding="UTF-8"?>
+ *   content: Redacted.make(`<?xml version="1.0" encoding="UTF-8"?>
  * <lexicon version="1.0" xmlns="http://www.w3.org/2005/01/pronunciation-lexicon"
  *          alphabet="ipa" xml:lang="en-US">
  *   <lexeme><grapheme>W3C</grapheme><alias>World Wide Web Consortium</alias></lexeme>
- * </lexicon>`,
+ * </lexicon>`),
  * });
  * ```
  *
@@ -114,13 +114,6 @@ export interface LexiconLookup {
  * @resource
  */
 export const Lexicon = Resource<Lexicon>("AWS.Polly.Lexicon");
-
-/**
- * The lexicon `Content` (the model marks it sensitive, so the SDK returns it
- * `Redacted`) as its plain PLS XML string.
- */
-const contentOf = (lexicon: polly.Lexicon | undefined): string | undefined =>
-  revealOptional(lexicon?.Content);
 
 const toAttributes = (
   name: string,
@@ -179,13 +172,13 @@ export const LexiconProvider = () =>
           Effect.catchTag("LexiconNotFoundException", () => Effect.undefined),
         );
 
-      const waitForContent = (name: string, desired: string) =>
+      const waitForContent = (name: string, desired: Redacted.Redacted<string>) =>
         Effect.gen(function* () {
           let found: polly.GetLexiconOutput | undefined;
           let consecutiveMatches = 0;
           for (let attempt = 0; attempt < 20; attempt++) {
             found = yield* getOne(name);
-            if (contentOf(found?.Lexicon) === desired) {
+            if (Equal.equals(found?.Lexicon?.Content, desired)) {
               // Polly can transiently return a response whose Lexicon payload
               // is absent immediately after PutLexicon. Require two stable
               // reads before exposing the updated resource to dependants.
@@ -223,7 +216,10 @@ export const LexiconProvider = () =>
         stables: ["lexiconName", "lexiconArn"],
         diff: Effect.fn(function* ({ id, olds, news }) {
           if (!isResolved(news)) return;
-          if ((yield* toName(id, olds ?? { content: "" })) !== (yield* toName(id, news))) {
+          if (
+            (yield* toName(id, olds ?? { content: Redacted.make("") })) !==
+            (yield* toName(id, news))
+          ) {
             return { action: "replace" } as const;
           }
         }),
@@ -237,7 +233,8 @@ export const LexiconProvider = () =>
           );
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
-          const name = output?.lexiconName ?? (yield* toName(id, olds ?? { content: "" }));
+          const name =
+            output?.lexiconName ?? (yield* toName(id, olds ?? { content: Redacted.make("") }));
           const found = yield* getOne(name);
           if (!found) return undefined;
           return toAttributes(
@@ -304,10 +301,8 @@ export const LexiconProvider = () =>
           // Ensure + sync in one step: PutLexicon is a true upsert, so a
           // single call converges both the missing and the content-drift
           // cases. Skip the API entirely when the observed content matches.
-          if (contentOf(observed?.Lexicon) !== news.content) {
-            yield* retryTransient(
-              polly.putLexicon({ Name: name, Content: Redacted.make(news.content) }),
-            );
+          if (!Equal.equals(observed?.Lexicon?.Content, news.content)) {
+            yield* retryTransient(polly.putLexicon({ Name: name, Content: news.content }));
           }
 
           yield* session.note(name);

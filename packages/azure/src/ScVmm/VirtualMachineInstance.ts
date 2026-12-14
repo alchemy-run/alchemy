@@ -13,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   isMachineStackOwned,
@@ -79,7 +78,7 @@ export interface VirtualMachineInstanceOsProfile {
    * Administrator password. Never returned by Azure.
    * @default the template's value
    */
-  adminPassword?: string | Redacted.Redacted<string>;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Computer name of the guest.
    * @default the template's value
@@ -99,7 +98,7 @@ export interface VirtualMachineInstanceOsProfile {
    * Password of the domain-join account. Never returned by Azure.
    * @default the template's value
    */
-  domainPassword?: string | Redacted.Redacted<string>;
+  domainPassword?: Redacted.Redacted<string>;
   /**
    * Workgroup to join instead of a domain.
    * @default the template's value
@@ -109,7 +108,7 @@ export interface VirtualMachineInstanceOsProfile {
    * Windows product key (`xxxxx-xxxxx-xxxxx-xxxxx-xxxxx`).
    * @default the template's value
    */
-  productKey?: string;
+  productKey?: Redacted.Redacted<string>;
   /**
    * Index of the guest time zone.
    * @default the template's value
@@ -564,9 +563,9 @@ export const VirtualMachineInstanceProvider = () =>
                 ? undefined
                 : {
                     ...news.osProfile,
-                    adminPassword: secret(news.osProfile.adminPassword),
-                    domainPassword: secret(news.osProfile.domainPassword),
-                    productKey: secret(news.osProfile.productKey),
+                    adminPassword: news.osProfile.adminPassword,
+                    domainPassword: news.osProfile.domainPassword,
+                    productKey: news.osProfile.productKey,
                   },
             hardwareProfile:
               hardware === undefined

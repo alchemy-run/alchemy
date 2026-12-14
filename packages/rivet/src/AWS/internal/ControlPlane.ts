@@ -390,7 +390,7 @@ export const makeControlPlane = <Req>(
         },
       });
       const distribution = yield* CloudFront.Distribution(`${id}Distribution`, {
-        comment: "Rivet control plane",
+        comment: Redacted.make("Rivet control plane"),
         // CloudFront keeps an error response for 10 seconds by default,
         // whatever the cache policy says: a read right after a write would
         // see the 404 from before it.

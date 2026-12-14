@@ -22,7 +22,9 @@ import { toSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as rolldown from "rolldown";
@@ -31,12 +33,6 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
-import {
-  redactOptional,
-  redactValues,
-  revealOptional,
-  revealValues,
-} from "../internal/Sensitive.ts";
 import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
@@ -85,17 +81,17 @@ export interface ServiceImageRepository {
    * Command App Runner runs to start the container. Overrides the image's
    * default start command.
    */
-  startCommand?: string;
+  startCommand?: Redacted.Redacted<string>;
   /**
    * Environment variables available to the running service.
    */
-  runtimeEnvironmentVariables?: Record<string, string>;
+  runtimeEnvironmentVariables?: Record<string, Redacted.Redacted<string>>;
   /**
    * Secrets exposed as environment variables. Values are Secrets Manager
    * secret ARNs or SSM parameter ARNs (the instance role must be able to
    * read them).
    */
-  runtimeEnvironmentSecrets?: Record<string, string>;
+  runtimeEnvironmentSecrets?: Record<string, Redacted.Redacted<string>>;
 }
 
 /**
@@ -455,7 +451,7 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  *     imageIdentifier: `${repository.repositoryUri}:latest`,
  *     imageRepositoryType: "ECR",
  *     port: "8080",
- *     runtimeEnvironmentVariables: { NODE_ENV: "production" },
+ *     runtimeEnvironmentVariables: { NODE_ENV: Redacted.make("production") },
  *   },
  *   accessRoleArn: accessRole.roleArn,
  *   autoDeploymentsEnabled: true,
@@ -581,10 +577,16 @@ const normalizeMemory = (memory: string): string =>
     "12 GB": "12288",
   })[memory] ?? memory;
 
-const sameRecord = (a: Record<string, string>, b: Record<string, string>): boolean => {
+const sameRecord = (
+  a: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+  b: { readonly [key: string]: Redacted.Redacted<string> | undefined },
+): boolean => {
   const aKeys = Object.keys(a).sort();
   const bKeys = Object.keys(b).sort();
-  return aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && a[k] === b[k]);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((k, i) => k === bKeys[i] && Equal.equals(a[k], b[k]))
+  );
 };
 
 /** Props with the source resolved (either given or built from `main`). */
@@ -598,9 +600,9 @@ const toWireSource = (props: ResolvedServiceProps): apprunner.SourceConfiguratio
     ImageRepositoryType: props.imageRepository.imageRepositoryType,
     ImageConfiguration: {
       Port: props.imageRepository.port,
-      StartCommand: redactOptional(props.imageRepository.startCommand),
-      RuntimeEnvironmentVariables: redactValues(props.imageRepository.runtimeEnvironmentVariables),
-      RuntimeEnvironmentSecrets: redactValues(props.imageRepository.runtimeEnvironmentSecrets),
+      StartCommand: props.imageRepository.startCommand,
+      RuntimeEnvironmentVariables: props.imageRepository.runtimeEnvironmentVariables,
+      RuntimeEnvironmentSecrets: props.imageRepository.runtimeEnvironmentSecrets,
     },
   },
   AutoDeploymentsEnabled: props.autoDeploymentsEnabled,
@@ -682,17 +684,14 @@ const sourceDrifted = (
     image?.ImageRepositoryType !== desired.imageRepositoryType ||
     (desired.port !== undefined && config?.Port !== desired.port) ||
     (desired.startCommand !== undefined &&
-      revealOptional(config?.StartCommand) !== desired.startCommand) ||
+      !Equal.equals(config?.StartCommand, desired.startCommand)) ||
     (desired.runtimeEnvironmentVariables !== undefined &&
       !sameRecord(
-        revealValues(config?.RuntimeEnvironmentVariables) ?? {},
+        config?.RuntimeEnvironmentVariables ?? {},
         desired.runtimeEnvironmentVariables,
       )) ||
     (desired.runtimeEnvironmentSecrets !== undefined &&
-      !sameRecord(
-        revealValues(config?.RuntimeEnvironmentSecrets) ?? {},
-        desired.runtimeEnvironmentSecrets,
-      )) ||
+      !sameRecord(config?.RuntimeEnvironmentSecrets ?? {}, desired.runtimeEnvironmentSecrets)) ||
     (news.autoDeploymentsEnabled !== undefined &&
       observed?.AutoDeploymentsEnabled !== news.autoDeploymentsEnabled) ||
     (news.accessRoleArn !== undefined &&
@@ -1362,11 +1361,16 @@ await bootstrap(entrypoint);
               port,
             });
 
-            const runtimeEnvironmentVariables = envStrings({
-              ...bindingEnv,
-              ...alchemyEnv,
-              ...news.env,
-            });
+            // App Runner takes every environment value as a sensitive member.
+            const runtimeEnvironmentVariables = Object.fromEntries(
+              Object.entries(
+                envStrings({
+                  ...bindingEnv,
+                  ...alchemyEnv,
+                  ...news.env,
+                }),
+              ).map(([key, value]) => [key, Redacted.make(value)]),
+            );
 
             effective = {
               ...news,

@@ -6,7 +6,6 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { orUndefinedIfNotFound, stackAndStage } from "../Arm.ts";
 import { canonicalJson as fingerprint } from "../internal/Json.ts";
-import { secret } from "../internal/Secret.ts";
 export { fingerprint };
 
 /** Lowercase an optional string, for case-insensitive ARM comparisons. */
@@ -15,10 +14,6 @@ export const lower = (value: string | undefined) => value?.toLowerCase();
 /** Compare Azure locations, ignoring case and spaces (`East US` = `eastus`). */
 export const sameLocation = (a: string | undefined, b: string | undefined) =>
   a?.toLowerCase().replaceAll(" ", "") === b?.toLowerCase().replaceAll(" ", "");
-
-/** Unwrap a secret prop that may be given as plain text or `Redacted`. */
-export const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 /**
  * Whether the observed JSON value satisfies the desired one. Objects match
@@ -115,7 +110,7 @@ export interface ContainerAppsSecret {
   /** Secret name, referenced by `secretRef` in env vars and registries. */
   name: string;
   /** Secret value. Omit when `keyVaultUrl` is set. */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
   /** Key Vault secret URL to reference instead of an inline value. */
   keyVaultUrl?: string;
   /** Managed identity (ARM ID or `system`) used to read `keyVaultUrl`. */
@@ -126,7 +121,7 @@ export interface ContainerAppsSecret {
 export const toSecrets = (secrets: ReadonlyArray<ContainerAppsSecret> | undefined): app.Secret[] =>
   (secrets ?? []).map((entry) => ({
     name: entry.name,
-    value: secret(entry.value),
+    value: entry.value,
     keyVaultUrl: entry.keyVaultUrl,
     identity: entry.identity,
   }));
@@ -144,7 +139,7 @@ export const secretsMatch = (
       .map((s) =>
         JSON.stringify([
           s.name ?? "",
-          s.keyVaultUrl ? "" : (reveal(s.value) ?? ""),
+          s.keyVaultUrl ? "" : (s.value ?? ""),
           lower(s.keyVaultUrl) ?? "",
         ]),
       )

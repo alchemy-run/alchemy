@@ -19,7 +19,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -105,7 +104,7 @@ export interface CacheRedisConfiguration {
    * configuration setting changes; a change to it alone is not detected.
    * @default none
    */
-  rdbStorageConnectionString?: string;
+  rdbStorageConnectionString?: Redacted.Redacted<string>;
   /**
    * Enable AOF persistence to a storage account (Premium only).
    * @default false
@@ -629,7 +628,7 @@ const toConfiguration = (config: CacheRedisConfiguration | undefined) => {
     storage_subscription_id: c.storageSubscriptionId,
   };
   const secrets: WireConfiguration = {
-    rdb_storage_connection_string: secret(c.rdbStorageConnectionString),
+    rdb_storage_connection_string: c.rdbStorageConnectionString,
     aof_storage_connection_string_0: c.aofStorageConnectionString0,
     aof_storage_connection_string_1: c.aofStorageConnectionString1,
   };

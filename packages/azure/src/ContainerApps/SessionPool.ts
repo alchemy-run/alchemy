@@ -20,7 +20,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -39,7 +38,7 @@ export interface SessionPoolSecret {
   /** Secret name. */
   name: string;
   /** Secret value. */
-  value: string | Redacted.Redacted<string>;
+  value: Redacted.Redacted<string>;
 }
 
 export interface SessionPoolProps {
@@ -205,7 +204,7 @@ const toProperties = (props: SessionPoolProps): app.SessionPoolPropertiesInput =
   customContainerTemplate: props.customContainerTemplate,
   secrets: props.secrets?.map((entry) => ({
     name: entry.name,
-    value: secret(entry.value),
+    value: entry.value,
   })),
   sessionNetworkConfiguration:
     props.sessionNetworkStatus === undefined ? undefined : { status: props.sessionNetworkStatus },

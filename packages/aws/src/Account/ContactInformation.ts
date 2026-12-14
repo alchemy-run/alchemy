@@ -4,34 +4,33 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface ContactInformationProps {
   /** Full name of the primary contact. */
-  fullName: string;
+  fullName: Redacted.Redacted<string>;
   /** First line of the primary contact's mailing address. */
-  addressLine1: string;
+  addressLine1: Redacted.Redacted<string>;
   /** Second line of the mailing address, if any. */
-  addressLine2?: string;
+  addressLine2?: Redacted.Redacted<string>;
   /** Third line of the mailing address, if any. */
-  addressLine3?: string;
+  addressLine3?: Redacted.Redacted<string>;
   /** City of the primary contact address. */
-  city: string;
+  city: Redacted.Redacted<string>;
   /** State or region of the primary contact address, if applicable. */
-  stateOrRegion?: string;
+  stateOrRegion?: Redacted.Redacted<string>;
   /** District or county of the primary contact address, if applicable. */
-  districtOrCounty?: string;
+  districtOrCounty?: Redacted.Redacted<string>;
   /** Postal code of the primary contact address. */
-  postalCode: string;
+  postalCode: Redacted.Redacted<string>;
   /** ISO-3166 two-letter country code of the primary contact address. */
-  countryCode: string;
+  countryCode: Redacted.Redacted<string>;
   /** Phone number of the primary contact. */
-  phoneNumber: string;
+  phoneNumber: Redacted.Redacted<string>;
   /** Company name associated with the primary contact, if any. */
-  companyName?: string;
+  companyName?: Redacted.Redacted<string>;
   /** Website URL associated with the primary contact, if any. */
-  websiteUrl?: string;
+  websiteUrl?: Redacted.Redacted<string>;
   /**
    * Account ID to operate on. Only usable from an Organizations management or
    * delegated-admin account with trusted access enabled; omit to target the
@@ -44,18 +43,18 @@ export interface ContactInformation extends Resource<
   "AWS.Account.ContactInformation",
   ContactInformationProps,
   {
-    fullName: string;
-    addressLine1: string;
-    addressLine2?: string;
-    addressLine3?: string;
-    city: string;
-    stateOrRegion?: string;
-    districtOrCounty?: string;
-    postalCode: string;
-    countryCode: string;
-    phoneNumber: string;
-    companyName?: string;
-    websiteUrl?: string;
+    fullName: Redacted.Redacted<string>;
+    addressLine1: Redacted.Redacted<string>;
+    addressLine2?: Redacted.Redacted<string>;
+    addressLine3?: Redacted.Redacted<string>;
+    city: Redacted.Redacted<string>;
+    stateOrRegion?: Redacted.Redacted<string>;
+    districtOrCounty?: Redacted.Redacted<string>;
+    postalCode: Redacted.Redacted<string>;
+    countryCode: Redacted.Redacted<string>;
+    phoneNumber: Redacted.Redacted<string>;
+    companyName?: Redacted.Redacted<string>;
+    websiteUrl?: Redacted.Redacted<string>;
   },
   never,
   Providers
@@ -73,27 +72,27 @@ export interface ContactInformation extends Resource<
  * **Example:** Primary Contact for the Calling Account
  * ```typescript
  * const contact = yield* ContactInformation("PrimaryContact", {
- *   fullName: "Jane Doe",
- *   addressLine1: "123 Any Street",
- *   city: "Seattle",
- *   stateOrRegion: "WA",
- *   postalCode: "98101",
- *   countryCode: "US",
- *   phoneNumber: "+12065551234",
- *   companyName: "Acme Corp",
- *   websiteUrl: "https://acme.example.com",
+ *   fullName: Redacted.make("Jane Doe"),
+ *   addressLine1: Redacted.make("123 Any Street"),
+ *   city: Redacted.make("Seattle"),
+ *   stateOrRegion: Redacted.make("WA"),
+ *   postalCode: Redacted.make("98101"),
+ *   countryCode: Redacted.make("US"),
+ *   phoneNumber: Redacted.make("+12065551234"),
+ *   companyName: Redacted.make("Acme Corp"),
+ *   websiteUrl: Redacted.make("https://acme.example.com"),
  * });
  * ```
  *
  * **Example:** Primary Contact for an Organizations Member Account
  * ```typescript
  * const contact = yield* ContactInformation("MemberContact", {
- *   fullName: "Acme Ops",
- *   addressLine1: "123 Any Street",
- *   city: "Seattle",
- *   postalCode: "98101",
- *   countryCode: "US",
- *   phoneNumber: "+12065551234",
+ *   fullName: Redacted.make("Acme Ops"),
+ *   addressLine1: Redacted.make("123 Any Street"),
+ *   city: Redacted.make("Seattle"),
+ *   postalCode: Redacted.make("98101"),
+ *   countryCode: Redacted.make("US"),
+ *   phoneNumber: Redacted.make("+12065551234"),
  *   accountId: "123456789012",
  * });
  * ```
@@ -107,18 +106,18 @@ export const ContactInformationProvider = () =>
     ContactInformation,
     Effect.gen(function* () {
       const toAttributes = (contact: account.ContactInformation) => ({
-        fullName: revealOptional(contact.FullName) ?? "",
-        addressLine1: revealOptional(contact.AddressLine1) ?? "",
-        addressLine2: revealOptional(contact.AddressLine2),
-        addressLine3: revealOptional(contact.AddressLine3),
-        city: revealOptional(contact.City) ?? "",
-        stateOrRegion: revealOptional(contact.StateOrRegion),
-        districtOrCounty: revealOptional(contact.DistrictOrCounty),
-        postalCode: revealOptional(contact.PostalCode) ?? "",
-        countryCode: revealOptional(contact.CountryCode) ?? "",
-        phoneNumber: revealOptional(contact.PhoneNumber) ?? "",
-        companyName: revealOptional(contact.CompanyName),
-        websiteUrl: revealOptional(contact.WebsiteUrl),
+        fullName: contact.FullName,
+        addressLine1: contact.AddressLine1,
+        addressLine2: contact.AddressLine2,
+        addressLine3: contact.AddressLine3,
+        city: contact.City,
+        stateOrRegion: contact.StateOrRegion,
+        districtOrCounty: contact.DistrictOrCounty,
+        postalCode: contact.PostalCode,
+        countryCode: contact.CountryCode,
+        phoneNumber: contact.PhoneNumber,
+        companyName: contact.CompanyName,
+        websiteUrl: contact.WebsiteUrl,
       });
 
       const observe = (accountId: string | undefined) =>
@@ -151,22 +150,22 @@ export const ContactInformationProvider = () =>
           // payload *is* the desired state.
           yield* account.putContactInformation({
             ContactInformation: {
-              FullName: Redacted.make(news.fullName),
-              AddressLine1: Redacted.make(news.addressLine1),
-              AddressLine2: redactOptional(news.addressLine2),
-              AddressLine3: redactOptional(news.addressLine3),
-              City: Redacted.make(news.city),
-              StateOrRegion: redactOptional(news.stateOrRegion),
-              DistrictOrCounty: redactOptional(news.districtOrCounty),
-              PostalCode: Redacted.make(news.postalCode),
-              CountryCode: Redacted.make(news.countryCode),
-              PhoneNumber: Redacted.make(news.phoneNumber),
-              CompanyName: redactOptional(news.companyName),
-              WebsiteUrl: redactOptional(news.websiteUrl),
+              FullName: news.fullName,
+              AddressLine1: news.addressLine1,
+              AddressLine2: news.addressLine2,
+              AddressLine3: news.addressLine3,
+              City: news.city,
+              StateOrRegion: news.stateOrRegion,
+              DistrictOrCounty: news.districtOrCounty,
+              PostalCode: news.postalCode,
+              CountryCode: news.countryCode,
+              PhoneNumber: news.phoneNumber,
+              CompanyName: news.companyName,
+              WebsiteUrl: news.websiteUrl,
             },
             AccountId: news.accountId,
           });
-          yield* session.note(news.fullName);
+          yield* session.note(news.accountId ?? "calling account");
           return {
             fullName: news.fullName,
             addressLine1: news.addressLine1,

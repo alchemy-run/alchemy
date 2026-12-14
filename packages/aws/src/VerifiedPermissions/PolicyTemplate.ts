@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface PolicyTemplateProps {
@@ -20,11 +20,11 @@ export interface PolicyTemplateProps {
    * `permit(principal == ?principal, action == PhotoApp::Action::"viewPhoto", resource);`.
    * Mutable — updating re-submits the statement via `UpdatePolicyTemplate`.
    */
-  statement: string;
+  statement: Redacted.Redacted<string>;
   /**
    * An optional description stored alongside the template statement.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
 }
 
 export interface PolicyTemplate extends Resource<
@@ -71,12 +71,12 @@ export interface PolicyTemplateLookup {
  *
  * const template = yield* AWS.VerifiedPermissions.PolicyTemplate("ViewPhoto", {
  *   policyStoreId: store.policyStoreId,
- *   statement: `permit(
+ *   statement: Redacted.make(`permit(
  *     principal == ?principal,
  *     action == PhotoApp::Action::"viewPhoto",
  *     resource
- *   );`,
- *   description: "Grant a user access to view photos",
+ *   );`),
+ *   description: Redacted.make("Grant a user access to view photos"),
  * });
  * ```
  *
@@ -85,7 +85,7 @@ export interface PolicyTemplateLookup {
  * yield* AWS.VerifiedPermissions.Policy("AliceCanView", {
  *   policyStoreId: store.policyStoreId,
  *   templateId: template.policyTemplateId,
- *   principal: { entityType: "PhotoApp::User", entityId: "alice" },
+ *   principal: { entityType: Redacted.make("PhotoApp::User"), entityId: Redacted.make("alice") },
  * });
  * ```
  *
@@ -155,8 +155,8 @@ export const PolicyTemplateProvider = () =>
           if (existing === undefined) {
             const created = yield* avp.createPolicyTemplate({
               policyStoreId: news.policyStoreId,
-              statement: Redacted.make(news.statement),
-              description: redactOptional(news.description),
+              statement: news.statement,
+              description: news.description,
             });
             yield* session.note(created.policyTemplateId);
             return {
@@ -166,17 +166,15 @@ export const PolicyTemplateProvider = () =>
           }
 
           // 3. SYNC — diff observed statement/description against desired
-          const observedStatement = revealOptional(existing.statement);
-          const observedDescription = revealOptional(existing.description);
           if (
-            observedStatement !== news.statement ||
-            observedDescription !== (news.description ?? undefined)
+            !Equal.equals(existing.statement, news.statement) ||
+            !Equal.equals(existing.description, news.description)
           ) {
             yield* avp.updatePolicyTemplate({
               policyStoreId: news.policyStoreId,
               policyTemplateId: existing.policyTemplateId,
-              statement: Redacted.make(news.statement),
-              description: redactOptional(news.description),
+              statement: news.statement,
+              description: news.description,
             });
           }
 

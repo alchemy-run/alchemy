@@ -7,10 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
@@ -32,11 +32,11 @@ export interface DataAutomationLibraryProps {
    * no rename operation).
    * @default ${app}-${stage}-${id}
    */
-  libraryName?: string;
+  libraryName?: Redacted.Redacted<string>;
   /**
    * Human-readable description of the library. Mutable in place.
    */
-  libraryDescription?: string;
+  libraryDescription?: Redacted.Redacted<string>;
   /**
    * Customer-managed KMS encryption for the library. Create-only — changing
    * the key replaces the library. When omitted, the service uses an
@@ -60,7 +60,7 @@ export interface DataAutomationLibrary extends Resource<
     /**
      * Name of the library.
      */
-    libraryName: string;
+    libraryName: Redacted.Redacted<string>;
     /**
      * Current status of the library (`ACTIVE` or `DELETING`).
      */
@@ -95,7 +95,7 @@ export interface DataAutomationLibraryLookup {
  * import * as BDA from "@alchemy.run/aws/BedrockDataAutomation";
  *
  * const library = yield* BDA.DataAutomationLibrary("Vocab", {
- *   libraryDescription: "domain vocabulary for invoice extraction",
+ *   libraryDescription: Redacted.make("domain vocabulary for invoice extraction"),
  * });
  * ```
  *
@@ -131,7 +131,7 @@ export const DataAutomationLibrary = Resource<DataAutomationLibrary>(
  */
 export class DataAutomationLibraryNotObservable extends Data.TaggedError(
   "DataAutomationLibraryNotObservable",
-)<{ libraryName: string; message: string }> {}
+)<{ libraryName: Redacted.Redacted<string>; message: string }> {}
 
 export const DataAutomationLibraryProvider = () =>
   Provider.effect(
@@ -141,12 +141,14 @@ export const DataAutomationLibraryProvider = () =>
         id: string,
         props: Pick<DataAutomationLibraryProps, "libraryName">,
       ) {
-        return props.libraryName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.libraryName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (library: bda.DataAutomationLibrary) => ({
         libraryArn: library.libraryArn,
-        libraryName: Redacted.value(library.libraryName),
+        libraryName: library.libraryName,
         status: library.status as string,
       });
 
@@ -157,11 +159,9 @@ export const DataAutomationLibraryProvider = () =>
         );
       });
 
-      const findLibraryArn = Effect.fn(function* (name: string) {
+      const findLibraryArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
-        return Array.from(summaries).find(
-          (s) => s.libraryName !== undefined && Redacted.value(s.libraryName) === name,
-        )?.libraryArn;
+        return Array.from(summaries).find((s) => Equal.equals(s.libraryName, name))?.libraryArn;
       });
 
       return DataAutomationLibrary.Provider.of({
@@ -207,7 +207,7 @@ export const DataAutomationLibraryProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            oldName !== newName ||
+            !Equal.equals(oldName, newName) ||
             // updateDataAutomationLibrary only takes a description, so a KMS
             // key change can only be honored by replacement.
             olds?.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId
@@ -233,8 +233,8 @@ export const DataAutomationLibraryProvider = () =>
           if (live === undefined) {
             const createdArn = yield* bda
               .createDataAutomationLibrary({
-                libraryName: Redacted.make(libraryName),
-                libraryDescription: redactOptional(news.libraryDescription),
+                libraryName,
+                libraryDescription: news.libraryDescription,
                 encryptionConfiguration: news.encryptionConfiguration,
                 tags: toBdaTagList(desiredTags),
               })
@@ -252,16 +252,16 @@ export const DataAutomationLibraryProvider = () =>
           if (live === undefined) {
             return yield* new DataAutomationLibraryNotObservable({
               libraryName,
-              message: `Data Automation library '${libraryName}' was not observable after create`,
+              message: `Data Automation library ${cachedArn ?? id} was not observable after create`,
             });
           }
 
           // 3. SYNC — diff the OBSERVED description against the desired one;
           //    apply the idempotent update only on drift.
-          if ((revealOptional(live.libraryDescription) ?? "") !== (news.libraryDescription ?? "")) {
+          if (!Equal.equals(live.libraryDescription, news.libraryDescription)) {
             yield* bda.updateDataAutomationLibrary({
               libraryArn: live.libraryArn,
-              libraryDescription: Redacted.make(news.libraryDescription ?? ""),
+              libraryDescription: news.libraryDescription ?? Redacted.make(""),
             });
             live = (yield* observeLibrary(live.libraryArn)) ?? live;
           }
@@ -269,7 +269,7 @@ export const DataAutomationLibraryProvider = () =>
           // 3b. SYNC TAGS against observed cloud tags.
           yield* syncBdaTags(live.libraryArn, desiredTags);
 
-          yield* session.note(libraryName);
+          yield* session.note(live.libraryArn);
           return toAttributes(live);
         }),
 

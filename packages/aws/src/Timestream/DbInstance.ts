@@ -7,10 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class DbInstanceInvalidProps extends Data.TaggedError("DbInstanceInvalidProps")<{
@@ -60,7 +60,7 @@ export interface DbInstanceProps {
    * The initial InfluxDB admin username.
    * @default "admin"
    */
-  username?: string;
+  username?: Redacted.Redacted<string>;
   /**
    * The name of the initial InfluxDB organization.
    */
@@ -367,7 +367,7 @@ export const DbInstanceProvider = () =>
             oldName !== newName ||
             arraysDiffer(olds.vpcSubnetIds, news.vpcSubnetIds) ||
             arraysDiffer(olds.vpcSecurityGroupIds, news.vpcSecurityGroupIds) ||
-            olds.username !== news.username ||
+            !Equal.equals(olds.username, news.username) ||
             olds.organization !== news.organization ||
             olds.bucket !== news.bucket ||
             olds.publiclyAccessible !== news.publiclyAccessible ||
@@ -402,7 +402,7 @@ export const DbInstanceProvider = () =>
               vpcSubnetIds: news.vpcSubnetIds,
               vpcSecurityGroupIds: news.vpcSecurityGroupIds,
               password: news.password,
-              username: redactOptional(news.username),
+              username: news.username,
               organization: news.organization,
               bucket: news.bucket,
               dbStorageType: news.dbStorageType,

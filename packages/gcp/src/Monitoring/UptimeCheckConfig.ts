@@ -6,9 +6,9 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -31,7 +31,7 @@ export type BasicAuthentication = {
   /** Username for HTTP basic auth. */
   username?: string;
   /** Password for HTTP basic auth. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type PingConfig = {
@@ -438,7 +438,7 @@ const toHttpCheck = (check: monitoring.HttpCheck | undefined): HttpCheck | undef
     maskHeaders: check.maskHeaders === true ? true : undefined,
     authInfo: check.authInfo && {
       ...check.authInfo,
-      password: revealOptional(check.authInfo.password),
+      password: check.authInfo.password,
     },
     serviceAgentAuthentication: check.serviceAgentAuthentication,
     contentType:
@@ -547,7 +547,7 @@ const toApiHttpCheck = (check: HttpCheck | undefined): monitoring.HttpCheck | un
     maskHeaders: check.maskHeaders,
     authInfo: check.authInfo && {
       ...check.authInfo,
-      password: toRedactedOptional(check.authInfo.password),
+      password: check.authInfo.password,
     },
     serviceAgentAuthentication: check.serviceAgentAuthentication,
     contentType: check.contentType,

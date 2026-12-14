@@ -5,10 +5,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal, secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isVaultOwnedByStack, RECOVERY_SERVICES_NAMESPACE } from "./BackupShared.ts";
@@ -201,11 +201,14 @@ export const VaultExtendedInfoProvider = () =>
       const current = observed?.properties;
 
       // Desired state: keep the observed integrity key unless one is given.
+      // The API takes the integrity key as a plain string.
       const integrityKey =
-        reveal(news.integrityKey) ?? current?.integrityKey ?? (yield* generateKey);
+        (news.integrityKey === undefined ? undefined : Redacted.value(news.integrityKey)) ??
+        current?.integrityKey ??
+        (yield* generateKey);
       const desired: recoveryservices.VaultExtendedInfo = {
         integrityKey,
-        encryptionKey: secret(news.encryptionKey) ?? current?.encryptionKey,
+        encryptionKey: news.encryptionKey ?? current?.encryptionKey,
         encryptionKeyThumbprint: news.encryptionKeyThumbprint ?? current?.encryptionKeyThumbprint,
         algorithm: news.algorithm ?? current?.algorithm ?? "None",
       };
@@ -215,7 +218,7 @@ export const VaultExtendedInfoProvider = () =>
       if (
         observed !== undefined &&
         current?.integrityKey === desired.integrityKey &&
-        reveal(current?.encryptionKey) === reveal(desired.encryptionKey) &&
+        Equal.equals(current?.encryptionKey, desired.encryptionKey) &&
         current?.encryptionKeyThumbprint === desired.encryptionKeyThumbprint &&
         current?.algorithm === desired.algorithm
       ) {

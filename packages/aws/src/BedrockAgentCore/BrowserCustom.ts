@@ -5,9 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -29,7 +30,7 @@ export interface BrowserCustomProps {
    * A description of the browser. Changing it triggers a replacement (the
    * API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role browser sessions assume (required for session
    * recording to S3). Changing it triggers a replacement.
@@ -205,7 +206,7 @@ export const BrowserCustomProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !Equal.equals(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "PUBLIC" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "PUBLIC" }) ||
@@ -234,7 +235,7 @@ export const BrowserCustomProvider = () =>
             const created = yield* control
               .createBrowser({
                 name,
-                description: redactOptional(props.description),
+                description: props.description,
                 executionRoleArn: props.executionRoleArn,
                 networkConfiguration: props.networkConfiguration ?? {
                   networkMode: "PUBLIC",

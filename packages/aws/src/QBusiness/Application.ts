@@ -7,9 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class QBusinessApplicationInvalidProps extends Data.TaggedError(
@@ -37,7 +38,7 @@ export interface ApplicationEncryptionConfiguration {
    * The identifier of the customer-managed KMS key. Amazon Q Business does
    * not support asymmetric keys.
    */
-  kmsKeyId?: string;
+  kmsKeyId?: Redacted.Redacted<string>;
 }
 
 export interface ApplicationProps {
@@ -367,7 +368,10 @@ export const ApplicationProvider = () =>
           if (
             (olds.identityType ?? "AWS_IAM_IDC") !== (news.identityType ?? "AWS_IAM_IDC") ||
             olds.iamIdentityProviderArn !== news.iamIdentityProviderArn ||
-            olds.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId ||
+            !Equal.equals(
+              olds.encryptionConfiguration?.kmsKeyId,
+              news.encryptionConfiguration?.kmsKeyId,
+            ) ||
             olds.quickSightConfiguration?.clientNamespace !==
               news.quickSightConfiguration?.clientNamespace ||
             JSON.stringify(olds.clientIdsForOIDC ?? []) !==
@@ -403,7 +407,7 @@ export const ApplicationProvider = () =>
               roleArn: news.roleArn,
               description: news.description,
               encryptionConfiguration: news.encryptionConfiguration && {
-                kmsKeyId: redactOptional(news.encryptionConfiguration.kmsKeyId),
+                kmsKeyId: news.encryptionConfiguration.kmsKeyId,
               },
               attachmentsConfiguration: news.attachmentsConfiguration,
               qAppsConfiguration: news.qAppsConfiguration,

@@ -45,7 +45,6 @@ import { managedIdentityHostBundle, type HostRoleAssignment } from "../AzureBind
 import { Registry } from "../ContainerRegistry/Registry.ts";
 import { Token } from "../ContainerRegistry/Token.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import {
@@ -55,7 +54,6 @@ import {
   identityMatches,
   lower,
   matchesDesired,
-  reveal,
   sameLocation,
   secretsMatch,
   toIdentity,
@@ -1024,7 +1022,7 @@ const toDesired = (props: ContainerAppProps, ctx: DesiredContext) => {
     const registry = props.registry;
     if (registry !== undefined) {
       if (registry.tokenPassword !== undefined) {
-        secrets.push({ name: REGISTRY_SECRET, value: secret(registry.tokenPassword) });
+        secrets.push({ name: REGISTRY_SECRET, value: registry.tokenPassword });
       }
       configuration = {
         ...configuration,
@@ -1092,7 +1090,7 @@ const withPlainSecretRefs = (properties: app.GetContainerAppResponse["properties
           ...properties.configuration,
           registries: registries.map((registry) => ({
             ...registry,
-            passwordSecretRef: reveal(registry.passwordSecretRef),
+            passwordSecretRef: registry.passwordSecretRef,
           })),
         },
       };

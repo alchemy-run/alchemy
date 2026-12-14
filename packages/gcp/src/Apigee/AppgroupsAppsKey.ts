@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   attributesToRecord,
@@ -53,7 +53,7 @@ export type AppgroupsAppsKeyProps = {
    * Consumer secret. If omitted, a unique secret is generated. Immutable —
    * changing it replaces the key.
    */
-  consumerSecret?: string;
+  consumerSecret?: Redacted.Redacted<string>;
   /**
    * Scopes to apply to the key.
    */
@@ -89,7 +89,7 @@ export type AppgroupsAppsKey = Resource<
     /** Consumer key. */
     consumerKey: string;
     /** Consumer secret. */
-    consumerSecret: string | undefined;
+    consumerSecret: Redacted.Redacted<string> | undefined;
     /** Parent AppGroup id. */
     appGroup: string;
     /** Parent app name. */
@@ -169,14 +169,16 @@ const toKeyId = (id: string, explicit: string | undefined, existing?: string) =>
     return yield* createPhysicalName({ id, maxLength: 64, lowercase: true });
   });
 
-const toSecret = (id: string, explicit: string | undefined) =>
+const toSecret = (id: string, explicit: Redacted.Redacted<string> | undefined) =>
   Effect.gen(function* () {
     if (explicit !== undefined) return explicit;
-    return yield* createPhysicalName({
-      id: `${id}-secret`,
-      maxLength: 64,
-      lowercase: true,
-    });
+    return Redacted.make(
+      yield* createPhysicalName({
+        id: `${id}-secret`,
+        maxLength: 64,
+        lowercase: true,
+      }),
+    );
   });
 
 const toAttrs = (
@@ -189,7 +191,7 @@ const toAttrs = (
   return {
     name: resourceName(organization, appGroup, app, consumerKey),
     consumerKey,
-    consumerSecret: revealOptional(key.consumerSecret),
+    consumerSecret: key.consumerSecret,
     appGroup: appGroupIdOf(appGroup),
     app: appNameOf(app),
     organization: orgIdOf(organization),
@@ -251,7 +253,7 @@ export const AppgroupsAppsKeyProvider = () =>
       const secretChanged =
         previousSecret !== undefined &&
         news.consumerSecret !== undefined &&
-        news.consumerSecret !== previousSecret;
+        !Equal.equals(news.consumerSecret, previousSecret);
       const groupChanged =
         previousGroup !== undefined && appGroupIdOf(news.appGroup) !== appGroupIdOf(previousGroup);
       const appChanged =
@@ -359,7 +361,7 @@ export const AppgroupsAppsKeyProvider = () =>
         const created = yield* apigee
           .createOrganizationsAppgroupsAppsKeys({
             consumerKey,
-            consumerSecret: Redacted.make(consumerSecret),
+            consumerSecret,
             expiresInSeconds: news.expiresInSeconds,
             attributes: recordToAttributes(attributes),
             parent,

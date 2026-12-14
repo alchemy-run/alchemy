@@ -131,7 +131,7 @@ export type InitialUser = {
   /** Database username. Defaults to `postgres` when omitted. */
   user?: string;
   /** Initial password. Create-only. */
-  password?: string;
+  password?: Redacted.Redacted<string>;
 };
 
 export type SslConfig = {
@@ -777,10 +777,7 @@ const toCreateBody = (
   if (news.initialUser !== undefined) {
     body.initialUser = {
       ...news.initialUser,
-      password:
-        news.initialUser.password === undefined
-          ? undefined
-          : Redacted.make(news.initialUser.password),
+      password: news.initialUser.password === undefined ? undefined : news.initialUser.password,
     };
   }
   if (news.automatedBackupPolicy !== undefined) {

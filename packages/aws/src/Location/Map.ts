@@ -7,8 +7,9 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
 
@@ -35,7 +36,7 @@ export interface MapConfiguration {
    * Political view (an ISO 3166-1 alpha-3 country code) applied to the map's
    * disputed borders and labels.
    */
-  politicalView?: string;
+  politicalView?: Redacted.Redacted<string>;
 }
 
 export interface MapProps {
@@ -69,7 +70,7 @@ export interface Map extends Resource<
     /** The map style selected at creation. */
     style: string;
     /** Political view currently applied to the map, if any. */
-    politicalView: string | undefined;
+    politicalView: Redacted.Redacted<string> | undefined;
     /** Data provider backing the map, derived from the style. */
     dataSource: string;
     /** Description of the map resource. */
@@ -109,7 +110,7 @@ export interface MapLookup {
  * **Example:** Map with Political View
  * ```typescript
  * const map = yield* Location.Map("RegionMap", {
- *   configuration: { style: "VectorHereExplore", politicalView: "IND" },
+ *   configuration: { style: "VectorHereExplore", politicalView: Redacted.make("IND") },
  *   description: "Map with India political view",
  * });
  * ```
@@ -143,7 +144,7 @@ const readMap = Effect.fn(function* (mapName: string) {
     mapName: found.MapName,
     mapArn: found.MapArn,
     style: found.Configuration.Style,
-    politicalView: revealOptional(found.Configuration.PoliticalView),
+    politicalView: found.Configuration.PoliticalView,
     dataSource: found.DataSource,
     description: found.Description ? found.Description : undefined,
     tags: toTagRecord(found.Tags),
@@ -206,7 +207,7 @@ export const MapProvider = () =>
                 MapName: mapName,
                 Configuration: {
                   Style: news.configuration.style,
-                  PoliticalView: redactOptional(news.configuration.politicalView),
+                  PoliticalView: news.configuration.politicalView,
                 },
                 Description: news.description,
                 Tags: desiredTags,
@@ -223,13 +224,13 @@ export const MapProvider = () =>
           // Sync description + political view.
           if (
             state.description !== (news.description ?? undefined) ||
-            state.politicalView !== (news.configuration.politicalView ?? undefined)
+            !Equal.equals(state.politicalView, news.configuration.politicalView)
           ) {
             yield* location.updateMap({
               MapName: mapName,
               Description: news.description,
               ConfigurationUpdate: {
-                PoliticalView: redactOptional(news.configuration.politicalView),
+                PoliticalView: news.configuration.politicalView,
               },
             });
           }

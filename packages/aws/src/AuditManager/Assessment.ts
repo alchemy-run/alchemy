@@ -7,11 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
 
@@ -89,11 +89,11 @@ export interface AssessmentProps {
    * Name of the assessment.
    * @default ${app}-${stage}-${id}
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * A description of the assessment.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The unique identifier of the framework the assessment is created from.
    * Changing it replaces the assessment.
@@ -133,7 +133,7 @@ export interface Assessment extends Resource<
     /**
      * The assessment's name.
      */
-    name: string;
+    name: Redacted.Redacted<string>;
     /**
      * Current status of the assessment (`ACTIVE` or `INACTIVE`).
      */
@@ -211,13 +211,18 @@ export interface AssessmentLookup {
  */
 export const Assessment = Resource<Assessment>("AWS.AuditManager.Assessment");
 
-const createAssessmentName = (id: string, props: { name?: string | undefined }) =>
-  props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 100 });
+const createAssessmentName = (
+  id: string,
+  props: { name?: Redacted.Redacted<string> | undefined },
+) =>
+  props.name
+    ? Effect.succeed(props.name)
+    : createPhysicalName({ id, maxLength: 100 }).pipe(Effect.map(Redacted.make));
 
 const toAttributes = (assessment: auditmanager.Assessment): Assessment["Attributes"] => ({
   assessmentId: assessment.metadata?.id ?? "",
   arn: assessment.arn ?? "",
-  name: revealOptional(assessment.metadata?.name) ?? "",
+  name: assessment.metadata?.name ?? Redacted.make(""),
   status: assessment.metadata?.status,
   frameworkId: assessment.framework?.id ?? "",
   tags: toTagRecord(assessment.tags),
@@ -230,13 +235,11 @@ const readAssessmentById = Effect.fn(function* (assessmentId: string) {
   return response?.assessment;
 });
 
-const findAssessmentByName = Effect.fn(function* (name: string) {
+const findAssessmentByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
   const pages = yield* auditmanager.listAssessments.pages({}).pipe(EffectStream.runCollect);
   const match = Array.from(pages)
     .flatMap((page) => page.assessmentMetadata ?? [])
-    .find(
-      (assessment) => revealOptional(assessment.name) === name && assessment.status !== "INACTIVE",
-    );
+    .find((assessment) => Equal.equals(assessment.name, name) && assessment.status !== "INACTIVE");
   if (!match?.id) return undefined;
   return yield* readAssessmentById(match.id);
 });
@@ -245,8 +248,8 @@ const findAssessmentByName = Effect.fn(function* (name: string) {
  * Projection of the mutable assessment surface used for drift detection.
  */
 const projectAssessment = (input: {
-  name: string;
-  description: string;
+  name: Redacted.Redacted<string> | undefined;
+  description: Redacted.Redacted<string> | undefined;
   destinationType: string;
   destination: string;
   accountIds: string[];
@@ -343,8 +346,8 @@ export const AssessmentProvider = () =>
           if (assessment === undefined) {
             const created = yield* retryThroughIamPropagation(
               auditmanager.createAssessment({
-                name: Redacted.make(name),
-                description: redactOptional(news.description),
+                name,
+                description: news.description,
                 frameworkId: news.frameworkId,
                 assessmentReportsDestination: desiredDestination,
                 scope: desiredScope,
@@ -355,17 +358,17 @@ export const AssessmentProvider = () =>
             assessment = created.assessment;
             if (!assessment?.metadata?.id) {
               return yield* new AssessmentUnexpectedResponse({
-                message: `CreateAssessment for '${name}' returned no assessment`,
+                message: `CreateAssessment for ${id} returned no assessment`,
               });
             }
-            yield* session.note(`Created assessment ${name} (${assessment.metadata.id})`);
+            yield* session.note(`Created assessment ${assessment.metadata.id}`);
           }
 
           // Sync — diff observed against desired; update on drift.
           const metadata = assessment.metadata;
           const observed = projectAssessment({
-            name: revealOptional(metadata?.name) ?? "",
-            description: revealOptional(metadata?.description) ?? "",
+            name: metadata?.name,
+            description: metadata?.description,
             destinationType: metadata?.assessmentReportsDestination?.destinationType ?? "S3",
             destination: metadata?.assessmentReportsDestination?.destination ?? "",
             accountIds: (metadata?.scope?.awsAccounts ?? []).flatMap((account) =>
@@ -381,7 +384,7 @@ export const AssessmentProvider = () =>
           });
           const desired = projectAssessment({
             name,
-            description: news.description ?? "",
+            description: news.description,
             destinationType: desiredDestination.destinationType,
             destination: desiredDestination.destination,
             accountIds: (desiredScope.awsAccounts ?? []).map((account) => account.id),
@@ -397,8 +400,8 @@ export const AssessmentProvider = () =>
             news.scope?.awsServices !== undefined &&
             JSON.stringify(observed.serviceNames) !== JSON.stringify(desired.serviceNames);
           const drifted =
-            observed.name !== desired.name ||
-            observed.description !== desired.description ||
+            !Equal.equals(observed.name, desired.name) ||
+            !Equal.equals(observed.description, desired.description) ||
             observed.destinationType !== desired.destinationType ||
             observed.destination !== desired.destination ||
             JSON.stringify(observed.accountIds) !== JSON.stringify(desired.accountIds) ||
@@ -409,15 +412,15 @@ export const AssessmentProvider = () =>
             const updated = yield* retryThroughIamPropagation(
               auditmanager.updateAssessment({
                 assessmentId,
-                assessmentName: Redacted.make(name),
-                assessmentDescription: redactOptional(news.description),
+                assessmentName: name,
+                assessmentDescription: news.description,
                 scope: desiredScope,
                 assessmentReportsDestination: desiredDestination,
                 roles: news.roles,
               }),
             );
             assessment = updated.assessment ?? assessment;
-            yield* session.note(`Updated assessment ${name}`);
+            yield* session.note(`Updated assessment ${assessmentId}`);
           }
 
           // Sync tags — diff against observed cloud tags.

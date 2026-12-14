@@ -40,7 +40,7 @@ describe(
             stack.deploy(
               Effect.gen(function* () {
                 const contact = yield* EmailContact("OnCall", {
-                  name: CONTACT_NAME,
+                  name: Redacted.make(CONTACT_NAME),
                   emailAddress: props.emailAddress,
                   tags: props.tags,
                 });

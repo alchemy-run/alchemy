@@ -4,7 +4,6 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -23,13 +22,13 @@ export interface AlternateContactProps {
    */
   alternateContactType: AlternateContactType;
   /** Name of the alternate contact. */
-  name: string;
+  name: Redacted.Redacted<string>;
   /** Title of the alternate contact. */
-  title: string;
+  title: Redacted.Redacted<string>;
   /** Email address of the alternate contact. */
-  emailAddress: string;
+  emailAddress: Redacted.Redacted<string>;
   /** Phone number of the alternate contact. */
-  phoneNumber: string;
+  phoneNumber: Redacted.Redacted<string>;
   /**
    * Account ID to operate on. Only usable from an Organizations management or
    * delegated-admin account with trusted access enabled; omit to target the
@@ -43,10 +42,10 @@ export interface AlternateContact extends Resource<
   AlternateContactProps,
   {
     alternateContactType: AlternateContactType;
-    name: string;
-    title: string;
-    emailAddress: string;
-    phoneNumber: string;
+    name: Redacted.Redacted<string>;
+    title: Redacted.Redacted<string>;
+    emailAddress: Redacted.Redacted<string>;
+    phoneNumber: Redacted.Redacted<string>;
   },
   never,
   Providers
@@ -63,10 +62,10 @@ export interface AlternateContact extends Resource<
  * ```typescript
  * const contact = yield* AlternateContact("OpsContact", {
  *   alternateContactType: "OPERATIONS",
- *   name: "Ops Team",
- *   title: "On-Call Engineer",
- *   emailAddress: "ops@example.com",
- *   phoneNumber: "+15555550123",
+ *   name: Redacted.make("Ops Team"),
+ *   title: Redacted.make("On-Call Engineer"),
+ *   emailAddress: Redacted.make("ops@example.com"),
+ *   phoneNumber: Redacted.make("+15555550123"),
  * });
  * ```
  *
@@ -74,10 +73,10 @@ export interface AlternateContact extends Resource<
  * ```typescript
  * const contact = yield* AlternateContact("BillingContact", {
  *   alternateContactType: "BILLING",
- *   name: "Finance",
- *   title: "AP Clerk",
- *   emailAddress: "ap@example.com",
- *   phoneNumber: "+15555550124",
+ *   name: Redacted.make("Finance"),
+ *   title: Redacted.make("AP Clerk"),
+ *   emailAddress: Redacted.make("ap@example.com"),
+ *   phoneNumber: Redacted.make("+15555550124"),
  *   accountId: "123456789012",
  * });
  * ```
@@ -124,22 +123,22 @@ export const AlternateContactProvider = () =>
           if (!contact) return undefined;
           return {
             alternateContactType: type,
-            name: revealOptional(contact.Name) ?? output?.name ?? "",
-            title: revealOptional(contact.Title) ?? output?.title ?? "",
-            emailAddress: revealOptional(contact.EmailAddress) ?? output?.emailAddress ?? "",
-            phoneNumber: revealOptional(contact.PhoneNumber) ?? output?.phoneNumber ?? "",
+            name: contact.Name ?? output?.name ?? Redacted.make(""),
+            title: contact.Title ?? output?.title ?? Redacted.make(""),
+            emailAddress: contact.EmailAddress ?? output?.emailAddress ?? Redacted.make(""),
+            phoneNumber: contact.PhoneNumber ?? output?.phoneNumber ?? Redacted.make(""),
           };
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           yield* account.putAlternateContact({
             AlternateContactType: news.alternateContactType,
-            Name: Redacted.make(news.name),
-            Title: Redacted.make(news.title),
-            EmailAddress: Redacted.make(news.emailAddress),
-            PhoneNumber: Redacted.make(news.phoneNumber),
+            Name: news.name,
+            Title: news.title,
+            EmailAddress: news.emailAddress,
+            PhoneNumber: news.phoneNumber,
             AccountId: news.accountId,
           });
-          yield* session.note(`${news.alternateContactType}:${news.emailAddress}`);
+          yield* session.note(news.alternateContactType);
           return {
             alternateContactType: news.alternateContactType,
             name: news.name,
@@ -160,10 +159,10 @@ export const AlternateContactProvider = () =>
                     contact
                       ? {
                           alternateContactType: type,
-                          name: revealOptional(contact.Name) ?? "",
-                          title: revealOptional(contact.Title) ?? "",
-                          emailAddress: revealOptional(contact.EmailAddress) ?? "",
-                          phoneNumber: revealOptional(contact.PhoneNumber) ?? "",
+                          name: contact.Name ?? Redacted.make(""),
+                          title: contact.Title ?? Redacted.make(""),
+                          emailAddress: contact.EmailAddress ?? Redacted.make(""),
+                          phoneNumber: contact.PhoneNumber ?? Redacted.make(""),
                         }
                       : undefined,
                   ),

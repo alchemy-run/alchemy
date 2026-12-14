@@ -35,7 +35,8 @@ export const SignHttp = Layer.effect(
             machines.signSecretKey({
               app_name: yield* appName,
               secret_name: yield* secretName,
-              plaintext: Redacted.make(bytesToBase64(request.plaintext)),
+              // The API takes the bytes base64-encoded.
+              plaintext: request.plaintext.pipe(Redacted.value, bytesToBase64, Redacted.make),
             }),
           );
           return { signature: base64ToBytes(res.signature) };

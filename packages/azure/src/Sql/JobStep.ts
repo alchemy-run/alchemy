@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createChildName, fieldsMatch, isServerOwnedByStack, lower } from "./common.ts";
@@ -29,7 +29,7 @@ export interface JobStepOutputSpec {
   /** Output schema. @default "dbo" */
   schemaName?: string;
   /** ARM ID of the job credential used to write the output. */
-  credential?: string;
+  credential?: Redacted.Redacted<string>;
 }
 
 /** Retry and timeout behaviour of a job step. */
@@ -68,7 +68,7 @@ export interface JobStepProps {
    * ARM ID of the job credential used to connect to targets. Omit when the
    * agent authenticates with a managed identity.
    */
-  credential?: string;
+  credential?: Redacted.Redacted<string>;
   /** Execution order within the job (1-based). Defaults to the next free slot. */
   stepId?: number;
   /** Where to write the script's result set. */
@@ -228,11 +228,11 @@ export const JobStepProvider = () =>
             // The SDK marks the job credential's resource id sensitive.
             properties: {
               ...desired,
-              credential: secret(desired.credential),
+              credential: desired.credential,
               output:
                 desired.output === undefined
                   ? undefined
-                  : { ...desired.output, credential: secret(desired.output.credential) },
+                  : { ...desired.output, credential: desired.output.credential },
             },
           }),
         );

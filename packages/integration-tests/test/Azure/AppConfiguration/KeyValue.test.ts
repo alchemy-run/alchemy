@@ -55,7 +55,7 @@ const program = (props: {
       configurationStore: store.configurationStoreName,
       key: props.key,
       label: "prod",
-      value: props.value,
+      value: Redacted.make(props.value),
       contentType: props.contentType,
       tags: props.tags,
     });

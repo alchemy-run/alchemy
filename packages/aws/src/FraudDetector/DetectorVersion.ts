@@ -24,7 +24,7 @@ export interface RuleDefinition {
    * references variables and evaluates to a boolean, e.g.
    * `$order_price > 1000 and $email == "unknown"`.
    */
-  expression: string;
+  expression: Redacted.Redacted<string>;
   /**
    * Names of the outcomes returned when the rule matches. Must reference
    * existing Fraud Detector outcomes.
@@ -109,7 +109,7 @@ export interface DetectorVersion extends Resource<
  *   rules: [
  *     {
  *       ruleId: "high_risk",
- *       expression: '$email == "fraud@example.com"',
+ *       expression: Redacted.make('$email == "fraud@example.com"'),
  *       outcomes: ["review"],
  *     },
  *   ],
@@ -147,7 +147,7 @@ export const DetectorVersionProvider = () =>
             const created = yield* frauddetector.createRule({
               ruleId: rule.ruleId,
               detectorId,
-              expression: Redacted.make(rule.expression),
+              expression: rule.expression,
               language: rule.language ?? "DETECTORPL",
               outcomes: rule.outcomes,
               description: rule.description,

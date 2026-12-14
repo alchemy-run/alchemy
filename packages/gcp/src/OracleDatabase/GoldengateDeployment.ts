@@ -5,11 +5,11 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -48,7 +48,7 @@ export type GoldengateOggData = {
   /**
    * Console password in plain text. Create-only; omitted from attributes.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the console password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).
@@ -411,7 +411,7 @@ const toCreateBody = (
     oggData: {
       adminUsername: news.oggData.adminUsername || DEFAULT_ADMIN_USERNAME,
       deployment: alphanumericId(news.oggData.deployment),
-      adminPassword: toRedactedOptional(news.oggData.adminPassword),
+      adminPassword: news.oggData.adminPassword,
       adminPasswordSecretVersion: news.oggData.adminPasswordSecretVersion,
       oggVersion: news.oggData.oggVersion,
     },

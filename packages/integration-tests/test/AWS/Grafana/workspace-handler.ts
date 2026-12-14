@@ -43,7 +43,7 @@ export default GrafanaWorkspaceTestFunction.make(
   },
   Effect.gen(function* () {
     const workspace = yield* Grafana.Workspace("BindingsWorkspace", {
-      description: "grafana bindings fixture",
+      description: Redacted.make("grafana bindings fixture"),
       accountAccessType: "CURRENT_ACCOUNT",
       authenticationProviders: ["SAML"],
       permissionType: "SERVICE_MANAGED",

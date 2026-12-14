@@ -4,7 +4,6 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
-import { unwrapRedacted } from "alchemy/Util/data";
 import { sha256 } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -13,7 +12,6 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   hasAlchemyLabels,
@@ -76,7 +74,7 @@ export type BackendServiceIapProps = {
    * Custom OAuth2 client secret. Never persisted in attributes; changes are
    * detected by comparing its SHA-256 with the hash Compute Engine reports.
    */
-  oauth2ClientSecret?: string | Redacted.Redacted<string>;
+  oauth2ClientSecret?: Redacted.Redacted<string>;
 };
 
 export type BackendServiceIapAttributes = {
@@ -427,9 +425,7 @@ const toIap = (
 const toApiIap = (iap: BackendServiceIapProps): compute.BackendServiceIAP => ({
   enabled: iap.enabled,
   ...(iap.oauth2ClientId !== undefined ? { oauth2ClientId: iap.oauth2ClientId } : {}),
-  ...(iap.oauth2ClientSecret !== undefined
-    ? { oauth2ClientSecret: toRedacted(iap.oauth2ClientSecret) }
-    : {}),
+  ...(iap.oauth2ClientSecret !== undefined ? { oauth2ClientSecret: iap.oauth2ClientSecret } : {}),
 });
 
 const sameIap = Effect.fn(function* (
@@ -444,7 +440,7 @@ const sameIap = Effect.fn(function* (
     return false;
   }
   if (desired.oauth2ClientSecret !== undefined) {
-    const hash = yield* sha256(unwrapRedacted(desired.oauth2ClientSecret));
+    const hash = yield* desired.oauth2ClientSecret.pipe(Redacted.value, sha256);
     if (hash !== (observed?.oauth2ClientSecretSha256 ?? "")) return false;
   }
   return true;

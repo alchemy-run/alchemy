@@ -13,12 +13,12 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { durationToDays } from "../IAM/common.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import { dnsSuffixOf, type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -38,7 +38,7 @@ export interface BucketEncryption {
    * KMS key id (or ARN) to use when `sseAlgorithm` is `aws:kms` or
    * `aws:kms:dsse`. Ignored for `AES256`.
    */
-  kmsMasterKeyId?: string;
+  kmsMasterKeyId?: Redacted.Redacted<string>;
   /**
    * Whether to use an S3 Bucket Key for SSE-KMS to reduce KMS request costs.
    * @default false
@@ -273,7 +273,7 @@ export interface Bucket extends Resource<
     /** Default encryption, as observed. */
     encryption?: {
       sseAlgorithm?: string;
-      kmsMasterKeyId?: string;
+      kmsMasterKeyId?: Redacted.Redacted<string>;
       bucketKeyEnabled: boolean;
       blockedEncryptionTypes: string[];
     };
@@ -525,7 +525,7 @@ export interface BucketLookup {
  * const bucket = yield* S3.Bucket("my-bucket", {
  * -  encryption: {
  * -    sseAlgorithm: "aws:kms",
- * -    kmsMasterKeyId: "arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012",
+ * -    kmsMasterKeyId: Redacted.make("arn:aws:kms:us-west-2:123456789012:key/12345678-1234-1234-1234-123456789012"),
  * -    bucketKeyEnabled: true,
  * -    blockedEncryptionTypes: ["SSE-C"],
  * -  },
@@ -1933,10 +1933,7 @@ export const BucketProvider = () =>
             const observed = yield* readBucketEncryption(output.bucketName).pipe(
               Effect.catchTag("NoSuchBucket", () => Effect.undefined),
             );
-            if (
-              encryptionFingerprint(observed) !==
-              encryptionFingerprint(desiredEncryptionRule(news.encryption))
-            ) {
+            if (!sameEncryption(observed, desiredEncryptionRule(news.encryption))) {
               return { action: "update" } as const;
             }
             // Bindings hold peers' outputs during a cycle; compare against
@@ -2243,9 +2240,7 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   return {
     ApplyServerSideEncryptionByDefault: {
       SSEAlgorithm: algorithm,
-      KMSMasterKeyID: redactOptional(
-        algorithm === "AES256" ? undefined : encryption?.kmsMasterKeyId,
-      ),
+      KMSMasterKeyID: algorithm === "AES256" ? undefined : encryption?.kmsMasterKeyId,
     },
     BucketKeyEnabled: encryption?.bucketKeyEnabled ?? false,
     BlockedEncryptionTypes: {
@@ -2266,7 +2261,7 @@ export const objectEncryption = (
     ? { ServerSideEncryption: "AES256" }
     : {
         ServerSideEncryption: encryption.sseAlgorithm,
-        SSEKMSKeyId: redactOptional(encryption.kmsMasterKeyId),
+        SSEKMSKeyId: encryption.kmsMasterKeyId,
         BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
       };
 
@@ -2275,7 +2270,7 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
   return {
     sseAlgorithm: rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm,
-    kmsMasterKeyId: revealOptional(key),
+    kmsMasterKeyId: key,
     bucketKeyEnabled: rule?.BucketKeyEnabled ?? false,
     blockedEncryptionTypes: [
       ...new Set(
@@ -2285,8 +2280,11 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   };
 };
 
-const encryptionFingerprint = (rule: s3.ServerSideEncryptionRule | undefined) =>
-  JSON.stringify(projectEncryption(rule));
+/** Whether two rules project to the same settings; `deepEqual` compares the key ID by value. */
+const sameEncryption = (
+  a: s3.ServerSideEncryptionRule | undefined,
+  b: s3.ServerSideEncryptionRule | undefined,
+) => deepEqual(projectEncryption(a), projectEncryption(b));
 
 const readBucketEncryption = (bucket: string) =>
   s3
@@ -2296,10 +2294,7 @@ const readBucketEncryption = (bucket: string) =>
 /** Whether the bucket's default encryption already is `encryption`. */
 export const bucketEncryptionMatches = (bucket: string, encryption?: BucketEncryption) =>
   readBucketEncryption(bucket).pipe(
-    Effect.map(
-      (rule) =>
-        encryptionFingerprint(rule) === encryptionFingerprint(desiredEncryptionRule(encryption)),
-    ),
+    Effect.map((rule) => sameEncryption(rule, desiredEncryptionRule(encryption))),
   );
 
 /**
@@ -2319,7 +2314,7 @@ export const writeBucketEncryption = Effect.fn(function* (
   const desired = desiredEncryptionRule(encryption);
   const current = yield* readBucketEncryption(bucket);
   if (
-    encryptionFingerprint(current) === encryptionFingerprint(desired) &&
+    sameEncryption(current, desired) &&
     (previous === undefined || deepEqual(previous, projectEncryption(current)))
   ) {
     return false;

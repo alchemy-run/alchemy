@@ -37,9 +37,10 @@ export interface ApiKeyRestrictions {
   allowResources: string[];
   /**
    * Optional HTTP referer patterns the key may be used from, e.g.
-   * `["https://example.com/*"]`.
+   * `[Redacted.make("https://example.com/*")]` (Location marks referers
+   * sensitive).
    */
-  allowReferers?: string[];
+  allowReferers?: Redacted.Redacted<string>[];
 }
 
 export interface ApiKeyProps {
@@ -148,7 +149,7 @@ export interface ApiKeyLookup {
  *   restrictions: {
  *     allowActions: ["geo:GetMap*"],
  *     allowResources: ["arn:aws:geo:*:*:map/*"],
- *     allowReferers: ["https://example.com/*"],
+ *     allowReferers: [Redacted.make("https://example.com/*")],
  *   },
  *   expireTime: "2027-01-01T00:00:00Z",
  * });
@@ -177,7 +178,7 @@ const createKeyName = (id: string, props: { keyName?: string | undefined }) =>
 const toRestrictions = (restrictions: location.ApiKeyRestrictions): ApiKeyRestrictions => ({
   allowActions: [...restrictions.AllowActions],
   allowResources: [...restrictions.AllowResources],
-  allowReferers: restrictions.AllowReferers?.map((referer) => Redacted.value(referer)),
+  allowReferers: restrictions.AllowReferers ? [...restrictions.AllowReferers] : undefined,
 });
 
 /** Order-insensitive structural comparison of key restrictions. */
@@ -186,7 +187,8 @@ const sameRestrictions = (a: ApiKeyRestrictions, b: ApiKeyRestrictions) => {
     JSON.stringify({
       actions: [...r.allowActions].sort(),
       resources: [...r.allowResources].sort(),
-      referers: [...(r.allowReferers ?? [])].sort(),
+      // Referers compare by their plain text.
+      referers: (r.allowReferers ?? []).map((referer) => Redacted.value(referer)).sort(),
     });
   return norm(a) === norm(b);
 };
@@ -254,9 +256,7 @@ export const ApiKeyProvider = () =>
           const desiredRestrictions: location.ApiKeyRestrictions = {
             AllowActions: news.restrictions.allowActions,
             AllowResources: news.restrictions.allowResources,
-            AllowReferers: news.restrictions.allowReferers?.map((referer) =>
-              Redacted.make(referer),
-            ),
+            AllowReferers: news.restrictions.allowReferers,
           };
 
           let state = yield* readKey(keyName);

@@ -21,12 +21,12 @@ import { zipCode } from "alchemy/Util/zip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Redacted from "effect/Redacted";
 import type * as rolldown from "rolldown";
 import { Assets } from "../Assets.ts";
 import { roleHostBundle } from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
-import { redactOptional } from "../internal/Sensitive.ts";
 
 export class EC2HostedInvalidProps extends Data.TaggedError("EC2HostedInvalidProps")<{
   readonly message: string;
@@ -1114,8 +1114,10 @@ systemctl enable --now ${unitName}.service
     >,
     runtime: Pick<Ec2HostedRuntimeState, "userData" | "instanceProfileName">,
   ) => {
+    // User data merges the hosted bootstrap with the userData prop and is
+    // sent base64-encoded, so it is wrapped once encoded.
     const encodedUserData = runtime.userData
-      ? Buffer.from(runtime.userData).toString("base64")
+      ? Redacted.make(Buffer.from(runtime.userData).toString("base64"))
       : undefined;
     const network = buildEc2NetworkData(news);
     const instanceTags = {
@@ -1131,7 +1133,7 @@ systemctl enable --now ${unitName}.service
             Name: runtime.instanceProfileName,
           }
         : undefined,
-      UserData: redactOptional(encodedUserData),
+      UserData: encodedUserData,
       Placement: news.availabilityZone
         ? {
             AvailabilityZone: news.availabilityZone,

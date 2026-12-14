@@ -29,13 +29,13 @@ test.provider(
           });
           const source = yield* IdentitySource("Oidc", {
             policyStoreId: store.policyStoreId,
-            principalEntityType: "PhotoApp::User",
+            principalEntityType: Redacted.make("PhotoApp::User"),
             openIdConnect: {
               // AVP fetches /.well-known/openid-configuration at create time,
               // so the issuer must be a live OIDC discovery endpoint
               issuer: "https://accounts.google.com",
               tokenSelection: {
-                identityTokenOnly: { clientIds },
+                identityTokenOnly: { clientIds: clientIds.map((id) => Redacted.make(id)) },
               },
             },
           });

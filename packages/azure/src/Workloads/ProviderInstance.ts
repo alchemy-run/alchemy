@@ -14,7 +14,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -109,7 +108,7 @@ export interface SapHanaProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * Host name in the server's TLS certificate.
    * @default not set
@@ -157,7 +156,7 @@ export interface SapNetWeaverProviderSettings extends ProviderTls {
    * Key Vault secret URI of the SAP password.
    * @default not set
    */
-  sapPasswordUri?: string;
+  sapPasswordUri?: Redacted.Redacted<string>;
   /**
    * SAP client ID.
    * @default not set
@@ -195,7 +194,7 @@ export interface MsSqlServerProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -233,7 +232,7 @@ export interface Db2ProviderSettings extends ProviderTls {
    * Key Vault secret URI of the database password.
    * @default not set
    */
-  dbPasswordUri?: string;
+  dbPasswordUri?: Redacted.Redacted<string>;
   /**
    * SID of the SAP system.
    * @default not set
@@ -381,11 +380,11 @@ const secretsOf = (settings: ProviderInstanceSettings) => ({
 const toWire = (settings: ProviderInstanceSettings): workloads.ProviderSpecificProperties => {
   switch (settings.providerType) {
     case "SapNetWeaver":
-      return { ...settings, sapPasswordUri: secret(settings.sapPasswordUri) };
+      return { ...settings, sapPasswordUri: settings.sapPasswordUri };
     case "SapHana":
     case "MsSqlServer":
     case "Db2":
-      return { ...settings, dbPasswordUri: secret(settings.dbPasswordUri) };
+      return { ...settings, dbPasswordUri: settings.dbPasswordUri };
     default:
       return settings;
   }

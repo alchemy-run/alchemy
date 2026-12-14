@@ -5,10 +5,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { isOwnedChild, waitForChild, whileAccountBusy } from "./Shared.ts";
@@ -215,7 +215,7 @@ export const ClientEncryptionKeyProvider = () =>
       const converged = (key: ObservedKey) => {
         const resource = key.properties?.resource;
         return (
-          reveal(resource?.wrappedDataEncryptionKey) === reveal(news.wrappedDataEncryptionKey) &&
+          Equal.equals(resource?.wrappedDataEncryptionKey, news.wrappedDataEncryptionKey) &&
           resource?.keyWrapMetadata?.name === keyWrapMetadata.name &&
           resource?.keyWrapMetadata?.type === keyWrapMetadata.type &&
           resource?.keyWrapMetadata?.value === keyWrapMetadata.value &&

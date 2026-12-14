@@ -27,11 +27,11 @@ export default VerifiedPermissionsTestFunction.make(
     // permit only alice to view photos
     const allowAlice = yield* AWS.VerifiedPermissions.Policy("AllowAlice", {
       policyStoreId: store.policyStoreId,
-      statement: `permit(
+      statement: Redacted.make(`permit(
         principal == PhotoApp::User::"alice",
         action == PhotoApp::Action::"viewPhoto",
         resource
-      );`,
+      );`),
     });
 
     const authz = yield* AWS.VerifiedPermissions.IsAuthorized(store);

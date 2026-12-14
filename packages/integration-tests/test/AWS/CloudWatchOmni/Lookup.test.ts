@@ -46,7 +46,7 @@ test.provider(
         Effect.gen(function* () {
           const lookup = yield* Lookup("Owners", {
             description: "alchemy cloudwatch omni test lookup",
-            body: csv("checkout,payments", "search,discovery"),
+            body: Redacted.make(csv("checkout,payments", "search,discovery")),
             tags: { fixture: "cloudwatch-omni-lookup" },
           });
           return { lookup };
@@ -71,7 +71,7 @@ test.provider(
         Effect.gen(function* () {
           const lookup = yield* Lookup("Owners", {
             description: "alchemy cloudwatch omni test lookup (updated)",
-            body: csv("checkout,payments", "search,discovery", "billing,payments"),
+            body: Redacted.make(csv("checkout,payments", "search,discovery", "billing,payments")),
             tags: { fixture: "cloudwatch-omni-lookup", updated: "true" },
           });
           return { lookup };
@@ -92,7 +92,7 @@ test.provider(
         Effect.gen(function* () {
           const lookup = yield* Lookup("Owners", {
             description: "alchemy cloudwatch omni test lookup (updated)",
-            body: csv("checkout,payments", "search,discovery", "billing,payments"),
+            body: Redacted.make(csv("checkout,payments", "search,discovery", "billing,payments")),
             tags: { fixture: "cloudwatch-omni-lookup", updated: "true" },
           });
           return { lookup };
@@ -106,7 +106,7 @@ test.provider(
         Effect.gen(function* () {
           const lookup = yield* Lookup("Owners", {
             lookupName: replacedName,
-            body: csv("checkout,payments"),
+            body: Redacted.make(csv("checkout,payments")),
             tags: { fixture: "cloudwatch-omni-lookup" },
           });
           return { lookup };

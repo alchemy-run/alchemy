@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -17,7 +18,7 @@ export interface EmailContactProps {
    * name is generated from the app, stage and logical ID. Contacts have no
    * update API, so changing the name replaces the contact.
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
 
   /**
    * The email address that receives notifications. Unique per account —
@@ -43,7 +44,7 @@ export interface EmailContact extends Resource<
     /** The ARN of the email contact (regionless). */
     emailContactArn: string;
     /** The display name of the contact. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** The email address of the contact. */
     emailAddress: string;
     /**
@@ -96,7 +97,7 @@ export type EmailContactLookup =
  * **Example:** Named contact with tags
  * ```typescript
  * const contact = yield* NotificationsContacts.EmailContact("OnCall", {
- *   name: "platform-oncall",
+ *   name: Redacted.make("platform-oncall"),
  *   emailAddress: "oncall@example.com",
  *   tags: { team: "platform" },
  * });
@@ -150,7 +151,7 @@ export const EmailContactProvider = () =>
     EmailContact,
     Effect.gen(function* () {
       const createName = Effect.fn(function* (id: string, props: EmailContactProps) {
-        return props.name ?? (yield* createPhysicalName({ id }));
+        return props.name ?? Redacted.make(yield* createPhysicalName({ id }));
       });
 
       // Email addresses are unique account-wide (CreateEmailContact rejects
@@ -158,6 +159,7 @@ export const EmailContactProvider = () =>
       // reliable identity fallback when the ARN cache is missing.
       const findByAddress = Effect.fn(function* (emailAddress: string) {
         return yield* contacts.listEmailContacts.items({}).pipe(
+          // CreateEmailContact takes the address plain; responses mark it sensitive.
           Stream.filter((contact) => Redacted.value(contact.address) === emailAddress),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
@@ -173,7 +175,8 @@ export const EmailContactProvider = () =>
 
       const toAttrs = (live: contacts.EmailContact) => ({
         emailContactArn: live.arn,
-        name: Redacted.value(live.name),
+        name: live.name,
+        // The address prop is plain, as CreateEmailContact takes it.
         emailAddress: Redacted.value(live.address),
         status: live.status,
       });
@@ -211,7 +214,7 @@ export const EmailContactProvider = () =>
           const oldName = yield* createName(id, olds);
           const newName = yield* createName(id, news);
           // No update API — any change to the contact itself replaces it.
-          if (oldName !== newName || news.emailAddress !== olds.emailAddress) {
+          if (!Equal.equals(oldName, newName) || news.emailAddress !== olds.emailAddress) {
             return { action: "replace" } as const;
           }
           return undefined;
@@ -231,7 +234,7 @@ export const EmailContactProvider = () =>
           if (live === undefined) {
             const created = yield* contacts
               .createEmailContact({
-                name: Redacted.make(name),
+                name,
                 emailAddress: news.emailAddress,
                 tags: news.tags,
               })

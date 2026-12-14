@@ -36,7 +36,7 @@ export type EnterpriseProps = {
    * Enterprise token appended to the signup callback URL. Set with
    * `signupUrlName` for a customer-managed enterprise.
    */
-  enterpriseToken?: string;
+  enterpriseToken?: Redacted.Redacted<string>;
   /**
    * Whether the admin accepted the managed Google Play Agreement.
    * Required for EMM-managed enterprises; must be omitted for
@@ -252,7 +252,7 @@ export const EnterpriseProvider = () =>
       const desired = desiredBody({ displayName, news });
       const customerManaged =
         (news.signupUrlName !== undefined && news.signupUrlName.length > 0) ||
-        (news.enterpriseToken !== undefined && news.enterpriseToken.length > 0);
+        (news.enterpriseToken !== undefined && Redacted.value(news.enterpriseToken).length > 0);
 
       let current = yield* getEnterprise(
         output?.name ?? toEnterpriseName(output?.enterpriseId ?? ""),
@@ -267,8 +267,7 @@ export const EnterpriseProvider = () =>
             ...desired,
             projectId,
             signupUrlName: news.signupUrlName,
-            enterpriseToken:
-              news.enterpriseToken === undefined ? undefined : Redacted.make(news.enterpriseToken),
+            enterpriseToken: news.enterpriseToken,
             agreementAccepted: customerManaged
               ? news.agreementAccepted
               : (news.agreementAccepted ?? true),

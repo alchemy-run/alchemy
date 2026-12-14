@@ -70,7 +70,7 @@ test.provider.skipIf(!runLifecycle)(
             pscConfig: { pscEnabled: true },
             displayName: "alchemy-test-instance-cluster",
             labels: { env: "test" },
-            initialUser: { user: "postgres", password: "AlchemyTest1" },
+            initialUser: { user: "postgres", password: Redacted.make("AlchemyTest1") },
             automatedBackupPolicy: { enabled: false },
             continuousBackupConfig: { enabled: false },
           });
@@ -192,7 +192,7 @@ test.provider.skipIf(!!process.env.FAST)(
         const cluster = yield* GCP.AlloyDB.Cluster("MigrationsDb", {
           location: "us-central1",
           pscConfig: { pscEnabled: true },
-          initialUser: { user: "postgres", password: MIGRATIONS_PASSWORD },
+          initialUser: { user: "postgres", password: Redacted.make(MIGRATIONS_PASSWORD) },
           automatedBackupPolicy: { enabled: false },
           continuousBackupConfig: { enabled: false },
         });

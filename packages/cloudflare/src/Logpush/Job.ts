@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -123,10 +124,10 @@ export interface JobProps {
    * *provider/domain* of an existing job; in that case change a
    * replacement-triggering prop instead.
    *
-   * Pass it `Redacted` when it embeds credentials, so plans and outputs
-   * never show them.
+   * Cloudflare marks it sensitive (it can embed credentials), so it is
+   * `Redacted`.
    */
-  destinationConf: string | Redacted.Redacted<string>;
+  destinationConf: Redacted.Redacted<string>;
   /**
    * Optional human readable job name (not unique). If omitted, a unique
    * name will be generated.
@@ -180,7 +181,7 @@ export interface JobProps {
    * Write-only: Cloudflare never echoes it back, so it does not
    * participate in drift detection.
    */
-  ownershipChallenge?: string;
+  ownershipChallenge?: Redacted.Redacted<string>;
 }
 
 export interface JobAttributes {
@@ -244,8 +245,8 @@ export type Job = Resource<TypeId, JobProps, JobAttributes, never, Providers>;
  * const job = yield* Cloudflare.Logpush.Job("http-logs", {
  *   zoneId: zone.zoneId,
  *   dataset: "http_requests",
- *   destinationConf: "s3://my-bucket/logs?region=us-east-1",
- *   ownershipChallenge: "00000000000000000000",
+ *   destinationConf: Redacted.make("s3://my-bucket/logs?region=us-east-1"),
+ *   ownershipChallenge: Redacted.make("00000000000000000000"),
  * });
  * ```
  *
@@ -395,9 +396,7 @@ export const JobProvider = () =>
         zoneId: (news.zoneId as string | undefined) ?? undefined,
       };
       const name = yield* createJobName(id, news.name);
-      const destinationConf = Redacted.isRedacted(news.destinationConf)
-        ? news.destinationConf
-        : Redacted.make(news.destinationConf);
+      const destinationConf = news.destinationConf;
       const body = buildMutableBody(news, name, destinationConf);
 
       // 1. Observe — by cached id first, falling back to a list scan by
@@ -516,9 +515,6 @@ interface JobMutableBody {
   ownershipChallenge: Redacted.Redacted<string> | undefined;
 }
 
-const revealDestination = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const buildMutableBody = (
   news: JobProps,
   name: string,
@@ -533,8 +529,7 @@ const buildMutableBody = (
   maxUploadRecords: news.maxUploadRecords,
   name,
   outputOptions: news.outputOptions,
-  ownershipChallenge:
-    news.ownershipChallenge === undefined ? undefined : Redacted.make(news.ownershipChallenge),
+  ownershipChallenge: news.ownershipChallenge,
 });
 
 const createJob = (scope: Scope, dataset: Dataset, body: JobMutableBody) =>
@@ -574,7 +569,7 @@ const needsUpdate = (
   observed: logpush.GetJobForAccountResponse,
 ): boolean => {
   if (olds === undefined) return true;
-  if (revealDestination(news.destinationConf) !== revealDestination(olds.destinationConf)) {
+  if (!Equal.equals(news.destinationConf, olds.destinationConf)) {
     return true;
   }
   if (news.filter !== olds.filter) return true;

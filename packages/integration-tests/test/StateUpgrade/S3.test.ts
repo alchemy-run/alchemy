@@ -254,7 +254,7 @@ test.provider(
       }
       const store = makeS3State({
         name,
-        encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: key.keyArn },
+        encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: Redacted.make(key.keyArn) },
       });
       expect(yield* secretsThroughStore(store, "one")).toEqual(secrets);
 

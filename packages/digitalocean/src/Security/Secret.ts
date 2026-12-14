@@ -8,7 +8,6 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { toRedacted } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type SecretProps = {
@@ -21,7 +20,7 @@ export type SecretProps = {
   /** Region the secret is stored in. A change replaces the secret. @default "nyc3" */
   region?: string;
   /** Key-value pairs to store. A change writes a new version in place. */
-  values: Record<string, string | Redacted.Redacted<string>>;
+  values: Record<string, Redacted.Redacted<string>>;
 };
 
 export type Secret = Resource<
@@ -133,7 +132,7 @@ export const SecretProvider = () =>
       const name = news.name ?? output?.name ?? (yield* physicalName(id));
       const desired = plainValues(news.values);
       const values = Object.fromEntries(
-        Object.entries(news.values).map(([key, value]) => [key, toRedacted(value)]),
+        Object.entries(news.values).map(([key, value]) => [key, value]),
       );
 
       const observed = yield* observe(name, region);

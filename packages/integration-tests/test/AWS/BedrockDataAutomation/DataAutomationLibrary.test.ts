@@ -80,7 +80,7 @@ test.provider(
       const library = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("TestLibrary", {
-            libraryDescription: "alchemy test library",
+            libraryDescription: Redacted.make("alchemy test library"),
             tags: { Environment: "test" },
           });
         }),
@@ -104,7 +104,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("TestLibrary", {
-            libraryDescription: "alchemy test library (updated)",
+            libraryDescription: Redacted.make("alchemy test library (updated)"),
             tags: { Environment: "test" },
           });
         }),
@@ -134,21 +134,21 @@ test.provider(
       const first = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-a",
+            libraryName: Redacted.make("alchemy-test-library-a"),
           });
         }),
       );
-      expect(first.libraryName).toBe("alchemy-test-library-a");
+      expect(Redacted.value(first.libraryName)).toBe("alchemy-test-library-a");
 
       // renaming triggers a replacement: new physical library, old one gone
       const second = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* DataAutomationLibrary("NamedLibrary", {
-            libraryName: "alchemy-test-library-b",
+            libraryName: Redacted.make("alchemy-test-library-b"),
           });
         }),
       );
-      expect(second.libraryName).toBe("alchemy-test-library-b");
+      expect(Redacted.value(second.libraryName)).toBe("alchemy-test-library-b");
       expect(second.libraryArn).not.toBe(first.libraryArn);
 
       yield* assertLibraryDeleted(first.libraryArn);

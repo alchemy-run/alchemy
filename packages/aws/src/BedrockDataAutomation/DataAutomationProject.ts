@@ -7,10 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { bdaConfigEquals, readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
@@ -32,11 +32,11 @@ export interface DataAutomationProjectProps {
    * characters. Changing the name replaces the project.
    * @default ${app}-${stage}-${id}
    */
-  projectName?: string;
+  projectName?: Redacted.Redacted<string>;
   /**
    * Human-readable description of the project.
    */
-  projectDescription?: string;
+  projectDescription?: Redacted.Redacted<string>;
   /**
    * The stage of the project: `DEVELOPMENT` or `LIVE`. Stages are distinct
    * addressable copies, so changing the stage replaces the project.
@@ -90,7 +90,7 @@ export interface DataAutomationProject extends Resource<
     /**
      * Name of the project.
      */
-    projectName: string;
+    projectName: Redacted.Redacted<string>;
     /**
      * The stage (`DEVELOPMENT` or `LIVE`) of the project.
      */
@@ -116,7 +116,7 @@ export type DataAutomationProjectLookup =
     }
   | {
       /** The name of the existing project. */
-      projectName: string;
+      projectName: Redacted.Redacted<string>;
     };
 
 /**
@@ -137,7 +137,7 @@ export type DataAutomationProjectLookup =
  * **Example:** Document project with granular extraction
  * ```typescript
  * const project = yield* BDA.DataAutomationProject("Docs", {
- *   projectDescription: "invoice pipeline",
+ *   projectDescription: Redacted.make("invoice pipeline"),
  *   standardOutputConfiguration: {
  *     document: {
  *       extraction: {
@@ -177,7 +177,7 @@ export type DataAutomationProjectLookup =
  *
  * **Example:** Reference an existing data automation project
  * ```typescript
- * const intake = AWS.BedrockDataAutomation.DataAutomationProject.lookup({ projectName: "intake" });
+ * const intake = AWS.BedrockDataAutomation.DataAutomationProject.lookup({ projectName: Redacted.make("intake") });
  * ```
  *
  * @resource
@@ -203,12 +203,14 @@ export const DataAutomationProjectProvider = () =>
         id: string,
         props: Pick<DataAutomationProjectProps, "projectName">,
       ) {
-        return props.projectName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
+        return (
+          props.projectName ?? Redacted.make(yield* createPhysicalName({ id, maxLength: 128 }))
+        );
       });
 
       const toAttributes = (project: bda.DataAutomationProject) => ({
         projectArn: project.projectArn,
-        projectName: Redacted.value(project.projectName),
+        projectName: project.projectName,
         projectStage: project.projectStage ?? "LIVE",
         status: project.status as string,
       });
@@ -223,13 +225,11 @@ export const DataAutomationProjectProvider = () =>
         );
       });
 
-      const findProjectArn = Effect.fn(function* (name: string) {
+      const findProjectArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationProjects
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
-        return Array.from(summaries).find(
-          (s) => s.projectName !== undefined && Redacted.value(s.projectName) === name,
-        )?.projectArn;
+        return Array.from(summaries).find((s) => Equal.equals(s.projectName, name))?.projectArn;
       });
 
       // Project create/update settle asynchronously (status IN_PROGRESS →
@@ -292,7 +292,7 @@ export const DataAutomationProjectProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            oldName !== newName ||
+            !Equal.equals(oldName, newName) ||
             olds?.projectStage !== news.projectStage ||
             olds?.projectType !== news.projectType
           ) {
@@ -319,8 +319,8 @@ export const DataAutomationProjectProvider = () =>
           if (live === undefined) {
             const projectArn = yield* bda
               .createDataAutomationProject({
-                projectName: Redacted.make(projectName),
-                projectDescription: redactOptional(news.projectDescription),
+                projectName,
+                projectDescription: news.projectDescription,
                 projectStage: news.projectStage,
                 projectType: news.projectType,
                 standardOutputConfiguration: news.standardOutputConfiguration,
@@ -343,8 +343,8 @@ export const DataAutomationProjectProvider = () =>
           }
           if (live === undefined) {
             return yield* new DataAutomationProjectFailed({
-              projectArn: cachedArn ?? projectName,
-              message: `Data Automation project '${projectName}' was not observable after create`,
+              projectArn: cachedArn ?? id,
+              message: `Data Automation project ${cachedArn ?? id} was not observable after create`,
             });
           }
 
@@ -352,7 +352,7 @@ export const DataAutomationProjectProvider = () =>
           //    idempotent PUT only on drift. The server may fill defaulted
           //    fields, in which case the PUT re-applies harmlessly.
           const drift =
-            (revealOptional(live.projectDescription) ?? "") !== (news.projectDescription ?? "") ||
+            !Equal.equals(live.projectDescription, news.projectDescription) ||
             !bdaConfigEquals(live.standardOutputConfiguration, news.standardOutputConfiguration) ||
             (news.customOutputConfiguration !== undefined &&
               !bdaConfigEquals(live.customOutputConfiguration, news.customOutputConfiguration)) ||
@@ -364,7 +364,7 @@ export const DataAutomationProjectProvider = () =>
             yield* bda.updateDataAutomationProject({
               projectArn: live.projectArn,
               projectStage: news.projectStage,
-              projectDescription: redactOptional(news.projectDescription),
+              projectDescription: news.projectDescription,
               standardOutputConfiguration: news.standardOutputConfiguration,
               customOutputConfiguration: news.customOutputConfiguration,
               overrideConfiguration: news.overrideConfiguration,
@@ -377,7 +377,7 @@ export const DataAutomationProjectProvider = () =>
           // 3b. SYNC TAGS against observed cloud tags.
           yield* syncBdaTags(live.projectArn, desiredTags);
 
-          yield* session.note(projectName);
+          yield* session.note(live.projectArn);
           return toAttributes(live);
         }),
 

@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
@@ -53,7 +54,7 @@ export interface ScheduledQueryProps {
   /**
    * The SQL the scheduled query runs on each invocation.
    */
-  queryString: string;
+  queryString: Redacted.Redacted<string>;
   /**
    * When to run the query — a cron (`cron(0 12 * * ? *)`) or rate
    * (`rate(1 hour)`) expression.
@@ -148,9 +149,9 @@ export interface ScheduledQueryLookup {
  * import * as Timestream from "@alchemy.run/aws/Timestream";
  *
  * const rollup = yield* Timestream.ScheduledQuery("HourlyRollup", {
- *   queryString: `SELECT host, AVG(measure_value::double) AS avg_cpu
+ *   queryString: Redacted.make(`SELECT host, AVG(measure_value::double) AS avg_cpu
  *                 FROM "metrics"."cpu"
- *                 WHERE time > ago(1h) GROUP BY host`,
+ *                 WHERE time > ago(1h) GROUP BY host`),
  *   scheduleExpression: "rate(1 hour)",
  *   notificationTopicArn: topic.topicArn,
  *   executionRoleArn: role.roleArn,
@@ -290,7 +291,7 @@ export const ScheduledQueryProvider = () =>
             JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
           if (
             oldName !== newName ||
-            olds.queryString !== news.queryString ||
+            !Equal.equals(olds.queryString, news.queryString) ||
             olds.scheduleExpression !== news.scheduleExpression ||
             olds.notificationTopicArn !== news.notificationTopicArn ||
             olds.executionRoleArn !== news.executionRoleArn ||
@@ -322,7 +323,7 @@ export const ScheduledQueryProvider = () =>
             yield* withQueryEndpoint(
               TSQ.createScheduledQuery({
                 Name: name,
-                QueryString: Redacted.make(news.queryString),
+                QueryString: news.queryString,
                 ScheduleConfiguration: {
                   ScheduleExpression: news.scheduleExpression,
                 },

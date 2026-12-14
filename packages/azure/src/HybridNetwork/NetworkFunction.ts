@@ -82,7 +82,7 @@ export interface NetworkFunctionProps {
    * secret values replaces the function.
    * @default unset
    */
-  secretDeploymentValues?: string | Redacted.Redacted<string>;
+  secretDeploymentValues?: Redacted.Redacted<string>;
   /**
    * Whether software updates are allowed during deployment. AOSM requires
    * `true` to install or update the function.
@@ -211,12 +211,8 @@ const getFunction = (
     }),
   );
 
-const hashSecret = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
+const hashSecret = (value: Redacted.Redacted<string>) =>
+  Effect.sync(() => createHash("sha256").update(Redacted.value(value)).digest("hex"));
 
 const typeOf = (props: { secretDeploymentValues?: unknown }): "Open" | "Secret" =>
   props.secretDeploymentValues !== undefined ? "Secret" : "Open";
@@ -372,9 +368,7 @@ export const NetworkFunctionProvider = () =>
               ...(secret !== undefined
                 ? {
                     configurationType: "Secret" as const,
-                    secretDeploymentValues: Redacted.isRedacted(secret)
-                      ? secret
-                      : Redacted.make(secret),
+                    secretDeploymentValues: secret,
                   }
                 : {
                     configurationType: "Open" as const,

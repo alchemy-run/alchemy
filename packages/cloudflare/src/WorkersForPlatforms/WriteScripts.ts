@@ -3,6 +3,7 @@ import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import type { SecretError } from "../SecretsStore/ReadSecret.ts";
 import type { Secret } from "../SecretsStore/Secret.ts";
 import type { WorkerUploadMetadata } from "../Workers/Worker.ts";
@@ -176,7 +177,7 @@ export interface WriteScriptsClient {
   putScriptSecret(
     namespace: string,
     name: string,
-    secret: { name: string; text: string },
+    secret: { name: string; text: Redacted.Redacted<string> },
   ): Effect.Effect<
     void,
     wfp.UpdateDispatchNamespaceScriptSecretError | SecretError,
@@ -279,7 +280,7 @@ export interface WriteScriptsClient {
  * ### Manage secrets and tags
  * **Example:** Bind a secret and replace a script's tags
  * ```typescript
- * yield* scripts.putScriptSecret("customers", "acme", { name: "API_KEY", text: "s3cret" });
+ * yield* scripts.putScriptSecret("customers", "acme", { name: "API_KEY", text: Redacted.make("s3cret") });
  * yield* scripts.putScriptTags("customers", "acme", ["plan-pro", "eu"]);
  * ```
  *

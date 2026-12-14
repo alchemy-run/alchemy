@@ -105,7 +105,7 @@ test.provider(
           const glossary = yield* OntologyAWS.DataZoneGlossary(ontology, {
             domainId: domain.domainId,
             projectId: project.projectId,
-            description: "What the bank's words mean.",
+            description: Redacted.make("What the bank's words mean."),
           });
           return { domainId: domain.domainId, glossaryId: glossary.glossaryId };
         });

@@ -58,7 +58,11 @@ const StateStorage = Effect.gen(function* () {
   });
   const bucket = yield* AWS.S3.Bucket("OverflowBucket", {
     forceDestroy: true,
-    encryption: { sseAlgorithm: "aws:kms", kmsMasterKeyId: key.keyArn, bucketKeyEnabled: true },
+    encryption: {
+      sseAlgorithm: "aws:kms",
+      kmsMasterKeyId: Redacted.make(key.keyArn),
+      bucketKeyEnabled: true,
+    },
   });
   return {
     tableName: table.tableName,

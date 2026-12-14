@@ -73,7 +73,7 @@ export default FraudDetectorTestFunction.make(
     const blockedIps = yield* FraudDetector.List("BlockedIps", {
       variableType: "IP_ADDRESS",
       description: "known-fraud source addresses",
-      elements: [SEED_BLOCKED_IP],
+      elements: [Redacted.make(SEED_BLOCKED_IP)],
     });
 
     // Runtime needs the resolved names to build the prediction request. The
@@ -91,7 +91,9 @@ export default FraudDetectorTestFunction.make(
       rules: [
         {
           ruleId: "high_risk",
-          expression: Output.map(email.name, (name) => `$${name} == "${FRAUD_EMAIL}"`),
+          expression: Redacted.make(
+            Output.map(email.name, (name) => `$${name} == "${FRAUD_EMAIL}"`),
+          ),
           outcomes: [review.name],
           description: "flag a known-fraud email for review",
         },

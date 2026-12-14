@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readB2biTags, syncB2biTags, toWireTags } from "./internal.ts";
 
@@ -25,11 +25,11 @@ export interface ProfileProps {
    * The phone number associated with the business, in E.164 format
    * (e.g. `+1234567890`).
    */
-  phone: string;
+  phone: Redacted.Redacted<string>;
   /**
    * The email address associated with this customer profile.
    */
-  email?: string;
+  email?: Redacted.Redacted<string>;
   /**
    * Whether Amazon Web Services logs each event in an Amazon CloudWatch log
    * group for the profile. Immutable after creation — changing it replaces
@@ -93,8 +93,8 @@ export interface ProfileLookup {
  * const profile = yield* B2BI.Profile("Acme", {
  *   name: "Acme Trading",
  *   businessName: "Acme Corp",
- *   phone: "+15555550100",
- *   email: "edi@acme.example",
+ *   phone: Redacted.make("+15555550100"),
+ *   email: Redacted.make("edi@acme.example"),
  * });
  * ```
  *
@@ -104,7 +104,7 @@ export interface ProfileLookup {
  * const profile = yield* B2BI.Profile("Acme", {
  *   name: "Acme Trading",
  *   businessName: "Acme Corp",
- *   phone: "+15555550100",
+ *   phone: Redacted.make("+15555550100"),
  *   logging: "DISABLED",
  * });
  * ```
@@ -201,8 +201,8 @@ export const ProfileProvider = () =>
             const created = yield* b2bi.createProfile({
               name: news.name,
               businessName: news.businessName,
-              phone: Redacted.make(news.phone),
-              email: redactOptional(news.email),
+              phone: news.phone,
+              email: news.email,
               logging: news.logging ?? "ENABLED",
               tags: toWireTags(desiredTags),
             });
@@ -213,16 +213,15 @@ export const ProfileProvider = () =>
             // phone/email are sensitive members, so the SDK returns them Redacted.
             const nameDrift = live.name !== news.name;
             const bizDrift = live.businessName !== news.businessName;
-            const phoneDrift = revealOptional(live.phone) !== news.phone;
-            const emailDrift =
-              news.email !== undefined && revealOptional(live.email) !== news.email;
+            const phoneDrift = !Equal.equals(live.phone, news.phone);
+            const emailDrift = news.email !== undefined && !Equal.equals(live.email, news.email);
             if (nameDrift || bizDrift || phoneDrift || emailDrift) {
               yield* b2bi.updateProfile({
                 profileId: live.profileId,
                 name: news.name,
                 businessName: news.businessName,
-                phone: Redacted.make(news.phone),
-                email: redactOptional(news.email),
+                phone: news.phone,
+                email: news.email,
               });
               live = yield* b2bi.getProfile({ profileId: live.profileId });
             }

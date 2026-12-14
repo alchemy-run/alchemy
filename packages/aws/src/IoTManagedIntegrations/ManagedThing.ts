@@ -7,9 +7,9 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
 
@@ -52,23 +52,23 @@ export interface ManagedThingProps {
   /**
    * Owner of the managed thing.
    */
-  owner?: string;
+  owner?: Redacted.Redacted<string>;
   /**
    * Serial number of the device.
    */
-  serialNumber?: string;
+  serialNumber?: Redacted.Redacted<string>;
   /**
    * Brand of the device.
    */
-  brand?: string;
+  brand?: Redacted.Redacted<string>;
   /**
    * Model of the device.
    */
-  model?: string;
+  model?: Redacted.Redacted<string>;
   /**
    * Classification of the managed thing.
    */
-  classification?: string;
+  classification?: Redacted.Redacted<string>;
   /**
    * Capability report of the device.
    */
@@ -132,7 +132,7 @@ export interface ManagedThing extends Resource<
  *   authenticationMaterial: Redacted.make(zigbeeQrCodePayload),
  *   authenticationMaterialType: "ZIGBEE_QR_BAR_CODE",
  *   credentialLockerId: locker.credentialLockerId,
- *   serialNumber: "SN-0001",
+ *   serialNumber: Redacted.make("SN-0001"),
  * });
  * ```
  *
@@ -194,8 +194,7 @@ export const ManagedThingProvider = () =>
           // Role and authentication material are create-only.
           if (
             olds.role !== news.role ||
-            Redacted.value(olds.authenticationMaterial) !==
-              Redacted.value(news.authenticationMaterial) ||
+            !Equal.equals(olds.authenticationMaterial, news.authenticationMaterial) ||
             olds.authenticationMaterialType !== news.authenticationMaterialType
           ) {
             return { action: "replace" } as const;
@@ -229,11 +228,11 @@ export const ManagedThingProvider = () =>
               AuthenticationMaterialType: news.authenticationMaterialType,
               Name: name,
               CredentialLockerId: news.credentialLockerId,
-              Owner: redactOptional(news.owner),
-              SerialNumber: redactOptional(news.serialNumber),
-              Brand: redactOptional(news.brand),
-              Model: redactOptional(news.model),
-              Classification: redactOptional(news.classification),
+              Owner: news.owner,
+              SerialNumber: news.serialNumber,
+              Brand: news.brand,
+              Model: news.model,
+              Classification: news.classification,
               CapabilityReport: news.capabilityReport,
               MetaData: news.metaData,
               Tags: desiredTags,
@@ -254,11 +253,11 @@ export const ManagedThingProvider = () =>
             const observed = {
               name: thing.Name,
               credentialLockerId: thing.CredentialLockerId,
-              owner: revealOptional(thing.Owner),
-              serialNumber: revealOptional(thing.SerialNumber),
-              brand: revealOptional(thing.Brand),
-              model: revealOptional(thing.Model),
-              classification: revealOptional(thing.Classification),
+              owner: thing.Owner,
+              serialNumber: thing.SerialNumber,
+              brand: thing.Brand,
+              model: thing.Model,
+              classification: thing.Classification,
             };
             const desired = {
               name,
@@ -270,18 +269,18 @@ export const ManagedThingProvider = () =>
               classification: news.classification,
             };
             const changed = (Object.keys(desired) as (keyof typeof desired)[]).filter(
-              (key) => desired[key] !== undefined && desired[key] !== observed[key],
+              (key) => desired[key] !== undefined && !Equal.equals(desired[key], observed[key]),
             );
             if (changed.length > 0) {
               yield* mi.updateManagedThing({
                 Identifier: thing.Id,
                 Name: name,
                 CredentialLockerId: news.credentialLockerId,
-                Owner: redactOptional(news.owner),
-                SerialNumber: redactOptional(news.serialNumber),
-                Brand: redactOptional(news.brand),
-                Model: redactOptional(news.model),
-                Classification: redactOptional(news.classification),
+                Owner: news.owner,
+                SerialNumber: news.serialNumber,
+                Brand: news.brand,
+                Model: news.model,
+                Classification: news.classification,
                 MetaData: news.metaData,
               });
               thing = yield* observeById(thing.Id);

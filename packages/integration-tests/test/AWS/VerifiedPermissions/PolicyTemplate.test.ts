@@ -40,13 +40,16 @@ test.provider(
           });
           const template = yield* PolicyTemplate("ViewPhoto", {
             policyStoreId: store.policyStoreId,
-            statement: templateStatement,
-            description,
+            statement: Redacted.make(templateStatement),
+            description: Redacted.make(description),
           });
           const linked = yield* Policy("AliceCanView", {
             policyStoreId: store.policyStoreId,
             templateId: template.policyTemplateId,
-            principal: { entityType: "PhotoApp::User", entityId: "alice" },
+            principal: {
+              entityType: Redacted.make("PhotoApp::User"),
+              entityId: Redacted.make("alice"),
+            },
           });
           return { store, template, linked };
         });

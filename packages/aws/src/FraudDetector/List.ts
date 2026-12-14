@@ -36,7 +36,7 @@ export interface ListProps {
    *
    * @default []
    */
-  elements?: string[];
+  elements?: Redacted.Redacted<string>[];
   /**
    * User-defined tags for the list.
    */
@@ -77,7 +77,7 @@ export interface ListLookup {
  * const blockedIps = yield* FraudDetector.List("BlockedIps", {
  *   variableType: "IP_ADDRESS",
  *   description: "known-fraud source addresses",
- *   elements: ["203.0.113.7", "198.51.100.9"],
+ *   elements: [Redacted.make("203.0.113.7"), Redacted.make("198.51.100.9")],
  * });
  * ```
  *
@@ -89,7 +89,7 @@ export interface ListLookup {
  * const getListElements = yield* FraudDetector.GetListElements(blockedIps);
  *
  * // runtime
- * yield* updateList({ elements: ["192.0.2.44"], updateMode: "APPEND" });
+ * yield* updateList({ elements: [Redacted.make("192.0.2.44")], updateMode: "APPEND" });
  * const { elements } = yield* getListElements({});
  * // on the Function effect:
  * // .pipe(Effect.provide(Layer.mergeAll(
@@ -133,7 +133,7 @@ export const ListProvider = () =>
         return response?.lists?.find((list) => list.name === name);
       });
 
-      /** Read the full (paginated) element set of a list. */
+      /** Read the full (paginated) element set of a list, as plain values to compare as a set. */
       const getElements = Effect.fn(function* (name: string) {
         const pages = yield* frauddetector.getListElements.pages({ name }).pipe(Stream.runCollect);
         return Array.from(pages).flatMap((page) =>
@@ -194,7 +194,7 @@ export const ListProvider = () =>
               name,
               description: news.description,
               variableType: news.variableType,
-              elements: desiredElements.map((e) => Redacted.make(e)),
+              elements: desiredElements,
               tags: Object.entries(desiredTags).map(([key, value]) => ({
                 key,
                 value,
@@ -205,7 +205,7 @@ export const ListProvider = () =>
             // Sync — diff each mutable aspect against OBSERVED state and send
             // only the delta.
             const observedElements = yield* getElements(name);
-            const desiredSet = new Set(desiredElements);
+            const desiredSet = new Set(desiredElements.map((e) => Redacted.value(e)));
             const observedSet = new Set(observedElements);
             const elementsChanged =
               desiredSet.size !== observedSet.size ||
@@ -222,7 +222,7 @@ export const ListProvider = () =>
                 name,
                 ...(elementsChanged
                   ? {
-                      elements: desiredElements.map((e) => Redacted.make(e)),
+                      elements: desiredElements,
                       updateMode: "REPLACE",
                     }
                   : {}),

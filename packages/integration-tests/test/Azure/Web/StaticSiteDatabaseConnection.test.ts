@@ -72,7 +72,9 @@ const program = (timeout: number | undefined) =>
             staticSiteName: site.staticSiteName,
             resourceId: database.databaseId,
             region: group.location,
-            connectionString: Output.interpolate`Server=tcp:${server.fullyQualifiedDomainName},1433;Database=${database.databaseName};User ID=alchemyadmin;Password=${adminPassword};Encrypt=true;Connection Timeout=${timeout};`,
+            connectionString: Redacted.make(
+              Output.interpolate`Server=tcp:${server.fullyQualifiedDomainName},1433;Database=${database.databaseName};User ID=alchemyadmin;Password=${adminPassword};Encrypt=true;Connection Timeout=${timeout};`,
+            ),
           });
     return { group, server, database, site, connection };
   });

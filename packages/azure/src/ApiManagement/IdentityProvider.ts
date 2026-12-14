@@ -2,12 +2,12 @@ import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { subsetMatches } from "./Common.ts";
-import { entityLifecycle, reveal } from "./Entity.ts";
+import { entityLifecycle } from "./Entity.ts";
 
 export type IdentityProviderType =
   | "aad"
@@ -62,7 +62,7 @@ export interface IdentityProviderProps {
    * Password reset policy name (`aadB2C` only).
    * @default not set
    */
-  passwordResetPolicyName?: string;
+  passwordResetPolicyName?: Redacted.Redacted<string>;
   /**
    * Client library used by the developer portal (`MSAL` or `MSAL-2`).
    * @default not set (Azure's default applies)
@@ -144,7 +144,7 @@ const desiredOf = (news: IdentityProviderProps) => ({
   signupPolicyName: news.signupPolicyName,
   signinPolicyName: news.signinPolicyName,
   profileEditingPolicyName: news.profileEditingPolicyName,
-  passwordResetPolicyName: secret(news.passwordResetPolicyName),
+  passwordResetPolicyName: news.passwordResetPolicyName,
   clientLibrary: news.clientLibrary,
 });
 
@@ -194,7 +194,7 @@ export const IdentityProviderProvider = () =>
       // GET never returns the client secret; compare it to the last deploy.
       inSync: (news, observed, olds) =>
         olds !== undefined &&
-        reveal(olds.clientSecret) === reveal(news.clientSecret) &&
+        Equal.equals(olds.clientSecret, news.clientSecret) &&
         subsetMatches(desiredOf(news), observed.properties),
       // Reads lag behind writes for a while (a GET can still return the
       // previous allowed tenants), so wait until the change is visible.

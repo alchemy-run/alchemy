@@ -7,9 +7,9 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
 
@@ -33,7 +33,7 @@ export interface CredentialLockerProps {
    * from the app, stage, and logical ID. Changing the name replaces the
    * locker (there is no update API).
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * User-defined tags to apply to the credential locker.
    */
@@ -49,7 +49,7 @@ export interface CredentialLocker extends Resource<
     /** ARN of the credential locker. */
     credentialLockerArn: string;
     /** Name of the credential locker. */
-    credentialLockerName: string;
+    credentialLockerName: Redacted.Redacted<string>;
     /** Tags applied to the credential locker (user + internal). */
     tags: Record<string, string>;
   },
@@ -74,7 +74,7 @@ export interface CredentialLocker extends Resource<
  * **Example:** Named Credential Locker with Tags
  * ```typescript
  * const locker = yield* CredentialLocker("DeviceCredentials", {
- *   name: "my-device-credentials",
+ *   name: Redacted.make("my-device-credentials"),
  *   tags: { team: "iot" },
  * });
  * ```
@@ -90,7 +90,9 @@ export const CredentialLockerProvider = () =>
     CredentialLocker,
     Effect.gen(function* () {
       const toName = (id: string, props: CredentialLockerProps = {}) =>
-        props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 64 });
+        props.name
+          ? Effect.succeed(props.name)
+          : createPhysicalName({ id, maxLength: 64 }).pipe(Effect.map(Redacted.make));
 
       // Observe by service-generated Id.
       const observeById = (identifier: string) =>
@@ -101,9 +103,9 @@ export const CredentialLockerProvider = () =>
       // Recover an existing locker by name when no Id is cached (e.g. after a
       // state persistence failure). Names are not unique server-side, so take
       // the first match.
-      const findByName = Effect.fn(function* (name: string) {
+      const findByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summary = yield* mi.listCredentialLockers.items({}).pipe(
-          Stream.filter((item) => revealOptional(item.Name) === name),
+          Stream.filter((item) => Equal.equals(item.Name, name)),
           Stream.take(1),
           Stream.runCollect,
           Effect.map((chunk) => Array.from(chunk)[0]),
@@ -113,7 +115,7 @@ export const CredentialLockerProvider = () =>
       });
 
       const toAttributes = Effect.fn(function* (locker: mi.GetCredentialLockerResponse) {
-        const name = revealOptional(locker.Name);
+        const name = locker.Name;
         if (locker.Id === undefined || locker.Arn === undefined || name === undefined) {
           return yield* new CredentialLockerUnexpectedResponse({
             message: "credential locker response is missing Id, Arn, or Name",
@@ -131,7 +133,7 @@ export const CredentialLockerProvider = () =>
         stables: ["credentialLockerId", "credentialLockerArn", "credentialLockerName"],
         diff: Effect.fn(function* ({ id, olds, news }) {
           if (!isResolved(news)) return;
-          if ((yield* toName(id, olds ?? {})) !== (yield* toName(id, news ?? {}))) {
+          if (!Equal.equals(yield* toName(id, olds ?? {}), yield* toName(id, news ?? {}))) {
             return { action: "replace" } as const;
           }
         }),
@@ -159,12 +161,12 @@ export const CredentialLockerProvider = () =>
           // to race against; creation is idempotent via ClientToken).
           if (locker === undefined) {
             const created = yield* mi.createCredentialLocker({
-              Name: Redacted.make(name),
+              Name: name,
               Tags: desiredTags,
             });
             if (created.Id === undefined) {
               return yield* new CredentialLockerOperationFailed({
-                message: `failed to create credential locker '${name}'`,
+                message: `failed to create credential locker ${id}`,
               });
             }
             locker = yield* observeById(created.Id);

@@ -3,7 +3,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { revealOptional } from "../internal/Sensitive.ts";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { retryOrganizations } from "./common.ts";
 
@@ -64,7 +64,7 @@ export interface Organization extends Resource<
     /**
      * Email address of the management account.
      */
-    managementAccountEmail: string | undefined;
+    managementAccountEmail: Redacted.Redacted<string> | undefined;
     /**
      * Policy types available to the organization.
      */
@@ -169,7 +169,7 @@ const toAttrs = (org: organizations.Organization): Organization["Attributes"] =>
   featureSet: org.FeatureSet,
   managementAccountArn: org.MasterAccountArn,
   managementAccountId: org.MasterAccountId,
-  managementAccountEmail: revealOptional(org.MasterAccountEmail),
+  managementAccountEmail: org.MasterAccountEmail,
   availablePolicyTypes: org.AvailablePolicyTypes ?? [],
 });
 

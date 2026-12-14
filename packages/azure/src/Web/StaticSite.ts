@@ -21,7 +21,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { changedKeys, lower, sameLocation } from "./common.ts";
@@ -69,7 +68,7 @@ export interface StaticSiteProps {
    * GitHub personal access token Azure uses to set up the repository
    * (a workflow and a deployment secret).
    */
-  repositoryToken?: string | Redacted.Redacted<string>;
+  repositoryToken?: Redacted.Redacted<string>;
   /**
    * Build settings used when Azure builds `repositoryUrl`: `appLocation`,
    * `apiLocation`, `outputLocation`, and custom build commands.
@@ -437,7 +436,7 @@ export const StaticSiteProvider = () =>
         sku: { name: skuName, tier: skuName },
         properties: {
           ...properties,
-          repositoryToken: secret(news.repositoryToken),
+          repositoryToken: news.repositoryToken,
         },
       });
 

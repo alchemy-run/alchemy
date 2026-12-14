@@ -38,7 +38,7 @@ test.provider(
       const parameter = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v1",
+            value: Redacted.make("v1"),
             description: "test config value",
             tags: { Environment: "test" },
           });
@@ -62,7 +62,7 @@ test.provider(
       const updated = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test", Extra: "1" },
           });
@@ -89,7 +89,7 @@ test.provider(
       const noop = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test", Extra: "1" },
           });
@@ -101,7 +101,7 @@ test.provider(
       yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("ConfigParam", {
-            value: "v2",
+            value: Redacted.make("v2"),
             description: "test config value",
             tags: { Environment: "test" },
           });
@@ -181,7 +181,7 @@ test.provider(
       const parameter = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Parameter("TypeChangeParam", {
-            value: "plain-value",
+            value: Redacted.make("plain-value"),
           });
         }),
       );
@@ -225,7 +225,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Parameter("PathParam", {
             name: "/alchemy-test/ssm/path-param-a",
-            value: "a",
+            value: Redacted.make("a"),
           });
         }),
       );
@@ -237,7 +237,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Parameter("PathParam", {
             name: "/alchemy-test/ssm/path-param-b",
-            value: "b",
+            value: Redacted.make("b"),
           });
         }),
       );
@@ -265,7 +265,7 @@ test.provider(
 
       const param = yield* stack.deploy(
         Parameter("DriftParam", {
-          value: "declared",
+          value: Redacted.make("declared"),
           description: "declared",
           tags: { team: "declared" },
         }),

@@ -7,11 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface SpaceSupportedEmailDomains {
@@ -23,14 +23,14 @@ export interface SpaceSupportedEmailDomains {
   /**
    * Email domains allowed to join the private re:Post.
    */
-  allowedDomains?: string[];
+  allowedDomains?: Redacted.Redacted<string>[];
 }
 
 const toWireEmailDomains = (
   domains: SpaceSupportedEmailDomains,
 ): repostspace.SupportedEmailDomainsParameters => ({
   enabled: domains.enabled,
-  allowedDomains: domains.allowedDomains?.map((domain) => Redacted.make(domain)),
+  allowedDomains: domains.allowedDomains,
 });
 
 export interface SpaceProps {
@@ -39,7 +39,7 @@ export interface SpaceProps {
    * Changing the name replaces the space.
    * @default a deterministic physical name derived from app, stage, and id
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /**
    * Subdomain the private re:Post is served from
    * (`https://{subdomain}-{random}.private.repost.aws`). Must be globally
@@ -57,7 +57,7 @@ export interface SpaceProps {
   /**
    * Human-readable description of the private re:Post.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of a customer-managed KMS key used to encrypt the space's data.
    * Changing the key replaces the space.
@@ -95,7 +95,7 @@ export interface Space extends Resource<
     /**
      * Display name of the space.
      */
-    name: string;
+    name: Redacted.Redacted<string>;
     /**
      * Current space status (e.g. `"CREATE_COMPLETED"`).
      */
@@ -120,7 +120,7 @@ export interface Space extends Resource<
     /**
      * Description of the space.
      */
-    description: string | undefined;
+    description: Redacted.Redacted<string> | undefined;
     /**
      * Subdomain the space is served from.
      */
@@ -171,7 +171,7 @@ export type SpaceLookup =
     }
   | {
       /** The name of the existing space. */
-      name: string;
+      name: Redacted.Redacted<string>;
     };
 
 /**
@@ -196,10 +196,10 @@ export type SpaceLookup =
  * **Example:** Space with Description and Tags
  * ```typescript
  * const space = yield* RePostSpace.Space("Engineering", {
- *   name: "Engineering Knowledge Base",
+ *   name: Redacted.make("Engineering Knowledge Base"),
  *   subdomain: "my-org-engineering",
  *   tier: "STANDARD",
- *   description: "Internal Q&A for the engineering org",
+ *   description: Redacted.make("Internal Q&A for the engineering org"),
  *   tags: { team: "platform" },
  * });
  * ```
@@ -220,7 +220,7 @@ export type SpaceLookup =
  *
  * **Example:** Reference an existing re:Post space
  * ```typescript
- * const community = AWS.RePostSpace.Space.lookup({ name: "community" });
+ * const community = AWS.RePostSpace.Space.lookup({ name: Redacted.make("community") });
  * ```
  *
  * @resource
@@ -258,7 +258,9 @@ export const SpaceProvider = () =>
     Space,
     Effect.gen(function* () {
       const toName = (id: string, props: Partial<SpaceProps>) =>
-        props.name ? Effect.succeed(props.name) : createPhysicalName({ id, maxLength: 30 });
+        props.name
+          ? Effect.succeed(props.name)
+          : createPhysicalName({ id, maxLength: 30 }).pipe(Effect.map(Redacted.make));
 
       const toSubdomain = (id: string, props: Partial<SpaceProps>) =>
         props.subdomain
@@ -274,10 +276,10 @@ export const SpaceProvider = () =>
       // Locate a live (not deleting/deleted) space by display name. Space
       // IDs are auto-assigned, so this is the fallback when the state
       // output cache is absent (e.g. after a past persistence failure).
-      const findByName = Effect.fn(function* (name: string) {
+      const findByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const chunk = yield* repostspace.listSpaces.items({}).pipe(Stream.runCollect);
         return Array.from(chunk).find(
-          (space) => revealOptional(space.name) === name && !space.status.startsWith("DELETE"),
+          (space) => Equal.equals(space.name, name) && !space.status.startsWith("DELETE"),
         );
       });
 
@@ -329,13 +331,13 @@ export const SpaceProvider = () =>
         return {
           spaceId: space.spaceId,
           spaceArn: space.arn,
-          name: revealOptional(space.name) ?? "",
+          name: space.name,
           status: space.status,
           configurationStatus: space.configurationStatus,
           clientId: space.clientId,
           identityStoreId: space.identityStoreId,
           applicationArn: space.applicationArn,
-          description: revealOptional(space.description),
+          description: space.description,
           vanityDomain: space.vanityDomain,
           vanityDomainStatus: space.vanityDomainStatus,
           randomDomain: space.randomDomain,
@@ -395,7 +397,7 @@ export const SpaceProvider = () =>
           const n = news ?? {};
           const o = olds ?? {};
           // Create-only properties force a replacement.
-          if ((yield* toName(id, o)) !== (yield* toName(id, n))) {
+          if (!Equal.equals(yield* toName(id, o), yield* toName(id, n))) {
             return { action: "replace" } as const;
           }
           if ((yield* toSubdomain(id, o)) !== (yield* toSubdomain(id, n))) {
@@ -436,10 +438,10 @@ export const SpaceProvider = () =>
             const subdomain = yield* toSubdomain(id, props);
             spaceId = yield* repostspace
               .createSpace({
-                name: Redacted.make(name),
+                name,
                 subdomain,
                 tier: desiredTier,
-                description: redactOptional(props.description),
+                description: props.description,
                 userKMSKey: props.userKMSKey,
                 roleArn: props.roleArn,
                 supportedEmailDomains:
@@ -476,9 +478,9 @@ export const SpaceProvider = () =>
           let mutated = false;
           if (
             props.description !== undefined &&
-            props.description !== revealOptional(observed.description)
+            !Equal.equals(props.description, observed.description)
           ) {
-            update.description = Redacted.make(props.description);
+            update.description = props.description;
             mutated = true;
           }
           if (props.tier !== undefined && props.tier !== observed.tier) {
@@ -490,12 +492,16 @@ export const SpaceProvider = () =>
             mutated = true;
           }
           if (props.supportedEmailDomains !== undefined) {
+            // Domains compare as a set of plain values.
             const observedDomains = (observed.supportedEmailDomains?.allowedDomains ?? []).map(
               (domain) => Redacted.value(domain),
             );
+            const desiredDomains = props.supportedEmailDomains.allowedDomains?.map((domain) =>
+              Redacted.value(domain),
+            );
             if (
               props.supportedEmailDomains.enabled !== observed.supportedEmailDomains?.enabled ||
-              !sameStringSet(props.supportedEmailDomains.allowedDomains, observedDomains)
+              !sameStringSet(desiredDomains, observedDomains)
             ) {
               update.supportedEmailDomains = toWireEmailDomains(props.supportedEmailDomains);
               mutated = true;

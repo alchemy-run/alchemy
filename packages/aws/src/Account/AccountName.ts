@@ -3,16 +3,16 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface AccountNameProps {
   /**
    * The new name for the account. Between 1 and 50 characters.
    */
-  accountName: string;
+  accountName: Redacted.Redacted<string>;
   /**
    * Account ID to operate on. Only usable from an Organizations management or
    * delegated-admin account with trusted access enabled; omit to target the
@@ -26,7 +26,7 @@ export interface AccountName extends Resource<
   AccountNameProps,
   {
     /** The account's current name. */
-    accountName: string;
+    accountName: Redacted.Redacted<string>;
     /** The 12-digit AWS account ID the name belongs to. */
     accountId: string;
     /** The state of the account, e.g. `ACTIVE`. */
@@ -48,14 +48,14 @@ export interface AccountName extends Resource<
  * **Example:** Set the Calling Account's Name
  * ```typescript
  * const name = yield* AccountName("Name", {
- *   accountName: "acme-prod",
+ *   accountName: Redacted.make("acme-prod"),
  * });
  * ```
  *
  * **Example:** Rename an Organizations Member Account
  * ```typescript
  * const name = yield* AccountName("MemberName", {
- *   accountName: "acme-sandbox",
+ *   accountName: Redacted.make("acme-sandbox"),
  *   accountId: "123456789012",
  * });
  * ```
@@ -71,7 +71,7 @@ export const AccountNameProvider = () =>
       const observe = (accountId: string | undefined) =>
         account.getAccountInformation({ AccountId: accountId }).pipe(
           Effect.map((info) => ({
-            accountName: revealOptional(info.AccountName) ?? "",
+            accountName: info.AccountName ?? Redacted.make(""),
             accountId: info.AccountId ?? accountId ?? "",
             accountState: info.AccountState,
             accountCreatedDate: info.AccountCreatedDate?.toISOString(),
@@ -95,7 +95,7 @@ export const AccountNameProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           yield* account.putAccountName({
-            AccountName: Redacted.make(news.accountName),
+            AccountName: news.accountName,
             AccountId: news.accountId,
           });
           // putAccountName is eventually consistent: getAccountInformation
@@ -106,12 +106,12 @@ export const AccountNameProvider = () =>
           const observed = yield* observe(news.accountId).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("3 seconds"),
-              until: (o): boolean => o.accountName === news.accountName,
+              until: (o): boolean => Equal.equals(o.accountName, news.accountName),
               times: 10,
             }),
           );
-          yield* session.note(news.accountName);
-          return observed.accountName === news.accountName
+          yield* session.note(news.accountId ?? "calling account");
+          return Equal.equals(observed.accountName, news.accountName)
             ? observed
             : { ...observed, accountName: news.accountName };
         }),

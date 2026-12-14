@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -117,9 +118,6 @@ const getCredentialSet = (
     }),
   );
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value !== undefined && Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toAttrs = (
   resourceGroup: string,
   registry: string,
@@ -221,7 +219,7 @@ export const CredentialSetProvider = () =>
       const current = observed.properties?.authCredentials?.[0];
       if (
         current?.usernameSecretIdentifier !== news.usernameSecretIdentifier ||
-        reveal(current?.passwordSecretIdentifier) !== news.passwordSecretIdentifier ||
+        !Equal.equals(current?.passwordSecretIdentifier, news.passwordSecretIdentifier) ||
         observed.identity?.type?.toLowerCase() !== "systemassigned"
       ) {
         yield* containerregistry.UpdateCredentialSet({

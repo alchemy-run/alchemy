@@ -19,7 +19,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -47,7 +46,7 @@ export interface ProvisioningServiceIotHub {
    * `KeyBased` authentication.
    * @default unset
    */
-  connectionString?: string | Redacted.Redacted<string>;
+  connectionString?: Redacted.Redacted<string>;
   /**
    * Host name of the hub (`{name}.azure-devices.net`). Required when
    * `connectionString` is omitted (identity-based linking).
@@ -290,12 +289,13 @@ const OWNER_KEY = "provisioningserviceowner";
 
 const lower = (value: string | undefined) => value?.toLowerCase().replace(/\s/g, "");
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Host name of a linked hub: explicit, else parsed from its connection string. */
 const hubHostName = (hub: ProvisioningServiceIotHub) =>
-  hub.hostName ?? reveal(hub.connectionString)?.match(/HostName=([^;]+)/i)?.[1];
+  // The host name is parsed out of the connection string.
+  hub.hostName ??
+  (hub.connectionString === undefined
+    ? undefined
+    : Redacted.value(hub.connectionString).match(/HostName=([^;]+)/i)?.[1]);
 
 /**
  * Ready once ARM reports `Succeeded` and the service itself is `Active`;
@@ -396,7 +396,7 @@ const identityMatches = (
 
 const hubsInput = (hubs: ProvisioningServiceIotHub[]): dps.IotHubDefinitionDescriptionInput[] =>
   hubs.map((hub) => ({
-    connectionString: secret(hub.connectionString),
+    connectionString: hub.connectionString,
     hostName: hub.connectionString === undefined ? hub.hostName : undefined,
     location: hub.location,
     applyAllocationPolicy: hub.applyAllocationPolicy,

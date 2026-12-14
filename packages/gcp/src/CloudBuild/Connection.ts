@@ -8,11 +8,12 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -72,7 +73,7 @@ export type GitHubEnterpriseConfig = {
   /**
    * API key used to authenticate webhook events.
    */
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
   /**
    * Id of the GitHub App created from the manifest.
    */
@@ -508,7 +509,7 @@ const toGithubEnterprise = (
   if (config === undefined) return undefined;
   return compact({
     hostUri: config.hostUri,
-    apiKey: toRedactedOptional(config.apiKey),
+    apiKey: config.apiKey,
     appId: config.appId,
     appSlug: config.appSlug,
     privateKeySecretVersion: config.privateKeySecretVersion,
@@ -577,7 +578,7 @@ const fromGithubEnterprise = (
   if (config === undefined) return undefined;
   return compact({
     hostUri: config.hostUri,
-    apiKey: revealOptional(config.apiKey),
+    apiKey: config.apiKey,
     appId: config.appId,
     appSlug: config.appSlug,
     privateKeySecretVersion: config.privateKeySecretVersion,
@@ -738,7 +739,7 @@ const githubEnterpriseChanged = (
   if (desired === undefined) return false;
   return (
     fieldChanged(desired.hostUri, observed?.hostUri) ||
-    fieldChanged(desired.apiKey, observed?.apiKey) ||
+    (desired.apiKey !== undefined && !Equal.equals(desired.apiKey, observed?.apiKey)) ||
     fieldChanged(desired.appId, observed?.appId) ||
     fieldChanged(desired.appSlug, observed?.appSlug) ||
     fieldChanged(desired.privateKeySecretVersion, observed?.privateKeySecretVersion) ||

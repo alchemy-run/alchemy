@@ -33,7 +33,7 @@ export default RePostSpaceBindingsFunction.make(
       // deterministic, alchemy-branded constant.
       subdomain: "alchemy-e2e-repost-bindings",
       tier: "BASIC",
-      description: "alchemy repostspace bindings fixture",
+      description: Redacted.make("alchemy repostspace bindings fixture"),
       tags: { fixture: "repostspace-bindings" },
     });
 

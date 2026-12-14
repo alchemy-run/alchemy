@@ -31,8 +31,8 @@ test.provider(
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
             attributes: {
-              email: "admin@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
           });
@@ -48,7 +48,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* cip.adminGetUser({
         UserPoolId: outputs.pool.userPoolId,
-        Username: Redacted.make(outputs.user.username),
+        Username: outputs.user.username,
       });
       expect(created.Enabled).toBe(true);
       expect(created.UserStatus).toBe("CONFIRMED");
@@ -65,8 +65,8 @@ test.provider(
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
             attributes: {
-              email: "admin2@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin2@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
             enabled: false,
@@ -74,11 +74,11 @@ test.provider(
           return { pool, user };
         }),
       );
-      expect(updated.user.username).toBe(outputs.user.username);
-      expect(updated.user.sub).toBe(outputs.user.sub);
+      expect(Redacted.value(updated.user.username)).toBe(outputs.user.username);
+      expect(Redacted.value(updated.user.sub)).toBe(outputs.user.sub);
       const afterUpdate = yield* cip.adminGetUser({
         UserPoolId: outputs.pool.userPoolId,
-        Username: Redacted.make(outputs.user.username),
+        Username: outputs.user.username,
       });
       expect(afterUpdate.Enabled).toBe(false);
       expect(attributeValue(afterUpdate.UserAttributes, "email")).toBe("admin2@example.com");
@@ -92,22 +92,22 @@ test.provider(
           });
           const user = yield* User("Admin", {
             userPoolId: pool.userPoolId,
-            username: "explicit-admin",
+            username: Redacted.make("explicit-admin"),
             attributes: {
-              email: "admin2@example.com",
-              email_verified: "true",
+              email: Redacted.make("admin2@example.com"),
+              email_verified: Redacted.make("true"),
             },
             password: Redacted.make(PASSWORD),
           });
           return { pool, user };
         }),
       );
-      expect(renamed.user.username).toBe("explicit-admin");
+      expect(Redacted.value(renamed.user.username)).toBe("explicit-admin");
       expect(renamed.user.sub).not.toBe(outputs.user.sub);
       const oldGone = yield* cip
         .adminGetUser({
           UserPoolId: outputs.pool.userPoolId,
-          Username: Redacted.make(outputs.user.username),
+          Username: outputs.user.username,
         })
         .pipe(
           Effect.map(() => false),

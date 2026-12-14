@@ -146,8 +146,10 @@ export interface DistributionOrigin {
   };
   /**
    * Custom headers CloudFront adds to every request it sends to the origin.
+   * CloudFront marks header values sensitive (they often carry a shared
+   * secret the origin checks), so each value is `Redacted`.
    */
-  customHeaders?: Record<string, string>;
+  customHeaders?: Record<string, Redacted.Redacted<string>>;
   /**
    * Origin Shield configuration.
    */
@@ -401,10 +403,10 @@ export interface DistributionProps {
    */
   customErrorResponses?: Input<cloudfront.CustomErrorResponse[]>;
   /**
-   * Human-readable distribution comment.
+   * Human-readable distribution comment (CloudFront marks it sensitive).
    * @default ""
    */
-  comment?: string;
+  comment?: Redacted.Redacted<string>;
   /**
    * Whether the distribution should serve traffic.
    * @default true
@@ -548,7 +550,7 @@ export interface Distribution extends Resource<
     /**
      * Current comment.
      */
-    comment: string;
+    comment: Redacted.Redacted<string>;
     /**
      * Whether the distribution is enabled.
      */
@@ -1568,7 +1570,7 @@ const toOrigin = (origin: DistributionOrigin): cloudfront.Origin => {
           Quantity: Object.keys(origin.customHeaders).length,
           Items: Object.entries(origin.customHeaders).map(([name, value]) => ({
             HeaderName: name,
-            HeaderValue: Redacted.make(value),
+            HeaderValue: value,
           })),
         }
       : undefined,
@@ -1812,7 +1814,7 @@ const toConfig = (
         Items: props.customErrorResponses as cloudfront.CustomErrorResponse[],
       }
     : undefined,
-  Comment: Redacted.make(props.comment ?? ""),
+  Comment: props.comment ?? Redacted.make(""),
   Logging: props.logging
     ? {
         Enabled: props.logging.enabled ?? true,
@@ -1925,10 +1927,7 @@ const toAttrs = (
   hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
-  comment:
-    typeof distribution.DistributionConfig.Comment === "string"
-      ? distribution.DistributionConfig.Comment
-      : "",
+  comment: distribution.DistributionConfig.Comment,
   enabled: distribution.DistributionConfig.Enabled,
   etag,
   inProgressInvalidationBatches: distribution.InProgressInvalidationBatches,

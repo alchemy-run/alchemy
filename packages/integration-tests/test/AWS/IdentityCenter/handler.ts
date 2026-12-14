@@ -33,8 +33,8 @@ export default IdentityCenterBindingsFunction.make(
     });
     const group = yield* IdentityCenter.Group("IdcBindingsGroup", {
       identityStoreId: instance.identityStoreId,
-      displayName: "alchemy-idc-bindings-group",
-      description: "Group used by the IdentityCenter Bindings E2E fixture",
+      displayName: Redacted.make("alchemy-idc-bindings-group"),
+      description: Redacted.make("Group used by the IdentityCenter Bindings E2E fixture"),
     });
     const permissionSet = yield* IdentityCenter.PermissionSet("IdcBindingsPermissionSet", {
       instanceArn: instance.instanceArn,

@@ -65,14 +65,14 @@ test.provider(
 
       expect(created.branding.managedLoginBrandingId).toBeDefined();
       expect(created.branding.userPoolId).toBe(created.pool.userPoolId);
-      expect(created.branding.clientId).toBe(created.clientA.clientId);
+      expect(Redacted.value(created.branding.clientId)).toBe(created.clientA.clientId);
       expect(created.domain.domain).toBeDefined();
 
       // out-of-band: the client has the style assigned with Cognito's
       // provided default values (no console step required)
       const byClient = yield* cip.describeManagedLoginBrandingByClient({
         UserPoolId: created.pool.userPoolId,
-        ClientId: Redacted.make(created.clientA.clientId),
+        ClientId: created.clientA.clientId,
       });
       expect(byClient.ManagedLoginBranding?.ManagedLoginBrandingId).toBe(
         created.branding.managedLoginBrandingId,
@@ -102,14 +102,14 @@ test.provider(
       expect(replaced.branding.managedLoginBrandingId).not.toBe(
         created.branding.managedLoginBrandingId,
       );
-      expect(replaced.branding.clientId).toBe(created.clientB.clientId);
+      expect(Redacted.value(replaced.branding.clientId)).toBe(created.clientB.clientId);
       yield* assertBrandingDeleted(
         created.pool.userPoolId,
         created.branding.managedLoginBrandingId,
       );
       const replacedByClient = yield* cip.describeManagedLoginBrandingByClient({
         UserPoolId: created.pool.userPoolId,
-        ClientId: Redacted.make(created.clientB.clientId),
+        ClientId: created.clientB.clientId,
       });
       expect(replacedByClient.ManagedLoginBranding?.ManagedLoginBrandingId).toBe(
         replaced.branding.managedLoginBrandingId,

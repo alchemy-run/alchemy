@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ignoreNotFound,
@@ -49,7 +50,7 @@ export interface WebhookProps {
    * header), up to 2048 characters. Omit to send unsigned payloads.
    * @default no key (payloads are unsigned)
    */
-  webhookKey?: string | Redacted.Redacted<string>;
+  webhookKey?: Redacted.Redacted<string>;
   /**
    * Whether the service verifies the TLS certificate of an `https` payload URL.
    * @default true
@@ -143,9 +144,6 @@ const toAttrs = (where: Where, observed: acat.GetWebhookResponse): Webhook["Attr
   webhookKeyEnabled: flag(observed.properties.webhookKeyEnabled) ?? false,
 });
 
-const keyValue = (key: string | Redacted.Redacted<string> | undefined) =>
-  key === undefined ? undefined : Redacted.isRedacted(key) ? Redacted.value(key) : key;
-
 const sameEvents = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((event) => b.includes(event));
 
@@ -190,7 +188,8 @@ export const WebhookProvider = () =>
       const events = news.events ?? [];
       const status = news.status ?? "Enabled";
       const enableSslVerification = news.enableSslVerification ?? true;
-      const key = keyValue(news.webhookKey);
+      // The API takes the webhook key as a plain string.
+      const key = news.webhookKey === undefined ? undefined : Redacted.value(news.webhookKey);
       const properties = {
         payloadUrl: news.payloadUrl,
         sendAllEvents,
@@ -223,7 +222,7 @@ export const WebhookProvider = () =>
         const keyChanged =
           key === undefined
             ? keyEnabled
-            : !keyEnabled || olds === undefined || keyValue(olds.webhookKey) !== key;
+            : !keyEnabled || olds === undefined || !Equal.equals(olds.webhookKey, key);
         const settingsChanged =
           current.payloadUrl !== properties.payloadUrl ||
           (flag(current.sendAllEvents) ?? false) !== sendAllEvents ||

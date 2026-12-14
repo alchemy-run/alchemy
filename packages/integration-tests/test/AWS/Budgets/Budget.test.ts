@@ -92,7 +92,7 @@ const deployBudget = (options: {
               subscribers: [
                 {
                   subscriptionType: "EMAIL",
-                  address: options.subscriberAddress,
+                  address: Redacted.make(options.subscriberAddress),
                 },
               ],
             },

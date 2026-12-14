@@ -5,7 +5,6 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface LoginProfileProps {
@@ -16,7 +15,7 @@ export interface LoginProfileProps {
   /**
    * Console password. AWS never returns this value after create/update.
    */
-  password: Redacted.Redacted<string> | string;
+  password: Redacted.Redacted<string>;
   /**
    * Require a password reset on next sign in.
    */
@@ -104,7 +103,7 @@ export const LoginProfileProvider = () =>
         response = yield* iam
           .createLoginProfile({
             UserName: news.userName,
-            Password: asRedacted(news.password),
+            Password: news.password,
             PasswordResetRequired: news.passwordResetRequired,
           })
           .pipe(
@@ -112,7 +111,7 @@ export const LoginProfileProvider = () =>
               Effect.gen(function* () {
                 yield* iam.updateLoginProfile({
                   UserName: news.userName,
-                  Password: asRedacted(news.password),
+                  Password: news.password,
                   PasswordResetRequired: news.passwordResetRequired,
                 });
                 return yield* iam.getLoginProfile({
@@ -124,7 +123,7 @@ export const LoginProfileProvider = () =>
       } else {
         yield* iam.updateLoginProfile({
           UserName: news.userName,
-          Password: asRedacted(news.password),
+          Password: news.password,
           PasswordResetRequired: news.passwordResetRequired,
         });
         response = yield* iam.getLoginProfile({ UserName: news.userName });

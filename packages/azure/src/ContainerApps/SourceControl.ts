@@ -13,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { fingerprint, isContainerAppOwnedByStack, lower, matchesDesired } from "./common.ts";
@@ -30,16 +29,16 @@ export interface SourceControlGithubActions {
     /** Registry username. */
     registryUserName?: string;
     /** Registry password. */
-    registryPassword?: string | Redacted.Redacted<string>;
+    registryPassword?: Redacted.Redacted<string>;
   };
   /** Service principal the workflow deploys with. */
   azureCredentials?: {
     /** Client (application) ID. */
-    clientId?: string;
+    clientId?: Redacted.Redacted<string>;
     /** Client secret. */
-    clientSecret?: string | Redacted.Redacted<string>;
+    clientSecret?: Redacted.Redacted<string>;
     /** Tenant ID. */
-    tenantId?: string;
+    tenantId?: Redacted.Redacted<string>;
     /** Subscription ID. */
     subscriptionId?: string;
     /** Kind of auth the workflow uses to deploy. */
@@ -48,7 +47,7 @@ export interface SourceControlGithubActions {
   /** Build context path in the repository. */
   contextPath?: string;
   /** One-time GitHub personal access token used to configure the repository. */
-  githubPersonalAccessToken?: string | Redacted.Redacted<string>;
+  githubPersonalAccessToken?: Redacted.Redacted<string>;
   /** Image name to build. */
   image?: string;
   /** `Image` or `Code`. */
@@ -177,7 +176,7 @@ const toProperties = (props: SourceControlProps): app.SourceControlProperties =>
                 ? undefined
                 : {
                     ...gh.registryInfo,
-                    registryPassword: secret(gh.registryInfo.registryPassword),
+                    registryPassword: gh.registryInfo.registryPassword,
                   },
             azureCredentials:
               gh.azureCredentials === undefined
@@ -185,11 +184,11 @@ const toProperties = (props: SourceControlProps): app.SourceControlProperties =>
                 : {
                     ...gh.azureCredentials,
                     // The SDK marks the client and tenant ids sensitive too.
-                    clientId: secret(gh.azureCredentials.clientId),
-                    tenantId: secret(gh.azureCredentials.tenantId),
-                    clientSecret: secret(gh.azureCredentials.clientSecret),
+                    clientId: gh.azureCredentials.clientId,
+                    tenantId: gh.azureCredentials.tenantId,
+                    clientSecret: gh.azureCredentials.clientSecret,
                   },
-            githubPersonalAccessToken: secret(gh.githubPersonalAccessToken),
+            githubPersonalAccessToken: gh.githubPersonalAccessToken,
           },
   };
 };

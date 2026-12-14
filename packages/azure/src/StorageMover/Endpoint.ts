@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -42,7 +42,7 @@ export interface EndpointCredentials {
    * Key Vault secret URI holding the SMB password (`SmbMount`).
    * @default not set
    */
-  passwordUri?: string;
+  passwordUri?: Redacted.Redacted<string>;
   /**
    * Key Vault secret URI holding the S3 access key (`S3WithHMAC`).
    * @default not set
@@ -52,7 +52,7 @@ export interface EndpointCredentials {
    * Key Vault secret URI holding the S3 secret key (`S3WithHMAC`).
    * @default not set
    */
-  secretKeyUri?: string;
+  secretKeyUri?: Redacted.Redacted<string>;
 }
 
 export interface EndpointIdentity {
@@ -303,8 +303,8 @@ const desiredCredentials = (props: EndpointProps) =>
         type: credentialType(props.endpointType),
         ...props.credentials,
         // The SDK marks the password and secret-key Key Vault URIs sensitive.
-        passwordUri: secret(props.credentials.passwordUri),
-        secretKeyUri: secret(props.credentials.secretKeyUri),
+        passwordUri: props.credentials.passwordUri,
+        secretKeyUri: props.credentials.secretKeyUri,
       };
 
 const desiredIdentity = (identity: EndpointIdentity | undefined) =>

@@ -61,7 +61,7 @@ export type UploadedCertificateProps = {
    * and not stored in resource attributes. Changing it replaces the
    * Certificate.
    */
-  privateKey: string;
+  privateKey: Redacted.Redacted<string>;
   /**
    * User-defined labels (`key/value` pairs). Alchemy ownership labels
    * are merged in automatically.
@@ -348,7 +348,7 @@ const ensureCreated = Effect.fn(function* ({
           name,
           type: "uploaded",
           certificate: news.certificate,
-          private_key: Redacted.make(news.privateKey),
+          private_key: news.privateKey,
           labels: desiredLabels,
         }).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
 
@@ -405,7 +405,10 @@ export const CertificateProvider = () =>
       const prevKey = olds !== undefined && olds.type !== "managed" ? olds.privateKey : undefined;
       if (
         (prevCert !== undefined && normalizePem(news.certificate) !== normalizePem(prevCert)) ||
-        (prevKey !== undefined && normalizePem(news.privateKey) !== normalizePem(prevKey))
+        (prevKey !== undefined &&
+          // PEM text compares after normalizing line endings.
+          news.privateKey.pipe(Redacted.value, normalizePem) !==
+            prevKey.pipe(Redacted.value, normalizePem))
       ) {
         return { action: "replace" as const, deleteFirst };
       }

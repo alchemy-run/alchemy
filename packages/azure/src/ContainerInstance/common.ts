@@ -1,15 +1,8 @@
 import type * as aci from "@distilled.cloud/azure/containerinstance";
 import type * as Redacted from "effect/Redacted";
 import { createContainerAppsName } from "../ContainerApps/common.ts";
-import { secret } from "../internal/Secret.ts";
 
-export {
-  fingerprint,
-  lower,
-  matchesDesired,
-  reveal,
-  sameLocation,
-} from "../ContainerApps/common.ts";
+export { fingerprint, lower, matchesDesired, sameLocation } from "../ContainerApps/common.ts";
 
 /**
  * Deterministic Container Instances name (container groups, profiles,
@@ -62,7 +55,7 @@ export interface ContainerInstanceContainer {
    * Secure environment variables. Azure never returns their values, so a
    * changed value is detected against the previous deploy's props.
    */
-  secureEnvironment?: Record<string, string | Redacted.Redacted<string>>;
+  secureEnvironment?: Record<string, Redacted.Redacted<string>>;
   /** Volume mounts, referencing the group's `volumes` by name. */
   volumeMounts?: aci.VolumeMount[];
   /** Liveness probe. */
@@ -164,7 +157,7 @@ export const toContainers = (
         })),
         ...Object.entries(c.secureEnvironment ?? {}).map(([name, value]) => ({
           name,
-          secureValue: secret(value),
+          secureValue: value,
         })),
       ],
       resources: {
@@ -231,7 +224,7 @@ export interface ContainerInstanceRegistryCredential {
   /** Registry username. */
   username?: string;
   /** Registry password. */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /** ARM ID of a user-assigned identity used to pull instead of a password. */
   identity?: string;
 }
@@ -241,7 +234,7 @@ export interface ContainerInstanceLogAnalytics {
   /** Workspace (customer) ID. */
   workspaceId: string;
   /** Workspace primary or secondary key. */
-  workspaceKey: string | Redacted.Redacted<string>;
+  workspaceKey: Redacted.Redacted<string>;
   /** Log type to send. @default "ContainerInsights" */
   logType?: aci.LogAnalyticsLogType;
 }
@@ -253,7 +246,7 @@ export const toRegistryCredentials = (
   credentials?.map((c) => ({
     server: c.server,
     username: c.username,
-    password: secret(c.password),
+    password: c.password,
     identity: c.identity,
   }));
 
@@ -266,7 +259,7 @@ export const toDiagnostics = (
     : {
         logAnalytics: {
           workspaceId: logAnalytics.workspaceId,
-          workspaceKey: secret(logAnalytics.workspaceKey),
+          workspaceKey: logAnalytics.workspaceKey,
           logType: logAnalytics.logType,
         },
       };

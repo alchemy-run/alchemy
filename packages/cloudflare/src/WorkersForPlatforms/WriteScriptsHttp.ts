@@ -2,7 +2,6 @@ import * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
 import { Self } from "alchemy/Self";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AccountApiToken } from "../ApiToken/AccountApiToken.ts";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -166,7 +165,7 @@ export const WriteScriptsHttp = Layer.effect(
               yield* wfp.updateDispatchNamespaceScriptSecret({
                 ...(yield* target(namespace, name)),
                 name: secret.name,
-                text: Redacted.make(secret.text),
+                text: secret.text,
                 type: "secret_text",
               });
             }),

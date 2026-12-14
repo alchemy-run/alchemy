@@ -5,9 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -35,7 +36,7 @@ export interface RuntimeProps {
   /**
    * A description of the agent runtime.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The deployable artifact: `{ containerConfiguration: { containerUri } }`
    * for an ECR image, or `{ codeConfiguration: ... }` for a managed-runtime
@@ -299,7 +300,7 @@ export const RuntimeProvider = () =>
             const created = yield* control
               .createAgentRuntime({
                 agentRuntimeName: name,
-                description: redactOptional(props.description),
+                description: props.description,
                 agentRuntimeArtifact: props.agentRuntimeArtifact,
                 roleArn: props.roleArn,
                 networkConfiguration,
@@ -336,8 +337,8 @@ export const RuntimeProvider = () =>
           // 3. SYNC — converge mutable settings from OBSERVED state. Each
           // update publishes a new immutable runtime version.
           const drifted =
-            (revealOptional(runtime.description) ?? undefined) !==
-              (props.description ?? revealOptional(runtime.description)) ||
+            (props.description !== undefined &&
+              !Equal.equals(runtime.description, props.description)) ||
             runtime.roleArn !== props.roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !==
               JSON.stringify(props.agentRuntimeArtifact) ||
@@ -356,7 +357,7 @@ export const RuntimeProvider = () =>
             yield* control
               .updateAgentRuntime({
                 agentRuntimeId: runtime.agentRuntimeId,
-                description: redactOptional(props.description),
+                description: props.description,
                 agentRuntimeArtifact: props.agentRuntimeArtifact,
                 roleArn: props.roleArn,
                 networkConfiguration,

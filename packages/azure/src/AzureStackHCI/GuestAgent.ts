@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -13,7 +14,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { HCI_NAMESPACE, isMachineStackOwned, sameId } from "./Common.ts";
 
@@ -32,7 +32,7 @@ export interface GuestAgentProps {
    * Guest OS password used to install the agent. Never returned by Azure.
    * @default not set
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Action to perform on the agent.
    * @default "install"
@@ -123,9 +123,6 @@ export const GuestAgent = Resource<GuestAgent>("Azure.AzureStackHCI.GuestAgent")
 
 const getAgent = (resourceUri: string) => orUndefinedIfNotFound(hci.GetGuestAgent({ resourceUri }));
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const toAttrs = (
   machineId: string,
   agent: hci.GetGuestAgentResponse,
@@ -179,7 +176,7 @@ export const GuestAgentProvider = () =>
       // changed since the last deploy.
       const credentialsChanged =
         olds !== undefined &&
-        (news.username !== olds.username || reveal(news.password) !== reveal(olds.password));
+        (news.username !== olds.username || !Equal.equals(news.password, olds.password));
       if (
         observed === undefined ||
         observed.properties.provisioningAction !== action ||
@@ -192,7 +189,7 @@ export const GuestAgentProvider = () =>
             credentials:
               news.username === undefined && news.password === undefined
                 ? undefined
-                : { username: news.username, password: secret(news.password) },
+                : { username: news.username, password: news.password },
           },
         });
       }

@@ -21,7 +21,7 @@ import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
   collectAll,
@@ -38,7 +38,6 @@ import {
 import { managedIdentityHostBundle } from "../AzureBindings.ts";
 import { syncBindingAssignments } from "../ContainerApps/ContainerApp.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { stackResourceGroup } from "../StackResourceGroup.ts";
 import { BlobContainer } from "../Storage/BlobContainer.ts";
@@ -1143,7 +1142,7 @@ const releaseSas = Effect.fn(function* (
     signedExpiry: expiry,
   });
   // The SAS goes into a URL the VM fetches, so it is needed as text.
-  return reveal(serviceSasToken);
+  return serviceSasToken === undefined ? undefined : Redacted.value(serviceSasToken);
 });
 
 /**

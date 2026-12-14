@@ -7,16 +7,12 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { createEntityName, isParentOwned, sameName } from "./Common.ts";
 
 /** Grant parameters; values such as `clientSecret` may be redacted. */
-export type AuthorizationProviderGrantParameters = Record<
-  string,
-  string | Redacted.Redacted<string>
->;
+export type AuthorizationProviderGrantParameters = Record<string, Redacted.Redacted<string>>;
 
 export interface AuthorizationProviderGrantTypes {
   /**
@@ -189,9 +185,7 @@ const revealParameters = (
 const redactParameters = (
   parameters: AuthorizationProviderGrantParameters | undefined,
 ): Record<string, Redacted.Redacted<string>> | undefined =>
-  parameters === undefined
-    ? undefined
-    : Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, secret(value)]));
+  parameters === undefined ? undefined : parameters;
 
 const revealGrantTypes = (grantTypes: AuthorizationProviderGrantTypes) => ({
   authorizationCode: revealParameters(grantTypes.authorizationCode),

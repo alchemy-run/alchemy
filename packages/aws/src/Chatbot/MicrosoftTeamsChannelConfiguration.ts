@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { fromChatbotTags, inChatbotRegion, toChatbotTags } from "./internal.ts";
 
@@ -42,11 +42,11 @@ export interface MicrosoftTeamsChannelConfigurationProps {
   /**
    * Name of the Microsoft Teams channel. Informational only.
    */
-  teamsChannelName?: string;
+  teamsChannelName?: Redacted.Redacted<string>;
   /**
    * Name of the Microsoft Teams team. Informational only.
    */
-  teamName?: string;
+  teamName?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role that defines the permissions for running commands
    * from this channel (the channel role). Must trust
@@ -262,9 +262,9 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
             live = yield* chatbot
               .createMicrosoftTeamsChannelConfiguration({
                 ChannelId: news.teamsChannelId,
-                ChannelName: redactOptional(news.teamsChannelName),
+                ChannelName: news.teamsChannelName,
                 TeamId: news.teamId,
-                TeamName: redactOptional(news.teamName),
+                TeamName: news.teamName,
                 TenantId: news.tenantId,
                 ConfigurationName: configurationName,
                 IamRoleArn: news.iamRoleArn,
@@ -298,7 +298,7 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
               .updateMicrosoftTeamsChannelConfiguration({
                 ChatConfigurationArn: arn,
                 ChannelId: news.teamsChannelId,
-                ChannelName: redactOptional(news.teamsChannelName),
+                ChannelName: news.teamsChannelName,
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
                 LoggingLevel: news.loggingLevel,

@@ -5,10 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -64,7 +64,7 @@ export type ActiveDirectoryProps = {
   /**
    * Domain administrator password. Write-only — never returned on read.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * Active Directory site used to limit Domain Controller discovery.
    */
@@ -391,7 +391,7 @@ export const ActiveDirectoryProvider = () =>
         dns: news.dns,
         netBiosPrefix: news.netBiosPrefix,
         username: news.username,
-        password: toRedactedOptional(news.password),
+        password: news.password,
         site: news.site,
         organizationalUnit: news.organizationalUnit,
         administrators: news.administrators,

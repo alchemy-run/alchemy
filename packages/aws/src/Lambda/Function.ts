@@ -48,7 +48,6 @@ import { Assets } from "../Assets.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import * as IAM from "../IAM/index.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
-import { redactValues, revealOptional } from "../internal/Sensitive.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
 import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
@@ -2384,7 +2383,7 @@ export const FunctionProvider = () =>
               .map(([key, value]) => [
                 key,
                 createHash("sha256")
-                  .update(revealOptional(value) ?? "")
+                  .update(value === undefined ? "" : Redacted.value(value))
                   .digest("hex"),
               ]),
           ),
@@ -2729,13 +2728,17 @@ export const FunctionProvider = () =>
           Layers: isFunctionImageProps(news)
             ? undefined
             : (news.layers ?? []).map(layerVersionArnOf),
+          // Lambda marks every environment value sensitive; the variables
+          // are built here from the env prop, the bindings and Alchemy's own.
           Environment: {
-            Variables: redactValues({
-              ...runtimeEnv,
-              ...alchemyEnv,
-              ...timeoutGraceEnv(lambdaTimeout.graceMs),
-              ...responseStreamEnv(news.functionUrl),
-            }),
+            Variables: Object.fromEntries(
+              Object.entries({
+                ...runtimeEnv,
+                ...alchemyEnv,
+                ...timeoutGraceEnv(lambdaTimeout.graceMs),
+                ...responseStreamEnv(news.functionUrl),
+              }).map(([key, value]) => [key, Redacted.make(value)]),
+            ),
           },
           Tags: tags,
           Timeout: lambdaTimeout.timeoutSeconds,

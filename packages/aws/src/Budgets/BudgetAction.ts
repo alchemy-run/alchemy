@@ -176,7 +176,7 @@ export interface BudgetAction extends Resource<
  *   },
  *   executionRoleArn: executionRole.roleArn,
  *   approvalModel: "MANUAL",
- *   subscribers: [{ subscriptionType: "EMAIL", address: "team@example.com" }],
+ *   subscribers: [{ subscriptionType: "EMAIL", address: Redacted.make("team@example.com") }],
  * });
  * ```
  *
@@ -199,7 +199,7 @@ export interface BudgetAction extends Resource<
  *   },
  *   executionRoleArn: executionRole.roleArn,
  *   approvalModel: "AUTOMATIC",
- *   subscribers: [{ subscriptionType: "EMAIL", address: "team@example.com" }],
+ *   subscribers: [{ subscriptionType: "EMAIL", address: Redacted.make("team@example.com") }],
  * });
  * ```
  *
@@ -245,7 +245,7 @@ const toDefinition = (d: BudgetActionDefinition): budgets.Definition => ({
 const toSubscribers = (subscribers: BudgetSubscriber[]): budgets.Subscriber[] =>
   subscribers.map((s) => ({
     SubscriptionType: s.subscriptionType,
-    Address: Redacted.make(s.address),
+    Address: s.address,
   }));
 
 /** The updatable slice of an action, in a canonical shape for comparison. */

@@ -38,7 +38,7 @@ const waitUntilGone = (name: string) =>
 
 const credential = {
   credentialType: "USERNAME_AND_PASSWORD" as const,
-  usernameAndPassword: { username: "alchemy", password: "test-secret" },
+  usernameAndPassword: { username: "alchemy", password: Redacted.make("test-secret") },
 };
 
 test.provider(
@@ -78,7 +78,7 @@ test.provider.skipIf(runProductAuthLifecycle)(
             ...credential,
             usernameAndPassword: {
               ...credential.usernameAndPassword,
-              password: Redacted.make(credential.usernameAndPassword.password),
+              password: credential.usernameAndPassword.password,
             },
           },
         }),

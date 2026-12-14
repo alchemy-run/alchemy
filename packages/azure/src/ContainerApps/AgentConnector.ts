@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -12,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -39,7 +39,7 @@ export interface AgentConnectorProps {
    * Data source connection string or endpoint. A Kusto data source is the
    * cluster URL plus the database, e.g. `https://c.kusto.windows.net/db`.
    */
-  dataSource?: string;
+  dataSource?: Redacted.Redacted<string>;
   /** Endpoint of the connector. */
   endpoint?: string;
   /** Identity used to access the data source (`system` or a user identity ARM ID). */
@@ -134,7 +134,7 @@ const toAttrs = (
 
 const toProperties = (props: AgentConnectorProps) => ({
   dataConnectorType: props.dataConnectorType,
-  dataSource: secret(props.dataSource),
+  dataSource: props.dataSource,
   endpoint: props.endpoint,
   identity: props.identity,
   extendedProperties: props.extendedProperties,

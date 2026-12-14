@@ -641,7 +641,7 @@ describe(
           const cdn = Effect.gen(function* () {
             return yield* Distribution("Cdn", {
               distributionId,
-              comment: "adopted by alchemy",
+              comment: Redacted.make("adopted by alchemy"),
               origins: [{ id: "origin", domainName: "example.com" }],
               defaultCacheBehavior: {
                 targetOriginId: "origin",

@@ -7,9 +7,10 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireDays } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -35,7 +36,7 @@ export interface MemoryProps {
   /**
    * A description of the memory.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * How long until short-term memory events expire (7-365 days), e.g.
    * `"30 days"` or `Duration.days(30)` (a bare number is milliseconds).
@@ -313,7 +314,7 @@ export const MemoryProvider = () =>
             const created = yield* control
               .createMemory({
                 name,
-                description: redactOptional(props.description),
+                description: props.description,
                 eventExpiryDuration,
                 encryptionKeyArn: props.encryptionKeyArn,
                 memoryExecutionRoleArn: props.memoryExecutionRoleArn,
@@ -342,15 +343,15 @@ export const MemoryProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (revealOptional(memory.description) ?? undefined) !==
-              (props.description ?? revealOptional(memory.description)) ||
+            (props.description !== undefined &&
+              !Equal.equals(memory.description, props.description)) ||
             memory.eventExpiryDuration !== eventExpiryDuration ||
             (memory.memoryExecutionRoleArn ?? undefined) !==
               (props.memoryExecutionRoleArn ?? memory.memoryExecutionRoleArn);
           if (drifted) {
             yield* control.updateMemory({
               memoryId: memory.id,
-              description: redactOptional(props.description),
+              description: props.description,
               eventExpiryDuration,
               memoryExecutionRoleArn: props.memoryExecutionRoleArn,
             });

@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { fromChatbotTags, inChatbotRegion, toChatbotTags } from "./internal.ts";
 
@@ -37,7 +37,7 @@ export interface SlackChannelConfigurationProps {
   /**
    * Name of the Slack channel. Informational only.
    */
-  slackChannelName?: string;
+  slackChannelName?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role that defines the permissions for running commands
    * from this channel (the channel role). Must trust
@@ -249,7 +249,7 @@ export const SlackChannelConfigurationProvider = () =>
               .createSlackChannelConfiguration({
                 SlackTeamId: news.slackTeamId,
                 SlackChannelId: news.slackChannelId,
-                SlackChannelName: redactOptional(news.slackChannelName),
+                SlackChannelName: news.slackChannelName,
                 ConfigurationName: configurationName,
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
@@ -282,7 +282,7 @@ export const SlackChannelConfigurationProvider = () =>
               .updateSlackChannelConfiguration({
                 ChatConfigurationArn: arn,
                 SlackChannelId: news.slackChannelId,
-                SlackChannelName: redactOptional(news.slackChannelName),
+                SlackChannelName: news.slackChannelName,
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
                 LoggingLevel: news.loggingLevel,

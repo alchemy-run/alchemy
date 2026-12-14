@@ -3,9 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { redactOptional } from "../internal/Sensitive.ts";
 
 export interface GlossaryTermProps {
   /**
@@ -22,11 +22,11 @@ export interface GlossaryTermProps {
    * The term, unique in its glossary. Changing it renames the term in place.
    * @default the resource's logical id
    */
-  name?: string;
+  name?: Redacted.Redacted<string>;
   /** A one-line definition, up to 1024 characters. */
-  shortDescription?: string;
+  shortDescription?: Redacted.Redacted<string>;
   /** The full definition, up to 4096 characters. Markdown is rendered. */
-  longDescription?: string;
+  longDescription?: Redacted.Redacted<string>;
   /** The ids of the terms this one is a kind of. */
   isA?: string[];
   /** The ids of the terms this one classifies. */
@@ -49,7 +49,7 @@ export interface GlossaryTerm extends Resource<
     /** The identifier of the glossary the term belongs to. */
     glossaryId: string;
     /** The term. */
-    name: string;
+    name: Redacted.Redacted<string>;
     /** `ENABLED` or `DISABLED`. */
     status: string;
   }
@@ -64,8 +64,8 @@ export interface GlossaryTerm extends Resource<
  * const overdrawn = yield* AWS.DataZone.GlossaryTerm("Overdrawn", {
  *   domainId: domain.domainId,
  *   glossaryId: glossary.glossaryId,
- *   shortDescription: "An account whose balance is below zero.",
- *   longDescription: "Account and (Balance some integer[< 0])",
+ *   shortDescription: Redacted.make("An account whose balance is below zero."),
+ *   longDescription: Redacted.make("Account and (Balance some integer[< 0])"),
  * });
  * ```
  *
@@ -106,19 +106,24 @@ export const GlossaryTermProvider = () =>
       });
 
       // The search index follows a write by a few seconds.
-      const findByName = Effect.fn(function* (domainId: string, glossaryId: string, name: string) {
+      const findByName = Effect.fn(function* (
+        domainId: string,
+        glossaryId: string,
+        name: Redacted.Redacted<string>,
+      ) {
         const found = yield* datazone
           .search({
             domainIdentifier: domainId,
             searchScope: "GLOSSARY_TERM",
-            searchText: name,
+            // The search API takes its text as a plain string.
+            searchText: Redacted.value(name),
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));
         return (found?.items ?? []).find(
           (item) =>
             item.glossaryTermItem?.glossaryId === glossaryId &&
-            Redacted.value(item.glossaryTermItem.name) === name,
+            Equal.equals(item.glossaryTermItem.name, name),
         )?.glossaryTermItem?.id;
       });
 
@@ -126,7 +131,7 @@ export const GlossaryTermProvider = () =>
         termId: term.id,
         domainId: term.domainId,
         glossaryId: term.glossaryId,
-        name: Redacted.value(term.name),
+        name: term.name,
         status: term.status,
       });
 
@@ -141,7 +146,8 @@ export const GlossaryTermProvider = () =>
           const glossaryId = output?.glossaryId ?? olds?.glossaryId;
           if (domainId === undefined || glossaryId === undefined) return undefined;
           const termId =
-            output?.termId ?? (yield* findByName(domainId, glossaryId, olds?.name ?? id));
+            output?.termId ??
+            (yield* findByName(domainId, glossaryId, olds?.name ?? Redacted.make(id)));
           if (termId === undefined) return undefined;
           const term = yield* getOrUndefined(domainId, termId);
           return term === undefined ? undefined : toAttributes(term);
@@ -159,7 +165,7 @@ export const GlossaryTermProvider = () =>
 
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const { domainId, glossaryId } = news;
-          const name = news.name ?? id;
+          const name = news.name ?? Redacted.make(id);
           const status = news.enabled === false ? "DISABLED" : "ENABLED";
           // DataZone takes no empty list: a relation with no terms is left out.
           const termRelations = {
@@ -181,9 +187,9 @@ export const GlossaryTermProvider = () =>
               .createGlossaryTerm({
                 domainIdentifier: domainId,
                 glossaryIdentifier: glossaryId,
-                name: Redacted.make(name),
-                shortDescription: redactOptional(news.shortDescription),
-                longDescription: redactOptional(news.longDescription),
+                name,
+                shortDescription: news.shortDescription,
+                longDescription: news.longDescription,
                 termRelations: Object.keys(termRelations).length > 0 ? termRelations : undefined,
                 status,
               })
@@ -202,16 +208,14 @@ export const GlossaryTermProvider = () =>
             term = created === undefined ? undefined : yield* getOrUndefined(domainId, created.id);
           }
           if (term === undefined) {
-            return yield* Effect.die(`The term ${name} could not be found after it was made.`);
+            return yield* Effect.die(`The term ${id} could not be found after it was made.`);
           }
 
           // Sync: what DataZone holds against what is asked for.
-          const text = (value: datazone.GetGlossaryTermOutput["shortDescription"]) =>
-            value === undefined ? undefined : Redacted.value(value);
           if (
-            Redacted.value(term.name) !== name ||
-            text(term.shortDescription) !== news.shortDescription ||
-            text(term.longDescription) !== news.longDescription ||
+            !Equal.equals(term.name, name) ||
+            !Equal.equals(term.shortDescription, news.shortDescription) ||
+            !Equal.equals(term.longDescription, news.longDescription) ||
             !same(term.termRelations?.isA, news.isA) ||
             !same(term.termRelations?.classifies, news.classifies) ||
             term.status !== status
@@ -220,10 +224,10 @@ export const GlossaryTermProvider = () =>
               domainIdentifier: domainId,
               glossaryIdentifier: glossaryId,
               identifier: term.id,
-              name: Redacted.make(name),
+              name,
               // An empty text takes a description away.
-              shortDescription: Redacted.make(news.shortDescription ?? ""),
-              longDescription: Redacted.make(news.longDescription ?? ""),
+              shortDescription: news.shortDescription ?? Redacted.make(""),
+              longDescription: news.longDescription ?? Redacted.make(""),
               termRelations,
               status,
             });

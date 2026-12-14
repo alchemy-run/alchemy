@@ -4,7 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
   ignoreNotFound,
@@ -15,14 +15,7 @@ import {
 import { createChildName, sameName } from "../ContainerService/Common.ts";
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
-import {
-  type ClusterRef,
-  isHostOwned,
-  parseClusterId,
-  redactMap,
-  revealMap,
-  sameSecrets,
-} from "./Common.ts";
+import { type ClusterRef, isHostOwned, parseClusterId, sameSecrets } from "./Common.ts";
 
 /** Where the extension's Helm release is installed. Set one of the two. */
 export interface ExtensionScope {
@@ -126,7 +119,7 @@ export interface ExtensionProps {
    * re-sent whenever their values change from the last deploy.
    * @default {}
    */
-  configurationProtectedSettings?: Record<string, string | Redacted.Redacted<string>>;
+  configurationProtectedSettings?: Record<string, Redacted.Redacted<string>>;
   /**
    * Give the extension resource a system-assigned identity (used by Arc
    * extensions). Changing it replaces the extension.
@@ -326,7 +319,7 @@ const updateDelta = (
     (olds === undefined ||
       !sameSecrets(news.configurationProtectedSettings, olds.configurationProtectedSettings))
   ) {
-    delta.configurationProtectedSettings = redactMap(news.configurationProtectedSettings);
+    delta.configurationProtectedSettings = news.configurationProtectedSettings;
   }
   return Object.keys(delta).length === 0 ? undefined : delta;
 };
@@ -415,7 +408,16 @@ export const ExtensionProvider = () =>
             scope: news.scope,
             configurationSettings: news.configurationSettings,
             // The SDK takes the create map as plain strings (the PATCH map is redacted).
-            configurationProtectedSettings: revealMap(news.configurationProtectedSettings),
+            // Create takes the protected settings as plain strings.
+            configurationProtectedSettings:
+              news.configurationProtectedSettings === undefined
+                ? undefined
+                : Object.fromEntries(
+                    Object.entries(news.configurationProtectedSettings).map(([key, value]) => [
+                      key,
+                      Redacted.value(value),
+                    ]),
+                  ),
           },
           identity: news.systemAssignedIdentity ? { type: "SystemAssigned" } : undefined,
           plan: news.plan,

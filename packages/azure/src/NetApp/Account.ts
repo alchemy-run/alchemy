@@ -17,7 +17,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -35,7 +34,7 @@ import {
 /** An Active Directory connection as the SDK takes it. */
 const activeDirectoryBody = (directory: NetAppActiveDirectory) => ({
   ...directory,
-  serverRootCACertificate: secret(directory.serverRootCACertificate),
+  serverRootCACertificate: directory.serverRootCACertificate,
 });
 
 export interface NetAppActiveDirectory {
@@ -64,7 +63,7 @@ export interface NetAppActiveDirectory {
   /** Name of the Active Directory machine account for Kerberos. */
   adName?: string;
   /** Base64 PEM root CA certificate for LDAP over TLS. */
-  serverRootCACertificate?: string;
+  serverRootCACertificate?: Redacted.Redacted<string>;
   /** Use AES encryption for SMB communication. */
   aesEncryption?: boolean;
   /** Require LDAP signing. */

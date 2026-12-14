@@ -13,7 +13,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -29,7 +28,7 @@ export interface EnvironmentStorageAzureFile {
   /** Storage account name. Changing it replaces the storage. */
   accountName: string;
   /** Storage account access key. Updated in place (e.g. key rotation). */
-  accountKey: string | Redacted.Redacted<string>;
+  accountKey: Redacted.Redacted<string>;
   /** File share name. Changing it replaces the storage. */
   shareName: string;
   /**
@@ -175,7 +174,7 @@ const toProperties = (props: EnvironmentStorageProps): app.ManagedEnvironmentSto
       ? undefined
       : {
           accountName: props.azureFile.accountName,
-          accountKey: secret(props.azureFile.accountKey),
+          accountKey: props.azureFile.accountKey,
           shareName: props.azureFile.shareName,
           accessMode: props.azureFile.accessMode ?? "ReadWrite",
         },

@@ -104,7 +104,7 @@ const baseInfra = Effect.gen(function* () {
   });
   const project = yield* Project("EnvTestProject", {
     domainId: domain.domainId,
-    description: "environment test project",
+    description: Redacted.make("environment test project"),
   });
   return { domain, config, project, provisioningRole, manageAccessRole, accountId, region };
 });

@@ -36,8 +36,9 @@ test.provider(
         expect(org.organizationArn.startsWith("arn:aws:organizations::")).toBe(true);
         expect(Array.isArray(org.availablePolicyTypes)).toBe(true);
         if (org.managementAccountEmail != null) {
-          expect(typeof org.managementAccountEmail).toBe("string");
-          expect(org.managementAccountEmail.length).toBeGreaterThan(0);
+          expect(
+            Redacted.value(org.managementAccountEmail ?? Redacted.make("")).length,
+          ).toBeGreaterThan(0);
         }
       }
 

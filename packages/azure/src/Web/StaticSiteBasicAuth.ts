@@ -4,13 +4,13 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal } from "./common.ts";
+import { lower } from "./common.ts";
 
 /** Which environments of a static site require the password. */
 export type StaticSiteBasicAuthMode =
@@ -28,7 +28,7 @@ export interface StaticSiteBasicAuthProps {
    * lowercase letters, a digit and a symbol). Either `password` or
    * `secretUrl` is required.
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /** Key Vault secret URL holding the password (instead of `password`). */
   secretUrl?: string;
   /**
@@ -168,7 +168,7 @@ export const StaticSiteBasicAuthProvider = () =>
       const { resourceGroup, staticSiteName } = news;
       const mode = news.applicableEnvironmentsMode ?? "AllEnvironments";
       const environments = news.environments ?? [];
-      const password = reveal(news.password);
+      const password = news.password;
       const get = getBasicAuth(subscriptionId, resourceGroup, staticSiteName);
 
       // Observe.
@@ -184,7 +184,7 @@ export const StaticSiteBasicAuthProvider = () =>
         !sameEnvironments(environments, observed.properties?.environments) ||
         lower(observed.properties?.secretState) !== lower(secretState) ||
         (news.secretUrl !== undefined && observed.properties?.secretUrl !== news.secretUrl) ||
-        password !== reveal(olds?.password);
+        !Equal.equals(password, olds?.password);
       if (drifted) {
         yield* web.StaticSitesCreateOrUpdateBasicAuth({
           subscriptionId,
@@ -192,7 +192,7 @@ export const StaticSiteBasicAuthProvider = () =>
           name: staticSiteName,
           basicAuthName: "default",
           properties: {
-            password: secret(news.password),
+            password: news.password,
             secretUrl: news.secretUrl,
             applicableEnvironmentsMode: mode,
             environments,

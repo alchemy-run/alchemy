@@ -76,7 +76,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Blueprint("TestBlueprint", {
             type: "DOCUMENT",
-            schema: invoiceSchema("The invoice number"),
+            schema: Redacted.make(invoiceSchema("The invoice number")),
             tags: { Environment: "test" },
           });
         }),
@@ -101,7 +101,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Blueprint("TestBlueprint", {
             type: "DOCUMENT",
-            schema: invoiceSchema("The unique invoice number on the header"),
+            schema: Redacted.make(invoiceSchema("The unique invoice number on the header")),
             tags: { Environment: "test" },
           });
         }),
@@ -128,25 +128,25 @@ test.provider(
       const first = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Blueprint("NamedBlueprint", {
-            blueprintName: "alchemy-test-blueprint-a",
+            blueprintName: Redacted.make("alchemy-test-blueprint-a"),
             type: "DOCUMENT",
-            schema: invoiceSchema("The invoice number"),
+            schema: Redacted.make(invoiceSchema("The invoice number")),
           });
         }),
       );
-      expect(first.blueprintName).toBe("alchemy-test-blueprint-a");
+      expect(Redacted.value(first.blueprintName)).toBe("alchemy-test-blueprint-a");
 
       // renaming triggers a replacement: new physical blueprint, old one gone
       const second = yield* stack.deploy(
         Effect.gen(function* () {
           return yield* Blueprint("NamedBlueprint", {
-            blueprintName: "alchemy-test-blueprint-b",
+            blueprintName: Redacted.make("alchemy-test-blueprint-b"),
             type: "DOCUMENT",
-            schema: invoiceSchema("The invoice number"),
+            schema: Redacted.make(invoiceSchema("The invoice number")),
           });
         }),
       );
-      expect(second.blueprintName).toBe("alchemy-test-blueprint-b");
+      expect(Redacted.value(second.blueprintName)).toBe("alchemy-test-blueprint-b");
       expect(second.blueprintArn).not.toBe(first.blueprintArn);
 
       yield* assertBlueprintDeleted(first.blueprintArn);

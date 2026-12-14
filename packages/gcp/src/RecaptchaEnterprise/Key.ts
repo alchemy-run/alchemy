@@ -6,8 +6,8 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -44,7 +44,7 @@ export type AppleDeveloperId = {
   /**
    * Input-only Apple DeviceCheck private key (`.p8` contents).
    */
-  privateKey?: string;
+  privateKey?: Redacted.Redacted<string>;
   /**
    * Apple team id (10 characters).
    */
@@ -410,7 +410,7 @@ const platformBody = (news: KeyProps, kind: KeyKind) => {
         ...settings,
         appleDeveloperId: settings.appleDeveloperId && {
           ...settings.appleDeveloperId,
-          privateKey: toRedactedOptional(settings.appleDeveloperId.privateKey),
+          privateKey: settings.appleDeveloperId.privateKey,
         },
       },
     };

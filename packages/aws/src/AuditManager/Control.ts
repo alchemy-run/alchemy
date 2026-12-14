@@ -1,13 +1,15 @@
 import * as auditmanager from "@distilled.cloud/aws/auditmanager";
 import { Unowned } from "alchemy/AdoptPolicy";
+import { deepEqual } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
 
@@ -66,7 +68,7 @@ export interface ControlMappingSourceProps {
   /**
    * Instructions shown to users when evidence collection fails.
    */
-  troubleshootingText?: string;
+  troubleshootingText?: Redacted.Redacted<string>;
 }
 
 export interface ControlProps {
@@ -78,19 +80,19 @@ export interface ControlProps {
   /**
    * A description of the control's purpose.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Steps for testing the control.
    */
-  testingInformation?: string;
+  testingInformation?: Redacted.Redacted<string>;
   /**
    * Title of the recommended action plan when the control isn't met.
    */
-  actionPlanTitle?: string;
+  actionPlanTitle?: Redacted.Redacted<string>;
   /**
    * Recommended actions when the control isn't met.
    */
-  actionPlanInstructions?: string;
+  actionPlanInstructions?: Redacted.Redacted<string>;
   /**
    * The data sources Audit Manager collects evidence from for this control.
    */
@@ -159,7 +161,7 @@ export interface ControlLookup {
  * import * as AWS from "@alchemy.run/aws";
  *
  * const control = yield* AWS.AuditManager.Control("AccessReview", {
- *   description: "Quarterly review of privileged access",
+ *   description: Redacted.make("Quarterly review of privileged access"),
  *   controlMappingSources: [{
  *     sourceName: "access-review-records",
  *     sourceSetUpOption: "Procedural_Controls_Mapping",
@@ -171,7 +173,7 @@ export interface ControlLookup {
  * **Example:** CloudTrail-Backed Control
  * ```typescript
  * const control = yield* AWS.AuditManager.Control("RootLoginMonitor", {
- *   description: "Detects console logins by the root user",
+ *   description: Redacted.make("Detects console logins by the root user"),
  *   controlMappingSources: [{
  *     sourceName: "root-console-logins",
  *     sourceSetUpOption: "System_Controls_Mapping",
@@ -240,7 +242,7 @@ const projectSource = (source: {
   sourceType?: auditmanager.SourceType | undefined;
   sourceKeyword?: ControlSourceKeyword | undefined;
   sourceFrequency?: auditmanager.SourceFrequency | undefined;
-  troubleshootingText?: string | undefined;
+  troubleshootingText?: Redacted.Redacted<string> | undefined;
 }) => ({
   sourceName: source.sourceName ?? "",
   sourceDescription: source.sourceDescription ?? "",
@@ -249,7 +251,7 @@ const projectSource = (source: {
   keywordInputType: source.sourceKeyword?.keywordInputType ?? "",
   keywordValue: source.sourceKeyword?.keywordValue ?? "",
   sourceFrequency: source.sourceFrequency ?? "",
-  troubleshootingText: source.troubleshootingText ?? "",
+  troubleshootingText: source.troubleshootingText,
 });
 
 export const ControlProvider = () =>
@@ -302,13 +304,13 @@ export const ControlProvider = () =>
           if (control === undefined) {
             const created = yield* auditmanager.createControl({
               name,
-              description: redactOptional(news.description),
-              testingInformation: redactOptional(news.testingInformation),
-              actionPlanTitle: redactOptional(news.actionPlanTitle),
-              actionPlanInstructions: redactOptional(news.actionPlanInstructions),
+              description: news.description,
+              testingInformation: news.testingInformation,
+              actionPlanTitle: news.actionPlanTitle,
+              actionPlanInstructions: news.actionPlanInstructions,
               controlMappingSources: news.controlMappingSources.map((source) => ({
                 ...source,
-                troubleshootingText: redactOptional(source.troubleshootingText),
+                troubleshootingText: source.troubleshootingText,
               })),
               tags: desiredTags,
             });
@@ -322,22 +324,15 @@ export const ControlProvider = () =>
           }
 
           // Sync — diff observed against desired; UpdateControl on drift.
-          const observedSources = (control.controlMappingSources ?? []).map((source) =>
-            projectSource({
-              ...source,
-              troubleshootingText: revealOptional(source.troubleshootingText),
-            }),
-          );
+          const observedSources = (control.controlMappingSources ?? []).map(projectSource);
           const desiredSources = news.controlMappingSources.map(projectSource);
           const drifted =
             (control.name ?? "") !== name ||
-            (revealOptional(control.description) ?? "") !== (news.description ?? "") ||
-            (revealOptional(control.testingInformation) ?? "") !==
-              (news.testingInformation ?? "") ||
-            (revealOptional(control.actionPlanTitle) ?? "") !== (news.actionPlanTitle ?? "") ||
-            (revealOptional(control.actionPlanInstructions) ?? "") !==
-              (news.actionPlanInstructions ?? "") ||
-            JSON.stringify(observedSources) !== JSON.stringify(desiredSources);
+            !Equal.equals(control.description, news.description) ||
+            !Equal.equals(control.testingInformation, news.testingInformation) ||
+            !Equal.equals(control.actionPlanTitle, news.actionPlanTitle) ||
+            !Equal.equals(control.actionPlanInstructions, news.actionPlanInstructions) ||
+            !deepEqual(observedSources, desiredSources);
           if (drifted) {
             // Reuse the server-assigned sourceId for sources whose name is
             // unchanged so AWS updates them in place instead of replacing.
@@ -350,13 +345,13 @@ export const ControlProvider = () =>
             const updated = yield* auditmanager.updateControl({
               controlId: control.id ?? "",
               name,
-              description: redactOptional(news.description),
-              testingInformation: redactOptional(news.testingInformation),
-              actionPlanTitle: redactOptional(news.actionPlanTitle),
-              actionPlanInstructions: redactOptional(news.actionPlanInstructions),
+              description: news.description,
+              testingInformation: news.testingInformation,
+              actionPlanTitle: news.actionPlanTitle,
+              actionPlanInstructions: news.actionPlanInstructions,
               controlMappingSources: news.controlMappingSources.map((source) => ({
                 ...source,
-                troubleshootingText: redactOptional(source.troubleshootingText),
+                troubleshootingText: source.troubleshootingText,
                 sourceId: observedByName.get(source.sourceName),
               })),
             });

@@ -64,7 +64,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Lexicon("TestLexicon", {
             lexiconName,
-            content: PLS_V1,
+            content: Redacted.make(PLS_V1),
           });
         }),
       );
@@ -88,7 +88,7 @@ test.provider(
         Effect.gen(function* () {
           return yield* Lexicon("TestLexicon", {
             lexiconName,
-            content: PLS_V2,
+            content: Redacted.make(PLS_V2),
           });
         }),
       );
@@ -111,7 +111,7 @@ test.provider(
 
       const deployed = yield* stack.deploy(
         Effect.gen(function* () {
-          return yield* Lexicon("GeneratedName", { content: PLS_V1 });
+          return yield* Lexicon("GeneratedName", { content: Redacted.make(PLS_V1) });
         }),
       );
       // Polly constrains names to [0-9A-Za-z]{1,20}.

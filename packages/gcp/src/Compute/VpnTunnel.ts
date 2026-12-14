@@ -114,7 +114,7 @@ export type VpnTunnelProps = {
    * the API never returns it. Immutable — changing it replaces the
    * tunnel.
    */
-  sharedSecret: string;
+  sharedSecret: Redacted.Redacted<string>;
   /**
    * IKE protocol version (`1` or `2`).
    * @default 2
@@ -442,7 +442,7 @@ const toInsertBody = (
 ): compute.VpnTunnel => {
   const body: compute.VpnTunnel = {
     name: vpnTunnelName,
-    sharedSecret: Redacted.make(news.sharedSecret),
+    sharedSecret: news.sharedSecret,
     ikeVersion: ikeVersionOf(news.ikeVersion),
     description: news.description,
   };

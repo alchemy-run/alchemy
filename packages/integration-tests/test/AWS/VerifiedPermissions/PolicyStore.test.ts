@@ -83,21 +83,21 @@ test.provider(
         Effect.gen(function* () {
           const store = yield* PolicyStore("Store", {
             validationMode,
-            description,
+            description: Redacted.make(description),
             deletionProtection: "DISABLED",
             tags: { Environment: "test" },
           });
           const schema = yield* Schema("Schema", {
             policyStoreId: store.policyStoreId,
-            cedarJson: cedarSchema,
+            cedarJson: Redacted.make(cedarSchema),
           });
           const policy = yield* Policy("AllowUser", {
             // depend on the schema so, under STRICT validation, the policy is
             // created after PutSchema — Cedar validates the statement against
             // the schema at CreatePolicy time
             policyStoreId: schema.policyStoreId,
-            statement,
-            description: policyDescription,
+            statement: Redacted.make(statement),
+            description: Redacted.make(policyDescription),
           });
           return { store, schema, policy };
         });

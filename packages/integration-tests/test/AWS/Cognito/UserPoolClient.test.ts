@@ -32,7 +32,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* cip.describeUserPoolClient({
         UserPoolId: outputs.pool.userPoolId,
-        ClientId: Redacted.make(outputs.client.clientId),
+        ClientId: outputs.client.clientId,
       });
       expect([...(created.UserPoolClient?.ExplicitAuthFlows ?? [])].sort()).toEqual([
         "ALLOW_REFRESH_TOKEN_AUTH",
@@ -53,11 +53,11 @@ test.provider(
           return { pool, client };
         }),
       );
-      expect(updated.client.clientId).toBe(outputs.client.clientId);
+      expect(Redacted.value(updated.client.clientId)).toBe(outputs.client.clientId);
 
       const afterUpdate = yield* cip.describeUserPoolClient({
         UserPoolId: outputs.pool.userPoolId,
-        ClientId: Redacted.make(outputs.client.clientId),
+        ClientId: outputs.client.clientId,
       });
       expect(afterUpdate.UserPoolClient?.AccessTokenValidity).toBe(30);
       expect(afterUpdate.UserPoolClient?.TokenValidityUnits?.AccessToken).toBe("minutes");
@@ -81,7 +81,7 @@ test.provider(
       const gone = yield* cip
         .describeUserPoolClient({
           UserPoolId: outputs.pool.userPoolId,
-          ClientId: Redacted.make(replaced.client.clientId),
+          ClientId: replaced.client.clientId,
         })
         .pipe(
           Effect.map(() => false),

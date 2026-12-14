@@ -154,7 +154,7 @@ export type AutonomousDatabaseProps = {
    * ADMIN user password. Create-only. Mutually exclusive with
    * `adminPasswordSecretVersion`.
    */
-  adminPassword?: string;
+  adminPassword?: Redacted.Redacted<string>;
   /**
    * Secret Manager version holding the ADMIN password
    * (`projects/{project}/secrets/{secret}/versions/{version}`).
@@ -438,7 +438,7 @@ const toCreateBody = (
   if (news.cidr !== undefined) body.cidr = news.cidr;
   if (news.odbNetwork !== undefined) body.odbNetwork = news.odbNetwork;
   if (news.odbSubnet !== undefined) body.odbSubnet = news.odbSubnet;
-  if (news.adminPassword !== undefined) body.adminPassword = Redacted.make(news.adminPassword);
+  if (news.adminPassword !== undefined) body.adminPassword = news.adminPassword;
   if (news.adminPasswordSecretVersion !== undefined) {
     body.adminPasswordSecretVersion = news.adminPasswordSecretVersion;
   }

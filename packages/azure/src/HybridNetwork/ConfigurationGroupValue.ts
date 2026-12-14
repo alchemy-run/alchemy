@@ -69,7 +69,7 @@ export interface ConfigurationGroupValueProps {
    * resource.
    * @default unset
    */
-  secretConfigurationValue?: string | Redacted.Redacted<string>;
+  secretConfigurationValue?: Redacted.Redacted<string>;
   /**
    * User tags. Alchemy ownership tags (`alchemy::stack`, `alchemy::stage`,
    * `alchemy::id`) are merged in automatically.
@@ -176,12 +176,8 @@ const getValue = (
     }),
   );
 
-const hashSecret = (value: string | Redacted.Redacted<string>) =>
-  Effect.sync(() =>
-    createHash("sha256")
-      .update(Redacted.isRedacted(value) ? Redacted.value(value) : value)
-      .digest("hex"),
-  );
+const hashSecret = (value: Redacted.Redacted<string>) =>
+  Effect.sync(() => createHash("sha256").update(Redacted.value(value)).digest("hex"));
 
 const typeOf = (props: { secretConfigurationValue?: unknown }): "Open" | "Secret" =>
   props.secretConfigurationValue !== undefined ? "Secret" : "Open";
@@ -314,9 +310,7 @@ export const ConfigurationGroupValueProvider = () =>
               ...(secret !== undefined
                 ? {
                     configurationType: "Secret" as const,
-                    secretConfigurationValue: Redacted.isRedacted(secret)
-                      ? secret
-                      : Redacted.make(secret),
+                    secretConfigurationValue: secret,
                   }
                 : {
                     configurationType: "Open" as const,

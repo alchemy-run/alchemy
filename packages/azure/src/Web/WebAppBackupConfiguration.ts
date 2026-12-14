@@ -4,13 +4,12 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, matchesDesired, reveal, siteWhere } from "./common.ts";
+import { lower, matchesDesired, siteWhere } from "./common.ts";
 
 /** How often and how long scheduled backups are kept. */
 export interface WebAppBackupSchedule {
@@ -41,7 +40,7 @@ export interface WebAppBackupDatabase {
   /** Name of a connection string of the app that points at the database. */
   connectionStringName?: string;
   /** Connection string of the database (instead of `connectionStringName`). */
-  connectionString?: string | Redacted.Redacted<string>;
+  connectionString?: Redacted.Redacted<string>;
 }
 
 export interface WebAppBackupConfigurationProps {
@@ -53,7 +52,7 @@ export interface WebAppBackupConfigurationProps {
    * SAS URL of the blob container backups are written to (needs read,
    * write, list and delete permissions).
    */
-  storageAccountUrl: string | Redacted.Redacted<string>;
+  storageAccountUrl: Redacted.Redacted<string>;
   /** Name prefix of the backup files. @default the app name */
   backupName?: string;
   /**
@@ -182,7 +181,8 @@ export const WebAppBackupConfigurationProvider = () =>
       const { subscriptionId } = yield* AzureEnvironment.current;
       yield* ensureRegistered(subscriptionId, "Microsoft.Web");
       const { resourceGroup, siteName } = news;
-      const storageAccountUrl = reveal(news.storageAccountUrl) ?? "";
+      // The API takes the SAS URL as a plain string.
+      const storageAccountUrl = Redacted.value(news.storageAccountUrl);
       const schedule = news.backupSchedule;
       const desired = {
         backupName: news.backupName,
@@ -199,7 +199,7 @@ export const WebAppBackupConfigurationProvider = () =>
         databaseType: db.databaseType,
         name: db.name,
         connectionStringName: db.connectionStringName,
-        connectionString: secret(db.connectionString),
+        connectionString: db.connectionString,
       }));
 
       // Observe.

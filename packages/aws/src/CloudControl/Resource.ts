@@ -6,7 +6,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface CloudControlResourceProps {
@@ -104,10 +103,9 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
 const parseProperties = (
   properties: Redacted.Redacted<string> | undefined,
 ): Record<string, unknown> => {
-  const raw = revealOptional(properties);
-  if (raw === undefined) return {};
+  if (properties === undefined) return {};
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(Redacted.value(properties));
     return parsed !== null && typeof parsed === "object" ? parsed : {};
   } catch {
     return {};

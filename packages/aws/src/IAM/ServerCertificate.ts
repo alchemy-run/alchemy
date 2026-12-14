@@ -8,7 +8,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./common.ts";
 
@@ -41,7 +40,7 @@ export interface ServerCertificateProps {
   /**
    * PEM-encoded private key. AWS never returns this after upload.
    */
-  privateKey: Redacted.Redacted<string> | string;
+  privateKey: Redacted.Redacted<string>;
   /**
    * Optional PEM-encoded certificate chain.
    */
@@ -216,7 +215,7 @@ export const ServerCertificateProvider = () =>
                 Path: news.path,
                 ServerCertificateName: name,
                 CertificateBody: news.certificateBody,
-                PrivateKey: asRedacted(news.privateKey),
+                PrivateKey: news.privateKey,
                 CertificateChain: news.certificateChain,
                 Tags: createTagsList(desiredTags),
               })

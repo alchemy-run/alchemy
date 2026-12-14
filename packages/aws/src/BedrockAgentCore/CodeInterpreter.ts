@@ -5,9 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { redactOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -29,7 +30,7 @@ export interface CodeInterpreterProps {
    * A description of the code interpreter. Changing it triggers a
    * replacement (the API has no update operation).
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The ARN of an IAM role sessions assume to access AWS resources (e.g. S3
    * buckets) from executed code. Changing it triggers a replacement.
@@ -225,7 +226,7 @@ export const CodeInterpreterProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            (oldProps.description ?? undefined) !== (newProps.description ?? undefined) ||
+            !Equal.equals(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "SANDBOX" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "SANDBOX" })
@@ -254,7 +255,7 @@ export const CodeInterpreterProvider = () =>
             const created = yield* control
               .createCodeInterpreter({
                 name,
-                description: redactOptional(props.description),
+                description: props.description,
                 executionRoleArn: props.executionRoleArn,
                 networkConfiguration: props.networkConfiguration ?? {
                   networkMode: "SANDBOX",

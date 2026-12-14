@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -29,14 +30,14 @@ export type LiveInputOutputProps = {
    * Immutable — Cloudflare's update endpoint only toggles `enabled`, so
    * changing the URL triggers a replacement.
    */
-  url: string;
+  url: Redacted.Redacted<string>;
   /**
    * The streamKey used to authenticate against the output's target.
    *
    * Immutable — Cloudflare's update endpoint only toggles `enabled`, so
    * changing the streamKey triggers a replacement.
    */
-  streamKey: string;
+  streamKey: Redacted.Redacted<string>;
   /**
    * When enabled, live video streamed to the associated live input is
    * sent to the output URL. When disabled, live video is not sent to the
@@ -63,11 +64,11 @@ export type LiveInputOutputAttributes = {
   /**
    * The URL the output restreams to.
    */
-  url: string;
+  url: Redacted.Redacted<string>;
   /**
    * The streamKey used to authenticate against the output's target.
    */
-  streamKey: string;
+  streamKey: Redacted.Redacted<string>;
   /**
    * Whether live video is sent to the output URL while streaming to the
    * associated live input.
@@ -100,7 +101,7 @@ export type LiveInputOutput = Resource<
  *
  * const youtube = yield* Cloudflare.Stream.LiveInputOutput("YouTube", {
  *   liveInputId: input.liveInputId,
- *   url: "rtmps://a.rtmps.youtube.com/live2",
+ *   url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
  *   streamKey: youtubeStreamKey,
  * });
  * ```
@@ -110,7 +111,7 @@ export type LiveInputOutput = Resource<
  * ```typescript
  * const youtube = yield* Cloudflare.Stream.LiveInputOutput("YouTube", {
  *   liveInputId: input.liveInputId,
- *   url: "rtmps://a.rtmps.youtube.com/live2",
+ *   url: Redacted.make("rtmps://a.rtmps.youtube.com/live2"),
  *   streamKey: youtubeStreamKey,
  *   enabled: false,
  * });
@@ -151,11 +152,11 @@ export const LiveInputOutputProvider = () =>
       }
       // The destination is immutable — only `enabled` can be updated.
       const oldUrl = output?.url ?? olds?.url;
-      if (oldUrl !== undefined && oldUrl !== news.url) {
+      if (oldUrl !== undefined && !Equal.equals(oldUrl, news.url)) {
         return { action: "replace" } as const;
       }
       const oldStreamKey = output?.streamKey ?? olds?.streamKey;
-      if (oldStreamKey !== undefined && oldStreamKey !== news.streamKey) {
+      if (oldStreamKey !== undefined && !Equal.equals(oldStreamKey, news.streamKey)) {
         return { action: "replace" } as const;
       }
       // `enabled` is mutable via PUT — default engine update logic.
@@ -190,8 +191,8 @@ export const LiveInputOutputProvider = () =>
         const created = yield* stream.createLiveInputOutput({
           accountId,
           liveInputIdentifier: liveInputId,
-          url: Redacted.make(news.url),
-          streamKey: Redacted.make(news.streamKey),
+          url: news.url,
+          streamKey: news.streamKey,
           enabled: news.enabled,
         });
         return toAttributes(created, accountId, liveInputId);
@@ -285,8 +286,7 @@ const toAttributes = (
   outputId: output.uid ?? "",
   liveInputId,
   accountId,
-  // The attributes are plain strings, so the SDK's redacted values are revealed.
-  url: output.url == null ? "" : Redacted.value(output.url),
-  streamKey: output.streamKey == null ? "" : Redacted.value(output.streamKey),
+  url: output.url ?? Redacted.make(""),
+  streamKey: output.streamKey ?? Redacted.make(""),
   enabled: output.enabled ?? true,
 });

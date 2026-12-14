@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -15,7 +16,7 @@ import {
 import { AzureEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { canonical, clusterOwnedByStage, lower, reveal } from "./Common.ts";
+import { canonical, clusterOwnedByStage, lower } from "./Common.ts";
 
 export type AzureMonitorSelectedConfigurations = hdinsight.AzureMonitorSelectedConfigurations;
 
@@ -179,8 +180,7 @@ export const AzureMonitorIntegrationProvider = () =>
 
       // Ensure + sync. The key is not observable: a key change is detected
       // against the previously applied props.
-      const keyChanged =
-        olds !== undefined && reveal(olds.primaryKey) !== Redacted.value(news.primaryKey);
+      const keyChanged = olds !== undefined && !Equal.equals(olds.primaryKey, news.primaryKey);
       if (observed === undefined || !matches(observed, news) || keyChanged) {
         yield* hdinsight.EnableExtensionAzureMonitor({
           subscriptionId,

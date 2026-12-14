@@ -1,21 +1,22 @@
 import * as avp from "@distilled.cloud/aws/verifiedpermissions";
-import { isResolved } from "alchemy/Diff";
+import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-
-const revealAll = (vs: readonly Redacted.Redacted<string>[] | undefined) =>
-  vs?.map((v) => Redacted.value(v));
-
-const redactAll = (vs: readonly string[] | undefined) => vs?.map((v) => Redacted.make(v));
 
 /** Sorted copy, with empty/absent arrays collapsing to `undefined`. */
 const sortedOrUndefined = (vs: readonly string[] | undefined) =>
   vs === undefined || vs.length === 0 ? undefined : [...vs].sort();
+
+/** {@link sortedOrUndefined} for sensitive values, ordered by their plain text. */
+const sortedRedactedOrUndefined = (vs: readonly Redacted.Redacted<string>[] | undefined) =>
+  vs === undefined || vs.length === 0
+    ? undefined
+    : [...vs].sort((a, b) => Redacted.value(a).localeCompare(Redacted.value(b)));
 
 /**
  * Identity-source configuration backed by an Amazon Cognito user pool.
@@ -30,12 +31,12 @@ export interface CognitoUserPoolConfiguration {
    * The user pool app client IDs to accept tokens from. When omitted, tokens
    * from any of the pool's app clients are accepted.
    */
-  clientIds?: string[];
+  clientIds?: Redacted.Redacted<string>[];
   /**
    * The Cedar entity type to map Cognito groups to (e.g.
    * `PhotoApp::UserGroup`). Enables group claims in policies.
    */
-  groupEntityType?: string;
+  groupEntityType?: Redacted.Redacted<string>;
 }
 
 /**
@@ -53,16 +54,16 @@ export interface OpenIdConnectConfiguration {
    * A prefix prepended to the user ID taken from the token, producing entity
    * IDs like `MyOIDCProvider|user-id`.
    */
-  entityIdPrefix?: string;
+  entityIdPrefix?: Redacted.Redacted<string>;
   /**
    * Map a token group claim onto a Cedar entity type so policies can match
    * on group membership.
    */
   groupConfiguration?: {
     /** The token claim that lists the user's groups, e.g. `groups`. */
-    groupClaim: string;
+    groupClaim: Redacted.Redacted<string>;
     /** The Cedar entity type groups map to, e.g. `PhotoApp::UserGroup`. */
-    groupEntityType: string;
+    groupEntityType: Redacted.Redacted<string>;
   };
   /**
    * Which token type the identity source consumes — exactly one of
@@ -77,7 +78,7 @@ export type OpenIdConnectTokenSelection =
       /** Consume OIDC access tokens. */
       accessTokenOnly: {
         /** The claim to derive the principal entity ID from. @default "sub" */
-        principalIdClaim?: string;
+        principalIdClaim?: Redacted.Redacted<string>;
         /** The `aud` values to accept tokens for. */
         audiences?: string[];
       };
@@ -88,9 +89,9 @@ export type OpenIdConnectTokenSelection =
       /** Consume OIDC identity (ID) tokens. */
       identityTokenOnly: {
         /** The claim to derive the principal entity ID from. @default "sub" */
-        principalIdClaim?: string;
+        principalIdClaim?: Redacted.Redacted<string>;
         /** The client IDs (`aud`) to accept tokens for. */
-        clientIds?: string[];
+        clientIds?: Redacted.Redacted<string>[];
       };
     };
 
@@ -119,7 +120,7 @@ export type IdentitySourceProps = IdentitySourceConfiguration & {
    * The Cedar entity type that tokens from this identity source map to, e.g.
    * `PhotoApp::User`. Mutable via `UpdateIdentitySource`.
    */
-  principalEntityType?: string;
+  principalEntityType?: Redacted.Redacted<string>;
 };
 
 export interface IdentitySource extends Resource<
@@ -165,7 +166,7 @@ export interface IdentitySourceLookup {
  *
  * yield* AWS.VerifiedPermissions.IdentitySource("Users", {
  *   policyStoreId: store.policyStoreId,
- *   principalEntityType: "PhotoApp::User",
+ *   principalEntityType: Redacted.make("PhotoApp::User"),
  *   cognito: {
  *     userPoolArn: userPool.userPoolArn,
  *   },
@@ -176,11 +177,11 @@ export interface IdentitySourceLookup {
  * ```typescript
  * yield* AWS.VerifiedPermissions.IdentitySource("Oidc", {
  *   policyStoreId: store.policyStoreId,
- *   principalEntityType: "PhotoApp::User",
+ *   principalEntityType: Redacted.make("PhotoApp::User"),
  *   openIdConnect: {
  *     issuer: "https://accounts.google.com",
  *     tokenSelection: {
- *       identityTokenOnly: { clientIds: ["my-oauth-client-id"] },
+ *       identityTokenOnly: { clientIds: [Redacted.make("my-oauth-client-id")] },
  *     },
  *   },
  * });
@@ -206,14 +207,14 @@ const toTokenSelection = (
   selection.accessTokenOnly !== undefined
     ? {
         accessTokenOnly: {
-          principalIdClaim: redactOptional(selection.accessTokenOnly.principalIdClaim),
+          principalIdClaim: selection.accessTokenOnly.principalIdClaim,
           audiences: selection.accessTokenOnly.audiences,
         },
       }
     : {
         identityTokenOnly: {
-          principalIdClaim: redactOptional(selection.identityTokenOnly.principalIdClaim),
-          clientIds: redactAll(selection.identityTokenOnly.clientIds),
+          principalIdClaim: selection.identityTokenOnly.principalIdClaim,
+          clientIds: selection.identityTokenOnly.clientIds,
         },
       };
 
@@ -223,21 +224,18 @@ const toConfiguration = (news: IdentitySourceProps): avp.Configuration =>
     ? {
         cognitoUserPoolConfiguration: {
           userPoolArn: news.cognito.userPoolArn,
-          clientIds: redactAll(news.cognito.clientIds),
+          clientIds: news.cognito.clientIds,
           groupConfiguration:
             news.cognito.groupEntityType === undefined
               ? undefined
-              : { groupEntityType: Redacted.make(news.cognito.groupEntityType) },
+              : { groupEntityType: news.cognito.groupEntityType },
         },
       }
     : {
         openIdConnectConfiguration: {
           issuer: news.openIdConnect.issuer,
-          entityIdPrefix: redactOptional(news.openIdConnect.entityIdPrefix),
-          groupConfiguration: news.openIdConnect.groupConfiguration && {
-            groupClaim: Redacted.make(news.openIdConnect.groupConfiguration.groupClaim),
-            groupEntityType: Redacted.make(news.openIdConnect.groupConfiguration.groupEntityType),
-          },
+          entityIdPrefix: news.openIdConnect.entityIdPrefix,
+          groupConfiguration: news.openIdConnect.groupConfiguration,
           tokenSelection: toTokenSelection(news.openIdConnect.tokenSelection),
         },
       };
@@ -255,8 +253,8 @@ const toObservedConfiguration = (
     return {
       cognito: {
         userPoolArn: cognito.userPoolArn,
-        clientIds: revealAll(cognito.clientIds),
-        groupEntityType: revealOptional(cognito.groupConfiguration?.groupEntityType),
+        clientIds: cognito.clientIds ? [...cognito.clientIds] : undefined,
+        groupEntityType: cognito.groupConfiguration?.groupEntityType,
       },
     };
   }
@@ -264,21 +262,19 @@ const toObservedConfiguration = (
   return {
     openIdConnect: {
       issuer: oidc.issuer,
-      entityIdPrefix: revealOptional(oidc.entityIdPrefix),
+      entityIdPrefix: oidc.entityIdPrefix,
       groupConfiguration:
         oidc.groupConfiguration === undefined
           ? undefined
           : {
-              groupClaim: Redacted.value(oidc.groupConfiguration.groupClaim),
-              groupEntityType: Redacted.value(oidc.groupConfiguration.groupEntityType),
+              groupClaim: oidc.groupConfiguration.groupClaim,
+              groupEntityType: oidc.groupConfiguration.groupEntityType,
             },
       tokenSelection:
         oidc.tokenSelection.accessTokenOnly !== undefined
           ? {
               accessTokenOnly: {
-                principalIdClaim: revealOptional(
-                  oidc.tokenSelection.accessTokenOnly.principalIdClaim,
-                ),
+                principalIdClaim: oidc.tokenSelection.accessTokenOnly.principalIdClaim,
                 audiences: oidc.tokenSelection.accessTokenOnly.audiences
                   ? [...oidc.tokenSelection.accessTokenOnly.audiences]
                   : undefined,
@@ -286,10 +282,10 @@ const toObservedConfiguration = (
             }
           : {
               identityTokenOnly: {
-                principalIdClaim: revealOptional(
-                  oidc.tokenSelection.identityTokenOnly.principalIdClaim,
-                ),
-                clientIds: revealAll(oidc.tokenSelection.identityTokenOnly.clientIds),
+                principalIdClaim: oidc.tokenSelection.identityTokenOnly.principalIdClaim,
+                clientIds: oidc.tokenSelection.identityTokenOnly.clientIds
+                  ? [...oidc.tokenSelection.identityTokenOnly.clientIds]
+                  : undefined,
               },
             },
     },
@@ -297,17 +293,17 @@ const toObservedConfiguration = (
 };
 
 /**
- * Canonicalize + serialize a configuration for drift comparison: arrays are
+ * Canonicalize a configuration for drift comparison with `deepEqual`: arrays are
  * sorted (empty ≡ absent) and AWS-filled defaults (`principalIdClaim: "sub"`)
  * are applied so an untouched deploy is a no-op.
  */
-const normalize = (config: IdentitySourceConfiguration): string => {
+const normalize = (config: IdentitySourceConfiguration) => {
   const canonical =
     config.cognito !== undefined
       ? {
           cognito: {
             userPoolArn: config.cognito.userPoolArn,
-            clientIds: sortedOrUndefined(config.cognito.clientIds),
+            clientIds: sortedRedactedOrUndefined(config.cognito.clientIds),
             groupEntityType: config.cognito.groupEntityType,
           },
         }
@@ -322,7 +318,7 @@ const normalize = (config: IdentitySourceConfiguration): string => {
                     accessTokenOnly: {
                       principalIdClaim:
                         config.openIdConnect.tokenSelection.accessTokenOnly.principalIdClaim ??
-                        "sub",
+                        Redacted.make("sub"),
                       audiences: sortedOrUndefined(
                         config.openIdConnect.tokenSelection.accessTokenOnly.audiences,
                       ),
@@ -332,15 +328,15 @@ const normalize = (config: IdentitySourceConfiguration): string => {
                     identityTokenOnly: {
                       principalIdClaim:
                         config.openIdConnect.tokenSelection.identityTokenOnly.principalIdClaim ??
-                        "sub",
-                      clientIds: sortedOrUndefined(
+                        Redacted.make("sub"),
+                      clientIds: sortedRedactedOrUndefined(
                         config.openIdConnect.tokenSelection.identityTokenOnly.clientIds,
                       ),
                     },
                   },
           },
         };
-  return JSON.stringify(canonical);
+  return canonical;
 };
 
 /** Desired props → the wire `UpdateConfiguration` union (same field shapes). */
@@ -403,7 +399,7 @@ export const IdentitySourceProvider = () =>
               .createIdentitySource({
                 policyStoreId: news.policyStoreId,
                 configuration: toConfiguration(news),
-                principalEntityType: redactOptional(news.principalEntityType),
+                principalEntityType: news.principalEntityType,
               })
               .pipe(
                 Effect.retry({
@@ -429,16 +425,15 @@ export const IdentitySourceProvider = () =>
           const observedConfiguration = toObservedConfiguration(existing.configuration);
           const observed =
             observedConfiguration === undefined ? undefined : normalize(observedConfiguration);
-          const observedPrincipalType = revealOptional(existing.principalEntityType);
           const principalDrift =
             news.principalEntityType !== undefined &&
-            observedPrincipalType !== news.principalEntityType;
-          if (desired !== observed || principalDrift) {
+            !Equal.equals(existing.principalEntityType, news.principalEntityType);
+          if (observed === undefined || !deepEqual(desired, observed) || principalDrift) {
             yield* avp.updateIdentitySource({
               policyStoreId: news.policyStoreId,
               identitySourceId: existing.identitySourceId,
               updateConfiguration: toUpdateConfiguration(news),
-              principalEntityType: redactOptional(news.principalEntityType),
+              principalEntityType: news.principalEntityType,
             });
           }
 

@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -50,7 +51,7 @@ export interface ManagedLoginBrandingProps {
    * client can have exactly one style. Changing this triggers a
    * replacement.
    */
-  clientId: string;
+  clientId: Redacted.Redacted<string>;
   /**
    * Apply Cognito's default branding instead of custom `settings` /
    * `assets`. This is what makes a fresh pool's managed login pages render
@@ -80,7 +81,7 @@ export interface ManagedLoginBranding extends Resource<
     /** The ID of the user pool the style belongs to. */
     userPoolId: string;
     /** The ID of the app client the style is assigned to. */
-    clientId: string;
+    clientId: Redacted.Redacted<string>;
   },
   never,
   Providers
@@ -203,11 +204,14 @@ export const ManagedLoginBrandingProvider = () =>
           );
       });
 
-      const describeByClient = Effect.fn(function* (userPoolId: string, clientId: string) {
+      const describeByClient = Effect.fn(function* (
+        userPoolId: string,
+        clientId: Redacted.Redacted<string>,
+      ) {
         return yield* cip
           .describeManagedLoginBrandingByClient({
             UserPoolId: userPoolId,
-            ClientId: Redacted.make(clientId),
+            ClientId: clientId,
           })
           .pipe(
             Effect.map((r) => r.ManagedLoginBranding),
@@ -244,7 +248,10 @@ export const ManagedLoginBrandingProvider = () =>
 
         diff: Effect.fn(function* ({ news, olds }) {
           if (!isResolved(news)) return undefined;
-          if (olds?.userPoolId !== news?.userPoolId || olds?.clientId !== news?.clientId) {
+          if (
+            olds?.userPoolId !== news?.userPoolId ||
+            !Equal.equals(olds?.clientId, news?.clientId)
+          ) {
             return { action: "replace" } as const;
           }
         }),
@@ -270,7 +277,7 @@ export const ManagedLoginBrandingProvider = () =>
             observed = yield* cip
               .createManagedLoginBranding({
                 UserPoolId: userPoolId,
-                ClientId: Redacted.make(clientId),
+                ClientId: clientId,
                 UseCognitoProvidedValues: useProvided,
                 Settings: news.settings,
                 Assets: toWireAssets(news.assets),

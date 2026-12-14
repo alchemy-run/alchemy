@@ -3,7 +3,6 @@ import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import type * as Redacted from "effect/Redacted";
 import { collectAll, orUndefinedIfNotFound, userTags } from "../Arm.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { secretChanged } from "./common.ts";
@@ -56,7 +55,7 @@ export interface VpnServerConfigurationProps {
    * RADIUS shared secret. Azure never returns it, so a change is detected
    * against the previous deploy's value.
    */
-  radiusServerSecret?: string | Redacted.Redacted<string>;
+  radiusServerSecret?: Redacted.Redacted<string>;
   /** Microsoft Entra ID settings (AAD authentication). */
   aad?: {
     /** Tenant URL, e.g. `https://login.microsoftonline.com/<tenant-id>`. */
@@ -159,7 +158,7 @@ export const VpnServerConfigurationProvider = () =>
           vpnClientRootCertificates: news.vpnClientRootCertificates ?? [],
           vpnClientRevokedCertificates: news.vpnClientRevokedCertificates ?? [],
           radiusServerAddress: news.radiusServerAddress,
-          radiusServerSecret: secret(news.radiusServerSecret),
+          radiusServerSecret: news.radiusServerSecret,
           aadAuthenticationParameters: news.aad && {
             aadTenant: news.aad.tenant,
             aadAudience: news.aad.audience,

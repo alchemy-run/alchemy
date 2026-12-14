@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -13,9 +14,8 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
-import { isMachineStackOwned, reveal, SCVMM_NAMESPACE, sameId } from "./Common.ts";
+import { isMachineStackOwned, SCVMM_NAMESPACE, sameId } from "./Common.ts";
 
 export interface GuestAgentProps {
   /**
@@ -34,7 +34,7 @@ export interface GuestAgentProps {
    * Changing it replaces the agent.
    * @default no credentials are sent
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * HTTPS proxy URL the agent uses to reach Azure. Changing it replaces the agent.
    * @default no proxy
@@ -161,7 +161,7 @@ export const GuestAgentProvider = () =>
         !sameId(news.machineId, output.machineId) ||
         (olds !== undefined &&
           (news.username !== olds.username ||
-            reveal(news.password) !== reveal(olds.password) ||
+            !Equal.equals(news.password, olds.password) ||
             news.httpsProxy !== olds.httpsProxy ||
             !sameId(news.privateLinkScopeResourceId, olds.privateLinkScopeResourceId)))
       ) {
@@ -199,7 +199,7 @@ export const GuestAgentProvider = () =>
             credentials:
               news.username === undefined || news.password === undefined
                 ? undefined
-                : { username: news.username, password: secret(news.password) },
+                : { username: news.username, password: news.password },
             httpProxyConfig:
               news.httpsProxy === undefined ? undefined : { httpsProxy: news.httpsProxy },
             privateLinkScopeResourceId: news.privateLinkScopeResourceId,

@@ -5,7 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
+import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import {
   encodeOwnershipLine,
@@ -38,7 +38,7 @@ export type InboundOidcSsoProfileRpConfig = {
   /** OAuth2 client id. */
   clientId?: string;
   /** OAuth2 client secret (input only). */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
 };
 
 export type InboundOidcSsoProfileProps = {
@@ -122,7 +122,7 @@ export class InboundOidcSsoProfileNotResolved extends Data.TaggedError(
 const toApiRpConfig = (
   rp: InboundOidcSsoProfileRpConfig | undefined,
 ): cloudidentity.OidcRpConfig | undefined =>
-  rp === undefined ? undefined : { ...rp, clientSecret: toRedactedOptional(rp.clientSecret) };
+  rp === undefined ? undefined : { ...rp, clientSecret: rp.clientSecret };
 
 const rpOf = (rp: cloudidentity.OidcRpConfig | undefined) => {
   if (rp === undefined) return undefined;

@@ -155,7 +155,7 @@ export interface TerminalWifiEnterprisePeap {
   /**
    * Password for the network. Never returned on read.
    */
-  password: string;
+  password: Redacted.Redacted<string>;
   /**
    * Stripe File id of a PEM containing the server certificate.
    */
@@ -183,7 +183,7 @@ export interface TerminalWifiEnterpriseTls {
   /**
    * Password for the private key file. Never returned on read.
    */
-  privateKeyFilePassword?: string;
+  privateKeyFilePassword?: Redacted.Redacted<string>;
 }
 
 /** WPA-Personal PSK credentials. */
@@ -195,7 +195,7 @@ export interface TerminalWifiPersonalPsk {
   /**
    * Password for the network. Never returned on read.
    */
-  password: string;
+  password: Redacted.Redacted<string>;
 }
 
 /** Reader Wi-Fi configuration. */
@@ -661,7 +661,7 @@ const toWireWifi = (wifi: TerminalWifi): CreateTerminalConfigurationRequestWifiC
         enterprise_eap_peap: {
           ssid: wifi.enterpriseEapPeap.ssid,
           username: wifi.enterpriseEapPeap.username,
-          password: Redacted.make(wifi.enterpriseEapPeap.password),
+          password: wifi.enterpriseEapPeap.password,
           ...(wifi.enterpriseEapPeap.caCertificateFile !== undefined
             ? { ca_certificate_file: wifi.enterpriseEapPeap.caCertificateFile }
             : {}),
@@ -679,9 +679,7 @@ const toWireWifi = (wifi: TerminalWifi): CreateTerminalConfigurationRequestWifiC
             : {}),
           ...(wifi.enterpriseEapTls.privateKeyFilePassword !== undefined
             ? {
-                private_key_file_password: Redacted.make(
-                  wifi.enterpriseEapTls.privateKeyFilePassword,
-                ),
+                private_key_file_password: wifi.enterpriseEapTls.privateKeyFilePassword,
               }
             : {}),
         },
@@ -691,7 +689,7 @@ const toWireWifi = (wifi: TerminalWifi): CreateTerminalConfigurationRequestWifiC
     ? {
         personal_psk: {
           ssid: wifi.personalPsk.ssid,
-          password: Redacted.make(wifi.personalPsk.password),
+          password: wifi.personalPsk.password,
         },
       }
     : {}),

@@ -7,9 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deadlineArnOf,
@@ -47,7 +48,7 @@ export interface QueueProps {
   /**
    * A description of the queue.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Action taken on jobs in the queue when its associated budget is
    * exhausted (`NONE`, `STOP_SCHEDULING_AND_COMPLETE_TASKS`,
@@ -322,7 +323,7 @@ export const QueueProvider = () =>
               deadline.createQueue({
                 farmId,
                 displayName,
-                description: redactOptional(news.description),
+                description: news.description,
                 defaultBudgetAction: news.defaultBudgetAction,
                 jobAttachmentSettings: news.jobAttachmentSettings,
                 roleArn: news.roleArn,
@@ -355,7 +356,7 @@ export const QueueProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (revealOptional(described.description) ?? "")) ||
+              !Equal.equals(news.description, described.description)) ||
             (news.defaultBudgetAction !== undefined &&
               news.defaultBudgetAction !== described.defaultBudgetAction) ||
             (news.roleArn !== undefined && news.roleArn !== described.roleArn) ||
@@ -372,7 +373,7 @@ export const QueueProvider = () =>
                 farmId,
                 queueId: state.attrs.queueId,
                 displayName,
-                description: redactOptional(news.description),
+                description: news.description,
                 defaultBudgetAction: news.defaultBudgetAction,
                 jobAttachmentSettings: news.jobAttachmentSettings,
                 roleArn: news.roleArn,

@@ -34,7 +34,7 @@ test.provider(
           });
           const project = yield* Project("TestProject", {
             domainId: domain.domainId,
-            description: "analytics project",
+            description: Redacted.make("analytics project"),
           });
           return {
             domainId: domain.domainId,
@@ -65,7 +65,7 @@ test.provider(
           });
           const project = yield* Project("TestProject", {
             domainId: domain.domainId,
-            description: "analytics project (updated)",
+            description: Redacted.make("analytics project (updated)"),
           });
           return { projectId: project.projectId };
         }),

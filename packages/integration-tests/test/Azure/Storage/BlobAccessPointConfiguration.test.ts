@@ -119,7 +119,7 @@ const program = (config?: {
           storageAccount: resources.account.storageAccountName,
           sourceType: "S3Compatible",
           endpoint: config.endpoint ?? endpoint,
-          accessKeyId,
+          accessKeyId: Redacted.make(accessKeyId),
           secretAccessKey: config.secretAccessKey,
           description: config.description,
           state: config.state,

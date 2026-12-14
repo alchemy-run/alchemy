@@ -5,11 +5,11 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { toRedacted } from "../internal/SdkSecret.ts";
 import { ALCHEMY_LABEL_PREFIX } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { recoverIfInstanceMissing, waitForSqlOperation } from "./operations.ts";
@@ -105,7 +105,7 @@ export type UserProps = {
    * types. Updating this value rotates the password. Accepts a
    * `Redacted` value (e.g. `Alchemy.Random`'s `text`).
    */
-  password?: string | Redacted.Redacted<string>;
+  password?: Redacted.Redacted<string>;
   /**
    * Authentication type (`BUILT_IN`, `CLOUD_IAM_USER`,
    * `CLOUD_IAM_SERVICE_ACCOUNT`, `CLOUD_IAM_GROUP`, …). Immutable —
@@ -415,9 +415,6 @@ const waitUntilGone = (
     }),
   );
 
-const passwordValue = (password: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(password) ? Redacted.value(password) : password;
-
 const toBody = (
   news: UserProps,
   userName: string,
@@ -435,8 +432,7 @@ const toBody = (
     project,
     host: news.host ?? current?.host,
     type,
-    password:
-      includePassword && news.password !== undefined ? toRedacted(news.password) : undefined,
+    password: includePassword && news.password !== undefined ? news.password : undefined,
     // Echoing the observed roles back is rejected ("Invalid request to
     // update database roles"); send roles only when they are declared.
     databaseRoles: news.databaseRoles,
@@ -597,8 +593,7 @@ export const UserProvider = () =>
         news.password !== undefined &&
         !inserted &&
         !isIamType(news.type ?? current.type) &&
-        (olds?.password === undefined ||
-          passwordValue(olds.password) !== passwordValue(news.password));
+        (olds?.password === undefined || !Equal.equals(olds.password, news.password));
       const rolesChanged =
         news.databaseRoles !== undefined &&
         rolesKey(current.databaseRoles) !== rolesKey(news.databaseRoles);

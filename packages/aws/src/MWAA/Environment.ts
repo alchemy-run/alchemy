@@ -8,10 +8,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import { asRedactedValues } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class MWAAEnvironmentNotReady extends Data.TaggedError("MWAAEnvironmentNotReady")<{
@@ -159,13 +159,12 @@ export interface EnvironmentProps {
    */
   endpointManagement?: string;
   /**
-   * Apache Airflow configuration overrides, keyed by
-   * `section.option`, e.g. `{ "core.default_task_retries": "3" }`. Values
-   * carrying secrets (SMTP passwords, connection URIs, …) may be passed as
-   * `Redacted.Redacted<string>` so they never appear in logs. Updateable in
-   * place.
+   * Apache Airflow configuration overrides, keyed by `section.option`, e.g.
+   * `{ "core.default_task_retries": Redacted.make("3") }`. MWAA marks every
+   * value sensitive (they can hold SMTP passwords and connection URIs), so
+   * each value is `Redacted`. Updateable in place.
    */
-  airflowConfigurationOptions?: Record<string, string | Redacted.Redacted<string>>;
+  airflowConfigurationOptions?: Record<string, Redacted.Redacted<string>>;
   /**
    * Relative path to the plugins `.zip` in the source bucket. Updateable in
    * place.
@@ -289,7 +288,7 @@ export interface EnvironmentLookup {
  *     taskLogs: { enabled: true, logLevel: "INFO" },
  *   },
  *   airflowConfigurationOptions: {
- *     "core.default_task_retries": "3",
+ *     "core.default_task_retries": Redacted.make("3"),
  *   },
  * });
  * ```
@@ -357,22 +356,17 @@ const sameStringSet = (a: string[], b: string[]): boolean => {
   return a.every((v) => setB.has(v));
 };
 
-const configValue = (v: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
-// Compare desired Airflow configuration options against the observed ones.
-// Both sides may carry Redacted values (the props by choice, the observed
-// options because distilled decodes them as SensitiveString) — unwrap for the
-// comparison only.
+// Compare desired Airflow configuration options against the observed ones,
+// value by value.
 const sameConfigOptions = (
-  a: Record<string, string | Redacted.Redacted<string>> | undefined,
-  b: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
+  a: Record<string, Redacted.Redacted<string>> | undefined,
+  b: { [key: string]: Redacted.Redacted<string> | undefined } | undefined,
 ): boolean => {
   const ea = Object.entries(a ?? {});
   const eb = Object.entries(b ?? {}).filter(([, v]) => v !== undefined);
   if (ea.length !== eb.length) return false;
   const bMap = b ?? {};
-  return ea.every(([k, v]) => configValue(bMap[k]) === configValue(v));
+  return ea.every(([k, v]) => Equal.equals(bMap[k], v));
 };
 
 /** The modules MWAA creates `airflow-{environment}-{module}` log groups for. */
@@ -535,7 +529,7 @@ export const EnvironmentProvider = () =>
                 WeeklyMaintenanceWindowStart: props.weeklyMaintenanceWindowStart,
                 KmsKey: props.kmsKey,
                 EndpointManagement: props.endpointManagement,
-                AirflowConfigurationOptions: asRedactedValues(props.airflowConfigurationOptions),
+                AirflowConfigurationOptions: props.airflowConfigurationOptions,
                 PluginsS3Path: props.pluginsS3Path,
                 PluginsS3ObjectVersion: props.pluginsS3ObjectVersion,
                 RequirementsS3Path: props.requirementsS3Path,
@@ -670,9 +664,7 @@ export const EnvironmentProvider = () =>
               observed.AirflowConfigurationOptions,
             )
           ) {
-            update.AirflowConfigurationOptions = asRedactedValues(
-              props.airflowConfigurationOptions,
-            );
+            update.AirflowConfigurationOptions = props.airflowConfigurationOptions;
             mutated = true;
           }
           if (

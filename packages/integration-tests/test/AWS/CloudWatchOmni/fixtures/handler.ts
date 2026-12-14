@@ -29,7 +29,7 @@ export default CloudWatchOmniTestFunction.make(
   Effect.gen(function* () {
     const lookup = yield* CloudWatchOmni.Lookup("BindingsLookup", {
       description: "alchemy cloudwatch omni bindings fixture",
-      body: LOOKUP_CSV,
+      body: Redacted.make(LOOKUP_CSV),
     });
 
     // Results log groups must be under /aws/cloudwatch/experiments/. The
@@ -79,7 +79,7 @@ export default CloudWatchOmniTestFunction.make(
       },
     });
     const experiment = yield* CloudWatchOmni.Experiment("BindingsExperiment", {
-      description: "alchemy cloudwatch omni bindings fixture",
+      description: Redacted.make("alchemy cloudwatch omni bindings fixture"),
       target: {
         serviceName: "alchemy-test-bindings-agent",
         environment: "test",

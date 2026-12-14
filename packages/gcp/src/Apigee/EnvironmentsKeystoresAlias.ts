@@ -81,7 +81,7 @@ export type EnvironmentsKeystoresAliasProps = {
   /**
    * Private key password when `format` is `keycertfile` or `pkcs12`.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * RSA key size for `selfsignedcert` (`1024`, `2048`, `4096`).
    * @default "2048"
@@ -398,7 +398,7 @@ export const EnvironmentsKeystoresAliasProvider = () =>
             format: news.format ?? DEFAULT_FORMAT,
             ignoreNewlineValidation: news.ignoreNewlineValidation,
             ignoreExpiryValidation: news.ignoreExpiryValidation,
-            _password: news.password === undefined ? undefined : Redacted.make(news.password),
+            _password: news.password,
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

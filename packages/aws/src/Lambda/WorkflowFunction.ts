@@ -28,7 +28,6 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import * as AWSBindings from "../AWSBindings.ts";
-import { revealOptional } from "../internal/Sensitive.ts";
 import { DurableStep, type DurableOperations } from "./Durable.ts";
 import {
   DurableFunction,
@@ -531,7 +530,8 @@ const makeCalls = (
         Lambda.getDurableExecution({ DurableExecutionArn: executionArn }).pipe(
           Effect.map((execution) => ({
             status: execution.Status,
-            result: revealOptional(execution.Result),
+            // The workflow engine decodes the result's JSON itself.
+            result: execution.Result === undefined ? undefined : Redacted.value(execution.Result),
           })),
         ),
       ),

@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { Table } from "../DynamoDB/Table.ts";
 import * as IAM from "../IAM/index.ts";
-import { redactOptional } from "../internal/Sensitive.ts";
 import type { Stream } from "../Kinesis/Stream.ts";
 import type { Function } from "../Lambda/Function.ts";
 import type { Queue } from "../SQS/Queue.ts";
@@ -46,7 +45,7 @@ export interface PipeTargetOptions {
   /**
    * A description of the pipe.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * The state the pipe should be in.
    * @default "RUNNING"
@@ -55,7 +54,7 @@ export interface PipeTargetOptions {
   /**
    * Input template applied to each record before delivery to the target.
    */
-  inputTemplate?: string;
+  inputTemplate?: Redacted.Redacted<string>;
 }
 
 export interface LambdaTargetOptions extends PipeTargetOptions {
@@ -70,17 +69,17 @@ export interface QueueTargetOptions extends PipeTargetOptions {
   /**
    * Message group ID for FIFO target queues.
    */
-  messageGroupId?: string;
+  messageGroupId?: Redacted.Redacted<string>;
   /**
    * Message deduplication ID for FIFO target queues.
    */
-  messageDeduplicationId?: string;
+  messageDeduplicationId?: Redacted.Redacted<string>;
 }
 
 interface PipeBuilderState {
   source: PipeSource;
   options: PipeSourceOptions;
-  filters: string[];
+  filters: Redacted.Redacted<string>[];
   enrichment?: {
     fn: Function;
     parameters?: pipes.PipeEnrichmentParameters;
@@ -96,7 +95,7 @@ interface PipeBuilderState {
  *
  * ```typescript
  * const pipe = yield* AWS.Pipes.from(queue, { batchSize: 1 })
- *   .filter(JSON.stringify({ body: { type: ["order.created"] } }))
+ *   .filter({ body: { type: ["order.created"] } })
  *   .toLambda(fn);
  * ```
  */
@@ -116,10 +115,11 @@ export const from = (source: PipeSource, options: PipeSourceOptions = {}): PipeB
 export interface PipeBuilder {
   /**
    * Add EventBridge event-pattern filters. Only source events matching at
-   * least one pattern reach the enrichment/target. Accepts pattern strings
-   * or plain objects (JSON-stringified).
+   * least one pattern reach the enrichment/target. Accepts patterns as
+   * `Redacted` JSON strings (the service marks them sensitive) or as plain
+   * objects, which are JSON-stringified.
    */
-  filter(...patterns: (string | Record<string, unknown>)[]): PipeBuilder;
+  filter(...patterns: (Redacted.Redacted<string> | Record<string, unknown>)[]): PipeBuilder;
   /**
    * Enrich each batch with a Lambda function before delivery to the
    * target. The synthesized role is granted `lambda:InvokeFunction` on the
@@ -135,13 +135,13 @@ export interface PipeBuilder {
 type MaterializedPipe = ReturnType<typeof materializePipe>;
 
 const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
-  filter: (...patterns: (string | Record<string, unknown>)[]) =>
+  filter: (...patterns: (Redacted.Redacted<string> | Record<string, unknown>)[]) =>
     makePipeBuilder({
       ...state,
       filters: [
         ...state.filters,
         ...patterns.map((pattern) =>
-          typeof pattern === "string" ? pattern : JSON.stringify(pattern),
+          Redacted.isRedacted(pattern) ? pattern : Redacted.make(JSON.stringify(pattern)),
         ),
       ],
     }),
@@ -162,7 +162,7 @@ const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
       ],
       fn.functionArn,
       {
-        InputTemplate: redactOptional(options.inputTemplate),
+        InputTemplate: options.inputTemplate,
         LambdaFunctionParameters: options.invocationType
           ? { InvocationType: options.invocationType }
           : undefined,
@@ -183,12 +183,12 @@ const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
       ],
       queue.queueArn,
       {
-        InputTemplate: redactOptional(options.inputTemplate),
+        InputTemplate: options.inputTemplate,
         SqsQueueParameters:
           options.messageGroupId !== undefined || options.messageDeduplicationId !== undefined
             ? {
-                MessageGroupId: redactOptional(options.messageGroupId),
-                MessageDeduplicationId: redactOptional(options.messageDeduplicationId),
+                MessageGroupId: options.messageGroupId,
+                MessageDeduplicationId: options.messageDeduplicationId,
               }
             : undefined,
       },
@@ -210,7 +210,7 @@ const sourceSpec = (state: PipeBuilderState): SourceSpec => {
     filters.length > 0
       ? {
           FilterCriteria: {
-            Filters: filters.map((pattern) => ({ Pattern: Redacted.make(pattern) })),
+            Filters: filters.map((pattern) => ({ Pattern: pattern })),
           },
         }
       : {};

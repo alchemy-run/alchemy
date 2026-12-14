@@ -40,7 +40,7 @@ export const AppDb = GCP.OracleDatabase.AutonomousDatabase("AppDb", {
   location,
   network: "default",
   cidr: "10.10.0.0/24",
-  adminPassword: "AlchemyTest1!",
+  adminPassword: Redacted.make("AlchemyTest1!"),
   displayName: "alchemy-bind-adb",
   labels: { env: "test" },
   licenseType: "LICENSE_INCLUDED",
@@ -140,7 +140,7 @@ export const Replicat = Effect.gen(function* () {
     oggData: {
       adminUsername: "oggadmin",
       deployment: "oggdeploy",
-      adminPassword: "AlchemyTest1!",
+      adminPassword: Redacted.make("AlchemyTest1!"),
     },
     labels: { env: "test" },
   });

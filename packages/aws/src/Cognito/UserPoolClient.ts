@@ -8,7 +8,6 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -135,8 +134,8 @@ export interface UserPoolClient extends Resource<
   "AWS.Cognito.UserPoolClient",
   UserPoolClientProps,
   {
-    /** The generated app client ID. */
-    clientId: string;
+    /** The generated app client ID (Cognito marks it sensitive). */
+    clientId: Redacted.Redacted<string>;
     /** The client secret; defined only when `generateSecret` is true. */
     clientSecret: Redacted.Redacted<string> | undefined;
     /** The name of the app client. */
@@ -158,7 +157,7 @@ export type UserPoolClientLookup =
       /** The user pool the client belongs to. */
       userPoolId: string;
       /** The client's id. */
-      clientId: string;
+      clientId: Redacted.Redacted<string>;
     }
   | {
       /** The user pool the client belongs to. */
@@ -320,11 +319,14 @@ export const UserPoolClientProvider = () =>
         return props.clientName ?? (yield* createPhysicalName({ id, maxLength: 128 }));
       });
 
-      const describeClient = Effect.fn(function* (userPoolId: string, clientId: string) {
+      const describeClient = Effect.fn(function* (
+        userPoolId: string,
+        clientId: Redacted.Redacted<string>,
+      ) {
         return yield* cip
           .describeUserPoolClient({
             UserPoolId: userPoolId,
-            ClientId: Redacted.make(clientId),
+            ClientId: clientId,
           })
           .pipe(
             Effect.map((r) => r.UserPoolClient),
@@ -347,18 +349,15 @@ export const UserPoolClientProvider = () =>
           .flatMap((page) => page.UserPoolClients ?? [])
           .find((client) => client.ClientName === clientName);
         if (match?.ClientId === undefined) return undefined;
-        return yield* describeClient(userPoolId, revealOptional(match.ClientId)!);
+        return yield* describeClient(userPoolId, match.ClientId);
       });
 
-      const attributesOf = (client: cip.UserPoolClientType) => {
-        const secret = revealOptional(client.ClientSecret);
-        return {
-          clientId: revealOptional(client.ClientId)!,
-          clientSecret: secret === undefined ? undefined : Redacted.make(secret),
-          clientName: client.ClientName!,
-          userPoolId: client.UserPoolId!,
-        };
-      };
+      const attributesOf = (client: cip.UserPoolClientType) => ({
+        clientId: client.ClientId!,
+        clientSecret: client.ClientSecret,
+        clientName: client.ClientName!,
+        userPoolId: client.UserPoolId!,
+      });
 
       return UserPoolClient.Provider.of({
         stables: ["clientId", "userPoolId"],
@@ -442,7 +441,7 @@ export const UserPoolClientProvider = () =>
           }
 
           const attrs = attributesOf(observed);
-          yield* session.note(attrs.clientId);
+          yield* session.note(attrs.clientName);
           return attrs;
         }),
 
@@ -450,7 +449,7 @@ export const UserPoolClientProvider = () =>
           yield* cip
             .deleteUserPoolClient({
               UserPoolId: output.userPoolId,
-              ClientId: Redacted.make(output.clientId),
+              ClientId: output.clientId,
             })
             .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
         }),

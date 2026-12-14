@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
-import { toRedactedOrUndefined } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type McpServerProps = {
@@ -26,7 +25,7 @@ export type McpServerProps = {
    * A bearer token the gateway sends to the server. A change replaces the
    * registration.
    */
-  apiKey?: string | Redacted.Redacted<string>;
+  apiKey?: Redacted.Redacted<string>;
   /** Tool slugs to enable; the gateway syncs the server's tool list. Updates in place. */
   enabledTools?: string[];
 };
@@ -109,7 +108,7 @@ export const McpServerProvider = () =>
       const observed = yield* observe(serverRef);
       let server: ApiMcpServer;
       if (Option.isNone(observed)) {
-        const apiKey = toRedactedOrUndefined(news.apiKey);
+        const apiKey = news.apiKey;
         const created = yield* DO.createMcpServer({
           serverRef,
           endpoint: news.endpoint,

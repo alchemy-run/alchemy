@@ -3,6 +3,7 @@ import { Domain, Glossary, GlossaryTerm, Project } from "@alchemy.run/aws/DataZo
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as datazone from "@distilled.cloud/aws/datazone";
+import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
@@ -40,19 +41,19 @@ test.provider(
           const glossary = yield* Glossary("Bank", {
             domainId: domain.domainId,
             projectId: project.projectId,
-            description: version.description,
+            description: Redacted.make(version.description),
           });
           const account = yield* GlossaryTerm("Account", {
             domainId: domain.domainId,
             glossaryId: glossary.glossaryId,
-            shortDescription: "Where a customer's money is kept.",
+            shortDescription: Redacted.make("Where a customer's money is kept."),
           });
           const overdrawn = yield* GlossaryTerm("Overdrawn", {
             domainId: domain.domainId,
             glossaryId: glossary.glossaryId,
-            name: version.overdrawn.name,
-            shortDescription: "An account whose balance is below zero.",
-            longDescription: version.overdrawn.long,
+            name: Redacted.make(version.overdrawn.name),
+            shortDescription: Redacted.make("An account whose balance is below zero."),
+            longDescription: Redacted.make(version.overdrawn.long),
             isA: [account.termId],
           });
           const savings = version.savings

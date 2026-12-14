@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   attributesToRecord,
@@ -53,7 +53,7 @@ export type DevelopersAppsKeyProps = {
    * omitted, a unique secret is generated. Immutable — changing it
    * replaces the key.
    */
-  consumerSecret?: string;
+  consumerSecret?: Redacted.Redacted<string>;
   /**
    * Scopes to apply to the key.
    */
@@ -89,7 +89,7 @@ export type DevelopersAppsKey = Resource<
     /** Consumer key. */
     consumerKey: string;
     /** Consumer secret. */
-    consumerSecret: string | undefined;
+    consumerSecret: Redacted.Redacted<string> | undefined;
     /** Parent developer email. */
     developer: string;
     /** Parent app name. */
@@ -170,14 +170,16 @@ const toKeyId = (id: string, explicit: string | undefined, existing?: string) =>
     return yield* createPhysicalName({ id, maxLength: 64, lowercase: true });
   });
 
-const toSecret = (id: string, explicit: string | undefined) =>
+const toSecret = (id: string, explicit: Redacted.Redacted<string> | undefined) =>
   Effect.gen(function* () {
     if (explicit !== undefined) return explicit;
-    return yield* createPhysicalName({
-      id: `${id}-secret`,
-      maxLength: 64,
-      lowercase: true,
-    });
+    return Redacted.make(
+      yield* createPhysicalName({
+        id: `${id}-secret`,
+        maxLength: 64,
+        lowercase: true,
+      }),
+    );
   });
 
 const productsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -192,7 +194,7 @@ const toAttrs = (
   return {
     name: resourceName(organization, developer, app, consumerKey),
     consumerKey,
-    consumerSecret: revealOptional(key.consumerSecret),
+    consumerSecret: key.consumerSecret,
     developer: developerEmailOf(developer),
     app: appNameOf(app),
     organization: orgIdOf(organization),
@@ -244,7 +246,7 @@ export const DevelopersAppsKeyProvider = () =>
       const secretChanged =
         previousSecret !== undefined &&
         news.consumerSecret !== undefined &&
-        news.consumerSecret !== previousSecret;
+        !Equal.equals(news.consumerSecret, previousSecret);
       const developerChanged =
         previousDeveloper !== undefined &&
         developerEmailOf(news.developer) !== developerEmailOf(previousDeveloper);
@@ -346,7 +348,7 @@ export const DevelopersAppsKeyProvider = () =>
         const created = yield* apigee
           .createOrganizationsDevelopersAppsKeys({
             consumerKey,
-            consumerSecret: Redacted.make(consumerSecret),
+            consumerSecret,
             expiresInSeconds: news.expiresInSeconds,
             attributes: recordToAttributes(attributes),
             parent,

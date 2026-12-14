@@ -114,7 +114,7 @@ test.provider.skipIf(!runLifecycle)(
           return yield* GCP.AppEngine.ApplicationsAuthorizedCertificate("FrontendTls", {
             displayName: "frontend",
             publicCertificate: CERT_A,
-            privateKey: KEY_A,
+            privateKey: Redacted.make(KEY_A),
           });
         }),
       );
@@ -139,7 +139,7 @@ test.provider.skipIf(!runLifecycle)(
             location: created.location,
             displayName: "frontend-prod",
             publicCertificate: CERT_B,
-            privateKey: KEY_B,
+            privateKey: Redacted.make(KEY_B),
           });
         }),
       );

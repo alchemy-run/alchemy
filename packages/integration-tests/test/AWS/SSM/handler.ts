@@ -25,7 +25,7 @@ export default SSMTestFunction.make(
   },
   Effect.gen(function* () {
     const stringParameter = yield* SSM.Parameter("TestStringParameter", {
-      value: "plain-config-value",
+      value: Redacted.make("plain-config-value"),
       tags: { Environment: "test" },
     });
     const secureParameter = yield* SSM.Parameter("TestSecureParameter", {
@@ -36,17 +36,17 @@ export default SSMTestFunction.make(
     // unlabel, history). Runtime writes drift the value; the next deploy
     // converges it back to "v1".
     const mutableParameter = yield* SSM.Parameter("TestMutableParameter", {
-      value: "v1",
+      value: Redacted.make("v1"),
     });
     // A hierarchical subtree for GetParametersByPath: the root parameter is
     // the bound subtree marker, the child lives under the root's name.
     const pathRoot = yield* SSM.Parameter("TestPathRoot", {
       name: "/alchemy-test/ssm-bindings/root",
-      value: "root-value",
+      value: Redacted.make("root-value"),
     });
     yield* SSM.Parameter("TestPathChild", {
       name: "/alchemy-test/ssm-bindings/root/child",
-      value: "child-value",
+      value: Redacted.make("child-value"),
     });
 
     // Event source: subscribe the host to Parameter Store change events. The

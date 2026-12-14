@@ -37,12 +37,12 @@ const program = (props: { second: boolean; tags: Record<string, string> }) =>
       ...(props.second
         ? {
             osType: "Linux",
-            imagePath: process.env.AZURE_TEST_HCI_IMAGE_URL!,
+            imagePath: Redacted.make(process.env.AZURE_TEST_HCI_IMAGE_URL!),
             hyperVGeneration: "V1",
           }
         : {
             osType: "Linux",
-            imagePath: process.env.AZURE_TEST_HCI_IMAGE_URL!,
+            imagePath: Redacted.make(process.env.AZURE_TEST_HCI_IMAGE_URL!),
             hyperVGeneration: "V2",
           }),
       tags: props.tags,

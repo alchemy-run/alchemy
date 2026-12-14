@@ -36,7 +36,8 @@ export const VerifyHttp = Layer.effect(
             machines.verifySecretKey({
               app_name: yield* appName,
               secret_name: yield* secretName,
-              plaintext: Redacted.make(bytesToBase64(request.plaintext)),
+              // The API takes the bytes base64-encoded.
+              plaintext: request.plaintext.pipe(Redacted.value, bytesToBase64, Redacted.make),
               signature: bytesToBase64(request.signature),
             }),
           );

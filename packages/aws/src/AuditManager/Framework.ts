@@ -6,8 +6,9 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
 
@@ -53,7 +54,7 @@ export interface FrameworkProps {
   /**
    * The compliance standard the framework relates to (e.g. `CIS`, `HIPAA`).
    */
-  complianceType?: string;
+  complianceType?: Redacted.Redacted<string>;
   /**
    * The control sets that make up the framework. At least one set with at
    * least one control is required.
@@ -245,7 +246,7 @@ export const FrameworkProvider = () =>
             const created = yield* auditmanager.createAssessmentFramework({
               name,
               description: news.description,
-              complianceType: redactOptional(news.complianceType),
+              complianceType: news.complianceType,
               controlSets: news.controlSets,
               tags: desiredTags,
             });
@@ -262,7 +263,7 @@ export const FrameworkProvider = () =>
           const drifted =
             (framework.name ?? "") !== name ||
             (framework.description ?? "") !== (news.description ?? "") ||
-            (revealOptional(framework.complianceType) ?? "") !== (news.complianceType ?? "") ||
+            !Equal.equals(framework.complianceType, news.complianceType) ||
             JSON.stringify(projectControlSets(framework.controlSets ?? [])) !==
               JSON.stringify(projectControlSets(news.controlSets));
           if (drifted) {
@@ -275,7 +276,7 @@ export const FrameworkProvider = () =>
               frameworkId: framework.id ?? "",
               name,
               description: news.description,
-              complianceType: redactOptional(news.complianceType),
+              complianceType: news.complianceType,
               controlSets: news.controlSets.map((set) => ({
                 id: observedByName.get(set.name),
                 name: set.name,

@@ -4,6 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -19,7 +21,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { reveal, secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -167,7 +168,7 @@ export interface FlowProps {
    * Passphrase for SRT streams (non-secret). Updated in place.
    * @default unset
    */
-  passphrase?: string;
+  passphrase?: Redacted.Redacted<string>;
   /**
    * Source IP addresses or CIDR ranges of the stream. Updated in place.
    * @default []
@@ -473,7 +474,7 @@ export const FlowProvider = () =>
             streamId: news.streamId,
             streamProtocol: news.streamProtocol,
             streamLatency: news.streamLatency,
-            passphrase: secret(news.passphrase),
+            passphrase: news.passphrase,
             sourceAddresses:
               news.sourceAddresses === undefined
                 ? undefined
@@ -518,8 +519,9 @@ export const FlowProvider = () =>
           ports: news.destinationEndpointPorts,
         });
       }
-      if (news.passphrase !== undefined && reveal(news.passphrase) !== reveal(props?.passphrase)) {
-        yield* adt.SetFlowPassphrase({ ...where, value: news.passphrase });
+      if (news.passphrase !== undefined && !Equal.equals(news.passphrase, props?.passphrase)) {
+        // The action takes the passphrase as a plain string.
+        yield* adt.SetFlowPassphrase({ ...where, value: Redacted.value(news.passphrase) });
       }
 
       // Sync status through the enable/disable actions.

@@ -50,7 +50,7 @@ export type ClustersUserProps = {
    * Password for `ALLOYDB_BUILT_IN` users. Write-only — never returned
    * by the API. Updating this value rotates the password.
    */
-  password?: string;
+  password?: Redacted.Redacted<string>;
   /**
    * PostgreSQL roles to grant (`alloydbsuperuser`, `pg_monitor`, …).
    */
@@ -319,7 +319,7 @@ const toBody = (
     body.databaseRoles = news.databaseRoles;
   }
   if (options?.includePassword !== false && news.password !== undefined && !isIamType(userType)) {
-    body.password = Redacted.make(news.password);
+    body.password = news.password;
   }
   if (options?.includeKeepExtraRoles === true && news.keepExtraRoles !== undefined) {
     body.keepExtraRoles = news.keepExtraRoles;

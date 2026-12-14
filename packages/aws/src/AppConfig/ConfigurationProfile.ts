@@ -22,7 +22,7 @@ export interface ConfigurationValidator {
    * For `JSON_SCHEMA`, the JSON Schema document. For `LAMBDA`, the ARN of the
    * validating Lambda function.
    */
-  content: string;
+  content: Redacted.Redacted<string>;
 }
 
 export interface ConfigurationProfileProps {
@@ -121,7 +121,7 @@ export interface ConfigurationProfileLookup {
  *   applicationId: app.applicationId,
  *   locationUri: "s3://my-bucket/config.json",
  *   retrievalRoleArn: role.roleArn,
- *   validators: [{ type: "JSON_SCHEMA", content: schemaJson }],
+ *   validators: [{ type: "JSON_SCHEMA", content: Redacted.make(schemaJson) }],
  * });
  * ```
  *
@@ -148,7 +148,7 @@ export const ConfigurationProfile = Resource<ConfigurationProfile>(
 const toWireValidators = (
   validators: ConfigurationValidator[] | undefined,
 ): appconfig.Validator[] | undefined =>
-  validators?.map((v) => ({ Type: v.type, Content: Redacted.make(v.content) }));
+  validators?.map((v) => ({ Type: v.type, Content: v.content }));
 
 export const ConfigurationProfileProvider = () =>
   Provider.effect(

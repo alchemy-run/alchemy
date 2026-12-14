@@ -9,10 +9,10 @@ import { toWireHours, toWireSeconds } from "alchemy/Util/Duration";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
-import { asRedacted, redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deadlineArnOf,
@@ -127,7 +127,7 @@ export interface FleetHostConfiguration {
   /**
    * The script body executed when a worker host starts.
    */
-  scriptBody: string | Redacted.Redacted<string>;
+  scriptBody: Redacted.Redacted<string>;
   /**
    * Maximum time the startup script may run before the worker is marked
    * unhealthy (wire: `scriptTimeoutSeconds`).
@@ -184,7 +184,7 @@ const toWireHostConfiguration = (
   const { scriptTimeout, scriptBody, ...rest } = config;
   return {
     ...rest,
-    scriptBody: asRedacted(scriptBody),
+    scriptBody,
     scriptTimeoutSeconds: toWireSeconds(scriptTimeout),
   };
 };
@@ -203,7 +203,7 @@ export interface FleetProps {
   /**
    * A description of the fleet.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * ARN of the IAM role fleet workers assume (trusted by
    * `credentials.deadline.amazonaws.com`).
@@ -547,7 +547,7 @@ export const FleetProvider = () =>
               .createFleet({
                 farmId,
                 displayName,
-                description: redactOptional(news.description),
+                description: news.description,
                 roleArn: news.roleArn,
                 minWorkerCount: news.minWorkerCount,
                 maxWorkerCount: news.maxWorkerCount,
@@ -565,7 +565,7 @@ export const FleetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (revealOptional(described.description) ?? "")) ||
+              !Equal.equals(news.description, described.description)) ||
             news.roleArn !== described.roleArn ||
             (news.minWorkerCount !== undefined &&
               news.minWorkerCount !== described.minWorkerCount) ||
@@ -578,7 +578,7 @@ export const FleetProvider = () =>
                   farmId,
                   fleetId: state.attrs.fleetId,
                   displayName,
-                  description: redactOptional(news.description),
+                  description: news.description,
                   roleArn: news.roleArn,
                   minWorkerCount: news.minWorkerCount,
                   maxWorkerCount: news.maxWorkerCount,

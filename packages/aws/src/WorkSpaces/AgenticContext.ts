@@ -6,9 +6,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createTagsList } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Equal from "effect/Equal";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { asRedactedOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   desiredTagsOf,
@@ -17,7 +17,6 @@ import {
   regionOf,
   resolveNameConflict,
   retryWhileInUse,
-  sameBody,
   syncTags,
 } from "./internal.ts";
 
@@ -56,7 +55,7 @@ export interface AgenticContextProps {
    * `name` and `description` front matter, which the agent reads to decide
    * when the skill applies. Changing it replaces the context.
    */
-  body?: string | Redacted.Redacted<string>;
+  body?: Redacted.Redacted<string>;
 
   /**
    * AWS region to create the context in. Defaults to the stack's region. Agentic
@@ -107,7 +106,7 @@ export interface AgenticContext extends Resource<
  * const steering = yield* WorkSpaces.AgenticContext("Conventions", {
  *   contextType: "STEERING",
  *   targetFilePath: "conventions.md",
- *   body: "# Conventions\n\nRun the tests before you commit.",
+ *   body: Redacted.make("# Conventions\n\nRun the tests before you commit."),
  * });
  * ```
  *
@@ -117,15 +116,17 @@ export interface AgenticContext extends Resource<
  *   contextType: "SKILL",
  *   description: "How to cut a release",
  *   targetFilePath: "release-skill.md",
- *   body: [
- *     "---",
- *     "name: release",
- *     "description: Cut a release. Use when the user asks to ship a version.",
- *     "---",
- *     "# Release",
- *     "1. Bump the version.",
- *     "2. Tag the commit.",
- *   ].join("\n"),
+ *   body: Redacted.make(
+ *     [
+ *       "---",
+ *       "name: release",
+ *       "description: Cut a release. Use when the user asks to ship a version.",
+ *       "---",
+ *       "# Release",
+ *       "1. Bump the version.",
+ *       "2. Tag the commit.",
+ *     ].join("\n"),
+ *   ),
  * });
  * ```
  *
@@ -218,7 +219,7 @@ export const AgenticContextProvider = () =>
             news.description !== olds.description ||
             news.contextType !== olds.contextType ||
             news.targetFilePath !== olds.targetFilePath ||
-            !sameBody(news.body, olds.body)
+            !Equal.equals(news.body, olds.body)
           ) {
             return news.name !== undefined && news.name === olds.name
               ? ({ action: "replace", deleteFirst: true } as const)
@@ -247,7 +248,7 @@ export const AgenticContextProvider = () =>
                     Description: news.description,
                     ContextType: news.contextType,
                     TargetFilePath: news.targetFilePath,
-                    ContextBody: asRedactedOptional(news.body),
+                    ContextBody: news.body,
                     Tags: createTagsList(desiredTags),
                   })
                   .pipe(

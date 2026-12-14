@@ -7,11 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -34,7 +34,7 @@ export type CertificateSelfManaged = {
   /** PEM-encoded certificate chain. Leaf first, then intermediates. Input-only. */
   pemCertificate?: string;
   /** PEM-encoded private key of the leaf certificate. Input-only. */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
 };
 
 export type CertificateManaged = {
@@ -114,7 +114,7 @@ export type CertificateProps = {
    * PEM private key for a self-managed certificate. Input-only. Changing
    * it replaces the certificate.
    */
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   /**
    * Nested self-managed payload. Top-level `pemCertificate` /
    * `pemPrivateKey` take precedence when both are set.
@@ -349,7 +349,7 @@ const toId = (id: string, certificateId: string | undefined, existing?: string) 
 
 const selfManagedOf = (props: {
   pemCertificate?: string;
-  pemPrivateKey?: string;
+  pemPrivateKey?: Redacted.Redacted<string>;
   selfManaged?: CertificateSelfManaged;
 }): CertificateSelfManaged => ({
   pemCertificate: props.pemCertificate ?? props.selfManaged?.pemCertificate,
@@ -362,7 +362,7 @@ const typeOf = (
     managed?: CertificateManaged;
     managedIdentity?: CertificateManagedIdentity;
     pemCertificate?: string;
-    pemPrivateKey?: string;
+    pemPrivateKey?: Redacted.Redacted<string>;
     selfManaged?: CertificateSelfManaged;
   },
   fallback: CertificateType = "SELF_MANAGED",
@@ -411,7 +411,9 @@ const pemDiffers = (next: CertificateSelfManaged, previous: CertificateSelfManag
   if (
     next.pemPrivateKey !== undefined &&
     previous.pemPrivateKey !== undefined &&
-    normalizePem(next.pemPrivateKey) !== normalizePem(previous.pemPrivateKey)
+    // PEM text compares after normalizing line endings.
+    next.pemPrivateKey.pipe(Redacted.value, normalizePem) !==
+      previous.pemPrivateKey.pipe(Redacted.value, normalizePem)
   ) {
     return true;
   }
@@ -522,7 +524,7 @@ const toCreateBody = (
   const material = selfManagedOf(news);
   body.selfManaged = {
     pemCertificate: material.pemCertificate,
-    pemPrivateKey: toRedactedOptional(material.pemPrivateKey),
+    pemPrivateKey: material.pemPrivateKey,
   };
   return body;
 };

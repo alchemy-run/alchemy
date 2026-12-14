@@ -41,7 +41,9 @@ export default BedrockTestFunction.make(
     // snapshots the prepared DRAFT into version 1 on create.
     const agent = yield* Bedrock.Agent("BindingsTestAgent", {
       foundationModel: MODEL,
-      instruction: "You are a helpful assistant. Answer every question with one short sentence.",
+      instruction: Redacted.make(
+        "You are a helpful assistant. Answer every question with one short sentence.",
+      ),
       // Long-term memory so GetAgentMemory / DeleteAgentMemory are callable.
       memoryConfiguration: {
         enabledMemoryTypes: ["SESSION_SUMMARY"],

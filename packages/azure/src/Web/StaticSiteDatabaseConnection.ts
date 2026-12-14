@@ -4,13 +4,13 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
-import { lower, reveal, sameLocation } from "./common.ts";
+import { lower, sameLocation } from "./common.ts";
 
 export interface StaticSiteDatabaseConnectionProps {
   /** Resource group of the static site. Changing it replaces the connection. */
@@ -38,7 +38,7 @@ export interface StaticSiteDatabaseConnectionProps {
    */
   connectionIdentity?: string;
   /** Connection string of the database (when no identity is used). */
-  connectionString?: string | Redacted.Redacted<string>;
+  connectionString?: Redacted.Redacted<string>;
 }
 
 export interface StaticSiteDatabaseConnection extends Resource<
@@ -185,7 +185,7 @@ export const StaticSiteDatabaseConnectionProvider = () =>
       yield* ensureRegistered(subscriptionId, "Microsoft.Web");
       const { resourceGroup, staticSiteName } = news;
       const name = news.name ?? "default";
-      const connectionString = reveal(news.connectionString);
+      const connectionString = news.connectionString;
       const where = {
         subscriptionId,
         resourceGroupName: resourceGroup,
@@ -206,19 +206,19 @@ export const StaticSiteDatabaseConnectionProvider = () =>
             resourceId: news.resourceId,
             region: news.region,
             connectionIdentity: news.connectionIdentity,
-            connectionString: secret(news.connectionString),
+            connectionString: news.connectionString,
           },
         });
       } else if (
         lower(observed.properties?.connectionIdentity) !== lower(news.connectionIdentity) ||
         (connectionString !== undefined &&
-          connectionString !== reveal(observed.properties?.connectionString))
+          !Equal.equals(connectionString, observed.properties?.connectionString))
       ) {
         yield* web.UpdateStaticSiteDatabaseConnection({
           ...where,
           properties: {
             connectionIdentity: news.connectionIdentity,
-            connectionString: secret(news.connectionString),
+            connectionString: news.connectionString,
           },
         });
       }

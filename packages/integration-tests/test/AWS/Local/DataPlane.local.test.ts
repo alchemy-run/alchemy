@@ -79,7 +79,7 @@ test.provider(
             secretString: Redacted.make("local-secret-value"),
           });
           const parameter = yield* AWS.SSM.Parameter("DataParameter", {
-            value: "local-parameter-value",
+            value: Redacted.make("local-parameter-value"),
           });
           const role = yield* AWS.IAM.Role("DataRole", {
             assumeRolePolicyDocument: assumeRolePolicy,
@@ -265,10 +265,10 @@ test.provider(
       const outputs = yield* stack.deploy(
         Effect.gen(function* () {
           const localParam = yield* AWS.SSM.Parameter("MixedLocalParam", {
-            value: "local-value",
+            value: Redacted.make("local-value"),
           });
           const liveParam = yield* AWS.SSM.Parameter("MixedLiveParam", {
-            value: "live-value",
+            value: Redacted.make("live-value"),
           }).pipe(Alchemy.remote());
           return { localParam, liveParam };
         }),

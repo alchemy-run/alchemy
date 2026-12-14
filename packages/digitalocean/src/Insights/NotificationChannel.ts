@@ -4,10 +4,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
-import { toRedacted } from "../internal/redacted.ts";
 import type { Providers } from "../Providers.ts";
 
 export type NotificationChannelProps = {
@@ -24,14 +24,14 @@ export type NotificationChannelProps = {
     }
   | {
       /** Post alerts to a Slack channel through an incoming webhook. */
-      slack: { channel: string; webhookUrl: string | Redacted.Redacted<string> };
+      slack: { channel: string; webhookUrl: Redacted.Redacted<string> };
     }
   | {
       /** POST alerts as JSON to a URL. */
       webhook: {
         url: string;
         /** Sent as `Authorization: Bearer <token>`. */
-        bearerToken?: string | Redacted.Redacted<string>;
+        bearerToken?: Redacted.Redacted<string>;
         /** Extra request headers. */
         headers?: Record<string, string>;
       };
@@ -91,14 +91,11 @@ const physicalName = (id: string) => createPhysicalName({ id, lowercase: true, m
 const kindOf = (props: NotificationChannelProps) =>
   "email" in props ? "email" : "slack" in props ? "slack" : "webhook";
 
-const plain = (value: string | Redacted.Redacted<string>) =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const wireOf = (props: NotificationChannelProps) =>
   "email" in props
     ? { email: props.email }
     : "slack" in props
-      ? { slack: { channel: props.slack.channel, webhook_url: toRedacted(props.slack.webhookUrl) } }
+      ? { slack: { channel: props.slack.channel, webhook_url: props.slack.webhookUrl } }
       : {
           webhook: {
             url: props.webhook.url,
@@ -106,7 +103,7 @@ const wireOf = (props: NotificationChannelProps) =>
             bearer_token:
               props.webhook.bearerToken === undefined
                 ? undefined
-                : { token: toRedacted(props.webhook.bearerToken) },
+                : { token: props.webhook.bearerToken },
           },
         };
 
@@ -115,9 +112,9 @@ const secretOf = (props: NotificationChannelProps | undefined) =>
   props === undefined
     ? undefined
     : "slack" in props
-      ? plain(props.slack.webhookUrl)
+      ? props.slack.webhookUrl
       : "webhook" in props && props.webhook.bearerToken !== undefined
-        ? plain(props.webhook.bearerToken)
+        ? props.webhook.bearerToken
         : undefined;
 
 const toAttrs = (channel: ApiChannel): NotificationChannelAttributes => ({
@@ -168,7 +165,7 @@ export const NotificationChannelProvider = () =>
         });
         return toAttrs(notification_channel);
       }
-      if (inSync(observed.value, name, news) && secretOf(olds) === secretOf(news)) {
+      if (inSync(observed.value, name, news) && Equal.equals(secretOf(olds), secretOf(news))) {
         return toAttrs(observed.value);
       }
       const { notification_channel } = yield* DO.updateInsightNotificationChannel({

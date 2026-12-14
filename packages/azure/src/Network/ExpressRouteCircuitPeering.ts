@@ -4,7 +4,6 @@ import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { orUndefinedIfNotFound } from "../Arm.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import { ref, secretChanged, waitNetworkProvisionedSlow } from "./common.ts";
@@ -61,7 +60,7 @@ export interface ExpressRouteCircuitPeeringProps {
    * BGP MD5 key. Azure never returns it, so a change is detected against
    * the previous deploy's value.
    */
-  sharedKey?: string | Redacted.Redacted<string>;
+  sharedKey?: Redacted.Redacted<string>;
   /**
    * Whether the peering is on.
    * @default "Enabled"
@@ -186,7 +185,7 @@ export const ExpressRouteCircuitPeeringProvider = () => {
         primaryPeerAddressPrefix: news.primaryPeerAddressPrefix,
         secondaryPeerAddressPrefix: news.secondaryPeerAddressPrefix,
         vlanId: news.vlanId,
-        sharedKey: secret(news.sharedKey),
+        sharedKey: news.sharedKey,
         microsoftPeeringConfig: microsoftConfig(news.microsoftPeering),
         routeFilter: ref(news.routeFilterId),
         ipv6PeeringConfig: news.ipv6 && {

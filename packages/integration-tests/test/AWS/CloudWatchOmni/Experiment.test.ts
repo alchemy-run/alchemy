@@ -99,7 +99,7 @@ const program = (props: {
   Effect.gen(function* () {
     const { results, role } = yield* prerequisites(props.stage);
     const experiment = yield* Experiment("Agent", {
-      description: props.description,
+      description: Redacted.make(props.description),
       target: {
         serviceName: "alchemy-test-agent",
         environment: props.environment,

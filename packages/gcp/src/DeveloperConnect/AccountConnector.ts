@@ -5,10 +5,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import type { ServiceDirectoryConfig } from "./Connection.ts";
@@ -37,7 +37,7 @@ export type CustomOAuthConfig = {
    * Client secret of the OAuth application. Input only — not returned
    * on read.
    */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /**
    * Service Directory config for a private OAuth host.
    */
@@ -292,7 +292,7 @@ const toCustomOauth = (
 ): developerconnect.CustomOAuthConfig | undefined => {
   if (config === undefined) return undefined;
   return compact({
-    clientSecret: toRedactedOptional(config.clientSecret),
+    clientSecret: config.clientSecret,
     serviceDirectoryConfig: toServiceDirectory(config.serviceDirectoryConfig),
     scmProvider: config.scmProvider,
     hostUri: config.hostUri,

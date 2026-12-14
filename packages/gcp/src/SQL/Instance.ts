@@ -8,11 +8,11 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
 import { inLookupProject } from "../internal/Lookup.ts";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -294,7 +294,7 @@ export type InstanceProps = {
    * Initial root password. Create-only. Required to connect to
    * PostgreSQL.
    */
-  rootPassword?: string;
+  rootPassword?: Redacted.Redacted<string>;
 };
 
 export type Instance = Resource<
@@ -913,7 +913,7 @@ const insertBody = (
     name: instanceName,
     region,
     databaseVersion: version,
-    rootPassword: toRedactedOptional(news.rootPassword),
+    rootPassword: news.rootPassword,
     settings: {
       tier: normalizeTier(news.tier),
       edition: normalizeEdition(news.edition),

@@ -5,9 +5,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
-import { revealOptional, toRedactedOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectionParent,
@@ -55,7 +55,7 @@ export type WebhookOAuthConfig = {
   /** OAuth client id. */
   clientId?: string;
   /** OAuth client secret. Prefer `secretVersionForClientSecret`. */
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   /** Secret Manager version holding the client secret. */
   secretVersionForClientSecret?: string;
   /** OAuth scopes. */
@@ -239,7 +239,7 @@ const genericOf = (
       ? {
           tokenEndpoint: service.oauthConfig.tokenEndpoint,
           clientId: service.oauthConfig.clientId,
-          clientSecret: revealOptional(service.oauthConfig.clientSecret),
+          clientSecret: service.oauthConfig.clientSecret,
           secretVersionForClientSecret: service.oauthConfig.secretVersionForClientSecret,
           scopes: service.oauthConfig.scopes ? [...service.oauthConfig.scopes] : undefined,
         }
@@ -266,7 +266,7 @@ const toApiGeneric = (
             ? undefined
             : {
                 ...service.oauthConfig,
-                clientSecret: toRedactedOptional(service.oauthConfig.clientSecret),
+                clientSecret: service.oauthConfig.clientSecret,
               },
       };
 

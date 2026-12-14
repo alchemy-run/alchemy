@@ -8,8 +8,9 @@ import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
-import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deadlineArnOf,
@@ -45,12 +46,12 @@ export interface BudgetActionProps {
   /**
    * A description of the action.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
 }
 
 const toWireAction = (action: BudgetActionProps): deadline.BudgetActionToAdd => ({
   ...action,
-  description: redactOptional(action.description),
+  description: action.description,
 });
 
 export interface BudgetScheduleProps {
@@ -88,7 +89,7 @@ export interface BudgetProps {
   /**
    * A description of the budget.
    */
-  description?: string;
+  description?: Redacted.Redacted<string>;
   /**
    * Approximate dollar limit of the budget.
    */
@@ -357,7 +358,7 @@ export const BudgetProvider = () =>
               deadline.createBudget({
                 farmId,
                 displayName,
-                description: redactOptional(news.description),
+                description: news.description,
                 usageTrackingResource: { queueId: news.queueId },
                 approximateDollarLimit: news.approximateDollarLimit,
                 actions: news.actions.map(toWireAction),
@@ -402,7 +403,7 @@ export const BudgetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (revealOptional(described.description) ?? "")) ||
+              !Equal.equals(news.description, described.description)) ||
             desiredStatus !== described.status ||
             news.approximateDollarLimit !== described.approximateDollarLimit ||
             actionsToAdd.length > 0 ||
@@ -414,7 +415,7 @@ export const BudgetProvider = () =>
                 farmId,
                 budgetId: state.attrs.budgetId,
                 displayName,
-                description: redactOptional(news.description),
+                description: news.description,
                 status: news.status,
                 approximateDollarLimit: news.approximateDollarLimit,
                 actionsToAdd: actionsToAdd.length > 0 ? actionsToAdd.map(toWireAction) : undefined,

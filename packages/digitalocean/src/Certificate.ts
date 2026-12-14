@@ -16,7 +16,6 @@ import * as Stream from "effect/Stream";
 import { setEquals } from "./internal/equal.ts";
 import { ignoreNotFound, noneIfNotFound } from "./internal/notFound.ts";
 import { pollUntil, type PollBudget } from "./internal/poll.ts";
-import { toRedacted } from "./internal/redacted.ts";
 import type { Providers } from "./Providers.ts";
 
 export type { CertificateState } from "@distilled.cloud/digitalocean";
@@ -51,7 +50,7 @@ export type CertificateProps =
       /** A certificate you bring. */
       type: "custom";
       /** PEM private key. A change replaces the certificate. */
-      privateKey: string | Redacted.Redacted<string>;
+      privateKey: Redacted.Redacted<string>;
       /** PEM leaf certificate. A change replaces the certificate. */
       leafCertificate: string;
       /** PEM intermediate chain. A change replaces the certificate. */
@@ -231,7 +230,7 @@ const createCertificate = (name: string, news: CertificateProps) =>
         : {
             name,
             type: "custom",
-            private_key: toRedacted(news.privateKey),
+            private_key: news.privateKey,
             leaf_certificate: news.leafCertificate,
             certificate_chain: news.certificateChain,
           },

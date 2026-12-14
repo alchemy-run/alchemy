@@ -57,12 +57,12 @@ describe.sequential(
             const name = yield* stack.deploy(
               Effect.gen(function* () {
                 return yield* AccountName("Name", {
-                  accountName: TEST_NAME,
+                  accountName: Redacted.make(TEST_NAME),
                 });
               }),
             );
 
-            expect(name.accountName).toBe(TEST_NAME);
+            expect(Redacted.value(name.accountName)).toBe(TEST_NAME);
             expect(name.accountId).toBe(info.AccountId);
 
             // Out-of-band verification (bounded poll through the rename's

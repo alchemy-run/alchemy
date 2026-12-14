@@ -64,21 +64,23 @@ describe.sequential(
               stack.deploy(
                 Effect.gen(function* () {
                   return yield* ContactInformation("PrimaryContact", {
-                    fullName: "Alchemy Test",
-                    addressLine1: "123 Any Street",
-                    city: "Seattle",
-                    stateOrRegion: "WA",
-                    postalCode: "98101",
-                    countryCode: "US",
-                    phoneNumber: testPhone,
-                    companyName,
+                    fullName: Redacted.make("Alchemy Test"),
+                    addressLine1: Redacted.make("123 Any Street"),
+                    city: Redacted.make("Seattle"),
+                    stateOrRegion: Redacted.make("WA"),
+                    postalCode: Redacted.make("98101"),
+                    countryCode: Redacted.make("US"),
+                    phoneNumber: Redacted.make(testPhone),
+                    companyName: Redacted.make(companyName),
                   });
                 }),
               );
 
             const contact = yield* deployContact("Alchemy");
-            expect(contact.fullName).toBe("Alchemy Test");
-            expect(contact.companyName).toBe("Alchemy");
+            expect(Redacted.value(contact.fullName)).toBe("Alchemy Test");
+            expect(
+              contact.companyName === undefined ? undefined : Redacted.value(contact.companyName),
+            ).toBe("Alchemy");
 
             // Out-of-band verification (bounded poll through put→get eventual
             // consistency).
@@ -88,7 +90,9 @@ describe.sequential(
 
             // Update: the singleton is upserted in place.
             const updated = yield* deployContact("Alchemy Updated");
-            expect(updated.companyName).toBe("Alchemy Updated");
+            expect(
+              updated.companyName === undefined ? undefined : Redacted.value(updated.companyName),
+            ).toBe("Alchemy Updated");
             const liveUpdated = yield* captureContactUntil("Alchemy Updated");
             expect(unwrap(liveUpdated?.CompanyName)).toBe("Alchemy Updated");
 

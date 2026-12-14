@@ -18,7 +18,7 @@ export interface SchemaProps {
    * policies when the store's validation mode is `STRICT`. Mutable — updating
    * re-submits the schema via `PutSchema`.
    */
-  cedarJson: string;
+  cedarJson: Redacted.Redacted<string>;
 }
 
 export interface Schema extends Resource<
@@ -53,7 +53,7 @@ export interface Schema extends Resource<
  *
  * yield* AWS.VerifiedPermissions.Schema("Schema", {
  *   policyStoreId: store.policyStoreId,
- *   cedarJson: JSON.stringify({
+ *   cedarJson: Redacted.make(JSON.stringify({
  *     PhotoApp: {
  *       entityTypes: {
  *         User: {},
@@ -68,7 +68,7 @@ export interface Schema extends Resource<
  *         },
  *       },
  *     },
- *   }),
+ *   })),
  * });
  * ```
  *
@@ -108,7 +108,7 @@ export const SchemaProvider = () =>
           // PutSchema is a full upsert — idempotent for both create and update
           yield* avp.putSchema({
             policyStoreId: news.policyStoreId,
-            definition: { cedarJson: Redacted.make(news.cedarJson) },
+            definition: { cedarJson: news.cedarJson },
           });
           yield* session.note(news.policyStoreId);
           return { policyStoreId: news.policyStoreId };

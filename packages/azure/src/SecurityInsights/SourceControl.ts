@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -29,12 +28,12 @@ export interface SourceControlRepositoryAccess {
    * OAuth authorization code (`OAuth`).
    * @default not set
    */
-  code?: string | Redacted.Redacted<string>;
+  code?: Redacted.Redacted<string>;
   /**
    * OAuth state (`OAuth`).
    * @default not set
    */
-  state?: string;
+  state?: Redacted.Redacted<string>;
   /**
    * OAuth client ID (`OAuth`).
    * @default not set
@@ -44,7 +43,7 @@ export interface SourceControlRepositoryAccess {
    * Personal access token (`PAT`).
    * @default not set
    */
-  token?: string | Redacted.Redacted<string>;
+  token?: Redacted.Redacted<string>;
   /**
    * GitHub App installation ID (`App`).
    * @default not set
@@ -171,10 +170,10 @@ export const SourceControl = GroupedResource<SourceControl>("Azure.SecurityInsig
 const toAccess = (access: SourceControlRepositoryAccess): securityinsights.RepositoryAccess =>
   compact({
     kind: access.kind,
-    code: secret(access.code),
-    state: secret(access.state),
+    code: access.code,
+    state: access.state,
     clientId: access.clientId,
-    token: secret(access.token),
+    token: access.token,
     installationId: access.installationId,
   });
 

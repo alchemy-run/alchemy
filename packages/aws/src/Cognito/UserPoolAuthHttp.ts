@@ -1,14 +1,13 @@
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as AWSBindings from "../AWSBindings.ts";
 import { cognitoMethods } from "./BindingHttp.ts";
 import { UserPoolAuth, type UserPoolAuthClient } from "./UserPoolAuth.ts";
 import type { UserPoolClient } from "./UserPoolClient.ts";
 
 /** The injected identifier field, in the distilled wire type (Cognito marks
- * `ClientId` sensitive, so the field accepts `string | Redacted<string>`). */
+ * `ClientId` sensitive, so it is `Redacted` on the app client too). */
 type ClientIdField = Pick<cip.SignUpRequest, "ClientId">;
 
 /**
@@ -58,7 +57,7 @@ export const UserPoolAuthHttp = Layer.effect(
       }
       const methods = cognitoMethods("AWS.Cognito.UserPoolAuth", client.LogicalId);
       const withClient = methods.injecting(
-        Effect.map(ClientId, (id): ClientIdField => ({ ClientId: Redacted.make(id) })),
+        Effect.map(ClientId, (id): ClientIdField => ({ ClientId: id })),
       );
       const authClient: UserPoolAuthClient = {
         // client-scoped flows — the app client ID is injected

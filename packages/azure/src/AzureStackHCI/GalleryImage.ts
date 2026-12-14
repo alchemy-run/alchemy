@@ -5,6 +5,7 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import {
   collectAll,
   desiredTags,
@@ -20,7 +21,6 @@ import {
   waitUntilGone,
 } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
-import { secret } from "../internal/Secret.ts";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
 import {
@@ -61,7 +61,7 @@ export interface GalleryImageProps {
    * storage blob URL. Changing it replaces the image.
    * @default not set
    */
-  imagePath?: string;
+  imagePath?: Redacted.Redacted<string>;
   /**
    * ARM ID of the storage container that stores the image. Changing it
    * replaces the image.
@@ -277,7 +277,7 @@ export const GalleryImageProvider = () =>
           tags,
           extendedLocation: toExtendedLocation(news.extendedLocation),
           properties: {
-            imagePath: secret(news.imagePath),
+            imagePath: news.imagePath,
             containerId: news.containerId,
             osType: news.osType,
             cloudInitDataSource: news.cloudInitDataSource,

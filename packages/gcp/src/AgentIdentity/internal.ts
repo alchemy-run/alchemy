@@ -3,8 +3,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { toRedactedOptional } from "../internal/SdkSecret.ts";
 import { ALCHEMY_LABEL_PREFIX, stripInternalLabels } from "../Labels.ts";
 
 export const MAX_NAME_LENGTH = 63;
@@ -126,7 +127,7 @@ export const clipDescription = (description: string | undefined) => {
 
 export type ThreeLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   authorizationUrl?: string;
   tokenUrl?: string;
   defaultContinueUri?: string;
@@ -135,12 +136,12 @@ export type ThreeLeggedOAuthParams = {
 
 export type TwoLeggedOAuthParams = {
   clientId?: string;
-  clientSecret?: string;
+  clientSecret?: Redacted.Redacted<string>;
   tokenUrl?: string;
 };
 
 export type ApiKeyParams = {
-  apiKey?: string;
+  apiKey?: Redacted.Redacted<string>;
 };
 
 export type AuthProviderTypeParams = {
@@ -192,13 +193,13 @@ export const hasSecretUpdate = (
 ) => {
   if (news === undefined || olds === undefined) return false;
   const apiKeyChanged =
-    news.apiKey?.apiKey !== undefined && news.apiKey.apiKey !== olds.apiKey?.apiKey;
+    news.apiKey?.apiKey !== undefined && !Equal.equals(news.apiKey.apiKey, olds.apiKey?.apiKey);
   const threeSecretChanged =
     news.threeLeggedOauth?.clientSecret !== undefined &&
-    news.threeLeggedOauth.clientSecret !== olds.threeLeggedOauth?.clientSecret;
+    !Equal.equals(news.threeLeggedOauth.clientSecret, olds.threeLeggedOauth?.clientSecret);
   const twoSecretChanged =
     news.twoLeggedOauth?.clientSecret !== undefined &&
-    news.twoLeggedOauth.clientSecret !== olds.twoLeggedOauth?.clientSecret;
+    !Equal.equals(news.twoLeggedOauth.clientSecret, olds.twoLeggedOauth?.clientSecret);
   return apiKeyChanged || threeSecretChanged || twoSecretChanged;
 };
 
@@ -246,19 +247,17 @@ export const typeParamsBody = (
         ? undefined
         : {
             ...params.threeLeggedOauth,
-            clientSecret: toRedactedOptional(params.threeLeggedOauth.clientSecret),
+            clientSecret: params.threeLeggedOauth.clientSecret,
           },
     twoLeggedOauth:
       params.twoLeggedOauth === undefined
         ? undefined
         : {
             ...params.twoLeggedOauth,
-            clientSecret: toRedactedOptional(params.twoLeggedOauth.clientSecret),
+            clientSecret: params.twoLeggedOauth.clientSecret,
           },
     apiKey:
-      params.apiKey === undefined
-        ? undefined
-        : { ...params.apiKey, apiKey: toRedactedOptional(params.apiKey.apiKey) },
+      params.apiKey === undefined ? undefined : { ...params.apiKey, apiKey: params.apiKey.apiKey },
     geAuthProvider: params.geAuthProvider === undefined ? undefined : {},
   };
 };

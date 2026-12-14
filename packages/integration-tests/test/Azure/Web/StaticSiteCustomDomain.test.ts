@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as web from "@distilled.cloud/azure/web";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { reveal } from "../secret.ts";
@@ -68,7 +69,7 @@ test.provider(
       const { group, site, domain } = yield* stack.deploy(program(FIRST));
       expect(domain.domainName).toEqual(FIRST);
       expect(domain.validationMethod).toEqual("dns-txt-token");
-      expect(domain.validationToken?.length ?? 0).toBeGreaterThan(0);
+      expect(Redacted.value(domain.validationToken ?? Redacted.make("")).length).toBeGreaterThan(0);
       const observed = yield* getDomain(group.resourceGroupName, site.staticSiteName, FIRST);
       expect(reveal(observed.properties?.validationToken)).toEqual(domain.validationToken);
       // Nobody publishes the TXT record for example.com, so the domain stays
