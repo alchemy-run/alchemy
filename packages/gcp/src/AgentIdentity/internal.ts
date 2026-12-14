@@ -1,9 +1,9 @@
 import * as agentidentity from "@distilled.cloud/gcp/agentidentity_v1";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { ALCHEMY_LABEL_PREFIX, stripInternalLabels } from "../Labels.ts";
@@ -193,13 +193,13 @@ export const hasSecretUpdate = (
 ) => {
   if (news === undefined || olds === undefined) return false;
   const apiKeyChanged =
-    news.apiKey?.apiKey !== undefined && !Equal.equals(news.apiKey.apiKey, olds.apiKey?.apiKey);
+    news.apiKey?.apiKey !== undefined && !sameValue(news.apiKey.apiKey, olds.apiKey?.apiKey);
   const threeSecretChanged =
     news.threeLeggedOauth?.clientSecret !== undefined &&
-    !Equal.equals(news.threeLeggedOauth.clientSecret, olds.threeLeggedOauth?.clientSecret);
+    !sameValue(news.threeLeggedOauth.clientSecret, olds.threeLeggedOauth?.clientSecret);
   const twoSecretChanged =
     news.twoLeggedOauth?.clientSecret !== undefined &&
-    !Equal.equals(news.twoLeggedOauth.clientSecret, olds.twoLeggedOauth?.clientSecret);
+    !sameValue(news.twoLeggedOauth.clientSecret, olds.twoLeggedOauth?.clientSecret);
   return apiKeyChanged || threeSecretChanged || twoSecretChanged;
 };
 

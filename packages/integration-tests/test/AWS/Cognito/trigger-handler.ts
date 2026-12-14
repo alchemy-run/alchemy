@@ -10,9 +10,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "trigger-handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const PASSWORD = "Alchemy-Trigger-Passw0rd!";
 
 export class CognitoTriggerFunction extends Lambda.Function<Lambda.Function>()(
@@ -88,10 +85,9 @@ export default CognitoTriggerFunction.make(
           });
 
           const user = yield* admin.adminGetUser({ Username: Redacted.make(username) });
-          const emailVerified = plain(
-            (user.UserAttributes ?? []).find((attribute) => attribute.Name === "email_verified")
-              ?.Value,
-          );
+          const emailVerified = (user.UserAttributes ?? [])
+            .find((attribute) => attribute.Name === "email_verified")
+            ?.Value?.pipe(Redacted.value);
 
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
@@ -104,7 +100,7 @@ export default CognitoTriggerFunction.make(
             userConfirmed: signedUp.UserConfirmed,
             userStatus: user.UserStatus,
             emailVerified,
-            idToken: plain(signIn.AuthenticationResult?.IdToken),
+            idToken: signIn.AuthenticationResult?.IdToken?.pipe(Redacted.value),
           });
         }
 

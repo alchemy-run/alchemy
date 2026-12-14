@@ -6,6 +6,7 @@ import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_tr
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectDeployFails, missingName } from "../../lookup.ts";
 import { testName } from "../../names.ts";
 import { expectUrlContains } from "../Utils/Http.ts";
@@ -22,7 +23,7 @@ const zoneName = "alchemy-test-2.us";
 
 const oidcConfig = {
   clientId: "alchemy-test-client",
-  clientSecret: "alchemy-test-secret",
+  clientSecret: Redacted.make("alchemy-test-secret"),
   authUrl: "https://idp.alchemy-test.example/authorize",
   tokenUrl: "https://idp.alchemy-test.example/token",
   certsUrl: "https://idp.alchemy-test.example/keys",

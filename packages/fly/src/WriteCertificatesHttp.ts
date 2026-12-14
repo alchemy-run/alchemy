@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
-import { type SecretAuth, makeHttpAppBinding, toSecretValue } from "./SecretHttp.ts";
+import { type SecretAuth, makeHttpAppBinding } from "./SecretHttp.ts";
 import { WriteCertificates, type WriteCertificatesClient } from "./WriteCertificates.ts";
 
 /**
@@ -52,7 +52,7 @@ export const certificatesWriteClient = (
         app_name,
         hostname: request.hostname,
         fullchain: request.fullchain,
-        private_key: toSecretValue(request.privateKey),
+        private_key: request.privateKey,
       };
       return yield* authorize(
         machines.createAppCustomCertificate(body).pipe(

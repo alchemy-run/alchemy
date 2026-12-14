@@ -7,7 +7,6 @@ import * as storage from "@distilled.cloud/azure/storage";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { runPaidOnly } from "../gates.ts";
-import { reveal } from "../secret.ts";
 import {
   arcLocation,
   connectedEnvironmentStack,
@@ -43,7 +42,7 @@ const accountKey = (resourceGroupName: string, accountName: string) =>
       resourceGroupName,
       accountName,
     });
-    return reveal(result.keys?.[0]?.value) ?? "";
+    return result.keys?.[0]?.value?.pipe(Redacted.value) ?? "";
   });
 
 const program = (mount?: { accountKey: string; accessMode: "ReadOnly" | "ReadWrite" }) =>

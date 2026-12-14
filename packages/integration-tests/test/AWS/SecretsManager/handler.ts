@@ -11,11 +11,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-// Secrets Manager marks values as sensitive, so the distilled client can hand
-// them back either raw or wrapped in `Redacted` — unwrap for JSON transport.
-const unwrapString = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const unwrapBinary = (
   value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined,
 ): Uint8Array | undefined =>
@@ -88,7 +83,7 @@ export default SecretsManagerTestFunction.make(
                 PasswordLength: 24,
                 ExcludePunctuation: true,
               });
-              const password = unwrapString(generated.RandomPassword) ?? "";
+              const password = generated.RandomPassword?.pipe(Redacted.value) ?? "";
               yield* putRotationValue({
                 ClientRequestToken: event.ClientRequestToken,
                 SecretString: Redacted.make(`alchemy-sm-rotated-${password}`),
@@ -138,7 +133,7 @@ export default SecretsManagerTestFunction.make(
             name: result.Name,
             arn: result.ARN,
             versionId: result.VersionId,
-            secretString: unwrapString(result.SecretString),
+            secretString: result.SecretString?.pipe(Redacted.value),
           });
         }
 
@@ -169,7 +164,7 @@ export default SecretsManagerTestFunction.make(
             : undefined;
           return yield* HttpServerResponse.json({
             versionId: result.VersionId,
-            secretString: unwrapString(result.SecretString),
+            secretString: result.SecretString?.pipe(Redacted.value),
             base64,
           });
         }
@@ -190,7 +185,7 @@ export default SecretsManagerTestFunction.make(
             ExcludePunctuation: true,
           });
           return yield* HttpServerResponse.json({
-            password: unwrapString(result.RandomPassword),
+            password: result.RandomPassword?.pipe(Redacted.value),
           });
         }
 
@@ -225,7 +220,7 @@ export default SecretsManagerTestFunction.make(
             values: (result.SecretValues ?? [])
               .map((entry) => ({
                 name: entry.Name,
-                secretString: unwrapString(entry.SecretString),
+                secretString: entry.SecretString?.pipe(Redacted.value),
               }))
               .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
             errors: (result.Errors ?? []).map((error) => error.ErrorCode),
@@ -267,7 +262,7 @@ export default SecretsManagerTestFunction.make(
           }
           return yield* HttpServerResponse.json({
             versionId: result.success.VersionId,
-            secretString: unwrapString(result.success.SecretString),
+            secretString: result.success.SecretString?.pipe(Redacted.value),
           });
         }
 

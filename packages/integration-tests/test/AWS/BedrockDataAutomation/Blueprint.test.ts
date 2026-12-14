@@ -11,9 +11,6 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 // A deterministic, valid BDA blueprint schema (checked-in constant fixture).
 const invoiceSchema = (instruction: string) =>
   JSON.stringify({
@@ -88,8 +85,8 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findBlueprint(blueprint.blueprintArn);
       expect(created).toBeDefined();
-      expect(unredact(created!.blueprintName)).toBe(blueprint.blueprintName);
-      expect(JSON.parse(unredact(created!.schema)).properties.invoice_number).toBeDefined();
+      expect(Redacted.value(created!.blueprintName)).toBe(blueprint.blueprintName);
+      expect(JSON.parse(Redacted.value(created!.schema)).properties.invoice_number).toBeDefined();
       const tags = yield* bda
         .listTagsForResource({ resourceARN: blueprint.blueprintArn })
         .pipe(Effect.map((r) => Object.fromEntries((r.tags ?? []).map((t) => [t.key, t.value]))));
@@ -109,9 +106,9 @@ test.provider(
       expect(updated.blueprintArn).toBe(blueprint.blueprintArn);
 
       const afterUpdate = yield* findBlueprint(blueprint.blueprintArn);
-      expect(JSON.parse(unredact(afterUpdate!.schema)).properties.invoice_number.instruction).toBe(
-        "The unique invoice number on the header",
-      );
+      expect(
+        JSON.parse(Redacted.value(afterUpdate!.schema)).properties.invoice_number.instruction,
+      ).toBe("The unique invoice number on the header");
 
       yield* stack.destroy();
       yield* assertBlueprintDeleted(blueprint.blueprintArn);

@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -338,7 +338,7 @@ export const RuntimeProvider = () =>
           // update publishes a new immutable runtime version.
           const drifted =
             (props.description !== undefined &&
-              !Equal.equals(runtime.description, props.description)) ||
+              !sameValue(runtime.description, props.description)) ||
             runtime.roleArn !== props.roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !==
               JSON.stringify(props.agentRuntimeArtifact) ||

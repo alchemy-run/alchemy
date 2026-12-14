@@ -144,8 +144,3 @@ export const makeKmsAuth = (
     return eff.pipe(Effect.provideContext(ambient)) as Effect.Effect<A, E, RuntimeContext>;
   },
 });
-
-/** A secret the caller passed as a plain string or already redacted, as `Redacted`. */
-export const toSecretValue = (
-  value: Redacted.Redacted<string> | string,
-): Redacted.Redacted<string> => (Redacted.isRedacted(value) ? value : Redacted.make(value));

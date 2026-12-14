@@ -203,7 +203,7 @@ test.provider.skipIf(!!process.env.FAST)(
           dataApiAccess: "ENABLED",
           migrations: dir,
           migrationsUser: "postgres",
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
       });
 

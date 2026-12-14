@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -519,7 +519,7 @@ export const FlowProvider = () =>
           ports: news.destinationEndpointPorts,
         });
       }
-      if (news.passphrase !== undefined && !Equal.equals(news.passphrase, props?.passphrase)) {
+      if (news.passphrase !== undefined && !sameValue(news.passphrase, props?.passphrase)) {
         // The action takes the passphrase as a plain string.
         yield* adt.SetFlowPassphrase({ ...where, value: Redacted.value(news.passphrase) });
       }

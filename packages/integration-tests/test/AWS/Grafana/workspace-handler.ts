@@ -14,10 +14,6 @@ export class GrafanaWorkspaceTestFunction extends Lambda.Function<Lambda.Functio
   "GrafanaWorkspaceTestFunction",
 ) {}
 
-/** Unwrap a possibly-redacted secret returned by the distilled client. */
-const unwrap = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const errorTagged = <A, E extends { _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A | { errorTag: string }, never, R> =>
@@ -152,7 +148,7 @@ export default GrafanaWorkspaceTestFunction.make(
             serviceAccountId: account.id,
             timeToLive: "5 minutes",
           });
-          const key = unwrap(minted.serviceAccountToken.key);
+          const key = Redacted.value(minted.serviceAccountToken.key);
 
           const { serviceAccountTokens } = yield* listTokens({
             serviceAccountId: account.id,

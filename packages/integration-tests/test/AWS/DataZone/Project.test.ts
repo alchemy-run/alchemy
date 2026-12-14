@@ -8,9 +8,6 @@ import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 // Once the parent domain is deleted, GetProject is reported as
 // AccessDeniedException rather than ResourceNotFoundException — DataZone
 // checks domain-scoped auth before existence. Both mean "absent".
@@ -52,10 +49,10 @@ test.provider(
       // out-of-band: project exists inside the domain.
       const created = yield* findProject(result.domainId, result.projectId);
       expect(created).toBeDefined();
-      expect(unredact(created!.name)).toBe(result.projectName);
-      expect(created!.description === undefined ? undefined : unredact(created!.description)).toBe(
-        "analytics project",
-      );
+      expect(Redacted.value(created!.name)).toBe(result.projectName);
+      expect(
+        created!.description === undefined ? undefined : Redacted.value(created!.description),
+      ).toBe("analytics project");
 
       // 2. Update the description — converges via updateProject, same project.
       const updated = yield* stack.deploy(
@@ -74,7 +71,7 @@ test.provider(
 
       const observed = yield* findProject(result.domainId, result.projectId);
       expect(
-        observed!.description === undefined ? undefined : unredact(observed!.description),
+        observed!.description === undefined ? undefined : Redacted.value(observed!.description),
       ).toBe("analytics project (updated)");
 
       // 3. Destroy — the project is deleted before its domain.

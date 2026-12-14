@@ -1,8 +1,8 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
@@ -160,8 +160,8 @@ export const TenantAccessProvider = () =>
       inSync: (news, observed, olds) =>
         observed.properties?.enabled === news.enabled &&
         (news.principalId === undefined || observed.properties.principalId === news.principalId) &&
-        Equal.equals(news.primaryKey, olds?.primaryKey) &&
-        Equal.equals(news.secondaryKey, olds?.secondaryKey),
+        sameValue(news.primaryKey, olds?.primaryKey) &&
+        sameValue(news.secondaryKey, olds?.secondaryKey),
       toAttrs: (_subscriptionId, key, observed) => ({
         resourceGroup: key.resourceGroup,
         serviceName: key.serviceName,

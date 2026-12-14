@@ -3,9 +3,9 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -569,7 +569,7 @@ const needsUpdate = (
   observed: logpush.GetJobForAccountResponse,
 ): boolean => {
   if (olds === undefined) return true;
-  if (!Equal.equals(news.destinationConf, olds.destinationConf)) {
+  if (!sameValue(news.destinationConf, olds.destinationConf)) {
     return true;
   }
   if (news.filter !== olds.filter) return true;

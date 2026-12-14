@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import {
   desiredTags,
@@ -200,8 +200,8 @@ export const ConnectedEnvironmentCertificateProvider = () =>
         (news.name !== undefined && news.name !== output.certificateName) ||
         (news.location !== undefined && !sameLocation(news.location, output.location)) ||
         (olds !== undefined &&
-          (!Equal.equals(news.value, olds.value) ||
-            !Equal.equals(news.password, olds.password) ||
+          (!sameValue(news.value, olds.value) ||
+            !sameValue(news.password, olds.password) ||
             lower(news.keyVaultUrl) !== lower(olds.keyVaultUrl) ||
             lower(news.keyVaultIdentity) !== lower(olds.keyVaultIdentity)))
       ) {

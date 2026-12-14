@@ -9,9 +9,6 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const captureContact = () =>
   account.getContactInformation({}).pipe(
     Effect.map((r) => r.ContactInformation),
@@ -24,7 +21,7 @@ const captureContactUntil = (expectedCompany: string | undefined) =>
   captureContact().pipe(
     Effect.repeat({
       schedule: Schedule.spaced("3 seconds"),
-      until: (contact): boolean => unwrap(contact?.CompanyName) === expectedCompany,
+      until: (contact): boolean => contact?.CompanyName?.pipe(Redacted.value) === expectedCompany,
       times: 10,
     }),
   );
@@ -51,7 +48,7 @@ describe.sequential(
           yield* stack.destroy();
 
           const original = yield* captureContact();
-          const testPhone = unwrap(original?.PhoneNumber) ?? FALLBACK_PHONE;
+          const testPhone = original?.PhoneNumber?.pipe(Redacted.value) ?? FALLBACK_PHONE;
 
           const restore = Effect.gen(function* () {
             if (original) {
@@ -85,8 +82,8 @@ describe.sequential(
             // Out-of-band verification (bounded poll through put→get eventual
             // consistency).
             const live = yield* captureContactUntil("Alchemy");
-            expect(unwrap(live?.FullName)).toBe("Alchemy Test");
-            expect(unwrap(live?.CompanyName)).toBe("Alchemy");
+            expect(live?.FullName?.pipe(Redacted.value)).toBe("Alchemy Test");
+            expect(live?.CompanyName?.pipe(Redacted.value)).toBe("Alchemy");
 
             // Update: the singleton is upserted in place.
             const updated = yield* deployContact("Alchemy Updated");
@@ -94,13 +91,13 @@ describe.sequential(
               updated.companyName === undefined ? undefined : Redacted.value(updated.companyName),
             ).toBe("Alchemy Updated");
             const liveUpdated = yield* captureContactUntil("Alchemy Updated");
-            expect(unwrap(liveUpdated?.CompanyName)).toBe("Alchemy Updated");
+            expect(liveUpdated?.CompanyName?.pipe(Redacted.value)).toBe("Alchemy Updated");
 
             // Destroy is a no-op — AWS does not allow deleting the primary
             // contact, so the last value stays in place.
             yield* stack.destroy();
             const after = yield* captureContactUntil("Alchemy Updated");
-            expect(unwrap(after?.FullName)).toBe("Alchemy Test");
+            expect(after?.FullName?.pipe(Redacted.value)).toBe("Alchemy Test");
           }).pipe(Effect.ensuring(restore.pipe(Effect.orDie)));
 
           // Confirm restoration matches the captured original (bounded poll
@@ -108,11 +105,15 @@ describe.sequential(
           const restored = yield* captureContact().pipe(
             Effect.repeat({
               schedule: Schedule.spaced("3 seconds"),
-              until: (contact): boolean => unwrap(contact?.FullName) === unwrap(original?.FullName),
+              until: (contact): boolean =>
+                contact?.FullName?.pipe(Redacted.value) ===
+                original?.FullName?.pipe(Redacted.value),
               times: 10,
             }),
           );
-          expect(unwrap(restored?.FullName)).toBe(unwrap(original?.FullName));
+          expect(restored?.FullName?.pipe(Redacted.value)).toBe(
+            original?.FullName?.pipe(Redacted.value),
+          );
         }),
       { timeout: 120_000 },
     );

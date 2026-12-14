@@ -5,8 +5,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -337,7 +337,7 @@ export const ExperimentProvider = () =>
           // 3. SYNC — name, description and configuration, each against
           //    observed state. UpdateExperiment changes only what it is given.
           const nameChanged = live.name !== experimentName;
-          const descriptionChanged = !Equal.equals(live.description, news.description);
+          const descriptionChanged = !sameValue(live.description, news.description);
           const configChanged = !sameConfig(news.dataset, live.experimentConfig.dataset);
           if (nameChanged || descriptionChanged || configChanged) {
             live = yield* omni

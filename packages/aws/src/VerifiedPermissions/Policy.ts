@@ -2,9 +2,9 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
@@ -203,10 +203,10 @@ export const PolicyProvider = () =>
             (olds.templateId === undefined) !== (news.templateId === undefined) ||
             (news.templateId !== undefined &&
               (olds.templateId !== news.templateId ||
-                !Equal.equals(olds.principal?.entityType, news.principal?.entityType) ||
-                !Equal.equals(olds.principal?.entityId, news.principal?.entityId) ||
-                !Equal.equals(olds.resource?.entityType, news.resource?.entityType) ||
-                !Equal.equals(olds.resource?.entityId, news.resource?.entityId)))
+                !sameValue(olds.principal?.entityType, news.principal?.entityType) ||
+                !sameValue(olds.principal?.entityId, news.principal?.entityId) ||
+                !sameValue(olds.resource?.entityType, news.resource?.entityType) ||
+                !sameValue(olds.resource?.entityId, news.resource?.entityId)))
           ) {
             return { action: "replace" } as const;
           }

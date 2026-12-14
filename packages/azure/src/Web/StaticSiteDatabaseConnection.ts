@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -212,7 +212,7 @@ export const StaticSiteDatabaseConnectionProvider = () =>
       } else if (
         lower(observed.properties?.connectionIdentity) !== lower(news.connectionIdentity) ||
         (connectionString !== undefined &&
-          !Equal.equals(connectionString, observed.properties?.connectionString))
+          !sameValue(connectionString, observed.properties?.connectionString))
       ) {
         yield* web.UpdateStaticSiteDatabaseConnection({
           ...where,

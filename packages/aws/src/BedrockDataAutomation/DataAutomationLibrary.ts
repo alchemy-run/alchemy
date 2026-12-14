@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -161,7 +161,7 @@ export const DataAutomationLibraryProvider = () =>
 
       const findLibraryArn = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
-        return Array.from(summaries).find((s) => Equal.equals(s.libraryName, name))?.libraryArn;
+        return Array.from(summaries).find((s) => sameValue(s.libraryName, name))?.libraryArn;
       });
 
       return DataAutomationLibrary.Provider.of({
@@ -207,7 +207,7 @@ export const DataAutomationLibraryProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            !Equal.equals(oldName, newName) ||
+            !sameValue(oldName, newName) ||
             // updateDataAutomationLibrary only takes a description, so a KMS
             // key change can only be honored by replacement.
             olds?.encryptionConfiguration?.kmsKeyId !== news.encryptionConfiguration?.kmsKeyId
@@ -258,7 +258,7 @@ export const DataAutomationLibraryProvider = () =>
 
           // 3. SYNC — diff the OBSERVED description against the desired one;
           //    apply the idempotent update only on drift.
-          if (!Equal.equals(live.libraryDescription, news.libraryDescription)) {
+          if (!sameValue(live.libraryDescription, news.libraryDescription)) {
             yield* bda.updateDataAutomationLibrary({
               libraryArn: live.libraryArn,
               libraryDescription: news.libraryDescription ?? Redacted.make(""),

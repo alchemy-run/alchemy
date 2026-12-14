@@ -5,10 +5,10 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -616,7 +616,7 @@ export const ClusterProvider = () =>
             olds !== undefined &&
             news.masterUserPassword !== undefined &&
             (olds.masterUserPassword === undefined ||
-              !Equal.equals(news.masterUserPassword, olds.masterUserPassword))
+              !sameValue(news.masterUserPassword, olds.masterUserPassword))
           ) {
             update.MasterUserPassword = news.masterUserPassword;
             mutated = true;

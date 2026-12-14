@@ -8,6 +8,7 @@ import * as containers from "@distilled.cloud/cloudflare/containers";
 import * as observabilitySdk from "@distilled.cloud/cloudflare/observability";
 import * as workers from "@distilled.cloud/cloudflare/unstable/workers";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as path from "pathe";
@@ -236,7 +237,7 @@ describe.concurrent(
                   format: "jwk",
                   algorithm: { name: "ECDSA", namedCurve: "P-256" },
                   usages: ["sign"],
-                  keyJwk: ECDSA_P256_JWK,
+                  keyJwk: Redacted.make(ECDSA_P256_JWK),
                 }),
               };
               const parent = yield* Cloudflare.Worker("EnvParent", { script: envScript, env });

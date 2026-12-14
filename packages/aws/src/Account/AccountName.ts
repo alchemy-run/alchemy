@@ -2,8 +2,8 @@ import * as account from "@distilled.cloud/aws/account";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -106,12 +106,12 @@ export const AccountNameProvider = () =>
           const observed = yield* observe(news.accountId).pipe(
             Effect.repeat({
               schedule: Schedule.spaced("3 seconds"),
-              until: (o): boolean => Equal.equals(o.accountName, news.accountName),
+              until: (o): boolean => sameValue(o.accountName, news.accountName),
               times: 10,
             }),
           );
           yield* session.note(news.accountId ?? "calling account");
-          return Equal.equals(observed.accountName, news.accountName)
+          return sameValue(observed.accountName, news.accountName)
             ? observed
             : { ...observed, accountName: news.accountName };
         }),

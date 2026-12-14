@@ -41,8 +41,8 @@ export type BucketSecretName = (typeof BUCKET_SECRET_NAMES)[number];
 export interface BucketShadow {
   /** Shadow-bucket access key id. */
   accessKey: string;
-  /** Shadow-bucket secret. Wrap with `Redacted.make`. */
-  secretKey: Redacted.Redacted<string> | string;
+  /** Shadow-bucket secret. */
+  secretKey: Redacted.Redacted<string>;
   /** Shadow-bucket region. */
   region: string;
   /** Shadow-bucket name. */
@@ -381,9 +381,6 @@ const envString = (env: Record<string, unknown>, key: BucketSecretName): string 
 
 type ObservedAddOn = AddOns.AddOnRow;
 
-const unwrapSecret = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const desiredOptions = (props: BucketProps): Record<string, unknown> => {
   const options: Record<string, unknown> = {
     public: props.public ?? false,
@@ -393,7 +390,7 @@ const desiredOptions = (props: BucketProps): Record<string, unknown> => {
   if (props.shadowBucket !== undefined) {
     options.shadow_bucket = {
       access_key: props.shadowBucket.accessKey,
-      secret_key: unwrapSecret(props.shadowBucket.secretKey),
+      secret_key: Redacted.value(props.shadowBucket.secretKey),
       region: props.shadowBucket.region,
       name: props.shadowBucket.name,
       endpoint: props.shadowBucket.endpoint,

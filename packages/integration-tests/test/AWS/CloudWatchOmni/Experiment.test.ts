@@ -26,9 +26,6 @@ test.provider(
   { tags },
 );
 
-const text = (value: string | Redacted.Redacted<string> | undefined) =>
-  value !== undefined && Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const readTags = (experimentArn: string) =>
   cloudwatch
     .listTagsForResource({ ResourceARN: experimentArn })
@@ -138,7 +135,9 @@ test.provider(
         .getExperiment({ experimentId: experiment.experimentId })
         .pipe(Effect.map((r) => r.experiment));
       expect(observed.name).toBe(experiment.experimentName);
-      expect(text(observed.description)).toBe("alchemy cloudwatch omni test experiment");
+      expect(observed.description?.pipe(Redacted.value)).toBe(
+        "alchemy cloudwatch omni test experiment",
+      );
       expect(observed.target.serviceName).toBe("alchemy-test-agent");
       expect(observed.target.environment).toBe("test");
       expect(observed.experimentConfig.dataset.resultsLogGroup).toBe(logGroupName);
@@ -165,7 +164,7 @@ test.provider(
       const observedUpdated = yield* omni
         .getExperiment({ experimentId: updated.experimentId })
         .pipe(Effect.map((r) => r.experiment));
-      expect(text(observedUpdated.description)).toBe(
+      expect(observedUpdated.description?.pipe(Redacted.value)).toBe(
         "alchemy cloudwatch omni test experiment (updated)",
       );
       expect(observedUpdated.experimentConfig.dataset.traceLogGroups).toEqual([logGroupName]);

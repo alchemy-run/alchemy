@@ -68,11 +68,6 @@ const readCurrentSecret = Effect.fn(function* (
   );
 });
 
-// Secrets Manager marks values as sensitive, so the distilled client can hand
-// them back either raw or wrapped in `Redacted` — unwrap for assertions.
-const unwrapString = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const unwrapBinary = (
   value: Uint8Array | Redacted.Redacted<Uint8Array> | undefined,
 ): Uint8Array | undefined =>
@@ -120,7 +115,7 @@ test.provider(
       );
       expect(v1.VersionId).toBe(secret.versionId);
       expect(v1.VersionStages).toContain("AWSCURRENT");
-      expect(unwrapString(v1.SecretString)).toBe("initial-value");
+      expect(v1.SecretString?.pipe(Redacted.value)).toBe("initial-value");
 
       // Update the value + description in place (no replacement).
       const updated = yield* stack.deploy(
@@ -144,7 +139,7 @@ test.provider(
       );
       expect(v2.VersionId).toBe(updated.versionId);
       expect(v2.VersionStages).toContain("AWSCURRENT");
-      expect(unwrapString(v2.SecretString)).toBe("updated-value");
+      expect(v2.SecretString?.pipe(Redacted.value)).toBe("updated-value");
 
       expect(described.Description).toBe("lifecycle v2");
       expect(updated.description).toBe(described.Description);
@@ -330,7 +325,7 @@ test.provider(
       expect(v1.VersionId).toBe(secret.versionId);
       expect(v1.VersionStages).toContain("AWSCURRENT");
       expect(Array.from(unwrapBinary(v1.SecretBinary)!)).toEqual(Array.from(BINARY_V1));
-      expect(unwrapString(v1.SecretString)).toBeUndefined();
+      expect(v1.SecretString?.pipe(Redacted.value)).toBeUndefined();
 
       // Rotate the binary value in place (no replacement).
       const updated = yield* stack.deploy(
@@ -353,7 +348,7 @@ test.provider(
       expect(v2.VersionId).toBe(updated.versionId);
       expect(v2.VersionStages).toContain("AWSCURRENT");
       expect(Array.from(unwrapBinary(v2.SecretBinary)!)).toEqual(Array.from(BINARY_V2));
-      expect(unwrapString(v2.SecretString)).toBeUndefined();
+      expect(v2.SecretString?.pipe(Redacted.value)).toBeUndefined();
 
       expect(described.Description).toBe("binary lifecycle v2");
       expect(updated.description).toBe(described.Description);
@@ -522,7 +517,7 @@ test.provider(
       expect(repaired.resources.DriftSecret?.action).toBe("repaired");
       expect((yield* waitForDrift(stack, "DriftSecret", "unchanged"))?.action).toBe("unchanged");
       const current = yield* secretsmanager.getSecretValue({ SecretId: secret.secretArn });
-      expect(unwrapString(current.SecretString)).toBe("declared");
+      expect(current.SecretString?.pipe(Redacted.value)).toBe("declared");
 
       yield* stack.destroy();
       yield* assertSecretDeleted(secret.secretArn);

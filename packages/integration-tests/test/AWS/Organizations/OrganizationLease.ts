@@ -45,9 +45,6 @@ let ready = false;
 let touched = false;
 let createdOrganization = false;
 
-const unredact = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const describeOrganization = organizations.describeOrganization({}).pipe(
   Effect.map((response) => response.Organization),
   Effect.catchTag("AWSOrganizationsNotInUseException", () => Effect.succeed(undefined)),
@@ -102,7 +99,7 @@ const findFixtureMember = organizations.listAccounts.pages({}).pipe(
   Effect.map((pages) =>
     Array.from(pages)
       .flatMap((page) => page.Accounts ?? [])
-      .find((account) => unredact(account.Email) === FIXTURE_MEMBER_EMAIL),
+      .find((account) => account.Email?.pipe(Redacted.value) === FIXTURE_MEMBER_EMAIL),
   ),
   Effect.catchTag("AWSOrganizationsNotInUseException", () => Effect.succeed(undefined)),
 );

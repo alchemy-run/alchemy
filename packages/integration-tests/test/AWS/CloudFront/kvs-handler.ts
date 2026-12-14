@@ -15,9 +15,6 @@ export class CloudFrontKvsTestFunction extends Lambda.Function<Lambda.Function>(
   "CloudFrontKvsTestFunction",
 ) {}
 
-const unwrap = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 export default CloudFrontKvsTestFunction.make(
   {
     main,
@@ -63,7 +60,7 @@ export default CloudFrontKvsTestFunction.make(
           const res = yield* getKey({ Key: key });
           return yield* HttpServerResponse.json({
             key: res.Key,
-            value: unwrap(res.Value),
+            value: Redacted.value(res.Value),
           });
         }
 
@@ -72,7 +69,7 @@ export default CloudFrontKvsTestFunction.make(
           return yield* HttpServerResponse.json({
             keys: (res.Items ?? []).map((item) => ({
               key: item.Key,
-              value: unwrap(item.Value),
+              value: Redacted.value(item.Value),
             })),
           });
         }

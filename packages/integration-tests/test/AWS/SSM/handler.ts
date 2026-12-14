@@ -12,9 +12,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export class SSMTestFunction extends Lambda.Function<Lambda.Function>()("SSMTestFunction") {}
 
 export default SSMTestFunction.make(
@@ -82,7 +79,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             name: result.Parameter?.Name,
             type: result.Parameter?.Type,
-            value: plain(result.Parameter?.Value),
+            value: result.Parameter?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -91,7 +88,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             name: result.Parameter?.Name,
             type: result.Parameter?.Type,
-            value: plain(result.Parameter?.Value),
+            value: result.Parameter?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -101,7 +98,7 @@ export default SSMTestFunction.make(
             parameters: (result.Parameters ?? []).map((parameter) => ({
               name: parameter.Name,
               type: parameter.Type,
-              value: plain(parameter.Value),
+              value: parameter.Value?.pipe(Redacted.value),
             })),
             invalidParameters: result.InvalidParameters ?? [],
           });
@@ -116,7 +113,7 @@ export default SSMTestFunction.make(
           const history = yield* getHistory();
           return yield* HttpServerResponse.json({
             version: put.Version,
-            latest: plain(history.Parameters?.at(-1)?.Value),
+            latest: history.Parameters?.at(-1)?.Value?.pipe(Redacted.value),
           });
         }
 
@@ -125,7 +122,7 @@ export default SSMTestFunction.make(
           const result = yield* getHistory();
           return yield* HttpServerResponse.json({
             count: (result.Parameters ?? []).length,
-            values: (result.Parameters ?? []).map((version) => plain(version.Value)),
+            values: (result.Parameters ?? []).map((version) => version.Value?.pipe(Redacted.value)),
           });
         }
 
@@ -157,7 +154,7 @@ export default SSMTestFunction.make(
           return yield* HttpServerResponse.json({
             parameters: (result.Parameters ?? []).map((parameter) => ({
               name: parameter.Name,
-              value: plain(parameter.Value),
+              value: parameter.Value?.pipe(Redacted.value),
             })),
           });
         }

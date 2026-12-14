@@ -5,8 +5,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -1154,7 +1154,7 @@ export const FlexibleServerProvider = () =>
         // PATCH a bounded number of times if it does not converge.
         let passwordPending =
           news.administratorLoginPassword !== undefined &&
-          !Equal.equals(news.administratorLoginPassword, applied);
+          !sameValue(news.administratorLoginPassword, applied);
         const isApplied = (server: ObservedServer) =>
           !hasDelta(serverDelta(server, news, sku, tags, env.tenantId));
         // Poll until the change is applied. A server that stays `Ready`

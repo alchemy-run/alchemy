@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
@@ -424,7 +424,7 @@ export const ServiceConnectionMapProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       const descriptionChanged = (current.description ?? "") !== (news.description ?? "");
-      const tokenChanged = !Equal.equals(current.token, news.token);
+      const tokenChanged = !sameValue(current.token, news.token);
       const producerChanged = !sameJson(
         (current.producerPscConfigs ?? []).map(toProducer),
         producerPscConfigs,

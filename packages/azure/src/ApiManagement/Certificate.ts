@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -184,7 +184,7 @@ export const CertificateProvider = () =>
         // renamed certificate with unchanged content must be deleted first.
         const sameContent =
           olds !== undefined &&
-          Equal.equals(olds.data, news.data) &&
+          sameValue(olds.data, news.data) &&
           olds.keyVault?.secretIdentifier === news.keyVault?.secretIdentifier;
         return { action: "replace", deleteFirst: sameContent } as const;
       }
@@ -222,8 +222,8 @@ export const CertificateProvider = () =>
       const inSync =
         observed !== undefined &&
         olds !== undefined &&
-        Equal.equals(olds.data, news.data) &&
-        Equal.equals(olds.password, news.password) &&
+        sameValue(olds.data, news.data) &&
+        sameValue(olds.password, news.password) &&
         (news.keyVault === undefined
           ? keyVault?.secretIdentifier === undefined
           : keyVault?.secretIdentifier === news.keyVault.secretIdentifier &&

@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -229,7 +229,7 @@ export const DataAutomationProjectProvider = () =>
         const summaries = yield* bda.listDataAutomationProjects
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
-        return Array.from(summaries).find((s) => Equal.equals(s.projectName, name))?.projectArn;
+        return Array.from(summaries).find((s) => sameValue(s.projectName, name))?.projectArn;
       });
 
       // Project create/update settle asynchronously (status IN_PROGRESS →
@@ -292,7 +292,7 @@ export const DataAutomationProjectProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            !Equal.equals(oldName, newName) ||
+            !sameValue(oldName, newName) ||
             olds?.projectStage !== news.projectStage ||
             olds?.projectType !== news.projectType
           ) {
@@ -352,7 +352,7 @@ export const DataAutomationProjectProvider = () =>
           //    idempotent PUT only on drift. The server may fill defaulted
           //    fields, in which case the PUT re-applies harmlessly.
           const drift =
-            !Equal.equals(live.projectDescription, news.projectDescription) ||
+            !sameValue(live.projectDescription, news.projectDescription) ||
             !bdaConfigEquals(live.standardOutputConfiguration, news.standardOutputConfiguration) ||
             (news.customOutputConfiguration !== undefined &&
               !bdaConfigEquals(live.customOutputConfiguration, news.customOutputConfiguration)) ||

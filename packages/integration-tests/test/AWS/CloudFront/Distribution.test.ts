@@ -659,9 +659,7 @@ describe(
 
           const config = yield* cloudfront.getDistributionConfig({ Id: distributionId });
           const comment = config.DistributionConfig?.Comment;
-          expect(Redacted.isRedacted(comment) ? Redacted.value(comment) : comment).toBe(
-            "adopted by alchemy",
-          );
+          expect(comment?.pipe(Redacted.value)).toBe("adopted by alchemy");
           const tags = yield* cloudfront.listTagsForResource({
             Resource: foreign.Distribution!.ARN,
           });

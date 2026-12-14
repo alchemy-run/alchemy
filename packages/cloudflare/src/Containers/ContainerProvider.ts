@@ -341,9 +341,7 @@ export const LiveContainerProvider = () =>
         return {
           server: registryId,
           username,
-          password: Redacted.isRedacted(credentials.password)
-            ? credentials.password
-            : Redacted.make(credentials.password),
+          password: credentials.password,
         };
       });
 
@@ -352,7 +350,7 @@ export const LiveContainerProvider = () =>
         credentials: {
           server: string;
           username: string;
-          password: string | Redacted.Redacted<string>;
+          password: Redacted.Redacted<string>;
         },
       ) {
         const embeddedDigest = digestFromImageRef(imageRef);

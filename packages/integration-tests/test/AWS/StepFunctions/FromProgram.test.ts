@@ -24,9 +24,6 @@ const { test } = Test.make({ providers: AWS.providers() });
 // resolveMainPath cannot stat; it converts URLs via fileURLToPath itself.
 const doublerMain = new URL("./fixtures/doubler.ts", import.meta.url).href;
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 /**
  * A sync execution finished in a non-SUCCEEDED state. Fresh execution
  * roles propagate eventually — the first executions can fail on IAM — so
@@ -76,7 +73,7 @@ test.provider(
       const described = yield* sfn.describeStateMachine({
         stateMachineArn: outputs.machine.stateMachineArn,
       });
-      const definition = JSON.parse(plain(described.definition)!) as {
+      const definition = JSON.parse(Redacted.value(described.definition)!) as {
         QueryLanguage: string;
         StartAt: string;
         States: Record<string, { Type: string }>;
@@ -102,8 +99,8 @@ test.provider(
               : Effect.fail(
                   new ExecutionNotSucceeded({
                     status: execution.status,
-                    error: plain(execution.error),
-                    cause: plain(execution.cause),
+                    error: execution.error?.pipe(Redacted.value),
+                    cause: execution.cause?.pipe(Redacted.value),
                   }),
                 ),
           ),
@@ -112,7 +109,7 @@ test.provider(
             schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(10)]),
           }),
         );
-      const output = JSON.parse(plain(result.output)!) as OrderOutput;
+      const output = JSON.parse(result.output?.pipe(Redacted.value)!) as OrderOutput;
       expect(output).toEqual({
         doubled: 12,
         items: [2, 4, 6],
@@ -133,8 +130,8 @@ test.provider(
               : Effect.fail(
                   new ExecutionNotSucceeded({
                     status: execution.status,
-                    error: plain(execution.error),
-                    cause: plain(execution.cause),
+                    error: execution.error?.pipe(Redacted.value),
+                    cause: execution.cause?.pipe(Redacted.value),
                   }),
                 ),
           ),
@@ -143,7 +140,7 @@ test.provider(
             schedule: Schedule.max([Schedule.fixed("3 seconds"), Schedule.recurs(5)]),
           }),
         );
-      const smallOutput = JSON.parse(plain(small.output)!) as OrderOutput;
+      const smallOutput = JSON.parse(small.output?.pipe(Redacted.value)!) as OrderOutput;
       expect(smallOutput.size).toBe("small");
       expect(smallOutput.items).toEqual([]);
 
@@ -151,7 +148,7 @@ test.provider(
       const rawDescribed = yield* sfn.describeStateMachine({
         stateMachineArn: outputs.raw.stateMachineArn,
       });
-      expect(JSON.parse(plain(rawDescribed.definition)!).Comment).toBe("raw");
+      expect(JSON.parse(Redacted.value(rawDescribed.definition)!).Comment).toBe("raw");
 
       yield* stack.destroy();
     }),

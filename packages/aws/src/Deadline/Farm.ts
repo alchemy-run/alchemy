@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -272,7 +272,7 @@ export const FarmProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              !Equal.equals(news.description, described.description)) ||
+              !sameValue(news.description, described.description)) ||
             (news.costScaleFactor !== undefined &&
               news.costScaleFactor !== described.costScaleFactor);
           if (needsUpdate) {

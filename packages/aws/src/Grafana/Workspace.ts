@@ -4,9 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -237,8 +237,8 @@ export const WorkspaceProvider = () =>
           } else {
             // 3. Sync mutable settings via updateWorkspace when drifted.
             const drifted =
-              !Equal.equals(news!.name, ws.name) ||
-              !Equal.equals(news!.description, ws.description) ||
+              !sameValue(news!.name, ws.name) ||
+              !sameValue(news!.description, ws.description) ||
               JSON.stringify([...(news!.dataSources ?? [])].sort()) !==
                 JSON.stringify([...(ws.dataSources ?? [])].sort());
             if (drifted) {

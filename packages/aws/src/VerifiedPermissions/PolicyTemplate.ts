@@ -2,8 +2,8 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
@@ -167,8 +167,8 @@ export const PolicyTemplateProvider = () =>
 
           // 3. SYNC — diff observed statement/description against desired
           if (
-            !Equal.equals(existing.statement, news.statement) ||
-            !Equal.equals(existing.description, news.description)
+            !sameValue(existing.statement, news.statement) ||
+            !sameValue(existing.description, news.description)
           ) {
             yield* avp.updatePolicyTemplate({
               policyStoreId: news.policyStoreId,

@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -274,7 +274,7 @@ export const OuContainerProvider = () =>
         (a) => lower(a.accountName) === lower(news.accountName),
       );
       const passwordChanged =
-        !created && (olds === undefined || !Equal.equals(olds.password, password));
+        !created && (olds === undefined || !sameValue(olds.password, password));
       if (account === undefined || account.spn !== news.spn || passwordChanged) {
         yield* domainservices.UpdateOuContainer({
           ...where,

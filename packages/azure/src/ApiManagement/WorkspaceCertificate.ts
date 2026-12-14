@@ -1,8 +1,8 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
@@ -129,8 +129,8 @@ export const WorkspaceCertificateProvider = () =>
         const keyVault = observed.properties?.keyVault;
         return (
           olds !== undefined &&
-          Equal.equals(olds.data, news.data) &&
-          Equal.equals(olds.password, news.password) &&
+          sameValue(olds.data, news.data) &&
+          sameValue(olds.password, news.password) &&
           (news.keyVault === undefined
             ? keyVault?.secretIdentifier === undefined
             : keyVault?.secretIdentifier === news.keyVault.secretIdentifier)

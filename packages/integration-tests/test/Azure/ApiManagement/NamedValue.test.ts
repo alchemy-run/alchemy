@@ -4,7 +4,6 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { reveal } from "../secret.ts";
 import {
   consumptionService,
   logLevel,
@@ -78,7 +77,7 @@ test.provider(
       const secret = yield* getNamedValue(rg, svc, "backend-key");
       expect(secret.properties?.secret).toEqual(true);
       expect(secret.properties?.value).toBeUndefined();
-      expect(reveal((yield* getValue(rg, svc, "backend-key")).value)).toEqual("s3cret-one");
+      expect((yield* getValue(rg, svc, "backend-key")).value).toEqual("s3cret-one");
 
       // In-place update: both values and the labels.
       yield* stack.deploy(
@@ -92,7 +91,7 @@ test.provider(
       const plainUpdated = yield* getNamedValue(rg, svc, "region");
       expect(plainUpdated.properties?.value).toEqual("us-east");
       expect(plainUpdated.properties?.tags?.toSorted()).toEqual(["config", "geo"]);
-      expect(reveal((yield* getValue(rg, svc, "backend-key")).value)).toEqual("s3cret-two");
+      expect((yield* getValue(rg, svc, "backend-key")).value).toEqual("s3cret-two");
 
       // Replacement: a new identifier creates a new named value.
       yield* stack.deploy(

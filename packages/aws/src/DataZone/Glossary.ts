@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
@@ -146,7 +146,7 @@ export const GlossaryProvider = () =>
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));
-        return (found?.items ?? []).find((item) => Equal.equals(item.glossaryItem?.name, name))
+        return (found?.items ?? []).find((item) => sameValue(item.glossaryItem?.name, name))
           ?.glossaryItem?.id;
       });
 
@@ -243,9 +243,9 @@ export const GlossaryProvider = () =>
 
           // Sync: what DataZone holds against what is asked for.
           if (
-            !Equal.equals(glossary.name, name) ||
+            !sameValue(glossary.name, name) ||
             (news.description !== undefined &&
-              !Equal.equals(glossary.description, news.description)) ||
+              !sameValue(glossary.description, news.description)) ||
             glossary.status !== status
           ) {
             yield* datazone.updateGlossary({

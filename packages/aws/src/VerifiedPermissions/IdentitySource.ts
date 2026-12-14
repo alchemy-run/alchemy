@@ -2,8 +2,8 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import { deepEqual, isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -427,7 +427,7 @@ export const IdentitySourceProvider = () =>
             observedConfiguration === undefined ? undefined : normalize(observedConfiguration);
           const principalDrift =
             news.principalEntityType !== undefined &&
-            !Equal.equals(existing.principalEntityType, news.principalEntityType);
+            !sameValue(existing.principalEntityType, news.principalEntityType);
           if (observed === undefined || !deepEqual(desired, observed) || principalDrift) {
             yield* avp.updateIdentitySource({
               policyStoreId: news.policyStoreId,

@@ -41,7 +41,7 @@ export const expectLookupConsumers = Effect.fn(function* (
   for (const [key, name] of Object.entries(names)) {
     const { Parameter } = yield* ssm.getParameter({ Name: name as string });
     const value = Parameter?.Value;
-    expect({ [key]: Redacted.isRedacted(value) ? Redacted.value(value) : value }).toEqual({
+    expect({ [key]: value?.pipe(Redacted.value) }).toEqual({
       [key]: expected[key],
     });
   }

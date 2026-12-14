@@ -214,7 +214,7 @@ const find = (props: Infisical.SecretProps) =>
 
 /** Distilled returns the stored value as a `Redacted`. */
 const valueOf = ({ secretValue }: infisical.GetSecretByNameV4ResponseSecret) =>
-  Redacted.isRedacted(secretValue) ? Redacted.value(secretValue) : secretValue;
+  Redacted.value(secretValue);
 
 const metadata = (secret: infisical.GetSecretByNameV4ResponseSecret) =>
   Object.fromEntries((secret.secretMetadata ?? []).map(({ key, value }) => [key, value]));

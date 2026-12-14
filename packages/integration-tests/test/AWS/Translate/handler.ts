@@ -160,7 +160,7 @@ export default TranslateTestFunction.make(
             TargetLanguageCode: "es",
           });
           const content = result.TranslatedDocument.Content;
-          const bytes = Redacted.isRedacted(content) ? Redacted.value(content) : content;
+          const bytes = Redacted.value(content);
           return yield* HttpServerResponse.json({
             translated: new TextDecoder().decode(bytes),
             sourceLanguageCode: result.SourceLanguageCode,

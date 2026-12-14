@@ -6,9 +6,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -739,7 +739,7 @@ const githubEnterpriseChanged = (
   if (desired === undefined) return false;
   return (
     fieldChanged(desired.hostUri, observed?.hostUri) ||
-    (desired.apiKey !== undefined && !Equal.equals(desired.apiKey, observed?.apiKey)) ||
+    (desired.apiKey !== undefined && !sameValue(desired.apiKey, observed?.apiKey)) ||
     fieldChanged(desired.appId, observed?.appId) ||
     fieldChanged(desired.appSlug, observed?.appSlug) ||
     fieldChanged(desired.privateKeySecretVersion, observed?.privateKeySecretVersion) ||

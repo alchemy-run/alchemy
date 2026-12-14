@@ -3,9 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
@@ -178,7 +178,7 @@ export const LexiconProvider = () =>
           let consecutiveMatches = 0;
           for (let attempt = 0; attempt < 20; attempt++) {
             found = yield* getOne(name);
-            if (Equal.equals(found?.Lexicon?.Content, desired)) {
+            if (sameValue(found?.Lexicon?.Content, desired)) {
               // Polly can transiently return a response whose Lexicon payload
               // is absent immediately after PutLexicon. Require two stable
               // reads before exposing the updated resource to dependants.
@@ -301,7 +301,7 @@ export const LexiconProvider = () =>
           // Ensure + sync in one step: PutLexicon is a true upsert, so a
           // single call converges both the missing and the content-drift
           // cases. Skip the API entirely when the observed content matches.
-          if (!Equal.equals(observed?.Lexicon?.Content, news.content)) {
+          if (!sameValue(observed?.Lexicon?.Content, news.content)) {
             yield* retryTransient(polly.putLexicon({ Name: name, Content: news.content }));
           }
 

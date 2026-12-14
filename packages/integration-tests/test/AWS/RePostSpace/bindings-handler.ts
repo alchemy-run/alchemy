@@ -12,12 +12,6 @@ const main = path.resolve(import.meta.dirname, "bindings-handler.ts");
 // A syntactically-valid but nonexistent IAM Identity Center accessor id.
 const BOGUS_ACCESSOR_ID = "00000000-0000-0000-0000-000000000000";
 
-/** Unwrap a distilled sensitive value into its plain string. */
-const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export class RePostSpaceBindingsFunction extends Lambda.Function<Lambda.Function>()(
   "RePostSpaceBindingsFunction",
 ) {}
@@ -97,8 +91,8 @@ export default RePostSpaceBindingsFunction.make(
           const reread = yield* getChannel({ channelId });
           return yield* HttpServerResponse.json({
             channelId,
-            name: unwrapSensitive(read.channelName),
-            renamed: unwrapSensitive(reread.channelName),
+            name: Redacted.value(read.channelName),
+            renamed: Redacted.value(reread.channelName),
           });
         }
 

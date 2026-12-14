@@ -2,7 +2,6 @@ import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
-import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 import { KEY_RING_ID, kmsTestId } from "../common.ts";
 
@@ -60,7 +59,7 @@ export default class KmsBindingsHost extends GCP.Function<KmsBindingsHost>()(
           return {
             plaintext,
             ciphertext: encrypted.ciphertext,
-            decrypted: reveal(decrypted.plaintext ?? ""),
+            decrypted: decrypted.plaintext?.pipe(Redacted.value) ?? "",
           };
         }),
         mac: Effect.gen(function* () {

@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
@@ -291,7 +291,7 @@ export const ScheduledQueryProvider = () =>
             JSON.stringify(a ?? null) !== JSON.stringify(b ?? null);
           if (
             oldName !== newName ||
-            !Equal.equals(olds.queryString, news.queryString) ||
+            !sameValue(olds.queryString, news.queryString) ||
             olds.scheduleExpression !== news.scheduleExpression ||
             olds.notificationTopicArn !== news.notificationTopicArn ||
             olds.executionRoleArn !== news.executionRoleArn ||

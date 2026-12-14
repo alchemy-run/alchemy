@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
@@ -383,7 +383,7 @@ export const IndexProvider = () =>
           // Edition and encryption-at-rest are fixed at creation.
           if (
             (olds.edition ?? "DEVELOPER_EDITION") !== (news.edition ?? "DEVELOPER_EDITION") ||
-            !Equal.equals(olds.serverSideEncryption?.kmsKeyId, news.serverSideEncryption?.kmsKeyId)
+            !sameValue(olds.serverSideEncryption?.kmsKeyId, news.serverSideEncryption?.kmsKeyId)
           ) {
             return { action: "replace" } as const;
           }

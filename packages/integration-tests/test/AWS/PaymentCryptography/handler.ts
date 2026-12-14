@@ -10,10 +10,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-// Decoded distilled Sensitive* outputs are Redacted at runtime.
-const unwrap = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 // Deterministic IV for the CBC round-trip routes (test-only).
 const IV = "00000000000000000000000000000000";
 
@@ -149,7 +145,7 @@ export default PaymentCryptographyTestFunction.make(
               Symmetric: { Mode: "CBC", InitializationVector: Redacted.make(IV) },
             },
           });
-          const cipherText = unwrap(encrypted.CipherText);
+          const cipherText = Redacted.value(encrypted.CipherText);
           const decrypted = yield* decryptData({
             CipherText: Redacted.make(cipherText),
             DecryptionAttributes: {
@@ -159,7 +155,7 @@ export default PaymentCryptographyTestFunction.make(
           return yield* HttpServerResponse.json({
             keyArn: encrypted.KeyArn,
             cipherText,
-            plainText: unwrap(decrypted.PlainText),
+            plainText: Redacted.value(decrypted.PlainText),
           });
         }
 
@@ -196,7 +192,7 @@ export default PaymentCryptographyTestFunction.make(
           });
           return yield* HttpServerResponse.json({
             outgoingKeyArn: reEncrypted.KeyArn,
-            plainText: unwrap(decrypted.PlainText),
+            plainText: Redacted.value(decrypted.PlainText),
           });
         }
 
@@ -211,7 +207,7 @@ export default PaymentCryptographyTestFunction.make(
               CardVerificationValue2: { CardExpiryDate: Redacted.make(body.expiry) },
             },
           });
-          const cvv2 = unwrap(generated.ValidationData);
+          const cvv2 = Redacted.value(generated.ValidationData);
           const verified = yield* verifyCardValidationData({
             PrimaryAccountNumber: Redacted.make(body.pan),
             VerificationAttributes: {
@@ -253,11 +249,11 @@ export default PaymentCryptographyTestFunction.make(
             PrimaryAccountNumber: Redacted.make(body.pan),
             PinBlockFormat: "ISO_FORMAT_0",
           });
-          const encryptedPinBlock = unwrap(generated.EncryptedPinBlock);
+          const encryptedPinBlock = Redacted.value(generated.EncryptedPinBlock);
           const pvv =
             generated.PinData.VerificationValue === undefined
               ? ""
-              : unwrap(generated.PinData.VerificationValue);
+              : Redacted.value(generated.PinData.VerificationValue);
           const verified = yield* verifyPinData({
             VerificationAttributes: {
               VisaPin: { PinVerificationKeyIndex: 1, VerificationValue: Redacted.make(pvv) },
@@ -280,7 +276,7 @@ export default PaymentCryptographyTestFunction.make(
             pvv,
             verificationKeyArn: verified.VerificationKeyArn,
             translatedKeyArn: translated.KeyArn,
-            translatedPinBlock: unwrap(translated.PinBlock),
+            translatedPinBlock: Redacted.value(translated.PinBlock),
           });
         }
 
@@ -302,7 +298,7 @@ export default PaymentCryptographyTestFunction.make(
             MessageData: Redacted.make(body.messageDataHex),
             GenerationAttributes: { Algorithm: "HMAC" },
           });
-          const mac = unwrap(generated.Mac);
+          const mac = Redacted.value(generated.Mac);
           const verified = yield* verifyMac({
             MessageData: Redacted.make(body.messageDataHex),
             Mac: Redacted.make(mac),

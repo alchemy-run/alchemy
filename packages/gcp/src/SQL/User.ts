@@ -3,9 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -593,7 +593,7 @@ export const UserProvider = () =>
         news.password !== undefined &&
         !inserted &&
         !isIamType(news.type ?? current.type) &&
-        (olds?.password === undefined || !Equal.equals(olds.password, news.password));
+        (olds?.password === undefined || !sameValue(olds.password, news.password));
       const rolesChanged =
         news.databaseRoles !== undefined &&
         rolesKey(current.databaseRoles) !== rolesKey(news.databaseRoles);

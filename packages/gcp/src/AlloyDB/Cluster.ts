@@ -349,7 +349,7 @@ export interface ClusterLookup {
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   location: "us-central1",
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  *   automatedBackupPolicy: { enabled: false },
  *   continuousBackupConfig: { enabled: false },
  * });
@@ -363,7 +363,7 @@ export interface ClusterLookup {
  *   network: "default",
  *   displayName: "app-db",
  *   labels: { env: "prod" },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * ```
  *

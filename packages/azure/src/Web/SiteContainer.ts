@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -270,7 +270,7 @@ export const SiteContainerProvider = () =>
       if (
         observed === undefined ||
         !matchesDesired(desired, observed.properties) ||
-        !Equal.equals(password, olds?.passwordSecret)
+        !sameValue(password, olds?.passwordSecret)
       ) {
         const where = {
           ...siteWhere(subscriptionId, resourceGroup, siteName),

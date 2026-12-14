@@ -14,9 +14,6 @@ const main = path.resolve(import.meta.dirname, "handler.ts");
 
 export const LOOKUP_CSV = ["service,team", "checkout,payments", "search,discovery"].join("\n");
 
-const text = (value: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 export class CloudWatchOmniTestFunction extends Lambda.Function<Lambda.Function>()(
   "CloudWatchOmniTestFunction",
 ) {}
@@ -163,7 +160,7 @@ export default CloudWatchOmniTestFunction.make(
 
         if (request.method === "GET" && pathname === "/lookup-data") {
           const result = yield* getLookupData();
-          return yield* HttpServerResponse.json({ rows: text(result.rows) });
+          return yield* HttpServerResponse.json({ rows: Redacted.value(result.rows) });
         }
 
         if (request.method === "GET" && pathname === "/experiment") {

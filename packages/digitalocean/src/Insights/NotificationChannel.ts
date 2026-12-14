@@ -3,8 +3,8 @@ import type { NotificationChannel as ApiChannel } from "@distilled.cloud/digital
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
@@ -165,7 +165,7 @@ export const NotificationChannelProvider = () =>
         });
         return toAttrs(notification_channel);
       }
-      if (inSync(observed.value, name, news) && Equal.equals(secretOf(olds), secretOf(news))) {
+      if (inSync(observed.value, name, news) && sameValue(secretOf(olds), secretOf(news))) {
         return toAttrs(observed.value);
       }
       const { notification_channel } = yield* DO.updateInsightNotificationChannel({

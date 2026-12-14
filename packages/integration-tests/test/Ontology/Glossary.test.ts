@@ -109,8 +109,6 @@ test.provider(
           });
           return { domainId: domain.domainId, glossaryId: glossary.glossaryId };
         });
-      const text = (value: string | Redacted.Redacted<string> | undefined) =>
-        value === undefined || !Redacted.isRedacted(value) ? value : Redacted.value(value);
       // DataZone's search follows a write by a few seconds.
       const termsOf = (domainId: string, glossaryId: string, count: number) =>
         datazone
@@ -121,7 +119,7 @@ test.provider(
                 (found.items ?? [])
                   .flatMap((item) => (item.glossaryTermItem ? [item.glossaryTermItem] : []))
                   .filter((term) => term.glossaryId === glossaryId)
-                  .map((term) => [text(term.name)!, term] as const),
+                  .map((term) => [Redacted.value(term.name)!, term] as const),
               ),
             ),
             Effect.repeat({
@@ -136,8 +134,8 @@ test.provider(
         domainIdentifier: first.domainId,
         identifier: first.glossaryId,
       });
-      expect(text(glossary.name)).toEqual("Bank");
-      expect(text(glossary.description)).toEqual("What the bank's words mean.");
+      expect(Redacted.value(glossary.name)).toEqual("Bank");
+      expect(glossary.description?.pipe(Redacted.value)).toEqual("What the bank's words mean.");
       const published = yield* termsOf(first.domainId, first.glossaryId, 5);
       expect(Object.keys(published).sort()).toEqual(
         ["Account", "Balance", "Customer", "HeldBy", "Overdrawn"].sort(),
@@ -146,7 +144,7 @@ test.provider(
         domainIdentifier: first.domainId,
         identifier: published.Overdrawn!.id,
       });
-      expect(text(overdrawn.longDescription)).toEqual(Ontology.describe(Overdrawn));
+      expect(overdrawn.longDescription?.pipe(Redacted.value)).toEqual(Ontology.describe(Overdrawn));
 
       // A term added to the ontology is added; one it no longer mentions is deleted.
       const second = yield* stack.deploy(publish(Grown));
@@ -160,7 +158,9 @@ test.provider(
         domainIdentifier: first.domainId,
         identifier: republished.Frozen!.id,
       });
-      expect(text(frozen.shortDescription)).toEqual("An account nothing may be withdrawn from.");
+      expect(frozen.shortDescription?.pipe(Redacted.value)).toEqual(
+        "An account nothing may be withdrawn from.",
+      );
 
       // Deployed again unchanged, nothing is to be done.
       const plan = yield* stack.plan(publish(Grown));

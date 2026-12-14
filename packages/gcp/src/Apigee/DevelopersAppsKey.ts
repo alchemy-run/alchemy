@@ -4,9 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -246,7 +246,7 @@ export const DevelopersAppsKeyProvider = () =>
       const secretChanged =
         previousSecret !== undefined &&
         news.consumerSecret !== undefined &&
-        !Equal.equals(news.consumerSecret, previousSecret);
+        !sameValue(news.consumerSecret, previousSecret);
       const developerChanged =
         previousDeveloper !== undefined &&
         developerEmailOf(news.developer) !== developerEmailOf(previousDeveloper);

@@ -11,9 +11,6 @@ import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const documentStandardOutput = (
   granularity: bda.DocumentExtractionGranularityType[],
 ): bda.StandardOutputConfiguration => ({
@@ -91,8 +88,8 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* findProject(project.projectArn);
       expect(created).toBeDefined();
-      expect(unredact(created!.projectName)).toBe(project.projectName);
-      expect(unredact(created!.projectDescription ?? "")).toBe("alchemy test project");
+      expect(Redacted.value(created!.projectName)).toBe(project.projectName);
+      expect(created!.projectDescription?.pipe(Redacted.value) ?? "").toBe("alchemy test project");
       expect(
         created!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
       ).toEqual(["DOCUMENT", "PAGE"]);
@@ -115,7 +112,9 @@ test.provider(
       expect(updated.projectArn).toBe(project.projectArn);
 
       const afterUpdate = yield* findProject(project.projectArn);
-      expect(unredact(afterUpdate!.projectDescription ?? "")).toBe("alchemy test project v2");
+      expect(afterUpdate!.projectDescription?.pipe(Redacted.value) ?? "").toBe(
+        "alchemy test project v2",
+      );
       expect(
         afterUpdate!.standardOutputConfiguration?.document?.extraction?.granularity?.types,
       ).toEqual(["DOCUMENT", "PAGE", "ELEMENT"]);

@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ignoreNotFound,
@@ -222,7 +222,7 @@ export const WebhookProvider = () =>
         const keyChanged =
           key === undefined
             ? keyEnabled
-            : !keyEnabled || olds === undefined || !Equal.equals(olds.webhookKey, key);
+            : !keyEnabled || olds === undefined || !sameValue(olds.webhookKey, news.webhookKey);
         const settingsChanged =
           current.payloadUrl !== properties.payloadUrl ||
           (flag(current.sendAllEvents) ?? false) !== sendAllEvents ||

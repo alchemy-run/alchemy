@@ -61,9 +61,7 @@ const getSubscribers = (accountId: string, threshold: number) =>
       Effect.map((r) =>
         // `Subscriber.Address` is sensitive in distilled — unwrap the
         // Redacted for comparison.
-        (r.Subscribers ?? []).map((s) =>
-          Redacted.isRedacted(s.Address) ? Redacted.value(s.Address) : s.Address,
-        ),
+        (r.Subscribers ?? []).map((s) => Redacted.value(s.Address)),
       ),
       Effect.catchTag("NotFoundException", () => Effect.succeed([])),
     );

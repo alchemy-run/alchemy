@@ -2,9 +2,9 @@ import * as identitystore from "@distilled.cloud/aws/identitystore";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { listGroups, resolveIdentityStoreId, retryIdentityCenter } from "./common.ts";
@@ -201,7 +201,7 @@ export const GroupProvider = () =>
           }[] = [];
           // Attribute paths are SCIM-style camelCase (`displayName`,
           // `description`) per the UpdateGroup API.
-          if (!Equal.equals(existing.displayName, news.displayName)) {
+          if (!sameValue(existing.displayName, news.displayName)) {
             operations.push({
               AttributePath: "displayName",
               AttributeValue: Redacted.value(news.displayName),
@@ -288,6 +288,6 @@ const readGroupByDisplayName = Effect.fn(function* ({
     instanceArn,
   });
   const groups = yield* listGroups(resolvedIdentityStoreId);
-  const match = groups.find((group) => Equal.equals(group.DisplayName, displayName));
+  const match = groups.find((group) => sameValue(group.DisplayName, displayName));
   return match?.GroupId ? yield* readGroupById(resolvedIdentityStoreId, match.GroupId) : undefined;
 });

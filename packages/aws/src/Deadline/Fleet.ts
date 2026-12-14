@@ -6,10 +6,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import { toWireHours, toWireSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
@@ -565,7 +565,7 @@ export const FleetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              !Equal.equals(news.description, described.description)) ||
+              !sameValue(news.description, described.description)) ||
             news.roleArn !== described.roleArn ||
             (news.minWorkerCount !== undefined &&
               news.minWorkerCount !== described.minWorkerCount) ||

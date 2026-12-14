@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
@@ -166,7 +166,7 @@ export const UserProvider = () =>
           if (!isResolved(news)) return undefined;
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
-          if (!Equal.equals(oldName, newName) || olds?.userPoolId !== news?.userPoolId) {
+          if (!sameValue(oldName, newName) || olds?.userPoolId !== news?.userPoolId) {
             return { action: "replace" } as const;
           }
         }),
@@ -201,7 +201,7 @@ export const UserProvider = () =>
             //    hint for which attributes we manage — never for values).
             const observedAttributes = attributeRecordOf(observed.UserAttributes);
             const upsert = Object.entries(desiredAttributes).filter(
-              ([name, value]) => !Equal.equals(observedAttributes[name], value),
+              ([name, value]) => !sameValue(observedAttributes[name], value),
             );
             if (upsert.length > 0) {
               yield* cip.adminUpdateUserAttributes({
@@ -232,9 +232,7 @@ export const UserProvider = () =>
           //    fresh creates and adoptions always apply it.
           if (
             news.password !== undefined &&
-            (output === undefined ||
-              olds === undefined ||
-              !Equal.equals(olds.password, news.password))
+            (output === undefined || olds === undefined || !sameValue(olds.password, news.password))
           ) {
             yield* cip.adminSetUserPassword({
               UserPoolId: userPoolId,

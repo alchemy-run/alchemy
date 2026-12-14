@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -279,7 +279,7 @@ export const SpaceProvider = () =>
       const findByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const chunk = yield* repostspace.listSpaces.items({}).pipe(Stream.runCollect);
         return Array.from(chunk).find(
-          (space) => Equal.equals(space.name, name) && !space.status.startsWith("DELETE"),
+          (space) => sameValue(space.name, name) && !space.status.startsWith("DELETE"),
         );
       });
 
@@ -397,7 +397,7 @@ export const SpaceProvider = () =>
           const n = news ?? {};
           const o = olds ?? {};
           // Create-only properties force a replacement.
-          if (!Equal.equals(yield* toName(id, o), yield* toName(id, n))) {
+          if (!sameValue(yield* toName(id, o), yield* toName(id, n))) {
             return { action: "replace" } as const;
           }
           if ((yield* toSubdomain(id, o)) !== (yield* toSubdomain(id, n))) {
@@ -478,7 +478,7 @@ export const SpaceProvider = () =>
           let mutated = false;
           if (
             props.description !== undefined &&
-            !Equal.equals(props.description, observed.description)
+            !sameValue(props.description, observed.description)
           ) {
             update.description = props.description;
             mutated = true;

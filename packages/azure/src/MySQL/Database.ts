@@ -104,7 +104,7 @@ export interface DatabaseProps {
    * Password of `migrationsUser`. Usually the server's
    * `administratorLoginPassword`.
    */
-  migrationsPassword?: string | Redacted.Redacted<string>;
+  migrationsPassword?: Redacted.Redacted<string>;
 }
 
 export interface Database extends Resource<
@@ -259,7 +259,7 @@ const sameText = (a: string | undefined, b: string | undefined) =>
 const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
   ref: DatabaseRef,
   user: string | undefined,
-  password: string | Redacted.Redacted<string> | undefined,
+  password: Redacted.Redacted<string> | undefined,
   use: Parameters<typeof withMySqlExecutor<A, E, R>>[1],
 ) {
   if (user === undefined || password === undefined) {
@@ -284,7 +284,7 @@ const withDatabaseExecutor = Effect.fn(function* <A, E, R>(
       port: 3306,
       database: ref.databaseName,
       user,
-      password: Redacted.isRedacted(password) ? Redacted.value(password) : password,
+      password: Redacted.value(password),
       // Azure requires TLS and presents a publicly trusted certificate.
       ssl: { rejectUnauthorized: true },
     },

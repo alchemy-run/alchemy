@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -176,7 +176,7 @@ export const GuestAgentProvider = () =>
       // changed since the last deploy.
       const credentialsChanged =
         olds !== undefined &&
-        (news.username !== olds.username || !Equal.equals(news.password, olds.password));
+        (news.username !== olds.username || !sameValue(news.password, olds.password));
       if (
         observed === undefined ||
         observed.properties.provisioningAction !== action ||

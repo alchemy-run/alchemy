@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -194,7 +194,7 @@ export const ManagedThingProvider = () =>
           // Role and authentication material are create-only.
           if (
             olds.role !== news.role ||
-            !Equal.equals(olds.authenticationMaterial, news.authenticationMaterial) ||
+            !sameValue(olds.authenticationMaterial, news.authenticationMaterial) ||
             olds.authenticationMaterialType !== news.authenticationMaterialType
           ) {
             return { action: "replace" } as const;
@@ -269,7 +269,7 @@ export const ManagedThingProvider = () =>
               classification: news.classification,
             };
             const changed = (Object.keys(desired) as (keyof typeof desired)[]).filter(
-              (key) => desired[key] !== undefined && !Equal.equals(desired[key], observed[key]),
+              (key) => desired[key] !== undefined && !sameValue(desired[key], observed[key]),
             );
             if (changed.length > 0) {
               yield* mi.updateManagedThing({

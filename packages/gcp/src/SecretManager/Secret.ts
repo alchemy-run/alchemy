@@ -130,7 +130,7 @@ export type SecretProps = {
    * reader pinned to one keeps working until it moves on. Unset, Alchemy
    * never writes a version: add them with `AddSecretVersion`.
    */
-  value?: string | Redacted.Redacted<string>;
+  value?: Redacted.Redacted<string>;
 };
 
 export type Secret = Resource<
@@ -416,8 +416,8 @@ const latestVersion = (name: string) =>
  * Make the latest version hold `value`: read it, and add a version only
  * when it holds something else. Returns the version's name.
  */
-const syncValue = Effect.fn(function* (name: string, value: string | Redacted.Redacted<string>) {
-  const desired = Redacted.isRedacted(value) ? Redacted.value(value) : value;
+const syncValue = Effect.fn(function* (name: string, value: Redacted.Redacted<string>) {
+  const desired = Redacted.value(value);
   const latest = yield* latestVersion(name);
   if (latest !== undefined && latest.value === desired && latest.name !== undefined) {
     return latest.name;

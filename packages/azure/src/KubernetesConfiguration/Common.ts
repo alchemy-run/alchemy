@@ -1,6 +1,6 @@
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { isClusterOwned } from "../ContainerService/Common.ts";
 
@@ -72,5 +72,5 @@ export const sameSecrets = (
   const left = a ?? {};
   const right = b ?? {};
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
-  return [...keys].every((key) => Equal.equals(left[key], right[key]));
+  return [...keys].every((key) => sameValue(left[key], right[key]));
 };

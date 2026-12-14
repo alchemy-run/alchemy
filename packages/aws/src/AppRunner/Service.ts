@@ -19,10 +19,10 @@ import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { toSeconds } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -584,8 +584,7 @@ const sameRecord = (
   const aKeys = Object.keys(a).sort();
   const bKeys = Object.keys(b).sort();
   return (
-    aKeys.length === bKeys.length &&
-    aKeys.every((k, i) => k === bKeys[i] && Equal.equals(a[k], b[k]))
+    aKeys.length === bKeys.length && aKeys.every((k, i) => k === bKeys[i] && sameValue(a[k], b[k]))
   );
 };
 
@@ -684,7 +683,7 @@ const sourceDrifted = (
     image?.ImageRepositoryType !== desired.imageRepositoryType ||
     (desired.port !== undefined && config?.Port !== desired.port) ||
     (desired.startCommand !== undefined &&
-      !Equal.equals(config?.StartCommand, desired.startCommand)) ||
+      !sameValue(config?.StartCommand, desired.startCommand)) ||
     (desired.runtimeEnvironmentVariables !== undefined &&
       !sameRecord(
         config?.RuntimeEnvironmentVariables ?? {},

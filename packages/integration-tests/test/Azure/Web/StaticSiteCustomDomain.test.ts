@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
-import { reveal } from "../secret.ts";
 
 const { test } = Test.make({ providers: Azure.providers() });
 
@@ -71,7 +70,9 @@ test.provider(
       expect(domain.validationMethod).toEqual("dns-txt-token");
       expect(Redacted.value(domain.validationToken ?? Redacted.make("")).length).toBeGreaterThan(0);
       const observed = yield* getDomain(group.resourceGroupName, site.staticSiteName, FIRST);
-      expect(reveal(observed.properties?.validationToken)).toEqual(domain.validationToken);
+      expect(observed.properties?.validationToken?.pipe(Redacted.value)).toEqual(
+        domain.validationToken,
+      );
       // Nobody publishes the TXT record for example.com, so the domain stays
       // pending validation.
       expect(observed.properties?.status).toEqual("Validating");
@@ -84,7 +85,9 @@ test.provider(
       const replaced = yield* stack.deploy(program(SECOND));
       expect(replaced.domain.domainName).toEqual(SECOND);
       const second = yield* getDomain(group.resourceGroupName, site.staticSiteName, SECOND);
-      expect(reveal(second.properties?.validationToken)?.length ?? 0).toBeGreaterThan(0);
+      expect(second.properties?.validationToken?.pipe(Redacted.value)?.length ?? 0).toBeGreaterThan(
+        0,
+      );
       expect(yield* domainGone(group.resourceGroupName, site.staticSiteName, FIRST)).toEqual(
         "gone",
       );

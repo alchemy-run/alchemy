@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -395,10 +395,10 @@ export const BotProvider = () =>
             (delta as Record<string, unknown>)[key] = value;
           }
         }
-        if (!Equal.equals(appInsightsApiKey, olds?.developerAppInsightsApiKey)) {
+        if (!sameValue(appInsightsApiKey, olds?.developerAppInsightsApiKey)) {
           delta.developerAppInsightsApiKey = news.developerAppInsightsApiKey;
         }
-        if (!Equal.equals(luisKey, olds?.luisKey)) delta.luisKey = plainLuisKey;
+        if (!sameValue(luisKey, olds?.luisKey)) delta.luisKey = plainLuisKey;
         const skuChanged = observed.sku?.name !== sku;
         const tagsChanged = tagsDiffer(observed.tags, tags);
         const propsChanged = Object.keys(delta).length > 0;

@@ -2,8 +2,8 @@ import * as datazone from "@distilled.cloud/aws/datazone";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
@@ -123,7 +123,7 @@ export const GlossaryTermProvider = () =>
         return (found?.items ?? []).find(
           (item) =>
             item.glossaryTermItem?.glossaryId === glossaryId &&
-            Equal.equals(item.glossaryTermItem.name, name),
+            sameValue(item.glossaryTermItem.name, name),
         )?.glossaryTermItem?.id;
       });
 
@@ -213,9 +213,9 @@ export const GlossaryTermProvider = () =>
 
           // Sync: what DataZone holds against what is asked for.
           if (
-            !Equal.equals(term.name, name) ||
-            !Equal.equals(term.shortDescription, news.shortDescription) ||
-            !Equal.equals(term.longDescription, news.longDescription) ||
+            !sameValue(term.name, name) ||
+            !sameValue(term.shortDescription, news.shortDescription) ||
+            !sameValue(term.longDescription, news.longDescription) ||
             !same(term.termRelations?.isA, news.isA) ||
             !same(term.termRelations?.classifies, news.classifies) ||
             term.status !== status

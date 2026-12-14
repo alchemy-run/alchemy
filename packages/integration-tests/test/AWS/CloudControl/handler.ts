@@ -19,13 +19,10 @@ const SSM_PARAMETER = "AWS::SSM::Parameter";
 export const FIXTURE_PARAM = "/alchemy-test/cloudcontrol/bindings/fixture";
 export const RUNTIME_PARAM = "/alchemy-test/cloudcontrol/bindings/runtime";
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const readValue = (
   description: cloudcontrol.ResourceDescription | undefined,
 ): string | undefined => {
-  const raw = plain(description?.Properties);
+  const raw = description?.Properties?.pipe(Redacted.value);
   if (raw === undefined) return undefined;
   return (JSON.parse(raw) as { Value?: string }).Value;
 };

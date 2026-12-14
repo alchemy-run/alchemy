@@ -5,8 +5,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -213,8 +213,8 @@ export const ProfileProvider = () =>
             // phone/email are sensitive members, so the SDK returns them Redacted.
             const nameDrift = live.name !== news.name;
             const bizDrift = live.businessName !== news.businessName;
-            const phoneDrift = !Equal.equals(live.phone, news.phone);
-            const emailDrift = news.email !== undefined && !Equal.equals(live.email, news.email);
+            const phoneDrift = !sameValue(live.phone, news.phone);
+            const emailDrift = news.email !== undefined && !sameValue(live.email, news.email);
             if (nameDrift || bizDrift || phoneDrift || emailDrift) {
               yield* b2bi.updateProfile({
                 profileId: live.profileId,

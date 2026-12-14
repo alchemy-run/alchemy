@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -200,7 +200,7 @@ export const PolicyStoreProvider = () =>
           const desiredProtection = news.deletionProtection ?? "DISABLED";
           if (
             observedMode !== validationMode ||
-            !Equal.equals(store.description, news.description) ||
+            !sameValue(store.description, news.description) ||
             observedProtection !== desiredProtection
           ) {
             yield* avp.updatePolicyStore({

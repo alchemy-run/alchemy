@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -729,7 +729,7 @@ export const ClusterProvider = () =>
       const gateway = yield* hdinsight.GetClusterGatewaySettings(where);
       if (
         gateway.restAuthCredential_username !== gatewayUsername ||
-        !Equal.equals(gateway.restAuthCredential_password, news.gatewayPassword)
+        !sameValue(gateway.restAuthCredential_password, news.gatewayPassword)
       ) {
         yield* hdinsight.UpdateClusterGatewaySettings({
           ...where,

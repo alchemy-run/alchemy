@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -184,7 +184,7 @@ export const StaticSiteBasicAuthProvider = () =>
         !sameEnvironments(environments, observed.properties?.environments) ||
         lower(observed.properties?.secretState) !== lower(secretState) ||
         (news.secretUrl !== undefined && observed.properties?.secretUrl !== news.secretUrl) ||
-        !Equal.equals(password, olds?.password);
+        !sameValue(password, olds?.password);
       if (drifted) {
         yield* web.StaticSitesCreateOrUpdateBasicAuth({
           subscriptionId,

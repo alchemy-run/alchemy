@@ -53,8 +53,8 @@ const failureTag = <A, E extends { _tag: string }, R>(effect: Effect.Effect<A, E
   );
 
 /** A secret member as `{ redacted: value }`, so the test sees the binding returned it `Redacted`. */
-const exposeRedacted = (value: string | Redacted.Redacted<string> | undefined) =>
-  Redacted.isRedacted(value) ? { redacted: Redacted.value(value) } : value;
+const exposeRedacted = (value: Redacted.Redacted<string> | undefined) =>
+  value === undefined ? undefined : { redacted: Redacted.value(value) };
 
 const versionOf = (id: string | undefined) => id?.split("/").pop();
 const nameOf = (id: string | undefined) => id?.split("/secrets/")[1]?.split("/")[0];
@@ -174,7 +174,7 @@ export default class KvSecretsFunction extends Azure.Functions.Function<KvSecret
           case "/read-write":
             return yield* respond(
               Effect.gen(function* () {
-                const written = yield* readWrite.set(value);
+                const written = yield* readWrite.set(Redacted.make(value));
                 const back = yield* readWrite.get(written.version);
                 const versions = yield* readWrite.versions();
                 return {

@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** Secret the per-operation AddSecretVersion / AccessSecretVersion bind. */
@@ -29,7 +28,7 @@ export const MOUNT_PATH = "/etc/mounted";
 
 /** Secret only {@link GCP.SecretManager.MountSecret} binds; created with a version. */
 export const MountedSecret = GCP.SecretManager.Secret("MountedSecret", {
-  value: MOUNTED_VALUE,
+  value: Redacted.make(MOUNTED_VALUE),
 });
 
 /** Payload the test seeds into {@link ReadOnlySecret}. */
@@ -66,7 +65,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         return {
           version: version.name,
           accessedName: accessed.name,
-          data: reveal(accessed.payload?.data ?? ""),
+          data: accessed.payload?.data?.pipe(Redacted.value) ?? "",
           payload,
         };
       });

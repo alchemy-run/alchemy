@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -226,7 +226,7 @@ export const CodeInterpreterProvider = () =>
           const newName = yield* createName(id, newProps);
           if (
             oldName !== newName ||
-            !Equal.equals(oldProps.description, newProps.description) ||
+            !sameValue(oldProps.description, newProps.description) ||
             (oldProps.executionRoleArn ?? undefined) !== (newProps.executionRoleArn ?? undefined) ||
             JSON.stringify(oldProps.networkConfiguration ?? { networkMode: "SANDBOX" }) !==
               JSON.stringify(newProps.networkConfiguration ?? { networkMode: "SANDBOX" })

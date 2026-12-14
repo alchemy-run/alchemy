@@ -12,9 +12,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 export class SFNTestFunction extends Lambda.Function<Lambda.Function>()("SFNTestFunction") {}
 
 export default SFNTestFunction.make(
@@ -189,9 +186,9 @@ export default SFNTestFunction.make(
           return yield* HttpServerResponse.json({
             executionArn: result.executionArn,
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
-            cause: plain(result.cause),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
+            cause: result.cause?.pipe(Redacted.value),
           });
         }
 
@@ -217,7 +214,7 @@ export default SFNTestFunction.make(
           const result = yield* describeStandardExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
+            output: result.output?.pipe(Redacted.value),
           });
         }
 
@@ -226,8 +223,8 @@ export default SFNTestFunction.make(
           const result = yield* describeCallbackExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 
@@ -299,8 +296,8 @@ export default SFNTestFunction.make(
             result: report.result,
             diagnostics: report.diagnostics.map((diagnostic) => ({
               severity: diagnostic.severity,
-              code: plain(diagnostic.code),
-              message: plain(diagnostic.message),
+              code: Redacted.value(diagnostic.code),
+              message: Redacted.value(diagnostic.message),
             })),
           });
         }
@@ -316,8 +313,8 @@ export default SFNTestFunction.make(
           });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 
@@ -348,8 +345,8 @@ export default SFNTestFunction.make(
           });
           return yield* HttpServerResponse.json({
             // The SDK returns the token as Redacted; JSON would print a placeholder.
-            taskToken: plain(task.taskToken) ?? null,
-            input: plain(task.input) ?? null,
+            taskToken: task.taskToken?.pipe(Redacted.value) ?? null,
+            input: task.input?.pipe(Redacted.value) ?? null,
           });
         }
 
@@ -358,7 +355,7 @@ export default SFNTestFunction.make(
           const result = yield* describeActivityExecution({ executionArn });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
+            output: result.output?.pipe(Redacted.value),
           });
         }
 

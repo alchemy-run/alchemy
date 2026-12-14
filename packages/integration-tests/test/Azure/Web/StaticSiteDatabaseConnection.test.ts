@@ -79,9 +79,6 @@ const program = (timeout: number | undefined) =>
     return { group, server, database, site, connection };
   });
 
-const reveal = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 // Static Web Apps database connections were retired on 2025-11-30
 // (https://learn.microsoft.com/azure/static-web-apps/database-overview):
 // the PUT answers HTTP 500 "The requested method is not implemented."
@@ -103,12 +100,14 @@ test.provider.skipIf(!process.env.AZURE_TEST_SWA_DATABASE_CONNECTIONS)(
       expect(observed.properties?.resourceId.toLowerCase()).toEqual(
         database.databaseId.toLowerCase(),
       );
-      expect(reveal(observed.properties?.connectionString)).toContain("Connection Timeout=30");
+      expect(observed.properties?.connectionString?.pipe(Redacted.value)).toContain(
+        "Connection Timeout=30",
+      );
 
       // In-place update: the connection string.
       yield* stack.deploy(program(60));
       const updated = yield* showConnection(group.resourceGroupName, site.staticSiteName);
-      expect(reveal(updated.properties?.connectionString)).toEqual(
+      expect(updated.properties?.connectionString?.pipe(Redacted.value)).toEqual(
         connectionString(server.fullyQualifiedDomainName, database.databaseName, 60),
       );
 

@@ -144,7 +144,7 @@ export type QueueWorkerBinding = Extract<DistilledWorkerBinding, { type: "queue"
     /** The shim worker's workers.dev URL. */
     url: string | undefined;
     /** Bearer token the shim requires. */
-    token: Redacted.Redacted<string> | string;
+    token: Redacted.Redacted<string>;
   };
 };
 

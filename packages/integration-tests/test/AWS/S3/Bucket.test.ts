@@ -294,7 +294,7 @@ test.provider(
         observed.ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
           .KMSMasterKeyID;
       expect(Redacted.isRedacted(decoded)).toBe(true);
-      expect(Redacted.isRedacted(decoded) ? Redacted.value(decoded) : decoded).toBe(first.keyArn);
+      expect(decoded?.pipe(Redacted.value)).toBe(first.keyArn);
       const probeWrite = S3.putBucketEncryption({
         Bucket: bucket.bucketName,
         ServerSideEncryptionConfiguration: observed.ServerSideEncryptionConfiguration!,
@@ -349,7 +349,7 @@ test.provider(
       const changed = (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))
         .ServerSideEncryptionConfiguration!.Rules[0]!.ApplyServerSideEncryptionByDefault!
         .KMSMasterKeyID;
-      expect(Redacted.isRedacted(changed) ? Redacted.value(changed) : changed).toBe(second.keyArn);
+      expect(changed?.pipe(Redacted.value)).toBe(second.keyArn);
       yield* stack.deploy(definition("bucket-key", "second", true));
       expect(
         (yield* S3.getBucketEncryption({ Bucket: bucket.bucketName }))

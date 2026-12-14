@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { ignoreNotFound, noneIfNotFound } from "../internal/notFound.ts";
@@ -97,9 +97,7 @@ export const ProviderKeyProvider = () =>
       }
       // The key itself is write-only; a change is seen against the props.
       const changed =
-        observed.value.name !== name ||
-        olds === undefined ||
-        !Equal.equals(olds.apiKey, news.apiKey);
+        observed.value.name !== name || olds === undefined || !sameValue(olds.apiKey, news.apiKey);
       if (changed) {
         const update = {
           api_key_uuid: observed.value.uuid,

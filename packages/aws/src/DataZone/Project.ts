@@ -3,8 +3,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
@@ -163,7 +163,7 @@ export const ProjectProvider = () =>
           }),
         );
         const summary = (found?.items ?? []).find(
-          (s) => Equal.equals(s.name, name) && s.projectStatus !== "DELETING",
+          (s) => sameValue(s.name, name) && s.projectStatus !== "DELETING",
         );
         return summary?.id;
       });
@@ -277,8 +277,8 @@ export const ProjectProvider = () =>
             const observedTerms = project.glossaryTerms ?? [];
             const desiredTerms = news.glossaryTerms ?? [];
             const drifted =
-              !Equal.equals(project.name, name) ||
-              !Equal.equals(project.description, news.description) ||
+              !sameValue(project.name, name) ||
+              !sameValue(project.description, news.description) ||
               observedTerms.length !== desiredTerms.length ||
               desiredTerms.some((t) => !observedTerms.includes(t));
             if (drifted) {

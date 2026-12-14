@@ -5,12 +5,13 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { type RedactedTags, redactTagValues, revealTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -87,8 +88,9 @@ export interface PipeProps {
   kmsKeyIdentifier?: string;
   /**
    * Tags to apply to the pipe. Merged with internal Alchemy tags.
+   * EventBridge Pipes marks tag values sensitive.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Pipe extends Resource<
@@ -334,16 +336,7 @@ const filterPatternsOf = (criteria: pipes.FilterCriteria | undefined) =>
   );
 
 const sameFilters = (a: Redacted.Redacted<string>[], b: Redacted.Redacted<string>[]) =>
-  a.length === b.length && a.every((pattern, i) => Equal.equals(pattern, b[i]));
-
-/**
- * EventBridge Pipes marks tag keys and values sensitive. Pipe tags stay plain
- * strings in props because they merge with Alchemy's ownership tags, which
- * `hasAlchemyTags` and `diffTags` read as strings; they are wrapped for the
- * request and unwrapped from the response here.
- */
-const toWireTags = (tags: Record<string, string>) =>
-  Object.fromEntries(Object.entries(tags).map(([key, value]) => [key, Redacted.make(value)]));
+  a.length === b.length && a.every((pattern, i) => sameValue(pattern, b[i]));
 
 const fromWireTags = (tags: pipes.TagMap | undefined): Record<string, string> =>
   Object.fromEntries(
@@ -549,9 +542,9 @@ export const PipeProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const pipeName = output?.pipeName ?? (yield* createName(id, news));
           const internalTags = yield* createInternalTags(id);
-          const desiredTags: Record<string, string> = {
+          const desiredTags: RedactedTags = {
             ...news.tags,
-            ...internalTags,
+            ...redactTagValues(internalTags),
           };
           const desiredState = news.desiredState ?? "RUNNING";
 
@@ -591,7 +584,7 @@ export const PipeProvider = () =>
                 Target: news.target,
                 TargetParameters: news.targetParameters,
                 RoleArn: news.roleArn,
-                Tags: toWireTags(desiredTags),
+                Tags: desiredTags,
                 LogConfiguration: news.logConfiguration,
                 KmsKeyIdentifier: news.kmsKeyIdentifier,
               })
@@ -616,7 +609,7 @@ export const PipeProvider = () =>
           //    fields only (AWS fills the rest with defaults).
           const needsUpdate =
             (news.description !== undefined &&
-              !Equal.equals(observed.Description, news.description)) ||
+              !sameValue(observed.Description, news.description)) ||
             (observed.DesiredState ?? "RUNNING") !== desiredState ||
             observed.Target !== news.target ||
             (observed.Enrichment !== undefined && observed.Enrichment !== ""
@@ -667,11 +660,11 @@ export const PipeProvider = () =>
           // 3b. SYNC TAGS — diff against OBSERVED cloud tags so adoption
           //     converges (never against olds/output).
           const observedTags = fromWireTags(observed.Tags);
-          const { upsert, removed } = diffTags(observedTags, desiredTags);
+          const { upsert, removed } = diffTags(observedTags, revealTagValues(desiredTags));
           if (upsert.length > 0) {
             yield* pipes.tagResource({
               resourceArn: observed.Arn,
-              tags: toWireTags(Object.fromEntries(upsert.map((t) => [t.Key, t.Value]))),
+              tags: Object.fromEntries(upsert.map((t) => [t.Key, Redacted.make(t.Value)])),
             });
           }
           if (removed.length > 0) {

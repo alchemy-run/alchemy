@@ -5,8 +5,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -214,7 +214,7 @@ export const EmailContactProvider = () =>
           const oldName = yield* createName(id, olds);
           const newName = yield* createName(id, news);
           // No update API — any change to the contact itself replaces it.
-          if (!Equal.equals(oldName, newName) || news.emailAddress !== olds.emailAddress) {
+          if (!sameValue(oldName, newName) || news.emailAddress !== olds.emailAddress) {
             return { action: "replace" } as const;
           }
           return undefined;

@@ -63,7 +63,7 @@ const expectGone = (zoneId: string | undefined, accountId: string, identityProvi
 // Cloudflare validates the shape, not the reachability.
 const oidcConfig = {
   clientId: "alchemy-test-client",
-  clientSecret: "alchemy-test-secret",
+  clientSecret: Redacted.make("alchemy-test-secret"),
   authUrl: "https://idp.alchemy-test.example/authorize",
   tokenUrl: "https://idp.alchemy-test.example/token",
   certsUrl: "https://idp.alchemy-test.example/keys",
@@ -302,7 +302,10 @@ test.provider(
         Cloudflare.Access.IdentityProvider("ReplaceIdp", {
           name: testName("alchemy-zt-idp-replace-github"),
           type: "github",
-          config: { clientId: "alchemy-test-client", clientSecret: "alchemy-test-secret" },
+          config: {
+            clientId: "alchemy-test-client",
+            clientSecret: Redacted.make("alchemy-test-secret"),
+          },
         }),
       );
 
@@ -474,7 +477,7 @@ test.provider(
             accountId,
             name: NAME,
             type: "oidc",
-            config: { ...oidcConfig, clientSecret: Redacted.make(oidcConfig.clientSecret) },
+            config: oidcConfig,
           }),
         ).pipe(Effect.map((created): LiveIdp => created as LiveIdp)));
       expect(pre.id).toBeTruthy();
@@ -612,11 +615,21 @@ type _OkSaml = Assert<
 >;
 // An OAuth-only config is rejected on an oidc IdP (missing endpoints).
 type _BadOidc = Assert<
-  Not<Extends<{ type: "oidc"; config: { clientId: string; clientSecret: string } }, IdpProps>>
+  Not<
+    Extends<
+      { type: "oidc"; config: { clientId: string; clientSecret: Redacted.Redacted<string> } },
+      IdpProps
+    >
+  >
 >;
 // azureAD requires directoryId.
 type _BadAzure = Assert<
-  Not<Extends<{ type: "azureAD"; config: { clientId: string; clientSecret: string } }, IdpProps>>
+  Not<
+    Extends<
+      { type: "azureAD"; config: { clientId: string; clientSecret: Redacted.Redacted<string> } },
+      IdpProps
+    >
+  >
 >;
 // saml requires issuerUrl/ssoTargetUrl/idpPublicCerts.
 type _BadSaml = Assert<Not<Extends<{ type: "saml"; config: { issuerUrl: string } }, IdpProps>>>;

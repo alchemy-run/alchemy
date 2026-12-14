@@ -2,8 +2,8 @@ import * as stream from "@distilled.cloud/cloudflare/stream";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
@@ -152,11 +152,11 @@ export const LiveInputOutputProvider = () =>
       }
       // The destination is immutable — only `enabled` can be updated.
       const oldUrl = output?.url ?? olds?.url;
-      if (oldUrl !== undefined && !Equal.equals(oldUrl, news.url)) {
+      if (oldUrl !== undefined && !sameValue(oldUrl, news.url)) {
         return { action: "replace" } as const;
       }
       const oldStreamKey = output?.streamKey ?? olds?.streamKey;
-      if (oldStreamKey !== undefined && !Equal.equals(oldStreamKey, news.streamKey)) {
+      if (oldStreamKey !== undefined && !sameValue(oldStreamKey, news.streamKey)) {
         return { action: "replace" } as const;
       }
       // `enabled` is mutable via PUT — default engine update logic.

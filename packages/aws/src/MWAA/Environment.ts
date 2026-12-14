@@ -6,9 +6,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -366,7 +366,7 @@ const sameConfigOptions = (
   const eb = Object.entries(b ?? {}).filter(([, v]) => v !== undefined);
   if (ea.length !== eb.length) return false;
   const bMap = b ?? {};
-  return ea.every(([k, v]) => Equal.equals(bMap[k], v));
+  return ea.every(([k, v]) => sameValue(bMap[k], v));
 };
 
 /** The modules MWAA creates `airflow-{environment}-{module}` log groups for. */

@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -240,7 +240,7 @@ export const HybridConnectionProvider = () =>
         lower(observed.properties?.hostname) !== lower(desired.hostname) ||
         observed.properties?.port !== desired.port ||
         observed.properties?.sendKeyName !== desired.sendKeyName ||
-        !Equal.equals(sendKeyValue, olds?.sendKeyValue);
+        !sameValue(sendKeyValue, olds?.sendKeyValue);
       const request = {
         ...siteWhere(subscriptionId, resourceGroup, siteName),
         namespaceName,

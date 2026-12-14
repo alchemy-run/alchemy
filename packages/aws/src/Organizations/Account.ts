@@ -5,9 +5,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -184,10 +184,10 @@ export const AccountProvider = () =>
         stables: ["accountId", "accountArn", "joinedMethod", "joinedTimestamp"],
         diff: Effect.fn(function* ({ olds, news }) {
           if (!isResolved(news)) return;
-          if (!Equal.equals(olds?.email, news.email)) {
+          if (!sameValue(olds?.email, news.email)) {
             return { action: "replace" } as const;
           }
-          if (!Equal.equals(olds?.name, news.name)) {
+          if (!sameValue(olds?.name, news.name)) {
             return { action: "update" } as const;
           }
         }),
@@ -263,7 +263,7 @@ export const AccountProvider = () =>
           // Sync name — observed ↔ desired. Account name lives on the
           // account-management service, not Organizations. The diff has
           // already short-circuited any email change as a replacement.
-          if (!Equal.equals(state.name, news.name)) {
+          if (!sameValue(state.name, news.name)) {
             yield* retryAccountManagement(
               accountManagement.putAccountName({
                 AccountId: state.accountId,
@@ -403,8 +403,7 @@ const readAccountByNameOrEmail = Effect.fn(function* ({
   const accounts = yield* listAccounts();
   const match = accounts.find(
     (candidate) =>
-      (name !== undefined && Equal.equals(candidate.Name, name)) ||
-      Equal.equals(candidate.Email, email),
+      (name !== undefined && sameValue(candidate.Name, name)) || sameValue(candidate.Email, email),
   );
   return match?.Id ? yield* readAccountById(match.Id) : undefined;
 });

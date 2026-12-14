@@ -6,9 +6,6 @@ import * as avp from "@distilled.cloud/aws/verifiedpermissions";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
-const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-  v === undefined ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
 const { test } = Test.make({ providers: AWS.providers() });
 
 const findSource = (policyStoreId: string, identitySourceId: string) =>
@@ -49,7 +46,7 @@ test.provider(
 
       // out-of-band verify
       const created = yield* findSource(store.policyStoreId, source.identitySourceId);
-      expect(unwrap(created?.principalEntityType)).toBe("PhotoApp::User");
+      expect(created?.principalEntityType?.pipe(Redacted.value)).toBe("PhotoApp::User");
       expect(created?.configuration?.openIdConnectConfiguration?.issuer).toBe(
         "https://accounts.google.com",
       );
@@ -61,7 +58,7 @@ test.provider(
       const afterUpdate = yield* findSource(store.policyStoreId, source.identitySourceId);
       const tokenSelection = afterUpdate?.configuration?.openIdConnectConfiguration?.tokenSelection;
       const observedClientIds = (tokenSelection?.identityTokenOnly?.clientIds ?? []).map((id) =>
-        unwrap(id)!,
+        Redacted.value(id)!,
       );
       expect([...observedClientIds].sort()).toEqual(["alchemy-test-client", "second-client"]);
 

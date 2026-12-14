@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, ignoreNotFound, orUndefinedIfNotFound, waitUntilGone } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -227,7 +227,7 @@ export const AlertRuleActionProvider = () =>
         observed === undefined ||
         !sameText(observed.properties?.logicAppResourceId, news.logicAppResourceId) ||
         olds === undefined ||
-        !Equal.equals(olds.triggerUri, triggerUri)
+        !sameValue(olds.triggerUri, triggerUri)
       ) {
         observed = yield* securityinsights.ActionsCreateOrUpdate({
           subscriptionId,

@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -196,7 +196,7 @@ export const FunctionKeyProvider = () =>
 
       // Ensure + sync the value. Without an explicit value the generated
       // one is kept.
-      if (observed === undefined || (desired !== undefined && !Equal.equals(observed, desired))) {
+      if (observed === undefined || (desired !== undefined && !sameValue(observed, desired))) {
         const request = {
           ...siteWhere(subscriptionId, resourceGroup, functionAppName),
           functionName,
@@ -217,7 +217,7 @@ export const FunctionKeyProvider = () =>
         `function key ${keyName}`,
         read,
         (current) =>
-          desired === undefined || Equal.equals(current, desired) ? undefined : "InProgress",
+          desired === undefined || sameValue(current, desired) ? undefined : "InProgress",
         { interval: "3 seconds", times: 20 },
       );
       return {

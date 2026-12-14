@@ -2,6 +2,7 @@ import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
@@ -143,7 +144,7 @@ export const CertificateProvider = () =>
       if (
         (o.certificate !== undefined &&
           normalizePem(o.certificate) !== normalizePem(n.certificate)) ||
-        (o.privateKey !== undefined && unwrap(o.privateKey) !== unwrap(n.privateKey))
+        (o.privateKey !== undefined && !sameValue(o.privateKey, n.privateKey))
       ) {
         // There is no update API for zone client certificates — every change
         // is a replacement.
@@ -316,9 +317,6 @@ const findByContent = (zoneId: string, certificate: string) =>
   });
 
 const normalizePem = (pem: string): string => pem.trim();
-
-const unwrap = (value: Redacted.Redacted<string> | string): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 type CertificateShape = {
   id?: string | null;

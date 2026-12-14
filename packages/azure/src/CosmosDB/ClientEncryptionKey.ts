@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import { ensureRegistered, orUndefinedIfNotFound } from "../Arm.ts";
 import { AzureEnvironment } from "../Environment.ts";
@@ -51,7 +51,7 @@ export interface ClientEncryptionKeyProps {
    * Base64 data encryption key, wrapped by the key encryption key in
    * `keyWrapMetadata`. Updated in place (rewrap).
    */
-  wrappedDataEncryptionKey: string;
+  wrappedDataEncryptionKey: Redacted.Redacted<string>;
   /** Key encryption key that wraps the data encryption key. Updated in place. */
   keyWrapMetadata: ClientEncryptionKeyWrapMetadata;
 }
@@ -100,7 +100,7 @@ export interface ClientEncryptionKey extends Resource<
  * const cek = yield* Azure.CosmosDB.ClientEncryptionKey("ssn-key", {
  *   account: account.accountName,
  *   database: database.databaseName,
- *   wrappedDataEncryptionKey: wrappedKeyBase64,
+ *   wrappedDataEncryptionKey: Redacted.make(wrappedKeyBase64),
  *   keyWrapMetadata: {
  *     name: "cmk",
  *     value: "https://my-vault.vault.azure.net/keys/cmk/0123456789abcdef",
@@ -215,7 +215,7 @@ export const ClientEncryptionKeyProvider = () =>
       const converged = (key: ObservedKey) => {
         const resource = key.properties?.resource;
         return (
-          Equal.equals(resource?.wrappedDataEncryptionKey, news.wrappedDataEncryptionKey) &&
+          sameValue(resource?.wrappedDataEncryptionKey, news.wrappedDataEncryptionKey) &&
           resource?.keyWrapMetadata?.name === keyWrapMetadata.name &&
           resource?.keyWrapMetadata?.type === keyWrapMetadata.type &&
           resource?.keyWrapMetadata?.value === keyWrapMetadata.value &&
@@ -242,7 +242,7 @@ export const ClientEncryptionKeyProvider = () =>
                   observed?.properties?.resource?.encryptionAlgorithm ??
                   news.encryptionAlgorithm ??
                   DEFAULT_ALGORITHM,
-                wrappedDataEncryptionKey: Redacted.make(news.wrappedDataEncryptionKey),
+                wrappedDataEncryptionKey: news.wrappedDataEncryptionKey,
                 keyWrapMetadata,
               },
             },

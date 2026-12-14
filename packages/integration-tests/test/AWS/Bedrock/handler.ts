@@ -133,7 +133,7 @@ export default BedrockTestFunction.make(
             const bytes = event.chunk?.bytes;
             if (bytes !== undefined) {
               chunkEvents += 1;
-              text += decoder.decode(Redacted.isRedacted(bytes) ? Redacted.value(bytes) : bytes, {
+              text += decoder.decode(Redacted.value(bytes), {
                 stream: true,
               });
             }
@@ -222,7 +222,7 @@ export default BedrockTestFunction.make(
             const bytes = event.chunk?.bytes;
             if (bytes !== undefined) {
               chunkEvents += 1;
-              raw += decoder.decode(Redacted.isRedacted(bytes) ? Redacted.value(bytes) : bytes, {
+              raw += decoder.decode(Redacted.value(bytes), {
                 stream: true,
               });
             }

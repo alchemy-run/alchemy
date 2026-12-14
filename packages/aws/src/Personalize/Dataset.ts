@@ -7,8 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
@@ -41,7 +43,7 @@ export interface DatasetProps {
   /**
    * User-defined tags for the dataset.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface Dataset extends Resource<
@@ -202,7 +204,7 @@ export const DatasetProvider = () =>
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           let dataset =
             output?.datasetArn !== undefined ? yield* describe(output.datasetArn) : undefined;

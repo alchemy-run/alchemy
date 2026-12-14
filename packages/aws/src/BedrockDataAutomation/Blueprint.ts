@@ -5,8 +5,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -177,7 +177,7 @@ export const BlueprintProvider = () =>
         const summaries = yield* bda.listBlueprints
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
-        return Array.from(summaries).find((s) => Equal.equals(s.blueprintName, name))?.blueprintArn;
+        return Array.from(summaries).find((s) => sameValue(s.blueprintName, name))?.blueprintArn;
       });
 
       return Blueprint.Provider.of({
@@ -226,7 +226,7 @@ export const BlueprintProvider = () =>
           const oldName = yield* createName(id, olds ?? {});
           const newName = yield* createName(id, news ?? {});
           if (
-            !Equal.equals(oldName, newName) ||
+            !sameValue(oldName, newName) ||
             olds?.type !== news.type ||
             olds?.blueprintStage !== news.blueprintStage
           ) {
@@ -280,7 +280,7 @@ export const BlueprintProvider = () =>
           const kmsDrift =
             news.encryptionConfiguration !== undefined &&
             live.kmsKeyId !== news.encryptionConfiguration.kmsKeyId;
-          if (!Equal.equals(live.schema, news.schema) || kmsDrift) {
+          if (!sameValue(live.schema, news.schema) || kmsDrift) {
             live = yield* bda
               .updateBlueprint({
                 blueprintArn: live.blueprintArn,

@@ -8,9 +8,6 @@ import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const CONTACT_TYPE = "OPERATIONS" as const;
 
 const captureContact = () =>
@@ -69,8 +66,8 @@ describe.sequential(
 
             // Out-of-band verification.
             const live = yield* captureContact();
-            expect(unwrap(live?.EmailAddress)).toBe("alchemy-test-ops@example.com");
-            expect(unwrap(live?.Name)).toBe("Alchemy Test Ops");
+            expect(live?.EmailAddress?.pipe(Redacted.value)).toBe("alchemy-test-ops@example.com");
+            expect(live?.Name?.pipe(Redacted.value)).toBe("Alchemy Test Ops");
 
             // Destroy removes the contact.
             yield* stack.destroy();
@@ -80,7 +77,9 @@ describe.sequential(
 
           // Confirm restoration matches the captured original.
           const restored = yield* captureContact();
-          expect(unwrap(restored?.EmailAddress)).toBe(unwrap(original?.EmailAddress));
+          expect(restored?.EmailAddress?.pipe(Redacted.value)).toBe(
+            original?.EmailAddress?.pipe(Redacted.value),
+          );
         }),
       { timeout: 120_000 },
     );

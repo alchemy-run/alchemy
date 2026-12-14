@@ -1,7 +1,7 @@
 import type * as network from "@distilled.cloud/azure/network";
 import { createPhysicalName } from "alchemy/PhysicalName";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { stackAndStage, waitForProvisioned, waitUntilGone } from "../Arm.ts";
@@ -18,7 +18,7 @@ export const secretChanged = (
   next: Redacted.Redacted<string> | undefined,
   prev: Redacted.Redacted<string> | undefined,
   hasOlds: boolean,
-) => next !== undefined && (!hasOlds || !Equal.equals(next, prev));
+) => next !== undefined && (!hasOlds || !sameValue(next, prev));
 
 export const lower = (value: string | undefined) => value?.toLowerCase();
 

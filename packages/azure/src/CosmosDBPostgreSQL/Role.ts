@@ -4,8 +4,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import {
   ensureRegistered,
@@ -193,7 +193,7 @@ export const RoleProvider = () =>
       const observed = yield* getRole(ref);
       const applied = output?.password;
       const password = news.password ?? applied ?? (yield* generatePassword);
-      const passwordChanged = applied === undefined || !Equal.equals(password, applied);
+      const passwordChanged = applied === undefined || !sameValue(password, applied);
 
       // Ensure + sync: the PUT is an upsert that also resets the password.
       if (observed === undefined || passwordChanged) {

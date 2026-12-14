@@ -7,9 +7,6 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { ServerlessResources, ServerlessResourcesLive } from "./serverless-resources.ts";
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const PASSWORD = "Alchemy-Smoke-Passw0rd!";
 
 /**
@@ -118,8 +115,8 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
             AuthParameters: { USERNAME: username, PASSWORD },
           });
           return yield* HttpServerResponse.json({
-            idToken: plain(signIn.AuthenticationResult?.IdToken),
-            accessToken: plain(signIn.AuthenticationResult?.AccessToken),
+            idToken: signIn.AuthenticationResult?.IdToken?.pipe(Redacted.value),
+            accessToken: signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value),
             tokenType: signIn.AuthenticationResult?.TokenType,
           });
         }
@@ -186,8 +183,8 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
           });
           return yield* HttpServerResponse.json({
             status: result.status,
-            output: plain(result.output),
-            error: plain(result.error),
+            output: result.output?.pipe(Redacted.value),
+            error: result.error?.pipe(Redacted.value),
           });
         }
 

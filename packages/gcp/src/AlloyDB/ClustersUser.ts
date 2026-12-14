@@ -103,14 +103,14 @@ export type ClustersUser = Resource<
  * ```typescript
  * const cluster = yield* GCP.AlloyDB.Cluster("AppDb", {
  *   pscConfig: { pscEnabled: true },
- *   initialUser: { user: "postgres", password: "change-me" },
+ *   initialUser: { user: "postgres", password: Redacted.make("change-me") },
  * });
  * const primary = yield* GCP.AlloyDB.Instance("Primary", {
  *   cluster: cluster.name,
  * });
  * const appUser = yield* GCP.AlloyDB.ClustersUser("AppUser", {
  *   cluster: primary.clusterName,
- *   password: "change-me-too",
+ *   password: Redacted.make("change-me-too"),
  *   databaseRoles: ["alloydbsuperuser"],
  * });
  * ```

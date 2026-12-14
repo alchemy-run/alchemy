@@ -4,8 +4,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   desiredTags,
@@ -408,7 +408,7 @@ export const BlobAccessPointConfigurationProvider = () =>
         const observedAuth = observedSource?.auth;
         const sourceDrift =
           (observedSource?.connection.tlsVerification ?? "Perform") !== tlsVerification ||
-          !Equal.equals(observedAuth?.accessKeyId, news.accessKeyId) ||
+          !sameValue(observedAuth?.accessKeyId, news.accessKeyId) ||
           (news.signingRegion !== undefined &&
             observedAuth?.signingRegion !== news.signingRegion) ||
           (news.hostOverride !== undefined && observedAuth?.hostOverride !== news.hostOverride) ||

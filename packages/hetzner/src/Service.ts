@@ -215,14 +215,9 @@ const ipv4Of = (value: unknown): string | undefined => {
   return typeof rec.ipv4 === "string" ? rec.ipv4 : undefined;
 };
 
-const unwrapKey = (value: Redacted.Redacted<string> | string | undefined): string | undefined => {
-  if (value === undefined) return undefined;
-  return typeof value === "string" ? value : Redacted.value(value);
-};
-
-const privateKeyOf = (value: unknown): string | undefined => {
+const privateKeyOf = (value: unknown): Redacted.Redacted<string> | undefined => {
   if (value === null || typeof value !== "object") return undefined;
-  return unwrapKey((value as { privateKey?: Redacted.Redacted<string> | string }).privateKey);
+  return (value as { privateKey?: Redacted.Redacted<string> }).privateKey;
 };
 
 const createUnitName = (id: string, existing?: string) =>

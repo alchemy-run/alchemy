@@ -6,8 +6,8 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -462,7 +462,7 @@ export const ParameterProvider = () =>
             //    prove a no-op" and we overwrite.
             const meta = yield* describeByName(name).pipe(Effect.orElseSucceed(() => undefined));
             const drift =
-              !Equal.equals(observed.Value, news.value) ||
+              !sameValue(observed.Value, news.value) ||
               (observed.Type ?? "String") !== desiredType ||
               (news.description !== undefined && meta?.Description !== news.description) ||
               (news.allowedPattern !== undefined && meta?.AllowedPattern !== news.allowedPattern) ||

@@ -19,7 +19,7 @@ const idOf = (lookupArn: string) => lookupArn.slice(lookupArn.lastIndexOf("/") +
 
 const readRows = (lookupArn: string) =>
   omni.getLookupData({ identifier: idOf(lookupArn) }).pipe(
-    Effect.map((data) => (Redacted.isRedacted(data.rows) ? Redacted.value(data.rows) : data.rows)),
+    Effect.map((data) => Redacted.value(data.rows)),
     Effect.map((rows) => rows.replaceAll("\r\n", "\n").trimEnd()),
   );
 

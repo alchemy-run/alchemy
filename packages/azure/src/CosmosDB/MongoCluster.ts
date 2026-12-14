@@ -5,8 +5,8 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import {
   collectAll,
@@ -580,8 +580,7 @@ export const MongoClusterProvider = () =>
       const applied = output?.administratorPassword ?? olds?.administratorPassword;
       let password = news.administratorPassword ?? applied;
       let passwordPending =
-        news.administratorPassword !== undefined &&
-        !Equal.equals(news.administratorPassword, applied);
+        news.administratorPassword !== undefined && !sameValue(news.administratorPassword, applied);
 
       // Observe.
       let observed = yield* get;

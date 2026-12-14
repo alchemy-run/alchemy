@@ -5,9 +5,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireDays } from "alchemy/Util/Duration";
+import { sameValue } from "alchemy/Util/equal";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -344,7 +344,7 @@ export const MemoryProvider = () =>
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
             (props.description !== undefined &&
-              !Equal.equals(memory.description, props.description)) ||
+              !sameValue(memory.description, props.description)) ||
             memory.eventExpiryDuration !== eventExpiryDuration ||
             (memory.memoryExecutionRoleArn ?? undefined) !==
               (props.memoryExecutionRoleArn ?? memory.memoryExecutionRoleArn);

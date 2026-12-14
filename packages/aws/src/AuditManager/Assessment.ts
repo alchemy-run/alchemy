@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
@@ -239,7 +239,7 @@ const findAssessmentByName = Effect.fn(function* (name: Redacted.Redacted<string
   const pages = yield* auditmanager.listAssessments.pages({}).pipe(EffectStream.runCollect);
   const match = Array.from(pages)
     .flatMap((page) => page.assessmentMetadata ?? [])
-    .find((assessment) => Equal.equals(assessment.name, name) && assessment.status !== "INACTIVE");
+    .find((assessment) => sameValue(assessment.name, name) && assessment.status !== "INACTIVE");
   if (!match?.id) return undefined;
   return yield* readAssessmentById(match.id);
 });
@@ -400,8 +400,8 @@ export const AssessmentProvider = () =>
             news.scope?.awsServices !== undefined &&
             JSON.stringify(observed.serviceNames) !== JSON.stringify(desired.serviceNames);
           const drifted =
-            !Equal.equals(observed.name, desired.name) ||
-            !Equal.equals(observed.description, desired.description) ||
+            !sameValue(observed.name, desired.name) ||
+            !sameValue(observed.description, desired.description) ||
             observed.destinationType !== desired.destinationType ||
             observed.destination !== desired.destination ||
             JSON.stringify(observed.accountIds) !== JSON.stringify(desired.accountIds) ||

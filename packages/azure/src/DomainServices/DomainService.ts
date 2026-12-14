@@ -3,8 +3,8 @@ import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -639,8 +639,8 @@ export const DomainServiceProvider = () =>
         const certificateChanged =
           !created &&
           (olds === undefined ||
-            !Equal.equals(olds.ldapsSettings?.pfxCertificate, ldapsSettings.pfxCertificate) ||
-            !Equal.equals(
+            !sameValue(olds.ldapsSettings?.pfxCertificate, ldapsSettings.pfxCertificate) ||
+            !sameValue(
               olds.ldapsSettings?.pfxCertificatePassword,
               ldapsSettings.pfxCertificatePassword,
             ));

@@ -19,6 +19,7 @@ import { deepEqual, isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -97,10 +98,9 @@ export interface TerminalTipping {
 /** Reader security settings. */
 export interface TerminalReaderSecurity {
   /**
-   * 5-digit passcode that unlocks the reader's admin menu. Pass a
-   * `Redacted` to keep it out of logs and state.
+   * 5-digit passcode that unlocks the reader's admin menu.
    */
-  adminMenuPasscode: string | Redacted.Redacted<string>;
+  adminMenuPasscode: Redacted.Redacted<string>;
 }
 
 export interface TerminalDeviceConfig {
@@ -748,11 +748,8 @@ const pickSpecified = (desired: unknown, observed: unknown): unknown => {
   return observed;
 };
 
-const passcodeOf = (passcode: string | Redacted.Redacted<string>) =>
-  Redacted.isRedacted(passcode) ? Redacted.value(passcode) : passcode;
-
 const toWireReaderSecurity = (security: TerminalReaderSecurity) => ({
-  admin_menu_passcode: passcodeOf(security.adminMenuPasscode),
+  admin_menu_passcode: Redacted.value(security.adminMenuPasscode),
 });
 
 const nestedNeedSync = (desired: unknown, observed: unknown): boolean => {
@@ -929,8 +926,10 @@ export const TerminalConfigurationProvider = () =>
           ? attrs.readerSecurity !== undefined
           : news.readerSecurity !== undefined &&
             (attrs.readerSecurity === undefined ||
-              passcodeOf(news.readerSecurity.adminMenuPasscode) !==
-                Redacted.value(attrs.readerSecurity.adminMenuPasscode));
+              !sameValue(
+                news.readerSecurity.adminMenuPasscode,
+                attrs.readerSecurity.adminMenuPasscode,
+              ));
 
       const changedDevices: Partial<Record<SnakeDeviceKey, DeviceWire | "">> = {};
       for (const [camel, snake] of DEVICE_MAP) {

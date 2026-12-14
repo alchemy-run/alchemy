@@ -68,11 +68,10 @@ export interface CertificateProps {
    */
   fullchain?: string;
   /**
-   * PEM-encoded private key. Required when `kind` is `"custom"`. Wrap
-   * with `Redacted.make` to keep it out of logs. Never stored in
-   * attributes.
+   * PEM-encoded private key. Required when `kind` is `"custom"`. Never
+   * stored in attributes.
    */
-  privateKey?: Redacted.Redacted<string> | string;
+  privateKey?: Redacted.Redacted<string>;
 }
 
 export type Certificate = Resource<
@@ -236,12 +235,8 @@ const appNameOf = (value: unknown): string | undefined => {
   return undefined;
 };
 
-const unwrapSecret = (
-  value: Redacted.Redacted<string> | string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
+const unwrapSecret = (value: Redacted.Redacted<string> | undefined): string | undefined =>
+  value === undefined ? undefined : Redacted.value(value);
 
 const normalizePem = (pem: string | undefined): string => (pem ?? "").replace(/\r\n/g, "\n").trim();
 

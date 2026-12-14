@@ -416,7 +416,7 @@ const samePem = (observed: string | null | undefined, desired: string) =>
   observed?.trim() === desired.trim();
 
 const unwrap = (value: Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
+  value === undefined ? undefined : Redacted.value(value);
 
 type CertificateShape = {
   id?: string | null;

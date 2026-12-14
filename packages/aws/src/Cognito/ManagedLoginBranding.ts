@@ -2,8 +2,8 @@ import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
@@ -248,10 +248,7 @@ export const ManagedLoginBrandingProvider = () =>
 
         diff: Effect.fn(function* ({ news, olds }) {
           if (!isResolved(news)) return undefined;
-          if (
-            olds?.userPoolId !== news?.userPoolId ||
-            !Equal.equals(olds?.clientId, news?.clientId)
-          ) {
+          if (olds?.userPoolId !== news?.userPoolId || !sameValue(olds?.clientId, news?.clientId)) {
             return { action: "replace" } as const;
           }
         }),

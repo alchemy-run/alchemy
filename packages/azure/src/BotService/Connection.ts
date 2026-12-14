@@ -4,9 +4,9 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -349,7 +349,7 @@ export const ConnectionProvider = () =>
           Object.entries(desiredParameters).some(
             ([key, value]) => observedParameters[key] !== value,
           ) ||
-          !Equal.equals(olds?.clientSecret, news.clientSecret);
+          !sameValue(olds?.clientSecret, news.clientSecret);
         if (changed) {
           // The update replaces the whole setting, so send all fields.
           observed = yield* botservice.UpdateBotConnection({

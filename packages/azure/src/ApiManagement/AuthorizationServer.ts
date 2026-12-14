@@ -1,8 +1,8 @@
 import * as apim from "@distilled.cloud/azure/apimanagement";
 import * as Provider from "alchemy/Provider";
 import type { Resource } from "alchemy/Resource";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import type * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { GroupedResource } from "../StackResourceGroup.ts";
@@ -226,7 +226,7 @@ export const AuthorizationServerProvider = () =>
       // GET never returns the client secret; compare it to the last deploy.
       inSync: (news, observed, olds) =>
         olds !== undefined &&
-        Equal.equals(olds.clientSecret, news.clientSecret) &&
+        sameValue(olds.clientSecret, news.clientSecret) &&
         subsetMatches(desiredOf(news, observed.name ?? ""), observed.properties),
       toAttrs: (_subscriptionId, key, observed) => ({
         resourceGroup: key.resourceGroup,

@@ -13,8 +13,8 @@ import * as Endpoint from "@distilled.cloud/aws/Endpoint";
 import * as Region from "@distilled.cloud/aws/Region";
 import * as ssm from "@distilled.cloud/aws/ssm";
 import { envString } from "alchemy/RuntimeContext";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -74,7 +74,7 @@ export const syncSecretEnv = Effect.fn(function* (
     Effect.map((result) => result.Parameter),
     Effect.catchTag("ParameterNotFound", () => Effect.undefined),
   );
-  if (Equal.equals(observed?.Value, Redacted.make(value)) && observed?.Version !== undefined) {
+  if (sameValue(observed?.Value, Redacted.make(value)) && observed?.Version !== undefined) {
     return `${name}:${observed.Version}`;
   }
   const { Version } = yield* ssm.putParameter({

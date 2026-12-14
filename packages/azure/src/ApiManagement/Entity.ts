@@ -5,8 +5,8 @@ import type { Input } from "alchemy/Input";
 import type { ResourceContext } from "alchemy/ResourceContext";
 import type { Stack } from "alchemy/Stack";
 import type { Stage } from "alchemy/Stage";
+import { sameValue } from "alchemy/Util/equal";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import {
@@ -250,6 +250,6 @@ export const sameSecrets = (
   const left = Object.entries(a ?? {});
   return (
     left.length === Object.keys(b ?? {}).length &&
-    left.every(([key, value]) => Equal.equals(value, b?.[key]))
+    left.every(([key, value]) => sameValue(value, b?.[key]))
   );
 };

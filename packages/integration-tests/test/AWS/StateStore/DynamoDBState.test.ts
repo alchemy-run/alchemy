@@ -979,7 +979,7 @@ test.provider(
         const rule = encryption.ServerSideEncryptionConfiguration?.Rules?.[0];
         expect(rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm).toBe("aws:kms");
         const keyId = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
-        expect(Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId).toBe(keyArn);
+        expect(keyId?.pipe(Redacted.value)).toBe(keyArn);
 
         // Teardown lifts the protection to delete it.
         const torn = yield* teardown;
@@ -1243,7 +1243,7 @@ test.provider(
       const keyId = head.SSEKMSKeyId;
       expect({
         encryption: head.ServerSideEncryption,
-        key: Redacted.isRedacted(keyId) ? Redacted.value(keyId) : keyId,
+        key: keyId?.pipe(Redacted.value),
       }).toEqual({ encryption: "aws:kms", key: storage.kmsKeyId });
 
       yield* stack.destroy();

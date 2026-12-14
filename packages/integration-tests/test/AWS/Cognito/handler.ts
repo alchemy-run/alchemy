@@ -11,9 +11,6 @@ import path from "pathe";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 const PASSWORD = "Alchemy-Test-Passw0rd!";
 const NEW_PASSWORD = "Alchemy-Test-Passw0rd!2";
 
@@ -120,18 +117,18 @@ export default CognitoTestFunction.make(
             AuthFlow: "USER_PASSWORD_AUTH",
             AuthParameters: { USERNAME: username, PASSWORD },
           });
-          const accessToken = plain(signIn.AuthenticationResult?.AccessToken);
+          const accessToken = signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value);
           const me = accessToken
             ? yield* auth.getUser({ AccessToken: Redacted.make(accessToken) })
             : undefined;
           yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           return yield* HttpServerResponse.json({
             challengeName: signIn.ChallengeName,
-            idToken: plain(signIn.AuthenticationResult?.IdToken),
+            idToken: signIn.AuthenticationResult?.IdToken?.pipe(Redacted.value),
             accessToken,
-            refreshToken: plain(signIn.AuthenticationResult?.RefreshToken),
+            refreshToken: signIn.AuthenticationResult?.RefreshToken?.pipe(Redacted.value),
             tokenType: signIn.AuthenticationResult?.TokenType,
-            getUserUsername: plain(me?.Username),
+            getUserUsername: me?.Username?.pipe(Redacted.value),
           });
         }
 
@@ -172,7 +169,7 @@ export default CognitoTestFunction.make(
           return yield* HttpServerResponse.json({
             createdStatus: created.UserStatus,
             disabledEnabled: disabled.Enabled,
-            groupMembers: (inGroup.Users ?? []).map((u) => plain(u.Username)),
+            groupMembers: (inGroup.Users ?? []).map((u) => u.Username?.pipe(Redacted.value)),
             listedCount: (listed.Users ?? []).length,
             deleted: gone,
           });
@@ -239,7 +236,7 @@ export default CognitoTestFunction.make(
             AuthFlow: "USER_PASSWORD_AUTH",
             AuthParameters: { USERNAME: username, PASSWORD },
           });
-          const firstToken = plain(signIn.AuthenticationResult?.AccessToken)!;
+          const firstToken = signIn.AuthenticationResult?.AccessToken?.pipe(Redacted.value)!;
           yield* auth.changePassword({
             AccessToken: Redacted.make(firstToken),
             PreviousPassword: Redacted.make(PASSWORD),
@@ -249,21 +246,23 @@ export default CognitoTestFunction.make(
             AuthFlow: "USER_PASSWORD_AUTH",
             AuthParameters: { USERNAME: username, PASSWORD: NEW_PASSWORD },
           });
-          const accessToken = plain(reAuth.AuthenticationResult?.AccessToken)!;
+          const accessToken = reAuth.AuthenticationResult?.AccessToken?.pipe(Redacted.value)!;
           yield* auth.updateUserAttributes({
             AccessToken: Redacted.make(accessToken),
             UserAttributes: [{ Name: "nickname", Value: Redacted.make("self-service") }],
           });
           const me = yield* auth.getUser({ AccessToken: Redacted.make(accessToken) });
-          const nickname = plain(me.UserAttributes?.find((a) => a.Name === "nickname")?.Value);
+          const nickname = me.UserAttributes?.find((a) => a.Name === "nickname")?.Value?.pipe(
+            Redacted.value,
+          );
           yield* auth.deleteUserAttributes({
             AccessToken: Redacted.make(accessToken),
             UserAttributeNames: ["nickname"],
           });
           const meAfter = yield* auth.getUser({ AccessToken: Redacted.make(accessToken) });
-          const nicknameAfter = plain(
-            meAfter.UserAttributes?.find((a) => a.Name === "nickname")?.Value,
-          );
+          const nicknameAfter = meAfter.UserAttributes?.find(
+            (a) => a.Name === "nickname",
+          )?.Value?.pipe(Redacted.value);
           const refreshed = yield* auth.getTokensFromRefreshToken({
             RefreshToken: reAuth.AuthenticationResult?.RefreshToken!,
           });
@@ -323,7 +322,7 @@ export default CognitoTestFunction.make(
             );
           yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           const nicknameOf = (user: typeof withNickname): string | undefined =>
-            plain(user.UserAttributes?.find((a) => a.Name === "nickname")?.Value);
+            user.UserAttributes?.find((a) => a.Name === "nickname")?.Value?.pipe(Redacted.value);
           return yield* HttpServerResponse.json({
             nickname: nicknameOf(withNickname),
             nicknameAfter: nicknameOf(withoutNickname) ?? null,

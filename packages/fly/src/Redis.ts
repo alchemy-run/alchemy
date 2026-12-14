@@ -271,12 +271,8 @@ const backoff = Schedule.min([
   Schedule.spaced(Duration.seconds(5)),
 ]);
 
-const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | null | undefined,
-): string | undefined => {
-  if (value == null) return undefined;
-  return Redacted.isRedacted(value) ? Redacted.value(value) : value;
-};
+const unwrapSensitive = (value: Redacted.Redacted<string> | null | undefined): string | undefined =>
+  value == null ? undefined : Redacted.value(value);
 
 const recordOf = (value: unknown): Record<string, unknown> => {
   if (value != null && typeof value === "object" && !Array.isArray(value)) {

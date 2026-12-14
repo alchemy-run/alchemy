@@ -7,8 +7,10 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactTagValues } from "../internal/RedactedTags.ts";
 import type { Providers } from "../Providers.ts";
 import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
@@ -44,7 +46,7 @@ export interface DatasetGroupProps {
   /**
    * User-defined tags for the dataset group.
    */
-  tags?: Record<string, string>;
+  tags?: Record<string, Redacted.Redacted<string>>;
 }
 
 export interface DatasetGroup extends Resource<
@@ -101,7 +103,7 @@ export interface DatasetGroupLookup {
  *   domain: "ECOMMERCE",
  *   roleArn: role.roleArn,
  *   kmsKeyArn: key.keyArn,
- *   tags: { team: "growth" },
+ *   tags: { team: Redacted.make("growth") },
  * });
  * ```
  *
@@ -327,7 +329,7 @@ export const DatasetGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news = {}, output, session }) {
           const name = yield* createName(id, news);
           const internalTags = yield* createInternalTags(id);
-          const desiredTags = { ...internalTags, ...news.tags };
+          const desiredTags = { ...redactTagValues(internalTags), ...news.tags };
 
           // 1. Observe — cloud state is authoritative; output is an ARN cache.
           let group =

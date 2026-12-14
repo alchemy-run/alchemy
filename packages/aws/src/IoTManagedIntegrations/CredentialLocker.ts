@@ -5,9 +5,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
+import { sameValue } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
@@ -105,7 +105,7 @@ export const CredentialLockerProvider = () =>
       // the first match.
       const findByName = Effect.fn(function* (name: Redacted.Redacted<string>) {
         const summary = yield* mi.listCredentialLockers.items({}).pipe(
-          Stream.filter((item) => Equal.equals(item.Name, name)),
+          Stream.filter((item) => sameValue(item.Name, name)),
           Stream.take(1),
           Stream.runCollect,
           Effect.map((chunk) => Array.from(chunk)[0]),
@@ -133,7 +133,7 @@ export const CredentialLockerProvider = () =>
         stables: ["credentialLockerId", "credentialLockerArn", "credentialLockerName"],
         diff: Effect.fn(function* ({ id, olds, news }) {
           if (!isResolved(news)) return;
-          if (!Equal.equals(yield* toName(id, olds ?? {}), yield* toName(id, news ?? {}))) {
+          if (!sameValue(yield* toName(id, olds ?? {}), yield* toName(id, news ?? {}))) {
             return { action: "replace" } as const;
           }
         }),

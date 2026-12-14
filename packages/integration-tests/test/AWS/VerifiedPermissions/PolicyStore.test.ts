@@ -8,9 +8,6 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
-const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-  v === undefined ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
 const { test } = Test.make({ providers: AWS.providers() });
 
 const findStore = (policyStoreId: string) =>
@@ -114,12 +111,12 @@ test.provider(
       // out-of-band verify
       const created = yield* findStore(store.policyStoreId);
       expect(created?.validationSettings.mode).toBe("STRICT");
-      expect(unwrap(created?.description)).toBe("photo app");
+      expect(created?.description?.pipe(Redacted.value)).toBe("photo app");
       expect(created?.tags?.Environment).toBe("test");
       expect(created?.tags?.["alchemy::id"]).toBe("Store");
 
       const createdSchema = yield* findSchema(store.policyStoreId);
-      expect(unwrap(createdSchema?.schema)).toContain("PhotoApp");
+      expect(createdSchema?.schema?.pipe(Redacted.value)).toContain("PhotoApp");
 
       const createdPolicy = yield* findPolicy(store.policyStoreId, policy.policyId);
       expect(createdPolicy?.policyType).toBe("STATIC");
@@ -132,7 +129,7 @@ test.provider(
 
       const afterUpdate = yield* findStore(store.policyStoreId);
       expect(afterUpdate?.validationSettings.mode).toBe("OFF");
-      expect(unwrap(afterUpdate?.description)).toBe("updated app");
+      expect(afterUpdate?.description?.pipe(Redacted.value)).toBe("updated app");
 
       // destroy
       yield* stack.destroy();

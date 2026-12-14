@@ -291,7 +291,7 @@ describe.skipIf(!!process.env.FAST)(
           migrations: migrations.dir,
           migrationsTransport: options.transport,
           migrationsUser: user,
-          migrationsPassword: MIGRATIONS_PASSWORD,
+          migrationsPassword: Redacted.make(MIGRATIONS_PASSWORD),
         });
 
         yield* stack.destroy();
