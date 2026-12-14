@@ -23,7 +23,13 @@ import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
-import { expectSealedRow, forgetRow, readRow, writeLegacyRow } from "./redactedState.ts";
+import {
+  createForeignDatabase,
+  expectSealedRow,
+  forgetRow,
+  readRow,
+  writeLegacyRow,
+} from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -426,28 +432,6 @@ test.provider(
   },
 );
 
-const createForeignPostgres = Query.fn(
-  (input: { projectId: string; environmentId: string; name: string; password: string }) => ({
-    id: RailwayApi.serviceCreate({
-      input: {
-        projectId: input.projectId,
-        environmentId: input.environmentId,
-        name: input.name,
-        source: { image: Railway.DEFAULT_POSTGRES_IMAGE },
-        variables: { POSTGRES_PASSWORD: input.password },
-      },
-    }).id,
-  }),
-);
-
-const createForeignVolume = Query.fn(
-  (input: { projectId: string; environmentId: string; serviceId: string }) => ({
-    id: RailwayApi.volumeCreate({
-      input: { ...input, mountPath: Railway.POSTGRES_MOUNT_PATH },
-    }).id,
-  }),
-);
-
 test.provider(
   "adopts a postgres created outside the stack only when told to",
   (stack) =>
@@ -455,23 +439,18 @@ test.provider(
       yield* stack.destroy();
 
       const { environment } = yield* stack.deploy(suitePartition);
-      // The trailing digit keeps the name from looking like one Alchemy made.
-      const name = `foreign-${environment.environmentId.slice(0, 8)}-pg1`;
-      const foreign = yield* createForeignPostgres({
+      const foreign = yield* createForeignDatabase({
         projectId: environment.projectId,
         environmentId: environment.environmentId,
-        name,
-        password: crypto.randomUUID().replaceAll("-", ""),
+        image: Railway.DEFAULT_POSTGRES_IMAGE,
+        mountPath: Railway.POSTGRES_MOUNT_PATH,
+        variables: { POSTGRES_PASSWORD: crypto.randomUUID().replaceAll("-", "") },
       });
-      const foreignVolume = yield* createForeignVolume({
-        projectId: environment.projectId,
-        environmentId: environment.environmentId,
-        serviceId: foreign.id,
-      });
+      const { name } = foreign;
       const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
         environment.projectId,
         environment.environmentId,
-        foreign.id,
+        foreign.serviceId,
       );
       assert(password !== undefined && password.length > 0);
 
@@ -489,8 +468,8 @@ test.provider(
       }
 
       const adopted = yield* stack.deploy(program(true));
-      expect(adopted.serviceId).toEqual(foreign.id);
-      expect(adopted.volumeId).toEqual(foreignVolume.id);
+      expect(adopted.serviceId).toEqual(foreign.serviceId);
+      expect(adopted.volumeId).toEqual(foreign.volumeId);
       expect(hostOf(adopted.connectionUri)).toEqual(`${name}.railway.internal`);
       const { POSTGRES_PASSWORD: kept } = yield* readServiceVariables(
         adopted.projectId,
@@ -502,7 +481,7 @@ test.provider(
       expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
 
       yield* stack.destroy();
-      expect(yield* waitUntilServiceGone(foreign.id)).toEqual("gone");
+      expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
       expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
     }).pipe(logLevel),
   {

@@ -1,5 +1,7 @@
 import { assert, expect } from "@alchemy.run/test";
 import type { ScratchStack } from "@alchemy.run/test/Alchemy";
+import { Query } from "@distilled.cloud/core/query";
+import { Railway as RailwayApi } from "@distilled.cloud/railway";
 import { passphraseEncryption } from "alchemy/State/PassphraseEncryption";
 import { isResourceState, State } from "alchemy/State/State";
 import { makeSealingCodec, StateEncryption } from "alchemy/State/StateEncryption";
@@ -76,4 +78,60 @@ export const writeLegacyRow = Effect.fn(function* (
 export const forgetRow = Effect.fn(function* (stack: ScratchStack, fqn: string) {
   const { state } = yield* readRow(stack, fqn);
   yield* state.delete(addressOf(stack, fqn));
+});
+
+const createService = Query.fn(
+  (input: {
+    projectId: string;
+    environmentId: string;
+    name: string;
+    image: string;
+    variables: Record<string, string>;
+  }) => ({
+    id: RailwayApi.serviceCreate({
+      input: {
+        projectId: input.projectId,
+        environmentId: input.environmentId,
+        name: input.name,
+        source: { image: input.image },
+        variables: input.variables,
+      },
+    }).id,
+  }),
+);
+
+const createVolume = Query.fn(
+  (input: { projectId: string; environmentId: string; serviceId: string; mountPath: string }) => ({
+    id: RailwayApi.volumeCreate({ input }).id,
+  }),
+);
+
+/**
+ * Make a database the way someone outside the stack would: a service from
+ * `image` with `variables`, and a volume at `mountPath`, straight through the
+ * Railway API. Its name ends in a digit, so it never looks like one Alchemy
+ * made and adopting it needs `adopt(true)`.
+ */
+export const createForeignDatabase = Effect.fn(function* (input: {
+  projectId: string;
+  environmentId: string;
+  image: string;
+  mountPath: string;
+  variables: Record<string, string>;
+}) {
+  const name = `foreign-${input.environmentId.slice(0, 8)}-db1`;
+  const service = yield* createService({
+    projectId: input.projectId,
+    environmentId: input.environmentId,
+    name,
+    image: input.image,
+    variables: input.variables,
+  });
+  const volume = yield* createVolume({
+    projectId: input.projectId,
+    environmentId: input.environmentId,
+    serviceId: service.id,
+    mountPath: input.mountPath,
+  });
+  return { name, serviceId: service.id, volumeId: volume.id };
 });

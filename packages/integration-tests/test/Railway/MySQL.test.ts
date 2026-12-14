@@ -7,6 +7,7 @@ import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as MysqlClient from "@effect/sql-mysql2/MysqlClient";
 import * as Alchemy from "alchemy";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -14,11 +15,17 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import MySQLApi, { Db, Site } from "./fixtures/mysql-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
-import { expectSealedRow, forgetRow, writeLegacyRow } from "./redactedState.ts";
+import {
+  createForeignDatabase,
+  expectSealedRow,
+  forgetRow,
+  writeLegacyRow,
+} from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -336,6 +343,70 @@ test.provider(
       "provider:railway:projectenvironment",
       "provider:railway:service",
       "provider:railway:variable",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "adopts a mysql created outside the stack only when told to",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const foreign = yield* createForeignDatabase({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        image: Railway.DEFAULT_MYSQL_IMAGE,
+        mountPath: Railway.MYSQL_MOUNT_PATH,
+        variables: { MYSQL_ROOT_PASSWORD: crypto.randomUUID().replaceAll("-", "") },
+      });
+      const { name } = foreign;
+      const { MYSQL_ROOT_PASSWORD: password } = yield* readServiceVariables(
+        environment.projectId,
+        environment.environmentId,
+        foreign.serviceId,
+      );
+      assert(password !== undefined && password.length > 0);
+
+      const program = (allowAdoption: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.MySQL("Foreign", { project, environment, name }).pipe(
+            adopt(allowAdoption),
+          );
+        });
+      const denied = yield* Effect.result(stack.deploy(program(false)));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (Result.isFailure(denied)) {
+        expect(denied.failure).toBeInstanceOf(OwnedBySomeoneElse);
+      }
+
+      const adopted = yield* stack.deploy(program(true));
+      expect(adopted.serviceId).toEqual(foreign.serviceId);
+      expect(adopted.volumeId).toEqual(foreign.volumeId);
+      expect(hostOf(adopted.connectionUri)).toEqual(`${name}.railway.internal`);
+      const { MYSQL_ROOT_PASSWORD: kept } = yield* readServiceVariables(
+        adopted.projectId,
+        adopted.environmentId,
+        adopted.serviceId,
+      );
+      expect(kept === password).toBe(true);
+      yield* expectSealedRow(stack, "Foreign", password);
+      expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:mysql",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
       "live",
     ],
     timeout: 300_000,
