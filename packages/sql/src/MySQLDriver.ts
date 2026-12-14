@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
 import type { Pool, PoolOptions } from "mysql2/promise";
+import { endPool } from "./internal.ts";
 
 /**
  * Lazily load the `mysql2/promise` driver (an optional peer dependency of
@@ -25,8 +26,9 @@ export const importMySql = (): Promise<typeof import("mysql2/promise")> =>
 
 /**
  * Open a raw `mysql2/promise` pool on the current `Scope` — `pool.end()`
- * runs when the scope closes. Pair with `makeExecutionMemo` for the
- * one-pool-per-event shape workerd and Lambda require.
+ * runs when the scope closes. The scope waits up to one second for shutdown.
+ * Pair with `makeExecutionMemo` for the one-pool-per-event shape workerd and
+ * Lambda require.
  *
  * `connectionLimit` defaults to 1: per-execution pools never need more
  * than one connection.
@@ -40,6 +42,6 @@ export const openMySQLPool = (
     const uri = Redacted.value(yield* url);
     return yield* Effect.acquireRelease(
       Effect.sync(() => mysql.createPool({ uri, connectionLimit: 1, ...config })),
-      (pool) => Effect.promise(() => pool.end()),
+      (pool) => endPool("mysql", pool),
     );
   });

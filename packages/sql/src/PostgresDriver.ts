@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
-import type { Pool, PoolConfig } from "pg";
+import type { Pool, PoolClient, PoolConfig } from "pg";
+import { endPool } from "./internal.ts";
 
 /**
  * Drop `sslmode` and `channel_binding` from a Postgres connection URI. Hosted
@@ -39,9 +40,9 @@ export const importPg = (): Promise<typeof import("pg")> =>
 
 /**
  * Open a raw `pg.Pool` on the current `Scope` — `pool.end()` runs when the
- * scope closes. Pair with `makeExecutionMemo` for the one-pool-per-event
- * shape workerd and Lambda require (see `SQL/Postgres.ts` for the
- * effect-sql equivalent).
+ * scope closes. The scope waits up to one second for shutdown.
+ * Pair with `makeExecutionMemo` for the one-pool-per-event shape workerd and
+ * Lambda require (see `SQL/Postgres.ts` for the effect-sql equivalent).
  *
  * `max` defaults to 1: per-execution pools never need more than one
  * connection.
@@ -53,8 +54,34 @@ export const openPostgresPool = (
   Effect.gen(function* () {
     const pg = yield* Effect.promise(importPg);
     const connectionString = Redacted.value(yield* url);
-    return yield* Effect.acquireRelease(
-      Effect.sync(() => new pg.Pool({ connectionString, max: 1, ...config })),
-      (pool) => Effect.promise(() => pool.end()),
+    const { pool } = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const pool = new pg.Pool({ connectionString, max: 1, ...config });
+        // pg evicts disconnected idle clients, then emits "error" on the pool.
+        // Without a listener that event throws outside the query's Effect.
+        const onError = () => undefined;
+        const clients = new Set<PoolClient>();
+        const onConnect = (client: PoolClient) => clients.add(client);
+        const onRemove = (client: PoolClient) => {
+          clients.delete(client);
+          // pg updates its ended flag after emitting remove for a returned client.
+          queueMicrotask(cleanup);
+        };
+        // end() can resolve before the sockets close. Keep handling errors
+        // until pg reports the last removal, even if the scope timed out.
+        const cleanup = () => {
+          if (pool.ended && clients.size === 0) {
+            pool.off("connect", onConnect);
+            pool.off("remove", onRemove);
+            pool.off("error", onError);
+          }
+        };
+        pool.on("connect", onConnect);
+        pool.on("remove", onRemove);
+        pool.on("error", onError);
+        return { pool, cleanup };
+      }),
+      ({ pool, cleanup }) => endPool("pg", pool).pipe(Effect.ensuring(Effect.sync(cleanup))),
     );
+    return pool;
   });
