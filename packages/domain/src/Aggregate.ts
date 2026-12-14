@@ -1003,26 +1003,26 @@ export const make = <
     static get ast() {
       return idSchema().ast;
     }
-    static get make() {
-      return idSchema().make;
+    static make(input: never, options?: never) {
+      return idSchema().make(input, options);
     }
-    static get makeEffect() {
-      return idSchema().makeEffect;
+    static makeEffect(input: never, options?: never) {
+      return idSchema().makeEffect(input, options);
     }
-    static get makeOption() {
-      return idSchema().makeOption;
+    static makeOption(input: never, options?: never) {
+      return idSchema().makeOption(input, options);
     }
-    static annotate(...args: ReadonlyArray<unknown>): unknown {
-      return Reflect.apply(idSchema().annotate, idSchema(), args);
+    static annotate(annotations: never) {
+      return idSchema().annotate(annotations);
     }
-    static annotateKey(...args: ReadonlyArray<unknown>): unknown {
-      return Reflect.apply(idSchema().annotateKey, idSchema(), args);
+    static annotateKey(annotations: never) {
+      return idSchema().annotateKey(annotations);
     }
-    static check(...args: ReadonlyArray<unknown>): unknown {
-      return Reflect.apply(idSchema().check, idSchema(), args);
+    static check(check: never, ...checks: ReadonlyArray<never>) {
+      return idSchema().check(check, ...checks);
     }
-    static rebuild(...args: ReadonlyArray<unknown>): unknown {
-      return Reflect.apply(idSchema().rebuild, idSchema(), args);
+    static rebuild(ast: never) {
+      return idSchema().rebuild(ast);
     }
     /** Address one instance of this aggregate. */
     static ref<Self extends Any>(this: Self, id: Self["definition"]["id"]["Encoded"]): Ref<Self> {
