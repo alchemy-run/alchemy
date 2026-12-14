@@ -215,7 +215,7 @@ export interface StaticSiteProps {
  *   path: "./site",
  *   domain: {
  *     name: "www.example.com",
- *     hostedZoneId: zone.hostedZoneId,
+ *     hostedZoneId: zone.id,
  *   },
  *   errorPage: "404.html",
  * });
