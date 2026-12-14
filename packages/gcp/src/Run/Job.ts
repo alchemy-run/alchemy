@@ -608,7 +608,7 @@ const toAttrs = (
     terminalConditionState: job.terminalCondition?.state,
     latestCreatedExecutionName: job.latestCreatedExecution?.name,
     image: container?.image,
-    maxRetries: task?.maxRetries,
+    maxRetries: task?.maxRetries ?? 0,
     timeout: task?.timeout,
     taskCount: job.template?.taskCount,
     parallelism: job.template?.parallelism,
@@ -711,6 +711,25 @@ const comparableVolumeMounts = (
       subPath: mount.subPath ?? "",
     }))
     .sort((left, right) => left.mountPath.localeCompare(right.mountPath));
+
+const comparableVpcAccess = (vpc: cloudrun.GoogleCloudRunV2VpcAccess | undefined) =>
+  vpc === undefined
+    ? undefined
+    : {
+        ...(vpc.egress !== undefined ? { egress: vpc.egress } : {}),
+        ...(vpc.connector !== undefined ? { connector: vpc.connector } : {}),
+        ...(vpc.networkInterfaces !== undefined
+          ? {
+              networkInterfaces: vpc.networkInterfaces.map((iface) => ({
+                ...(iface.network !== undefined ? { network: iface.network } : {}),
+                ...(iface.subnetwork !== undefined ? { subnetwork: iface.subnetwork } : {}),
+                ...(iface.tags !== undefined && iface.tags.length > 0
+                  ? { tags: [...iface.tags].sort() }
+                  : {}),
+              })),
+            }
+          : {}),
+      };
 
 const comparableContainers = (containers: JobContainer[] | undefined) =>
   (containers ?? []).map((container) => ({
@@ -1128,9 +1147,10 @@ const makeJobProvider = () =>
       const timeoutChanged =
         news.timeout !== undefined &&
         normalizeDuration(news.timeout) !== normalizeDuration(current.template?.template?.timeout);
+      // Cloud Run v2 omits `maxRetries` from proto3 JSON when it is 0.
       const maxRetriesChanged =
         news.maxRetries !== undefined &&
-        (current.template?.template?.maxRetries ?? 3) !== news.maxRetries;
+        (current.template?.template?.maxRetries ?? 0) !== news.maxRetries;
       const taskCountChanged =
         news.taskCount !== undefined && (current.template?.taskCount ?? 1) !== news.taskCount;
       const parallelismChanged =
@@ -1147,7 +1167,8 @@ const makeJobProvider = () =>
       const vpcChanged =
         staleNetwork ||
         (effectiveNews.vpcAccess !== undefined &&
-          stable(effectiveNews.vpcAccess) !== stable(current.template?.template?.vpcAccess));
+          stable(comparableVpcAccess(effectiveNews.vpcAccess)) !==
+            stable(comparableVpcAccess(current.template?.template?.vpcAccess)));
       const volumesChanged =
         effectiveNews.volumes !== undefined &&
         stable(effectiveNews.volumes) !== stable(current.template?.template?.volumes ?? []);
