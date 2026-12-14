@@ -10,7 +10,7 @@ import * as Process from "@distilled.cloud/archil/Process";
 import { encodeLabel, InvalidInput } from "@distilled.cloud/core/protocol-http";
 import * as S3 from "@distilled.cloud/s3";
 import * as Presign from "@distilled.cloud/s3/Presign";
-import * as Upload from "@distilled.cloud/s3/Upload";
+import type * as Upload from "@distilled.cloud/s3/Upload";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as SandboxBase from "alchemy/Sandbox";
 import * as Data from "effect/Data";
@@ -599,14 +599,6 @@ const PART_SIZE = 8 * 1024 * 1024;
 // Archil's default, and what a body without a content type was sent as.
 const OCTET_STREAM = "application/octet-stream";
 
-/** `effect` with the owner and mode in `options`, when it names any. */
-const withOwner =
-  (options: Objects.PosixAttributes | undefined) =>
-  <A, E, Rq>(effect: Effect.Effect<A, E, Rq>) =>
-    options?.mode === undefined && options?.uid === undefined && options?.gid === undefined
-      ? effect
-      : Objects.withPosixAttributes(options)(effect);
-
 const concatBytes = (chunks: ReadonlyArray<Uint8Array>) => {
   const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
   let offset = 0;
@@ -625,16 +617,16 @@ export const makeWriteDiskClient = (
   put: (key, body, options) =>
     run(
       Effect.flatMap(ref, (r) =>
-        S3.putObject({
+        Objects.putObject({
           Bucket: bucketOf(r),
           Key: key,
           Body: body,
           ContentType: options?.contentType ?? OCTET_STREAM,
+          mode: options?.mode,
+          uid: options?.uid,
+          gid: options?.gid,
         }),
-      ).pipe(
-        withOwner(options),
-        Effect.map((object) => ({ etag: object.ETag })),
-      ),
+      ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
     ),
   append: (key, body) =>
     run(
@@ -695,14 +687,19 @@ export const makeWriteDiskClient = (
   upload: (key, body, options) =>
     run(
       Effect.flatMap(ref, (r) =>
-        Upload.upload(
-          { Bucket: bucketOf(r), Key: key, Body: body, ContentType: options?.contentType },
+        Objects.upload(
+          {
+            Bucket: bucketOf(r),
+            Key: key,
+            Body: body,
+            ContentType: options?.contentType,
+            mode: options?.mode,
+            uid: options?.uid,
+            gid: options?.gid,
+          },
           { partSize: PART_SIZE },
         ),
-      ).pipe(
-        withOwner(options),
-        Effect.map((object) => ({ etag: object.ETag })),
-      ),
+      ).pipe(Effect.map((object) => ({ etag: object.ETag }))),
     ),
 });
 
