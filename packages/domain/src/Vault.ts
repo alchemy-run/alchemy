@@ -1,8 +1,10 @@
+import { sha256Object } from "alchemy/Util/sha256";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { VaultCrypto, VaultCryptoLive } from "./KeyWrap.ts";
 import { VaultError } from "./VaultError.ts";
 
 export { VaultError } from "./VaultError.ts";
@@ -192,6 +194,11 @@ export class Vault extends Context.Service<
      * where it is, unreadable, and nothing is sealed for them again.
      */
     readonly shred: (subject: string, options?: ShredOptions) => Effect.Effect<void, VaultError>;
+    /** Authenticate a receipt's plain fields under a subject-specific subkey. @internal */
+    readonly mac: (
+      subject: string,
+      message: string,
+    ) => Effect.Effect<string, VaultError | SubjectShredded>;
     /** Seal a value made with `plain`; one already sealed is returned as it is. @internal */
     readonly settle: (
       sealed: SealedJson,
@@ -201,6 +208,7 @@ export class Vault extends Context.Service<
 
 /** The schema-aware half of a Vault, over what encrypts and decrypts text. @internal */
 export const vaultOver = (text: {
+  readonly mac: Vault["Service"]["mac"];
   readonly seal: (
     subject: string,
     plain: string,
@@ -233,6 +241,7 @@ export const vaultOver = (text: {
         ),
       );
     }),
+    mac: text.mac,
     shred: text.shred,
     settle: Effect.fn(function* (sealed) {
       if (!sealed.box.startsWith(PLAIN)) return sealed;
@@ -267,43 +276,55 @@ export const sealedInTest = <S extends Schema.Top>(
  * shredded subject's values no longer open, and nothing is sealed for it
  * again.
  */
-export const VaultTest: Layer.Layer<Vault> = Layer.sync(Vault, () => {
-  const shredded = new Set<string>();
-  // How many times a subject was shredded for reuse: boxes from before no longer open.
-  const reuses = new Map<string, number>();
-  const prefixOf = (subject: string) => {
-    const reused = reuses.get(subject) ?? 0;
-    return reused === 0 ? CLEAR : `clear${reused}.`;
-  };
-  return vaultOver({
-    seal: (subject, plain) =>
-      shredded.has(subject)
-        ? Effect.fail(SubjectShredded.make({ subject }))
-        : Effect.succeed(prefixOf(subject) + plain),
-    open: (subject, box) => {
-      if (!/^clear\d*\./.test(box)) {
-        return Effect.fail(
-          VaultError.make({ subject, reason: "the box was not sealed by the test vault" }),
-        );
-      }
-      const prefix = prefixOf(subject);
-      return Effect.succeed(
-        shredded.has(subject) || !box.startsWith(prefix)
-          ? Option.none()
-          : Option.some(box.slice(prefix.length)),
-      );
-    },
-    shred: (subject, options) =>
-      Effect.sync(() => {
-        if (options?.reuse === true) {
-          shredded.delete(subject);
-          reuses.set(subject, (reuses.get(subject) ?? 0) + 1);
-        } else {
-          shredded.add(subject);
-        }
+export const VaultTest: Layer.Layer<Vault> = Layer.effect(
+  Vault,
+  Effect.gen(function* () {
+    const { newKey, receiptMac } = yield* VaultCrypto;
+    const keys = new Map<string, string>();
+    const shredded = new Set<string>();
+    // How many times a subject was shredded for reuse: boxes from before no longer open.
+    const reuses = new Map<string, number>();
+    const prefixOf = (subject: string) => {
+      const reused = reuses.get(subject) ?? 0;
+      return reused === 0 ? CLEAR : `clear${reused}.`;
+    };
+    return vaultOver({
+      mac: Effect.fn(function* (subject, message) {
+        if (shredded.has(subject)) return yield* SubjectShredded.make({ subject });
+        const key = keys.get(subject) ?? (yield* newKey);
+        keys.set(subject, key);
+        return yield* receiptMac(subject, key, message);
       }),
-  });
-});
+      seal: (subject, plain) =>
+        shredded.has(subject)
+          ? Effect.fail(SubjectShredded.make({ subject }))
+          : Effect.succeed(prefixOf(subject) + plain),
+      open: (subject, box) => {
+        if (!/^clear\d*\./.test(box)) {
+          return Effect.fail(
+            VaultError.make({ subject, reason: "the box was not sealed by the test vault" }),
+          );
+        }
+        const prefix = prefixOf(subject);
+        return Effect.succeed(
+          shredded.has(subject) || !box.startsWith(prefix)
+            ? Option.none()
+            : Option.some(box.slice(prefix.length)),
+        );
+      },
+      shred: (subject, options) =>
+        Effect.sync(() => {
+          keys.delete(subject);
+          if (options?.reuse === true) {
+            shredded.delete(subject);
+            reuses.set(subject, (reuses.get(subject) ?? 0) + 1);
+          } else {
+            shredded.add(subject);
+          }
+        }),
+    });
+  }),
+).pipe(Layer.provide(VaultCryptoLive));
 
 const isSealedJson = (value: object): value is SealedJson => {
   const keys = Object.keys(value);
@@ -326,19 +347,44 @@ export const findPlain = (json: unknown): SealedJson | undefined => {
 };
 
 /**
- * `json` with each sealed value, plain or sealed, replaced by its subject
- * alone: what a command's fingerprint may hash. Sealing uses a fresh IV
- * each time, and a hash of a plain value would outlive its subject's key.
- * @internal
+ * Preserve the original subject-only hash for old receipts and ciphertext.
+ * Bind plain boxes to their positions and this receipt before hashing their
+ * MACs. Only the combined digest leaves the model. @internal
  */
-export const withoutSealed = (json: unknown): unknown => {
-  if (typeof json !== "object" || json === null) return json;
-  if (isSealedJson(json)) return { sealed: json.subject };
-  if (Array.isArray(json)) return json.map(withoutSealed);
-  return Object.fromEntries(
-    Object.entries(json).map(([key, value]) => [key, withoutSealed(value)]),
+export const commandFingerprint = Effect.fn(function* (
+  json: unknown,
+  vault: Option.Option<Vault["Service"]>,
+  identity: readonly [model: string, aggregate: string, id: string, commandId: string],
+) {
+  const fields = new Map<string, Array<readonly [number, string]>>();
+  let position = 0;
+  const redact = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    if (isSealedJson(value)) {
+      if (isPlain(value)) {
+        const group = fields.get(value.subject) ?? [];
+        group.push([position, value.box]);
+        fields.set(value.subject, group);
+      }
+      position++;
+      return { sealed: value.subject };
+    }
+    if (Array.isArray(value)) return value.map(redact);
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, redact((value as Record<string, unknown>)[key])]),
+    );
+  };
+  const hash = yield* sha256Object(redact(json) as object);
+  if (!fields.size) return hash;
+  if (Option.isNone(vault))
+    return yield* VaultMissing.make({ subject: fields.keys().next().value! });
+  const digests = yield* Effect.forEach(fields, ([subject, values]) =>
+    vault.value.mac(subject, JSON.stringify([identity, values])),
   );
-};
+  return hash + "." + (yield* sha256Object(digests));
+});
 
 /**
  * Seal every value in `json` that is waiting to be sealed. `json` itself is

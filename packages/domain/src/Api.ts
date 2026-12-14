@@ -436,12 +436,16 @@ export interface ApiServer {
 /**
  * The class type returned by {@link make}. The class is itself an Effect:
  * `yield* MyApi` serves it, requiring the hosted Domain and the Layers of every
- * middleware what it serves declares.
+ * middleware what it serves declares. The host scope owns the RPC dispatcher.
  */
 export interface ApiClass<
   Name extends string,
   Serves extends ReadonlyArray<Servable>,
-> extends Effect.Effect<ApiServer, never, Model.Internals | MiddlewareServices<Serves>> {
+> extends Effect.Effect<
+  ApiServer,
+  never,
+  Scope.Scope | Model.Internals | MiddlewareServices<Serves>
+> {
   new (_: never): {};
   readonly kind: "Api";
   readonly annotations: Annotations;
@@ -1407,8 +1411,9 @@ const build = (
       RpcSerialization.layerNdjson,
       Layer.succeedContext(middleware),
     );
-    // One server per request: Workers forbid sharing I/O objects across requests.
-    const rpc = RpcServer.toHttpEffect(group).pipe(Effect.flatten, Effect.provide(layer));
+    // Start the dispatcher in the host scope. The returned handler allocates
+    // the parser, response queue and disconnect finalizer in each request.
+    const rpc = yield* RpcServer.toHttpEffect(group).pipe(Effect.provide(layer));
     const live = liveReads(entries, yield* Model.internalsOf(model), middleware);
     const fetch = Effect.gen(function* () {
       const request = yield* HttpServerRequest;
@@ -1675,7 +1680,7 @@ const decodeLiveFrame = Schema.decodeUnknownEffect(Schema.fromJsonString(LiveFra
 /** The RPCs served as live reads. */
 const isLiveRead = (tag: string) => tag.endsWith(".watch") || tag.endsWith(".events");
 
-/** Attempts in a row a live read may fail to (re)connect before it fails. */
+/** Consecutive reconnect attempts allowed after a live read receives a frame. */
 const RECONNECTS = 8;
 
 /**
@@ -1684,8 +1689,9 @@ const RECONNECTS = 8;
  * `events`) opens its own WebSocket, which the Api hands to the instance that
  * owns the key (a Durable Object on Cloudflare, an actor on Rivet, an entity
  * on Effect Cluster). Each commit is pushed down the socket, so nothing
- * polls; on Cloudflare the object hibernates in between. A dropped socket
- * reconnects and resumes after the last value it delivered.
+ * polls; on Cloudflare the object hibernates in between. A connection failure
+ * before the first frame fails the read immediately. After the first frame,
+ * a dropped socket reconnects with backoff and resumes from the last cursor.
  *
  * A browser cannot set headers on a WebSocket, and a URL ends up in logs,
  * so headers client middleware attaches apply to calls only. A live read
@@ -1728,6 +1734,7 @@ export const protocolWebSocket = (
         Effect.gen(function* () {
           let cursor: number | undefined;
           let ended = false;
+          let receivedFrame = false;
           let failures = 0;
           const connect = Effect.gen(function* () {
             const live: LiveRequest = {
@@ -1746,6 +1753,7 @@ export const protocolWebSocket = (
             while (!ended) {
               for (const text of yield* pull) {
                 const { cursor: next, ...message } = yield* decodeLiveFrame(text);
+                receivedFrame = true;
                 failures = 0;
                 if (next !== undefined) cursor = next;
                 if (message._tag === "Exit") ended = true;
@@ -1775,7 +1783,7 @@ export const protocolWebSocket = (
               continue;
             }
             // A close without an `Exit` (a deploy, an evicted object) reconnects and resumes.
-            if (++failures > RECONNECTS) {
+            if (!receivedFrame || ++failures > RECONNECTS) {
               return yield* RpcClientError.RpcClientError.make({
                 reason: RpcClientError.RpcClientDefect.make({
                   message: `Live read ${request.tag} lost its connection`,
