@@ -10,6 +10,7 @@ import {
   DEFAULT_API_URL,
   fromApiKey,
 } from "@distilled.cloud/motherduck/Credentials";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { Retry as MotherDuckRetry } from "@distilled.cloud/motherduck/Retry";
 import * as Alchemy from "alchemy";
 import * as DeployRetry from "alchemy/DeployRetry";
@@ -126,7 +127,7 @@ const stack = beforeAll(
     const app = yield* deploy(AppStack);
     // The read binding's read-scaling token reads a replica that trails the
     // database by about a minute; a snapshot publishes the migration now.
-    yield* SDK.Mcp.queryRw({ sql: `CREATE SNAPSHOT OF "${app.db}"` }).pipe(
+    yield* Mcp.queryRw({ sql: `CREATE SNAPSHOT OF "${app.db}"` }).pipe(
       Effect.provide(fromApiKey({ token: identity.token })),
     );
     return { ...app, token: identity.token };
@@ -189,7 +190,7 @@ describe("Query", () => {
       const body = (yield* get("/read-refuses-write")) as { tag: string };
       expect(body.tag).toBe("QueryNotReadOnly");
       const { rows } = yield* asOwner(
-        SDK.Mcp.query({ database: db, sql: "select count(*)::integer from notes where id = 99" }),
+        Mcp.query({ database: db, sql: "select count(*)::integer from notes where id = 99" }),
       );
       expect(rows).toEqual([[0]]);
     }),
@@ -219,7 +220,7 @@ describe("QueryReadWrite", () => {
       expect(body.rows).toEqual([{ id: 7, body: "from-worker" }]);
       // Out-of-band, as the database's owner.
       const { rows } = yield* asOwner(
-        SDK.Mcp.query({ database: db, sql: "select body from notes where id = 7" }),
+        Mcp.query({ database: db, sql: "select body from notes where id = 7" }),
       );
       expect(rows).toEqual([["from-worker"]]);
     }),

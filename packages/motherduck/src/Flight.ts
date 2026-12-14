@@ -209,24 +209,46 @@ export type Flight = Resource<"MotherDuck.Flight", FlightProps, FlightAttributes
  */
 export const Flight = Resource<Flight>("MotherDuck.Flight", { defaultRemovalPolicy: "retain" });
 
-const toAttributes = (flight: Mcp.Flight): FlightAttributes => ({
+/** A Flight as every tool returns it, once it is known to have an id. */
+type Stored = Mcp.ListFlightsResponseFlightsItem & { flight_id: string };
+
+/**
+ * MotherDuck marks every member of a result optional. A Flight that comes
+ * back without an id can't be tracked, so it fails here instead.
+ */
+const identified = <F extends { flight_id?: string | undefined }>(
+  flight: F | undefined,
+  flightName: string,
+) =>
+  flight?.flight_id === undefined
+    ? Effect.fail(
+        new FlightUnavailable({
+          flightName,
+          message: `MotherDuck returned Flight "${flightName}" without an id`,
+        }),
+      )
+    : Effect.succeed({ ...flight, flight_id: flight.flight_id });
+
+const toAttributes = (flight: Stored, name: string): FlightAttributes => ({
   id: flight.flight_id,
-  name: flight.flight_name,
+  name: flight.flight_name ?? name,
   currentVersion: flight.current_version ?? 1,
   status: flight.status,
   scheduleStatus: flight.schedule_status ?? undefined,
 });
 
 /** The Flight with its whole current source, or `undefined` when it is gone. */
-const observe = (id: string) =>
+const observe = (id: string, name: string) =>
   readAllContent(
     (content_offset) => Mcp.getFlight({ id, content_offset }),
     ({ flight }) => ({
-      content: flight.version_info?.source_code ?? "",
-      window: flight.version_info?.source_read,
+      content: flight?.version_info?.source_code,
+      window: flight?.version_info?.source_read,
     }),
   ).pipe(
-    Effect.map(({ first, content }) => ({ flight: first.flight, sourceCode: content })),
+    Effect.flatMap(({ first, content }) =>
+      Effect.map(identified(first.flight, name), (flight) => ({ flight, sourceCode: content })),
+    ),
     Effect.catchTag("FlightNotFound", () => Effect.undefined),
   );
 
@@ -240,7 +262,7 @@ const findByName = Effect.fn(function* (name: string) {
       limit: 50,
       offset: page * 50,
     });
-    const match = flights.find((flight) => flight.flight_name === name);
+    const match = flights?.find((flight) => flight.flight_name === name);
     if (match || !has_more) return match;
   }
   return undefined;
@@ -249,10 +271,7 @@ const findByName = Effect.fn(function* (name: string) {
 const sameSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
   a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
 
-const sameMap = (
-  a: Readonly<Record<string, string | undefined>>,
-  b: Readonly<Record<string, string | undefined>>,
-) => {
+const sameMap = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
 };
@@ -267,12 +286,12 @@ export const FlightProvider = () =>
         const found = yield* Mcp.getFlight({ id: output.id, content_limit: 1 }).pipe(
           Effect.catchTag("FlightNotFound", () => Effect.undefined),
         );
-        return found && toAttributes(found.flight);
+        return found && toAttributes(yield* identified(found.flight, output.name), output.name);
       }
       // No state: a Flight the user already owns under this name may be
       // anyone's work, so taking it over needs `--adopt`.
       const match = yield* findByName(olds.name);
-      return match && Unowned(toAttributes(match));
+      return match && Unowned(toAttributes(yield* identified(match, olds.name), olds.name));
     }),
     reconcile: Effect.fn(function* ({ news, output, session }) {
       const bytes = yield* Effect.sync(() => new TextEncoder().encode(news.sourceCode).length);
@@ -298,7 +317,7 @@ export const FlightProvider = () =>
       };
 
       // Observe: the id in state is the Flight's identity.
-      let observed = output ? yield* observe(output.id) : undefined;
+      let observed = output ? yield* observe(output.id, news.name) : undefined;
 
       // Ensure. A name the user already holds fails here with
       // FlightAlreadyExists; `read` offers that Flight for adoption first.
@@ -309,16 +328,17 @@ export const FlightProvider = () =>
           schedule_cron: news.scheduleCron,
           ...version,
         });
-        observed = yield* observe(created.flight.flight_id);
+        const { flight_id } = yield* identified(created.flight, news.name);
+        observed = yield* observe(flight_id, news.name);
         if (!observed) {
           return yield* new FlightUnavailable({
             flightName: news.name,
-            message: `MotherDuck Flight ${created.flight.flight_id} vanished after create`,
+            message: `MotherDuck Flight ${flight_id} vanished after create`,
           });
         }
       }
       const { flight, sourceCode } = observed;
-      const stored: Mcp.FlightVersion = flight.version_info ?? {};
+      const stored: Mcp.GetFlightResponseFlightVersionInfo = flight.version_info ?? {};
 
       // Sync, as one update. Version fields publish a version even when
       // identical, so they are sent only when a stored one differs.
@@ -349,7 +369,7 @@ export const FlightProvider = () =>
       const name = flight.flight_name !== news.name ? news.name : undefined;
 
       if (!versionChanged && schedule_cron === undefined && name === undefined) {
-        return toAttributes(flight);
+        return toAttributes(flight, news.name);
       }
       yield* session.note(
         versionChanged
@@ -362,7 +382,7 @@ export const FlightProvider = () =>
         schedule_cron,
         ...(versionChanged ? version : {}),
       });
-      return toAttributes(updated.flight);
+      return toAttributes(yield* identified(updated.flight, news.name), news.name);
     }),
     // Reached only with `RemovalPolicy.destroy()`: a Flight is retained by default.
     delete: Effect.fn(function* ({ output }) {

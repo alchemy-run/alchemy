@@ -1,7 +1,7 @@
 import * as MotherDuck from "@alchemy.run/motherduck";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
@@ -16,7 +16,7 @@ const tags = ["provider:motherduck", "provider:motherduck:guide", "live"];
 const long = (tail: string) =>
   `# Long\n\n${"padding padding padding padding padding padding\n".repeat(2400)}${tail}\n`;
 
-const read = (id: string) => SDK.Mcp.getGuide({ uuid: id, content_limit: 1 });
+const read = (id: string) => Mcp.getGuide({ uuid: id, content_limit: 1 });
 
 const exists = (id: string) =>
   read(id).pipe(
@@ -26,8 +26,8 @@ const exists = (id: string) =>
 
 /** The `external_id` of the current version, which `getGuide` leaves out. */
 const externalId = (id: string) =>
-  SDK.Mcp.queryRw({ sql: `select version_external_id from MD_GET_GUIDE(id = '${id}')` }).pipe(
-    Effect.map(({ rows }) => rows[0]?.[0]),
+  Mcp.queryRw({ sql: `select version_external_id from MD_GET_GUIDE(id = '${id}')` }).pipe(
+    Effect.map(({ rows }) => rows?.[0]?.[0]),
   );
 
 /**
@@ -46,7 +46,7 @@ const testGuides = Effect.gen(function* () {
           new Error(`refusing to delete Guide ${id}: not created by this test`),
         );
       }
-      yield* SDK.Mcp.deleteGuide({ uuid: id }).pipe(
+      yield* Mcp.deleteGuide({ uuid: id }).pipe(
         Effect.catchTag("GuideNotFound", () => Effect.void),
       );
       made.delete(id);
@@ -90,7 +90,7 @@ test.provider(
       expect(guide.description).toBe("first");
       expect(guide.access).toBe("user");
       expect(guide.currentVersion).toBe(1);
-      const created = yield* SDK.Mcp.getGuide({ uuid: guide.id });
+      const created = yield* Mcp.getGuide({ uuid: guide.id });
       expect(created.title).toBe(title);
       expect(created.topic).toBe("alchemy-test/first");
       expect(created.description).toBe("first");
@@ -149,7 +149,7 @@ test.provider(
 
       // Access changed outside Alchemy is set back, with no new version.
       // This shares the test's own Guide with the organization for a moment.
-      yield* SDK.Mcp.setGuideAccess({ uuid: guides.track(guide).id, access: "organization" });
+      yield* Mcp.setGuideAccess({ uuid: guides.track(guide).id, access: "organization" });
       expect((yield* read(guide.id)).access).toBe("organization");
       const restored = yield* stack.deploy(program({ content: third, references }));
       expect(restored.access).toBe("user");
@@ -157,7 +157,7 @@ test.provider(
       expect((yield* read(guide.id)).access).toBe("user");
 
       // A version published outside Alchemy loses the marker; the next deploy restores both.
-      yield* SDK.Mcp.updateGuide({ uuid: guide.id, content: "# edited by hand\n" });
+      yield* Mcp.updateGuide({ uuid: guide.id, content: "# edited by hand\n" });
       expect(yield* externalId(guide.id)).toBeNull();
       const repaired = yield* stack.deploy(program({ content: third, references }));
       expect(repaired.currentVersion).toBe(5);
@@ -190,7 +190,9 @@ test.provider(
       const content = "# By hand\n";
 
       // A Guide made outside Alchemy, as a user would in the MotherDuck app.
-      const byHand = guides.track((yield* SDK.Mcp.createGuide({ title, content })).guide);
+      const byHand = guides.track({
+        id: (yield* Mcp.createGuide({ title, content })).guide?.id ?? "",
+      });
 
       const program = MotherDuck.Guide("Guide", { title, content });
       const refused = yield* stack.deploy(program).pipe(Effect.result);
@@ -203,7 +205,7 @@ test.provider(
       expect(adopted.id).toBe(byHand.id);
       expect(adopted.currentVersion).toBe(2);
       expect(yield* externalId(byHand.id)).toMatch(/^alchemy:/);
-      expect((yield* SDK.Mcp.getGuide({ uuid: byHand.id })).content).toBe(content);
+      expect((yield* Mcp.getGuide({ uuid: byHand.id })).content).toBe(content);
 
       yield* stack.destroy();
       yield* guides.remove(byHand.id);
@@ -233,7 +235,7 @@ test.provider(
       yield* stack.destroy();
       const gone = yield* read(guide.id).pipe(Effect.result);
       expect(Result.isFailure(gone) && gone.failure._tag).toBe("GuideNotFound");
-      const listed = yield* SDK.Mcp.queryRw({
+      const listed = yield* Mcp.queryRw({
         sql: `select id from MD_LIST_GUIDES() where id = '${guide.id}'`,
       });
       expect(listed.rows).toEqual([]);

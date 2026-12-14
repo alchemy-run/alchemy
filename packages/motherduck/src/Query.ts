@@ -12,9 +12,10 @@ import * as MotherDuckBindings from "./MotherDuckBindings.ts";
 /**
  * What a query returns: `columns`, `columnTypes` and `rows`, one array per
  * row in column order. BIGINT, HUGEINT and DECIMAL values arrive as
- * strings. `truncated` is true when rows were dropped.
+ * strings. `truncated` is true when rows were dropped. MotherDuck marks
+ * every member optional; {@link queryRows} reads the rows either way.
  */
-export type QueryResult = Mcp.QueryResult;
+export type QueryResult = Mcp.QueryResponse;
 
 /** A query result's rows as objects keyed by column name. */
 export const queryRows: (result: QueryResult) => Array<Record<string, unknown>> = rowsOf;

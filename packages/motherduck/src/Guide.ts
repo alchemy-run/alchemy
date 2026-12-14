@@ -224,12 +224,29 @@ const ownershipMarker = Effect.fn(function* (fqn: string) {
   return `alchemy:${yield* Effect.sync(() => createHash("sha256").update(marker).digest("hex"))}`;
 });
 
-const toAttributes = (guide: Mcp.GuideDetail): GuideAttributes => ({
+/** A Guide as `getGuide` returns it, once it is known to have an id. */
+type Stored = Mcp.GetGuideResponse & { uuid: string };
+
+/**
+ * MotherDuck marks every member of a result optional. A Guide that comes
+ * back without an id can't be tracked, so it fails here instead.
+ */
+const identified = (guide: Mcp.GetGuideResponse, title: string) =>
+  guide.uuid === undefined
+    ? Effect.fail(
+        new GuideUnavailable({
+          title,
+          message: `MotherDuck returned Guide "${title}" without an id`,
+        }),
+      )
+    : Effect.succeed({ ...guide, uuid: guide.uuid });
+
+const toAttributes = (guide: Stored, title: string): GuideAttributes => ({
   id: guide.uuid,
-  title: guide.title,
+  title: guide.title ?? title,
   topic: guide.topic ?? undefined,
   description: guide.description ?? undefined,
-  access: guide.access ?? "user",
+  access: guide.access === "organization" ? "organization" : "user",
   currentVersion: guide.version ?? 1,
   ownerName: guide.owner_name,
 });
@@ -241,16 +258,20 @@ const toAttributes = (guide: Mcp.GuideDetail): GuideAttributes => ({
 const externalIdOf = (id: string) =>
   Mcp.queryRw({
     sql: `select version_external_id from MD_GET_GUIDE(id = ${sqlString(id)})`,
-  }).pipe(Effect.map(({ rows }) => rows[0]?.[0]));
+  }).pipe(Effect.map(({ rows }) => rows?.[0]?.[0]));
 
 /** The Guide with its whole content and its marker, or `undefined` when it is gone. */
-const observe = Effect.fn(function* (id: string) {
+const observe = Effect.fn(function* (id: string, title: string) {
   const read = yield* readAllContent(
     (content_offset) => Mcp.getGuide({ uuid: id, content_offset }),
     (guide) => ({ content: guide.content, window: guide.content_read }),
   ).pipe(Effect.catchTag("GuideNotFound", () => Effect.undefined));
   if (!read) return undefined;
-  return { guide: read.first, content: read.content, externalId: yield* externalIdOf(id) };
+  return {
+    guide: yield* identified(read.first, title),
+    content: read.content,
+    externalId: yield* externalIdOf(id),
+  };
 });
 
 /** The ids of every Guide the caller can see, or only those with this title. */
@@ -259,18 +280,20 @@ const listIds = (title?: string) =>
   // ponytail: one query result holds 2,000 rows; page with `offset` past that.
   Mcp.queryRw({
     sql: `select id from MD_LIST_GUIDES("limit" = 1000000)${title === undefined ? "" : ` where title = ${sqlString(title)}`}`,
-  }).pipe(Effect.map(({ rows }) => rows.map(([id]) => String(id))));
+  }).pipe(Effect.map(({ rows }) => (rows ?? []).map(([id]) => String(id))));
 
 /** A Guide's cheap fields and marker, or `undefined` when it is gone. */
 const peek = Effect.fn(function* (id: string) {
   const guide = yield* Mcp.getGuide({ uuid: id, content_limit: 1 }).pipe(
     Effect.catchTag("GuideNotFound", () => Effect.undefined),
   );
-  return guide && { guide, externalId: yield* externalIdOf(id) };
+  return (
+    guide && { guide: { ...guide, uuid: guide.uuid ?? id }, externalId: yield* externalIdOf(id) }
+  );
 });
 
 /** A reference as one comparable string. MotherDuck returns `uuid` under a name per type. */
-const referenceKey = (reference: Omit<GuideReference, "uuid">, target: string | undefined) =>
+const referenceKey = (reference: Mcp.GetGuideResponseReferencesItem, target: string | undefined) =>
   JSON.stringify([
     reference.type,
     reference.url ?? null,
@@ -284,7 +307,7 @@ const referenceKey = (reference: Omit<GuideReference, "uuid">, target: string | 
   ]);
 
 const sameReferences = (
-  stored: ReadonlyArray<Mcp.StoredGuideReference>,
+  stored: ReadonlyArray<Mcp.GetGuideResponseReferencesItem>,
   desired: ReadonlyArray<GuideReference>,
 ) =>
   stored.length === desired.length &&
@@ -309,7 +332,7 @@ export const GuideProvider = () =>
       const guides = yield* Effect.forEach(ids, peek, { concurrency: 5 });
       return guides.flatMap((found) =>
         found && typeof found.externalId === "string" && found.externalId.startsWith("alchemy:")
-          ? [toAttributes(found.guide)]
+          ? [toAttributes(found.guide, found.guide.title ?? "")]
           : [],
       );
     }),
@@ -335,7 +358,7 @@ export const GuideProvider = () =>
         const found = yield* Mcp.getGuide({ uuid: output.id, content_limit: 1 }).pipe(
           Effect.catchTag("GuideNotFound", () => Effect.undefined),
         );
-        return found && toAttributes(found);
+        return found && toAttributes(yield* identified(found, output.title), output.title);
       }
       // No state: look among the Guides with this title for the one this
       // resource marked, such as one a destroy retained.
@@ -351,14 +374,14 @@ export const GuideProvider = () =>
 
       const ours = candidates.filter((found) => found.externalId === marker);
       if (ours.length > 1) return yield* several(ours.length, "carry this resource's marker");
-      if (ours[0]) return toAttributes(ours[0].guide);
+      if (ours[0]) return toAttributes(ours[0].guide, olds.title);
 
       // Without the marker, a Guide the user owns under this title may be
       // anyone's work, so taking it over needs `--adopt`. Another user's
       // Guide can't be changed at all and is no candidate.
       const foreign = candidates.filter((found) => found.guide.is_owner);
       if (foreign.length > 1) return yield* several(foreign.length, "exist");
-      return foreign[0] && Unowned(toAttributes(foreign[0].guide));
+      return foreign[0] && Unowned(toAttributes(foreign[0].guide, olds.title));
     }),
     reconcile: Effect.fn(function* ({ fqn, news, output, session }) {
       const marker = yield* ownershipMarker(fqn);
@@ -366,7 +389,7 @@ export const GuideProvider = () =>
       const access = news.access ?? "user";
 
       // Observe: a Guide has no natural key, so the id in state is its identity.
-      let observed = output ? yield* observe(output.id) : undefined;
+      let observed = output ? yield* observe(output.id, news.title) : undefined;
 
       // Ensure
       if (!observed) {
@@ -380,11 +403,12 @@ export const GuideProvider = () =>
           references,
           external_id: marker,
         });
-        observed = yield* observe(created.guide.id);
+        const id = created.guide?.id;
+        observed = id === undefined ? undefined : yield* observe(id, news.title);
         if (!observed) {
           return yield* new GuideUnavailable({
             title: news.title,
-            message: `MotherDuck Guide ${created.guide.id} vanished after create`,
+            message: `MotherDuck Guide ${id ?? `"${news.title}"`} vanished after create`,
           });
         }
       }
@@ -430,7 +454,10 @@ export const GuideProvider = () =>
       }
 
       // Return what MotherDuck now stores.
-      return toAttributes(yield* Mcp.getGuide({ uuid, content_limit: 1 }));
+      return toAttributes(
+        yield* identified(yield* Mcp.getGuide({ uuid, content_limit: 1 }), news.title),
+        news.title,
+      );
     }),
     // Reached only with `RemovalPolicy.destroy()`: a Guide is retained by default.
     delete: Effect.fn(function* ({ output }) {

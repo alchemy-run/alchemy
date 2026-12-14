@@ -1,4 +1,4 @@
-import type { QueryResult } from "@distilled.cloud/motherduck/mcp";
+import type { QueryResponse } from "@distilled.cloud/motherduck/mcp";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 
@@ -41,9 +41,9 @@ export const sqlPrincipal = (
       );
 
 /** A query result's rows as objects keyed by column name. */
-export const rowsOf = (result: QueryResult): Array<Record<string, unknown>> =>
-  result.rows.map((row) =>
-    Object.fromEntries(result.columns.map((column, index) => [column, row[index]])),
+export const rowsOf = (result: QueryResponse): Array<Record<string, unknown>> =>
+  (result.rows ?? []).map((row) =>
+    Object.fromEntries((result.columns ?? []).map((column, index) => [column, row[index]])),
   );
 
 /** A DuckDB string literal: the only escape inside single quotes is a doubled quote. */

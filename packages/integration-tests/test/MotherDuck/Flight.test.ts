@@ -1,7 +1,7 @@
 import * as MotherDuck from "@alchemy.run/motherduck";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
@@ -23,7 +23,7 @@ const leapDay = "0 0 29 2 *";
 /** 00:05 UTC on 29 February. */
 const leapDayLater = "5 0 29 2 *";
 
-const read = (id: string) => SDK.Mcp.getFlight({ id, content_limit: 1 });
+const read = (id: string) => Mcp.getFlight({ id, content_limit: 1 });
 
 const exists = (id: string) =>
   read(id).pipe(
@@ -47,9 +47,7 @@ const testFlights = Effect.gen(function* () {
           new Error(`refusing to delete Flight ${id}: not created by this test`),
         );
       }
-      yield* SDK.Mcp.deleteFlight({ id }).pipe(
-        Effect.catchTag("FlightNotFound", () => Effect.void),
-      );
+      yield* Mcp.deleteFlight({ id }).pipe(Effect.catchTag("FlightNotFound", () => Effect.void));
       deployed.delete(id);
     });
 
@@ -85,12 +83,12 @@ test.provider(
       expect(flight.currentVersion).toBe(1);
       expect(flight.status).toBe("ACTIVE");
       expect(flight.scheduleStatus).toBeUndefined();
-      const created = yield* SDK.Mcp.getFlight({ id: flight.id });
-      expect(created.flight.flight_name).toBe(name);
-      expect(created.flight.schedule_cron ?? undefined).toBeUndefined();
-      expect(created.flight.version_info?.source_code).toBe(first);
-      expect(created.flight.version_info?.requirements_txt).toBe("");
-      expect(created.flight.version_info?.config).toEqual({});
+      const created = yield* Mcp.getFlight({ id: flight.id });
+      expect(created.flight?.flight_name).toBe(name);
+      expect(created.flight?.schedule_cron ?? undefined).toBeUndefined();
+      expect(created.flight?.version_info?.source_code).toBe(first);
+      expect(created.flight?.version_info?.requirements_txt).toBe("");
+      expect(created.flight?.version_info?.config).toEqual({});
 
       // Unchanged props plan no change.
       expect((yield* stack.plan(program({ sourceCode: first }))).resources.Flight?.action).toBe(
@@ -104,8 +102,8 @@ test.provider(
       expect(published.id).toBe(flight.id);
       expect(published.currentVersion).toBe(2);
       const afterPublish = yield* read(flight.id);
-      expect(afterPublish.flight.current_version).toBe(2);
-      expect(afterPublish.flight.version_info?.source_read?.total_characters).toBe(second.length);
+      expect(afterPublish.flight?.current_version).toBe(2);
+      expect(afterPublish.flight?.version_info?.source_read?.total_characters).toBe(second.length);
 
       // A new name renames the same Flight, and a schedule is added. The
       // stored source is compared in full, so neither publishes a version.
@@ -118,10 +116,10 @@ test.provider(
       expect(scheduled.currentVersion).toBe(2);
       expect(scheduled.scheduleStatus).toBe("ACTIVE");
       const afterSchedule = yield* read(flight.id);
-      expect(afterSchedule.flight.flight_name).toBe(renamedName);
-      expect(afterSchedule.flight.schedule_cron).toBe(leapDay);
-      expect(afterSchedule.flight.schedule_status).toBe("ACTIVE");
-      expect(afterSchedule.flight.current_version).toBe(2);
+      expect(afterSchedule.flight?.flight_name).toBe(renamedName);
+      expect(afterSchedule.flight?.schedule_cron).toBe(leapDay);
+      expect(afterSchedule.flight?.schedule_status).toBe("ACTIVE");
+      expect(afterSchedule.flight?.current_version).toBe(2);
 
       // A change past the first read is still a change. Config,
       // requirements and the runner settings travel with the version, and
@@ -139,38 +137,38 @@ test.provider(
       );
       expect(configured.name).toBe(name);
       expect(configured.currentVersion).toBe(3);
-      const afterConfigure = yield* SDK.Mcp.getFlight({ id: flight.id });
-      expect(afterConfigure.flight.schedule_cron).toBe(leapDayLater);
-      expect(afterConfigure.flight.schedule_status).toBe("ACTIVE");
-      expect(afterConfigure.flight.version_info?.requirements_txt).toBe("requests==2.32.3\n");
-      expect(afterConfigure.flight.version_info?.config).toEqual({ TARGET: "analytics" });
-      expect(afterConfigure.flight.version_info?.max_runtime_sec).toBe(600);
-      expect(afterConfigure.flight.version_info?.instance_type).toBe("F4");
+      const afterConfigure = yield* Mcp.getFlight({ id: flight.id });
+      expect(afterConfigure.flight?.schedule_cron).toBe(leapDayLater);
+      expect(afterConfigure.flight?.schedule_status).toBe("ACTIVE");
+      expect(afterConfigure.flight?.version_info?.requirements_txt).toBe("requests==2.32.3\n");
+      expect(afterConfigure.flight?.version_info?.config).toEqual({ TARGET: "analytics" });
+      expect(afterConfigure.flight?.version_info?.max_runtime_sec).toBe(600);
+      expect(afterConfigure.flight?.version_info?.instance_type).toBe("F4");
 
       // Removing the schedule switches it off; leaving config and
       // requirements out clears them, and the runner settings stay.
       const unscheduled = yield* stack.deploy(program({ sourceCode: third }));
       expect(unscheduled.currentVersion).toBe(4);
       expect(unscheduled.scheduleStatus).toBe("DISABLED");
-      const afterUnschedule = yield* SDK.Mcp.getFlight({ id: flight.id });
-      expect(afterUnschedule.flight.schedule_status).toBe("DISABLED");
-      expect(afterUnschedule.flight.version_info?.requirements_txt).toBe("");
-      expect(afterUnschedule.flight.version_info?.config).toEqual({});
-      expect(afterUnschedule.flight.version_info?.max_runtime_sec).toBe(600);
-      expect(afterUnschedule.flight.version_info?.instance_type).toBe("F4");
+      const afterUnschedule = yield* Mcp.getFlight({ id: flight.id });
+      expect(afterUnschedule.flight?.schedule_status).toBe("DISABLED");
+      expect(afterUnschedule.flight?.version_info?.requirements_txt).toBe("");
+      expect(afterUnschedule.flight?.version_info?.config).toEqual({});
+      expect(afterUnschedule.flight?.version_info?.max_runtime_sec).toBe(600);
+      expect(afterUnschedule.flight?.version_info?.instance_type).toBe("F4");
 
       // A schedule switched on outside Alchemy is switched off again on
       // the next deploy, with no new version. Nothing in the props changed,
       // so the resource is forced through an update with a rename.
-      yield* SDK.Mcp.updateFlight({ id: flights.track(flight).id, schedule_cron: leapDay });
-      expect((yield* read(flight.id)).flight.schedule_status).toBe("ACTIVE");
+      yield* Mcp.updateFlight({ id: flights.track(flight).id, schedule_cron: leapDay });
+      expect((yield* read(flight.id)).flight?.schedule_status).toBe("ACTIVE");
       const reconciled = yield* stack.deploy(program({ name: renamedName, sourceCode: third }));
       expect(reconciled.currentVersion).toBe(4);
       expect(reconciled.scheduleStatus).toBe("DISABLED");
-      expect((yield* read(flight.id)).flight.schedule_status).toBe("DISABLED");
+      expect((yield* read(flight.id)).flight?.schedule_status).toBe("DISABLED");
 
       // The Flight never ran.
-      expect((yield* SDK.Mcp.listFlightRuns({ id: flight.id })).runs).toEqual([]);
+      expect((yield* Mcp.listFlightRuns({ id: flight.id })).runs).toEqual([]);
 
       // Destroy forgets the Flight and leaves it in MotherDuck.
       yield* stack.destroy();
@@ -206,8 +204,8 @@ test.provider(
       if (Result.isFailure(refused)) {
         expect(refused.failure).toBeInstanceOf(MotherDuck.FlightSourceTooLarge);
       }
-      const { flights } = yield* SDK.Mcp.listFlights({ owner_only: true, limit: 50 });
-      expect(flights.filter((flight) => flight.flight_name === name)).toEqual([]);
+      const { flights } = yield* Mcp.listFlights({ owner_only: true, limit: 50 });
+      expect(flights?.filter((flight) => flight.flight_name === name)).toEqual([]);
 
       yield* stack.destroy();
     }),

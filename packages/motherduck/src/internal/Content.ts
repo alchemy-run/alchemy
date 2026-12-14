@@ -1,4 +1,3 @@
-import type { ReadWindow } from "@distilled.cloud/motherduck/mcp";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 
@@ -6,6 +5,13 @@ import * as Effect from "effect/Effect";
 export class ContentReadIncomplete extends Data.TaggedError("ContentReadIncomplete")<{
   readonly message: string;
 }> {}
+
+/** Which part of a source a read returned, as MotherDuck reports it on every kind. */
+export interface ReadWindow {
+  truncated?: boolean | undefined;
+  total_characters?: number | undefined;
+  next_content_offset?: number | undefined;
+}
 
 /**
  * Read a Dive's, Flight's or Guide's whole content. One read returns at
@@ -18,11 +24,13 @@ export class ContentReadIncomplete extends Data.TaggedError("ContentReadIncomple
  */
 export const readAllContent = <A, E, R>(
   read: (contentOffset: number | undefined) => Effect.Effect<A, E, R>,
-  part: (page: A) => { content: string; window: ReadWindow | undefined },
+  part: (page: A) => { content: string | undefined; window: ReadWindow | undefined },
 ): Effect.Effect<{ first: A; content: string }, E | ContentReadIncomplete, R> =>
   Effect.gen(function* () {
     const first = yield* read(undefined);
-    let { content, window } = part(first);
+    const head = part(first);
+    let content = head.content ?? "";
+    let window = head.window;
     // ponytail: 200 reads cover 20 MB, far above what MotherDuck stores today.
     for (let reads = 1; window?.truncated; reads++) {
       const offset = window.next_content_offset;
@@ -32,7 +40,7 @@ export const readAllContent = <A, E, R>(
         });
       }
       const page = part(yield* read(offset));
-      content += page.content;
+      content += page.content ?? "";
       window = page.window;
     }
     return { first, content };

@@ -201,28 +201,50 @@ export type Dive = Resource<"MotherDuck.Dive", DiveProps, DiveAttributes, never,
  */
 export const Dive = Resource<Dive>("MotherDuck.Dive", { defaultRemovalPolicy: "retain" });
 
+const STATUSES: ReadonlyArray<DiveStatus> = ["draft", "ready", "endorsed", "archived"];
+
+/** A Dive as `readDive` and `listDives` return it, once it is known to have an id. */
+type Stored = (Mcp.ReadDiveResponseDive | Mcp.ListDivesResponseDivesItem) & { id: string };
+
+/**
+ * MotherDuck marks every member of a result optional. A Dive that comes
+ * back without an id can't be tracked, so it fails here instead.
+ */
+const identified = <D extends { id?: string | undefined }>(dive: D | undefined, title: string) =>
+  dive?.id === undefined
+    ? Effect.fail(
+        new DiveUnavailable({
+          title,
+          message: `MotherDuck returned Dive "${title}" without an id`,
+        }),
+      )
+    : Effect.succeed({ ...dive, id: dive.id });
+
 const toAttributes = (
-  dive: Mcp.Dive,
+  dive: Stored,
+  title: string,
   url: string | undefined,
   hashes: ContentHashes,
 ): DiveAttributes => ({
   id: dive.id,
-  title: dive.title,
+  title: dive.title ?? title,
   description: dive.description ?? undefined,
   currentVersion: dive.current_version ?? 1,
-  status: dive.status ?? "draft",
+  status: STATUSES.find((status) => status === dive.status) ?? "draft",
   ownerName: dive.owner_name,
   url,
   ...hashes,
 });
 
 /** The Dive with its whole source, or `undefined` when it is gone. */
-const observe = (id: string) =>
+const observe = (id: string, title: string) =>
   readAllContent(
     (content_offset) => Mcp.readDive({ id, content_offset }),
-    ({ dive }) => ({ content: dive.content, window: dive.content_read }),
+    ({ dive }) => ({ content: dive?.content, window: dive?.content_read }),
   ).pipe(
-    Effect.map(({ first, content }) => ({ dive: first.dive, content })),
+    Effect.flatMap(({ first, content }) =>
+      Effect.map(identified(first.dive, title), (dive) => ({ dive, content })),
+    ),
     Effect.catchTag("DiveNotFound", () => Effect.undefined),
   );
 
@@ -238,7 +260,7 @@ export const DiveProvider = () =>
         );
         return (
           found &&
-          toAttributes(found.dive, output.url, {
+          toAttributes(yield* identified(found.dive, output.title), output.title, output.url, {
             contentHash: output.contentHash,
             storedHash: output.storedHash,
           })
@@ -252,7 +274,7 @@ export const DiveProvider = () =>
         include_archived: true,
         limit: 100,
       });
-      const [match, ...others] = dives.filter((dive) => dive.title === olds.title);
+      const [match, ...others] = (dives ?? []).filter((dive) => dive.title === olds.title);
       if (match === undefined) return undefined;
       if (others.length > 0) {
         return yield* new DiveUnavailable({
@@ -260,29 +282,32 @@ export const DiveProvider = () =>
           message: `${others.length + 1} MotherDuck Dives are titled "${olds.title}"; rename or delete the others, or give this one another title`,
         });
       }
-      return Unowned(toAttributes(match, undefined, NO_HASHES));
+      return Unowned(
+        toAttributes(yield* identified(match, olds.title), olds.title, undefined, NO_HASHES),
+      );
     }),
     reconcile: Effect.fn(function* ({ news, output, session }) {
       // Observe: a Dive has no natural key, so the id in state is its identity.
-      let observed = output ? yield* observe(output.id) : undefined;
+      let observed = output ? yield* observe(output.id, news.title) : undefined;
       let url = output?.url;
       let created = false;
 
       // Ensure
       if (!observed) {
         yield* session.note(`Creating Dive "${news.title}"...`);
-        const dive = yield* Mcp.createDive({
+        const saved = yield* Mcp.saveDive({
           title: news.title,
           description: news.description,
           content: news.content,
         });
+        const dive = yield* identified(saved.dive, news.title);
         created = true;
-        url = dive.dive_app_url;
-        observed = yield* observe(dive.dive.id);
+        url = saved.dive_app_url;
+        observed = yield* observe(dive.id, news.title);
         if (!observed) {
           return yield* new DiveUnavailable({
             title: news.title,
-            message: `MotherDuck Dive ${dive.dive.id} vanished after create`,
+            message: `MotherDuck Dive ${dive.id} vanished after create`,
           });
         }
       }
@@ -336,14 +361,14 @@ export const DiveProvider = () =>
       if (news.grants !== undefined) yield* syncGrants("dive", id, news.grants);
 
       // Return what MotherDuck now stores.
-      const stored = yield* observe(id);
+      const stored = yield* observe(id, news.title);
       if (!stored) {
         return yield* new DiveUnavailable({
           title: news.title,
           message: `MotherDuck Dive ${id} vanished during deploy`,
         });
       }
-      return toAttributes(stored.dive, url, {
+      return toAttributes(stored.dive, news.title, url, {
         contentHash,
         storedHash: yield* sha256(stored.content),
       });

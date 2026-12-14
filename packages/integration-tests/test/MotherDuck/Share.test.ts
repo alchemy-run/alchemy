@@ -1,7 +1,7 @@
 import * as MotherDuck from "@alchemy.run/motherduck";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
@@ -16,24 +16,24 @@ const tags = ["provider:motherduck", "provider:motherduck:share", "live"];
  * shares others gave the caller, so owned ones are read through SQL.
  */
 const owned = (name: string) =>
-  SDK.Mcp.queryRw({
+  Mcp.queryRw({
     sql: `select url, source_db_name, access, visibility, "update" from md_information_schema.owned_shares where name = '${name}'`,
   }).pipe(Effect.map(({ rows }) => rows));
 
 /** Who may read the deploying user's share, and what it exposes. */
 const grantees = (name: string) =>
-  SDK.Mcp.queryRw({
+  Mcp.queryRw({
     sql: `select grantee_name, grantee_type, privilege from md_list_share_grantees('${name}') order by all`,
   }).pipe(Effect.map(({ rows }) => rows));
 
 const includePattern = (name: string) =>
-  SDK.Mcp.queryRw({
+  Mcp.queryRw({
     sql: `select include_pattern from md_information_schema.owned_shares where name = '${name}'`,
-  }).pipe(Effect.map(({ rows }) => rows.at(0)?.at(0)));
+  }).pipe(Effect.map(({ rows }) => rows?.at(0)?.at(0)));
 
 const databaseExists = (name: string) =>
-  SDK.Mcp.listDatabases({ keywords: name, limit: 100 }).pipe(
-    Effect.map(({ databases }) => databases.some((database) => database.alias === name)),
+  Mcp.listDatabases({ keywords: name, limit: 100 }).pipe(
+    Effect.map(({ databases }) => databases?.some((database) => database.alias === name)),
   );
 
 test.provider(
@@ -66,7 +66,7 @@ test.provider(
         [share.url, db.name, "RESTRICTED", "HIDDEN", "AUTOMATIC"],
       ]);
       // An owned share is not one shared with the caller.
-      const { shares } = yield* SDK.Mcp.listShares({});
+      const { shares } = yield* Mcp.listShares({});
       expect(JSON.stringify(shares)).not.toContain(share.url);
 
       // Unchanged props plan no change.
@@ -118,7 +118,7 @@ test.provider(
 
       // A share made outside the stack, of the stack's own database.
       const { db } = yield* stack.deploy(program());
-      yield* SDK.Mcp.queryRw({
+      yield* Mcp.queryRw({
         sql: `CREATE SHARE IF NOT EXISTS "${name}" FROM "${db.name}" (ACCESS RESTRICTED, VISIBILITY HIDDEN, UPDATE AUTOMATIC)`,
       });
 
@@ -146,7 +146,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
       // The only grantee is the deploying user: the share reaches nobody else.
-      const me = (yield* SDK.Mcp.getConnectionInfo({})).user.username;
+      const me = (yield* Mcp.getConnectionInfo({})).user?.username ?? "";
 
       const program = (props: Partial<MotherDuck.ShareProps> = {}) =>
         Effect.gen(function* () {
@@ -181,7 +181,7 @@ test.provider(
 
       // Reconcile reads the observed grantees: a grant revoked by hand is
       // granted again. Narrowing the share alters it in place.
-      yield* SDK.Mcp.queryRw({
+      yield* Mcp.queryRw({
         sql: `REVOKE READ ON SHARE "${share.name}" FROM USER "${me}"`,
       });
       expect(yield* grantees(share.name)).toEqual([]);

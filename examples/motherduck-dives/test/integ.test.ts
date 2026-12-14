@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import * as MotherDuck from "@alchemy.run/motherduck";
 import * as Test from "@alchemy.run/test/Bun";
 import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -45,16 +46,16 @@ afterAll.skipIf(!!process.env.NO_DESTROY)(
     yield* destroy(Stack).pipe(Effect.ensuring(Effect.ignore(removeReader(out.reader))));
 
     // The Dive opted into deletion, and the database is dropped with the stack.
-    const dive = yield* SDK.Mcp.readDive({ id: out.diveId, content_limit: 1 }).pipe(
+    const dive = yield* Mcp.readDive({ id: out.diveId, content_limit: 1 }).pipe(
       Effect.as("found"),
       Effect.catchTag("DiveNotFound", () => Effect.succeed("gone")),
       Effect.provide(MotherDuckHttp),
     );
     expect(dive).toBe("gone");
-    const { databases } = yield* SDK.Mcp.listDatabases({ keywords: out.database, limit: 100 }).pipe(
+    const { databases } = yield* Mcp.listDatabases({ keywords: out.database, limit: 100 }).pipe(
       Effect.provide(MotherDuckHttp),
     );
-    expect(databases.some((database) => database.alias === out.database)).toBe(false);
+    expect(databases?.some((database) => database.alias === out.database)).toBe(false);
 
     // The service account outlived the destroy until `removeReader` deleted it.
     const users = yield* SDK.listUsers.items({ limit: 100 }).pipe(
@@ -87,18 +88,18 @@ test(
   "applies the migration and shares the database with the service account",
   Effect.gen(function* () {
     const out = yield* stack;
-    const orders = yield* SDK.Mcp.query({
+    const orders = yield* Mcp.query({
       database: out.database,
       sql: "select count(*)::int as orders from orders",
     });
     expect(orders.rows).toEqual([[3]]);
-    const applied = yield* SDK.Mcp.query({
+    const applied = yield* Mcp.query({
       database: out.database,
       sql: "select name from __alchemy_migrations order by name",
     });
     expect(applied.rows).toEqual([["0001_orders.sql"]]);
 
-    const grantees = yield* SDK.Mcp.queryRw({
+    const grantees = yield* Mcp.queryRw({
       sql: `select grantee_name from md_list_share_grantees('${out.share}')`,
     });
     expect(grantees.rows).toEqual([[out.reader]]);
@@ -110,10 +111,10 @@ test(
   "publishes a Dive that queries the database",
   Effect.gen(function* () {
     const out = yield* stack;
-    const { dive } = yield* SDK.Mcp.readDive({ id: out.diveId });
-    expect(dive.title).toStartWith("Orders by day");
-    expect(dive.content).toBe(ordersDive(out.database));
-    expect(dive.current_version).toBe(1);
+    const { dive } = yield* Mcp.readDive({ id: out.diveId });
+    expect(dive?.title).toStartWith("Orders by day");
+    expect(dive?.content).toBe(ordersDive(out.database));
+    expect(dive?.current_version).toBe(1);
   }).pipe(Effect.provide(MotherDuckHttp)),
   { timeout: 60_000 },
 );

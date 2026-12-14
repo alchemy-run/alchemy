@@ -1,7 +1,7 @@
 import * as MotherDuck from "@alchemy.run/motherduck";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { Stage } from "alchemy/Stage";
@@ -19,7 +19,7 @@ const component = (text: string) =>
 const long = (tail: string) =>
   `${component("long")}${"// padding padding padding padding padding padding\n".repeat(2400)}// ${tail}\n`;
 
-const read = (id: string) => SDK.Mcp.readDive({ id, content_limit: 1 });
+const read = (id: string) => Mcp.readDive({ id, content_limit: 1 });
 
 const exists = (id: string) =>
   read(id).pipe(
@@ -43,7 +43,7 @@ const testDives = Effect.gen(function* () {
           new Error(`refusing to delete Dive ${id}: not created by this test`),
         );
       }
-      yield* SDK.Mcp.deleteDive({ id }).pipe(Effect.catchTag("DiveNotFound", () => Effect.void));
+      yield* Mcp.deleteDive({ id }).pipe(Effect.catchTag("DiveNotFound", () => Effect.void));
       deployed.delete(id);
     });
 
@@ -79,10 +79,10 @@ test.provider(
       expect(dive.currentVersion).toBe(1);
       expect(dive.status).toBe("draft");
       expect(dive.url).toContain(dive.id);
-      const created = yield* SDK.Mcp.readDive({ id: dive.id });
-      expect(created.dive.title).toBe(title);
-      expect(created.dive.description).toBe("first");
-      expect(created.dive.content).toBe(first);
+      const created = yield* Mcp.readDive({ id: dive.id });
+      expect(created.dive?.title).toBe(title);
+      expect(created.dive?.description).toBe("first");
+      expect(created.dive?.content).toBe(first);
       expect(created.access?.grantees).toEqual([]);
 
       // Unchanged props plan no change.
@@ -95,8 +95,8 @@ test.provider(
       expect(published.id).toBe(dive.id);
       expect(published.currentVersion).toBe(2);
       const afterPublish = yield* read(dive.id);
-      expect(afterPublish.dive.current_version).toBe(2);
-      expect(afterPublish.dive.content_read?.total_characters).toBe(second.length);
+      expect(afterPublish.dive?.current_version).toBe(2);
+      expect(afterPublish.dive?.content_read?.total_characters).toBe(second.length);
 
       // A new title and description rename the same Dive. The stored source
       // is compared in full, past the first read, so no version is published.
@@ -108,9 +108,9 @@ test.provider(
       expect(renamed.title).toBe(renamedTitle);
       expect(renamed.currentVersion).toBe(2);
       const afterRename = yield* read(dive.id);
-      expect(afterRename.dive.title).toBe(renamedTitle);
-      expect(afterRename.dive.description).toBe("second");
-      expect(afterRename.dive.current_version).toBe(2);
+      expect(afterRename.dive?.title).toBe(renamedTitle);
+      expect(afterRename.dive?.description).toBe("second");
+      expect(afterRename.dive?.current_version).toBe(2);
 
       // A change past the first read is still a change.
       const third = long("three");
@@ -129,8 +129,8 @@ test.provider(
       expect(reviewed.status).toBe("ready");
       expect(reviewed.currentVersion).toBe(3);
       const afterReview = yield* read(dive.id);
-      expect(afterReview.dive.status).toBe("ready");
-      expect(afterReview.dive.status_applies_to_version).toBe(3);
+      expect(afterReview.dive?.status).toBe("ready");
+      expect(afterReview.dive?.status_applies_to_version).toBe(3);
       expect([...(afterReview.access?.grantees ?? [])].sort()).toEqual([
         "role 'admin'",
         "the organization",
@@ -144,7 +144,7 @@ test.provider(
       yield* stack.deploy(program({ content: third, status: "archived", grants: [] }));
       const archived = yield* read(dive.id);
       expect(archived.access?.grantees).toEqual([]);
-      expect(archived.dive.status).toBe("archived");
+      expect(archived.dive?.status).toBe("archived");
 
       // Destroy forgets the Dive and leaves it in MotherDuck.
       yield* stack.destroy();
@@ -218,9 +218,9 @@ test.provider(
       yield* stack.deploy(MotherDuck.Database("Data", { name: database }));
       const dive = dives.track(yield* stack.deploy(program));
       expect(dive.currentVersion).toBe(1);
-      const stored = yield* SDK.Mcp.readDive({ id: dive.id });
-      expect(stored.dive.content).not.toBe(content);
-      expect(stored.dive.content).toContain("REQUIRED_DATABASES");
+      const stored = yield* Mcp.readDive({ id: dive.id });
+      expect(stored.dive?.content).not.toBe(content);
+      expect(stored.dive?.content).toContain("REQUIRED_DATABASES");
 
       // Unchanged: nothing to do, and no version is published.
       expect((yield* stack.plan(program)).resources.Dive?.action).toBe("noop");
@@ -238,7 +238,7 @@ test.provider(
         }),
       );
       expect(described.currentVersion).toBe(1);
-      expect((yield* SDK.Mcp.readDive({ id: dive.id })).dive.current_version).toBe(1);
+      expect((yield* Mcp.readDive({ id: dive.id })).dive?.current_version).toBe(1);
 
       yield* stack.destroy();
       expect(yield* exists(dive.id)).toBe(false);

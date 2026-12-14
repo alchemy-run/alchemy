@@ -39,7 +39,7 @@ export const listGrantees = (kind: Kind, id: string) =>
     sql: `select grantee_name, grantee_type from ${listFunction[kind]}(${sqlString(id)})`,
   }).pipe(
     Effect.map(({ rows }) =>
-      rows.map(([name, type]): Grantee => {
+      (rows ?? []).map(([name, type]): Grantee => {
         const granteeType = type === "user" || type === "role" ? type : "organization";
         return granteeType === "organization"
           ? { type: granteeType }

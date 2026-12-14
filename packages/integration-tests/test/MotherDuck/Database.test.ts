@@ -1,7 +1,7 @@
 import * as MotherDuck from "@alchemy.run/motherduck";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as SDK from "@distilled.cloud/motherduck";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ const tags = ["provider:motherduck", "provider:motherduck:database", "live"];
 
 /** Read-only SQL in a database, with the first column of each row. */
 const column = (database: string, sql: string) =>
-  SDK.Mcp.query({ database, sql }).pipe(Effect.map(({ rows }) => rows.map(([value]) => value)));
+  Mcp.query({ database, sql }).pipe(Effect.map(({ rows }) => rows?.map(([value]) => value)));
 
 const tables = (database: string) =>
   column(
@@ -27,8 +27,8 @@ const applied = (database: string, table = "__alchemy_migrations") =>
   column(database, `select name from "${table}" order by name`);
 
 const exists = (name: string) =>
-  SDK.Mcp.listDatabases({ keywords: name, limit: 100 }).pipe(
-    Effect.map(({ databases }) => databases.some((database) => database.alias === name)),
+  Mcp.listDatabases({ keywords: name, limit: 100 }).pipe(
+    Effect.map(({ databases }) => databases?.some((database) => database.alias === name)),
   );
 
 test.provider(
@@ -65,7 +65,7 @@ test.provider(
       ).toEqual([3]);
 
       // A row the first migration would lose if it ran again.
-      yield* SDK.Mcp.queryRw({
+      yield* Mcp.queryRw({
         database: db.name,
         sql: "INSERT INTO users VALUES (1, 'ada@example.com')",
       });
@@ -138,7 +138,7 @@ test.provider(
       yield* stack.destroy();
       // The test is about a pinned name, so it is derived from the stage.
       const name = `alchemy_test_${(yield* Stage).toLowerCase().replaceAll(/[^a-z0-9_]/g, "_")}_adopt`;
-      yield* SDK.Mcp.queryRw({ sql: `CREATE DATABASE IF NOT EXISTS "${name}"` });
+      yield* Mcp.queryRw({ sql: `CREATE DATABASE IF NOT EXISTS "${name}"` });
 
       const program = (allow: boolean, props: MotherDuck.DatabaseProps = {}) =>
         MotherDuck.Database("Db", { name, ...props }).pipe(adopt(allow));

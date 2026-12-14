@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import * as SDK from "@distilled.cloud/motherduck";
 import { fromApiKey } from "@distilled.cloud/motherduck/Credentials";
+import * as Mcp from "@distilled.cloud/motherduck/mcp";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { findUser, testAccounts } from "./serviceAccounts.ts";
@@ -17,9 +18,9 @@ const tokenIds = (username: string) =>
 
 /** Who the MCP server says a token signs in as. */
 const whoami = (token: Redacted.Redacted<string>) =>
-  SDK.Mcp.getConnectionInfo({}).pipe(
+  Mcp.getConnectionInfo({}).pipe(
     Effect.provide(fromApiKey({ token })),
-    Effect.map((info) => info.user.username),
+    Effect.map((info) => info.user?.username),
   );
 
 test.provider(
@@ -47,7 +48,7 @@ test.provider(
       expect(yield* tokenIds(account.username)).toEqual([token.id]);
 
       // The secret signs in as the service account.
-      expect((yield* whoami(token.token)).toLowerCase()).toBe(account.username);
+      expect((yield* whoami(token.token))?.toLowerCase()).toBe(account.username);
 
       expect((yield* stack.plan(program())).resources.Token?.action).toBe("noop");
 
