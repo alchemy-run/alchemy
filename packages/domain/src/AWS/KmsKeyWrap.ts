@@ -3,7 +3,7 @@ import { Decrypt } from "@alchemy.run/aws/KMS/Decrypt";
 import { GenerateDataKey } from "@alchemy.run/aws/KMS/GenerateDataKey";
 import type { Key } from "@alchemy.run/aws/KMS/Key";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
   fromBase64,
@@ -97,8 +97,7 @@ export const KmsKeyWrap = <E = never, R = never>(
   key: Key | AliasName | Effect.Effect<Key, E, R>,
   options: KmsKeyWrapOptions = {},
 ): Layer.Layer<KeyWrap, E, R | GenerateDataKey | Decrypt> =>
-  Layer.effect(
-    KeyWrap,
+  KeyWrap.layer(
     Effect.gen(function* () {
       const root = Effect.isEffect(key) ? yield* key : key;
       const generate = yield* GenerateDataKey(root);
@@ -143,7 +142,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapUnder(subject, wrapped.slice(KMS.length), { subject });
         }),
       };
-      const intermediate = intermediateKeyWrap({
+      const intermediate = yield* intermediateKeyWrap({
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         make: (subject) => makeUnder(subject, INTERMEDIATE_CONTEXT),

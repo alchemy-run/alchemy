@@ -1755,7 +1755,7 @@ const build = (
       new DefinitionError({
         reason: new UndeclaredDecision({ aggregate: name, command: command.tag, returned, list }),
       });
-    const named = Object.entries(def.reads);
+    const named = Object.entries(decision.reads);
     /**
      * The instances a decoded command involves: each once, in stream order,
      * and the stream (or streams) each name in `reads` stands for.
