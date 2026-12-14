@@ -1,8 +1,9 @@
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { unpackEnvValue, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import {
   ConnectPostgres,
   DATABASE_PUBLIC_URL_SECRET,
@@ -11,7 +12,6 @@ import {
   connectEnvKeys,
   type ConnectPostgresClient,
 } from "./ConnectPostgres.ts";
-import { boundUri, envUri, firstUri } from "./internal/ConnectionUri.ts";
 import { isRailwayHost } from "./MountVolume.ts";
 import type { Postgres } from "./Postgres.ts";
 
@@ -20,6 +20,34 @@ const runtimeOutput = <A>(
   output: Output.Output<A>,
 ): Effect.Effect<A, never, RuntimeContext> =>
   output.bind(key).pipe(Effect.flatMap((effect) => effect));
+
+const asRedactedUrl = (
+  value: string,
+  name: string,
+): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> =>
+  value.length > 0
+    ? Effect.succeed(Redacted.make(value))
+    : Effect.fail(new PostgresUrlMissing({ resourceName: name }));
+
+const fromProcessEnv = (key: string): string => {
+  const unpacked = unpackEnvValue<unknown>(process.env[key]);
+  if (typeof unpacked === "string") return unpacked;
+  if (Redacted.isRedacted(unpacked)) {
+    const inner = Redacted.value(unpacked);
+    return typeof inner === "string" ? inner : "";
+  }
+  return "";
+};
+
+const firstUrl = (
+  values: ReadonlyArray<string>,
+  name: string,
+): Effect.Effect<Redacted.Redacted<string>, PostgresUrlMissing> => {
+  const found = values.find((value) => value.length > 0);
+  return found !== undefined
+    ? asRedactedUrl(found, name)
+    : Effect.fail(new PostgresUrlMissing({ resourceName: name }));
+};
 
 /**
  * Implementation of {@link ConnectPostgres}. Provide it on the
@@ -48,7 +76,7 @@ export const ConnectPostgresHttp = Layer.effect(
   Effect.succeed(
     Effect.fn(function* (postgres: Postgres) {
       const keys = connectEnvKeys(postgres);
-      const missing = () => new PostgresUrlMissing({ resourceName: postgres.LogicalId });
+      const name = postgres.LogicalId;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const host = yield* Binding.Host;
         if (isRailwayHost(host)) {
@@ -63,21 +91,21 @@ export const ConnectPostgresHttp = Layer.effect(
       }
 
       const fromEnv = (preferDirect: boolean) =>
-        firstUri(
+        firstUrl(
           preferDirect
             ? [
-                envUri(keys.direct),
-                envUri(DATABASE_URL_SECRET),
-                envUri(keys.pooled),
-                envUri(DATABASE_PUBLIC_URL_SECRET),
+                fromProcessEnv(keys.direct),
+                fromProcessEnv(DATABASE_URL_SECRET),
+                fromProcessEnv(keys.pooled),
+                fromProcessEnv(DATABASE_PUBLIC_URL_SECRET),
               ]
             : [
-                envUri(keys.pooled),
-                envUri(DATABASE_URL_SECRET),
-                envUri(keys.direct),
-                envUri(DATABASE_PUBLIC_URL_SECRET),
+                fromProcessEnv(keys.pooled),
+                fromProcessEnv(DATABASE_URL_SECRET),
+                fromProcessEnv(keys.direct),
+                fromProcessEnv(DATABASE_PUBLIC_URL_SECRET),
               ],
-          missing,
+          name,
         );
 
       if (globalThis.__ALCHEMY_RUNTIME__) {
@@ -94,31 +122,31 @@ export const ConnectPostgresHttp = Layer.effect(
         connectionString: Effect.gen(function* () {
           const packed = yield* pooled;
           const unpacked = yield* direct;
-          return yield* firstUri(
+          return yield* firstUrl(
             [
-              boundUri(packed),
-              envUri(keys.pooled),
-              envUri(DATABASE_URL_SECRET),
-              boundUri(unpacked),
-              envUri(keys.direct),
-              envUri(DATABASE_PUBLIC_URL_SECRET),
+              typeof packed === "string" ? packed : "",
+              fromProcessEnv(keys.pooled),
+              fromProcessEnv(DATABASE_URL_SECRET),
+              typeof unpacked === "string" ? unpacked : "",
+              fromProcessEnv(keys.direct),
+              fromProcessEnv(DATABASE_PUBLIC_URL_SECRET),
             ],
-            missing,
+            name,
           );
         }),
         directConnectionString: Effect.gen(function* () {
           const unpacked = yield* direct;
           const packed = yield* pooled;
-          return yield* firstUri(
+          return yield* firstUrl(
             [
-              boundUri(unpacked),
-              envUri(keys.direct),
-              envUri(DATABASE_URL_SECRET),
-              boundUri(packed),
-              envUri(keys.pooled),
-              envUri(DATABASE_PUBLIC_URL_SECRET),
+              typeof unpacked === "string" ? unpacked : "",
+              fromProcessEnv(keys.direct),
+              fromProcessEnv(DATABASE_URL_SECRET),
+              typeof packed === "string" ? packed : "",
+              fromProcessEnv(keys.pooled),
+              fromProcessEnv(DATABASE_PUBLIC_URL_SECRET),
             ],
-            missing,
+            name,
           );
         }),
       } satisfies ConnectPostgresClient;

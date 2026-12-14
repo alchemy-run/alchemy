@@ -1,6 +1,5 @@
 import * as Binding from "alchemy/Binding";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
-import type * as Config from "effect/Config";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
@@ -42,20 +41,6 @@ import type { Mongo } from "./Mongo.ts";
  * });
  * ```
  *
- * ### Configuration errors
- * `connectionString` and `directConnectionString` fail with
- * `MongoUrlMissing` when no URL is bound or set, and with
- * `Config.ConfigError` when the configuration source can't be read.
- *
- * **Example:** Fall back only when the URL is missing
- * ```typescript
- * const url = yield* conn.connectionString.pipe(
- *   Effect.catchTag("Railway.MongoUrlMissing", () =>
- *     Effect.succeed(Redacted.make("mongodb://localhost:27017/dev")),
- *   ),
- * ); // a ConfigError still fails
- * ```
- *
  * @binding
  * @product MongoDB
  * @category Storage & Databases
@@ -84,21 +69,11 @@ export interface ConnectMongoClient {
   /**
    * Private (`{name}.railway.internal`) connection string. Pass this to
    * the MongoDB driver from a {@link Service}.
-   * Fails with `MongoUrlMissing` or `Config.ConfigError`.
    */
-  connectionString: Effect.Effect<
-    Redacted.Redacted<string>,
-    MongoUrlMissing | Config.ConfigError,
-    RuntimeContext
-  >;
+  connectionString: Effect.Effect<Redacted.Redacted<string>, MongoUrlMissing, RuntimeContext>;
   /**
    * Same private URI. Kept so callers matching the Postgres
    * `ConnectPostgres` shape keep working.
-   * Fails with `MongoUrlMissing` or `Config.ConfigError`.
    */
-  directConnectionString: Effect.Effect<
-    Redacted.Redacted<string>,
-    MongoUrlMissing | Config.ConfigError,
-    RuntimeContext
-  >;
+  directConnectionString: Effect.Effect<Redacted.Redacted<string>, MongoUrlMissing, RuntimeContext>;
 }

@@ -1,15 +1,15 @@
 import * as Binding from "alchemy/Binding";
 import * as Output from "alchemy/Output";
-import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { unpackEnvValue, type RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import {
   ConnectMongo,
   MongoUrlMissing,
   connectEnvKeys,
   type ConnectMongoClient,
 } from "./ConnectMongo.ts";
-import { boundUri, envUri, firstUri } from "./internal/ConnectionUri.ts";
 import { MONGO_URL_SECRET, MONGO_PUBLIC_URL_SECRET, type Mongo } from "./Mongo.ts";
 import { isRailwayHost } from "./MountVolume.ts";
 
@@ -18,6 +18,34 @@ const runtimeOutput = <A>(
   output: Output.Output<A>,
 ): Effect.Effect<A, never, RuntimeContext> =>
   output.bind(key).pipe(Effect.flatMap((effect) => effect));
+
+const asRedactedUrl = (
+  value: string,
+  name: string,
+): Effect.Effect<Redacted.Redacted<string>, MongoUrlMissing> =>
+  value.length > 0
+    ? Effect.succeed(Redacted.make(value))
+    : Effect.fail(new MongoUrlMissing({ resourceName: name }));
+
+const fromProcessEnv = (key: string): string => {
+  const unpacked = unpackEnvValue<unknown>(process.env[key]);
+  if (typeof unpacked === "string") return unpacked;
+  if (Redacted.isRedacted(unpacked)) {
+    const inner = Redacted.value(unpacked);
+    return typeof inner === "string" ? inner : "";
+  }
+  return "";
+};
+
+const firstUrl = (
+  values: ReadonlyArray<string>,
+  name: string,
+): Effect.Effect<Redacted.Redacted<string>, MongoUrlMissing> => {
+  const found = values.find((value) => value.length > 0);
+  return found !== undefined
+    ? asRedactedUrl(found, name)
+    : Effect.fail(new MongoUrlMissing({ resourceName: name }));
+};
 
 /**
  * Implementation of {@link ConnectMongo}. Provide it on the
@@ -46,7 +74,7 @@ export const ConnectMongoHttp = Layer.effect(
   Effect.succeed(
     Effect.fn(function* (mongo: Mongo) {
       const keys = connectEnvKeys(mongo);
-      const missing = () => new MongoUrlMissing({ resourceName: mongo.LogicalId });
+      const name = mongo.LogicalId;
       if (!globalThis.__ALCHEMY_RUNTIME__) {
         const host = yield* Binding.Host;
         if (isRailwayHost(host)) {
@@ -61,21 +89,21 @@ export const ConnectMongoHttp = Layer.effect(
       }
 
       const fromEnv = (preferDirect: boolean) =>
-        firstUri(
+        firstUrl(
           preferDirect
             ? [
-                envUri(keys.direct),
-                envUri(MONGO_URL_SECRET),
-                envUri(keys.pooled),
-                envUri(MONGO_PUBLIC_URL_SECRET),
+                fromProcessEnv(keys.direct),
+                fromProcessEnv(MONGO_URL_SECRET),
+                fromProcessEnv(keys.pooled),
+                fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
               ]
             : [
-                envUri(keys.pooled),
-                envUri(MONGO_URL_SECRET),
-                envUri(keys.direct),
-                envUri(MONGO_PUBLIC_URL_SECRET),
+                fromProcessEnv(keys.pooled),
+                fromProcessEnv(MONGO_URL_SECRET),
+                fromProcessEnv(keys.direct),
+                fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
               ],
-          missing,
+          name,
         );
 
       if (globalThis.__ALCHEMY_RUNTIME__) {
@@ -92,31 +120,31 @@ export const ConnectMongoHttp = Layer.effect(
         connectionString: Effect.gen(function* () {
           const packed = yield* pooled;
           const unpacked = yield* direct;
-          return yield* firstUri(
+          return yield* firstUrl(
             [
-              boundUri(packed),
-              envUri(keys.pooled),
-              envUri(MONGO_URL_SECRET),
-              boundUri(unpacked),
-              envUri(keys.direct),
-              envUri(MONGO_PUBLIC_URL_SECRET),
+              typeof packed === "string" ? packed : "",
+              fromProcessEnv(keys.pooled),
+              fromProcessEnv(MONGO_URL_SECRET),
+              typeof unpacked === "string" ? unpacked : "",
+              fromProcessEnv(keys.direct),
+              fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
             ],
-            missing,
+            name,
           );
         }),
         directConnectionString: Effect.gen(function* () {
           const unpacked = yield* direct;
           const packed = yield* pooled;
-          return yield* firstUri(
+          return yield* firstUrl(
             [
-              boundUri(unpacked),
-              envUri(keys.direct),
-              envUri(MONGO_URL_SECRET),
-              boundUri(packed),
-              envUri(keys.pooled),
-              envUri(MONGO_PUBLIC_URL_SECRET),
+              typeof unpacked === "string" ? unpacked : "",
+              fromProcessEnv(keys.direct),
+              fromProcessEnv(MONGO_URL_SECRET),
+              typeof packed === "string" ? packed : "",
+              fromProcessEnv(keys.pooled),
+              fromProcessEnv(MONGO_PUBLIC_URL_SECRET),
             ],
-            missing,
+            name,
           );
         }),
       } satisfies ConnectMongoClient;
