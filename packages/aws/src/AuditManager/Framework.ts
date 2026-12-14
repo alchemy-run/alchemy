@@ -7,8 +7,9 @@ import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as EffectStream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class FrameworkUnexpectedResponse extends Data.TaggedError("FrameworkUnexpectedResponse")<{
   readonly message: string;
@@ -244,7 +245,7 @@ export const FrameworkProvider = () =>
             const created = yield* auditmanager.createAssessmentFramework({
               name,
               description: news.description,
-              complianceType: news.complianceType,
+              complianceType: redactOptional(news.complianceType),
               controlSets: news.controlSets,
               tags: desiredTags,
             });
@@ -261,7 +262,7 @@ export const FrameworkProvider = () =>
           const drifted =
             (framework.name ?? "") !== name ||
             (framework.description ?? "") !== (news.description ?? "") ||
-            (unredact(framework.complianceType) ?? "") !== (news.complianceType ?? "") ||
+            (revealOptional(framework.complianceType) ?? "") !== (news.complianceType ?? "") ||
             JSON.stringify(projectControlSets(framework.controlSets ?? [])) !==
               JSON.stringify(projectControlSets(news.controlSets));
           if (drifted) {
@@ -274,7 +275,7 @@ export const FrameworkProvider = () =>
               frameworkId: framework.id ?? "",
               name,
               description: news.description,
-              complianceType: news.complianceType,
+              complianceType: redactOptional(news.complianceType),
               controlSets: news.controlSets.map((set) => ({
                 id: observedByName.get(set.name),
                 name: set.name,

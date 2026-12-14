@@ -132,8 +132,8 @@ export default CloudWatchOmniTestFunction.make(
             turns: [
               {
                 traceId: "0af7651916cd43dd8448eb211c80319c",
-                input: "What is the refund window?",
-                output: "30 days.",
+                input: Redacted.make("What is the refund window?"),
+                output: Redacted.make("30 days."),
               },
             ],
             evaluators: [{ evaluatorId: "correctness", score: 1 }],
@@ -190,7 +190,7 @@ export default CloudWatchOmniTestFunction.make(
         if (request.method === "POST" && pathname === "/runs/stop") {
           // Report a case, then stop the run instead of completing it.
           yield* report(runId);
-          const stopped = yield* stopRun({ runId, detail: "alchemy bindings test" });
+          const stopped = yield* stopRun({ runId, detail: Redacted.make("alchemy bindings test") });
           return yield* HttpServerResponse.json({
             status: stopped.run.status,
             statusReason: stopped.run.statusReason ?? null,

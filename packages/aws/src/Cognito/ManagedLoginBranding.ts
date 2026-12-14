@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type { Providers } from "../Providers.ts";
 
@@ -206,7 +207,7 @@ export const ManagedLoginBrandingProvider = () =>
         return yield* cip
           .describeManagedLoginBrandingByClient({
             UserPoolId: userPoolId,
-            ClientId: clientId,
+            ClientId: Redacted.make(clientId),
           })
           .pipe(
             Effect.map((r) => r.ManagedLoginBranding),
@@ -269,7 +270,7 @@ export const ManagedLoginBrandingProvider = () =>
             observed = yield* cip
               .createManagedLoginBranding({
                 UserPoolId: userPoolId,
-                ClientId: clientId,
+                ClientId: Redacted.make(clientId),
                 UseCognitoProvidedValues: useProvided,
                 Settings: news.settings,
                 Assets: toWireAssets(news.assets),

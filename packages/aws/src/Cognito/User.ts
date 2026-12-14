@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface UserProps {
@@ -94,14 +95,11 @@ export interface User extends Resource<
  */
 export const User = Resource<User>("AWS.Cognito.User");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 /** Observed user attributes as a plain name → value record. */
 const attributeRecordOf = (attributes: cip.AttributeType[] | undefined): Record<string, string> =>
   Object.fromEntries(
     (attributes ?? []).flatMap((attribute) => {
-      const value = plain(attribute.Value);
+      const value = revealOptional(attribute.Value);
       return value === undefined ? [] : [[attribute.Name, value] as const];
     }),
   );
@@ -116,7 +114,7 @@ export const UserProvider = () =>
 
       const getUser = Effect.fn(function* (userPoolId: string, username: string) {
         return yield* cip
-          .adminGetUser({ UserPoolId: userPoolId, Username: username })
+          .adminGetUser({ UserPoolId: userPoolId, Username: Redacted.make(username) })
           .pipe(
             Effect.catchTag(
               ["UserNotFoundException", "ResourceNotFoundException"],
@@ -176,11 +174,11 @@ export const UserProvider = () =>
             yield* cip
               .adminCreateUser({
                 UserPoolId: userPoolId,
-                Username: username,
+                Username: Redacted.make(username),
                 MessageAction: "SUPPRESS",
                 UserAttributes: Object.entries(desiredAttributes).map(([Name, Value]) => ({
                   Name,
-                  Value,
+                  Value: Redacted.make(Value),
                 })),
               })
               .pipe(Effect.catchTag("UsernameExistsException", () => Effect.void));
@@ -197,10 +195,10 @@ export const UserProvider = () =>
             if (upsert.length > 0) {
               yield* cip.adminUpdateUserAttributes({
                 UserPoolId: userPoolId,
-                Username: username,
+                Username: Redacted.make(username),
                 UserAttributes: upsert.map(([Name, Value]) => ({
                   Name,
-                  Value,
+                  Value: Redacted.make(Value),
                 })),
               });
             }
@@ -211,7 +209,7 @@ export const UserProvider = () =>
             if (removed.length > 0) {
               yield* cip.adminDeleteUserAttributes({
                 UserPoolId: userPoolId,
-                Username: username,
+                Username: Redacted.make(username),
                 UserAttributeNames: removed,
               });
             }
@@ -228,11 +226,11 @@ export const UserProvider = () =>
             news.password !== undefined &&
             (output === undefined ||
               olds === undefined ||
-              plain(olds.password) !== plain(news.password))
+              revealOptional(olds.password) !== revealOptional(news.password))
           ) {
             yield* cip.adminSetUserPassword({
               UserPoolId: userPoolId,
-              Username: username,
+              Username: Redacted.make(username),
               Password: news.password,
               Permanent: true,
             });
@@ -244,11 +242,11 @@ export const UserProvider = () =>
             yield* desiredEnabled
               ? cip.adminEnableUser({
                   UserPoolId: userPoolId,
-                  Username: username,
+                  Username: Redacted.make(username),
                 })
               : cip.adminDisableUser({
                   UserPoolId: userPoolId,
-                  Username: username,
+                  Username: Redacted.make(username),
                 });
           }
 
@@ -263,7 +261,7 @@ export const UserProvider = () =>
           yield* cip
             .adminDeleteUser({
               UserPoolId: output.userPoolId,
-              Username: output.username,
+              Username: Redacted.make(output.username),
             })
             .pipe(
               Effect.catchTag(

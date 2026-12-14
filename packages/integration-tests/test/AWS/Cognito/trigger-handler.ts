@@ -78,16 +78,16 @@ export default CognitoTriggerFunction.make(
         if (request.method === "POST" && pathname === "/sign-up-flow") {
           // rerun tolerance: an earlier partial run may have left the user
           yield* admin
-            .adminDeleteUser({ Username: username })
+            .adminDeleteUser({ Username: Redacted.make(username) })
             .pipe(Effect.catchTag("UserNotFoundException", () => Effect.void));
 
           const signedUp = yield* auth.signUp({
-            Username: username,
-            Password: PASSWORD,
-            UserAttributes: [{ Name: "email", Value: `${username}@example.com` }],
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
+            UserAttributes: [{ Name: "email", Value: Redacted.make(`${username}@example.com`) }],
           });
 
-          const user = yield* admin.adminGetUser({ Username: username });
+          const user = yield* admin.adminGetUser({ Username: Redacted.make(username) });
           const emailVerified = plain(
             (user.UserAttributes ?? []).find((attribute) => attribute.Name === "email_verified")
               ?.Value,
@@ -98,7 +98,7 @@ export default CognitoTriggerFunction.make(
             AuthParameters: { USERNAME: username, PASSWORD },
           });
 
-          yield* admin.adminDeleteUser({ Username: username });
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
 
           return yield* HttpServerResponse.json({
             userConfirmed: signedUp.UserConfirmed,

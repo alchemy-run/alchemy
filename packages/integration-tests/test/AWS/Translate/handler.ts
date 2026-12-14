@@ -153,7 +153,7 @@ export default TranslateTestFunction.make(
         if (request.method === "GET" && pathname === "/document") {
           const result = yield* translateDocument({
             Document: {
-              Content: new TextEncoder().encode("Good morning, friend."),
+              Content: Redacted.make(new TextEncoder().encode("Good morning, friend.")),
               ContentType: "text/plain",
             },
             SourceLanguageCode: "en",

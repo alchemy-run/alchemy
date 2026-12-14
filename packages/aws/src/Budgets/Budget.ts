@@ -311,8 +311,7 @@ const toCostTypes = (c: BudgetCostTypes): budgets.CostTypes => ({
  * subscriber compares as `<redacted>` and gets torn down (and deleting the
  * last subscriber deletes the whole notification).
  */
-const subscriberAddress = (s: budgets.Subscriber): string =>
-  Redacted.isRedacted(s.Address) ? Redacted.value(s.Address) : s.Address;
+const subscriberAddress = (s: budgets.Subscriber): string => Redacted.value(s.Address);
 
 const subscriberKey = (s: budgets.Subscriber): string =>
   `${s.SubscriptionType}:${subscriberAddress(s)}`;
@@ -362,7 +361,7 @@ export const BudgetProvider = () =>
           const notif = toNotification(n);
           const desiredSubscribers = n.subscribers.map((s): budgets.Subscriber => ({
             SubscriptionType: s.subscriptionType,
-            Address: s.address,
+            Address: Redacted.make(s.address),
           }));
           if (!currentKeys.has(notificationKey(notif))) {
             // The notification listing is eventually consistent — right after
@@ -528,7 +527,7 @@ export const BudgetProvider = () =>
                   Notification: toNotification(n),
                   Subscribers: n.subscribers.map((s) => ({
                     SubscriptionType: s.subscriptionType,
-                    Address: s.address,
+                    Address: Redacted.make(s.address),
                   })),
                 })),
                 ResourceTags: Object.entries({

@@ -11,13 +11,8 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-
-/** Unwrap a distilled sensitive value into its plain string. */
-const unwrapSensitive = (
-  value: string | Redacted.Redacted<string> | undefined,
-): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
 
 export interface SpaceSupportedEmailDomains {
   /**
@@ -30,6 +25,13 @@ export interface SpaceSupportedEmailDomains {
    */
   allowedDomains?: string[];
 }
+
+const toWireEmailDomains = (
+  domains: SpaceSupportedEmailDomains,
+): repostspace.SupportedEmailDomainsParameters => ({
+  enabled: domains.enabled,
+  allowedDomains: domains.allowedDomains?.map((domain) => Redacted.make(domain)),
+});
 
 export interface SpaceProps {
   /**
@@ -275,7 +277,7 @@ export const SpaceProvider = () =>
       const findByName = Effect.fn(function* (name: string) {
         const chunk = yield* repostspace.listSpaces.items({}).pipe(Stream.runCollect);
         return Array.from(chunk).find(
-          (space) => unwrapSensitive(space.name) === name && !space.status.startsWith("DELETE"),
+          (space) => revealOptional(space.name) === name && !space.status.startsWith("DELETE"),
         );
       });
 
@@ -327,13 +329,13 @@ export const SpaceProvider = () =>
         return {
           spaceId: space.spaceId,
           spaceArn: space.arn,
-          name: unwrapSensitive(space.name) ?? "",
+          name: revealOptional(space.name) ?? "",
           status: space.status,
           configurationStatus: space.configurationStatus,
           clientId: space.clientId,
           identityStoreId: space.identityStoreId,
           applicationArn: space.applicationArn,
-          description: unwrapSensitive(space.description),
+          description: revealOptional(space.description),
           vanityDomain: space.vanityDomain,
           vanityDomainStatus: space.vanityDomainStatus,
           randomDomain: space.randomDomain,
@@ -434,13 +436,14 @@ export const SpaceProvider = () =>
             const subdomain = yield* toSubdomain(id, props);
             spaceId = yield* repostspace
               .createSpace({
-                name,
+                name: Redacted.make(name),
                 subdomain,
                 tier: desiredTier,
-                description: props.description,
+                description: redactOptional(props.description),
                 userKMSKey: props.userKMSKey,
                 roleArn: props.roleArn,
-                supportedEmailDomains: props.supportedEmailDomains,
+                supportedEmailDomains:
+                  props.supportedEmailDomains && toWireEmailDomains(props.supportedEmailDomains),
                 tags: desiredTags,
               })
               .pipe(
@@ -465,7 +468,7 @@ export const SpaceProvider = () =>
           // 3. Sync — compute the update delta from OBSERVED state and call
           //    updateSpace only when something actually changed.
           const update: {
-            description?: string;
+            description?: Redacted.Redacted<string>;
             tier?: repostspace.TierLevel;
             roleArn?: string;
             supportedEmailDomains?: repostspace.SupportedEmailDomainsParameters;
@@ -473,9 +476,9 @@ export const SpaceProvider = () =>
           let mutated = false;
           if (
             props.description !== undefined &&
-            props.description !== unwrapSensitive(observed.description)
+            props.description !== revealOptional(observed.description)
           ) {
-            update.description = props.description;
+            update.description = Redacted.make(props.description);
             mutated = true;
           }
           if (props.tier !== undefined && props.tier !== observed.tier) {
@@ -488,13 +491,13 @@ export const SpaceProvider = () =>
           }
           if (props.supportedEmailDomains !== undefined) {
             const observedDomains = (observed.supportedEmailDomains?.allowedDomains ?? []).map(
-              (domain: string | Redacted.Redacted<string>) => unwrapSensitive(domain) ?? "",
+              (domain) => Redacted.value(domain),
             );
             if (
               props.supportedEmailDomains.enabled !== observed.supportedEmailDomains?.enabled ||
               !sameStringSet(props.supportedEmailDomains.allowedDomains, observedDomains)
             ) {
-              update.supportedEmailDomains = props.supportedEmailDomains;
+              update.supportedEmailDomains = toWireEmailDomains(props.supportedEmailDomains);
               mutated = true;
             }
           }

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -412,7 +413,7 @@ export const IndexProvider = () =>
                 RoleArn: news.roleArn,
                 Description: news.description,
                 ServerSideEncryptionConfiguration: news.serverSideEncryption
-                  ? { KmsKeyId: news.serverSideEncryption.kmsKeyId }
+                  ? { KmsKeyId: redactOptional(news.serverSideEncryption.kmsKeyId) }
                   : undefined,
                 UserContextPolicy: news.userContextPolicy,
                 UserTokenConfigurations: news.userTokenConfigurations,

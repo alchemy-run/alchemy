@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 
 const { test } = Test.make({ providers: AWS.providers() });
 
@@ -31,7 +32,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* cip.describeUserPoolClient({
         UserPoolId: outputs.pool.userPoolId,
-        ClientId: outputs.client.clientId,
+        ClientId: Redacted.make(outputs.client.clientId),
       });
       expect([...(created.UserPoolClient?.ExplicitAuthFlows ?? [])].sort()).toEqual([
         "ALLOW_REFRESH_TOKEN_AUTH",
@@ -56,7 +57,7 @@ test.provider(
 
       const afterUpdate = yield* cip.describeUserPoolClient({
         UserPoolId: outputs.pool.userPoolId,
-        ClientId: outputs.client.clientId,
+        ClientId: Redacted.make(outputs.client.clientId),
       });
       expect(afterUpdate.UserPoolClient?.AccessTokenValidity).toBe(30);
       expect(afterUpdate.UserPoolClient?.TokenValidityUnits?.AccessToken).toBe("minutes");
@@ -80,7 +81,7 @@ test.provider(
       const gone = yield* cip
         .describeUserPoolClient({
           UserPoolId: outputs.pool.userPoolId,
-          ClientId: replaced.client.clientId,
+          ClientId: Redacted.make(replaced.client.clientId),
         })
         .pipe(
           Effect.map(() => false),

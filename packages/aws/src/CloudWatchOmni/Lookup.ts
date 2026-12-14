@@ -8,6 +8,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { reveal } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { observedTags, syncTags } from "./common.ts";
 
@@ -128,9 +129,6 @@ export interface LookupLookup {
  */
 export const Lookup = Resource<Lookup>("AWS.CloudWatchOmni.Lookup");
 
-const text = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 /** Compare CSV content ignoring line-ending and trailing-newline differences. */
 const sameCsv = (a: string, b: string) =>
   a.replaceAll("\r\n", "\n").trimEnd() === b.replaceAll("\r\n", "\n").trimEnd();
@@ -223,7 +221,7 @@ export const LookupProvider = () =>
           const lookupName = output?.lookupName ?? (yield* createLookupName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...news.tags, ...internalTags };
-          const body = text(news.body);
+          const body = reveal(news.body);
 
           // 1. OBSERVE — `output` only caches the ARN; the table may be gone.
           let live = yield* observe(lookupName, output?.lookupArn);
@@ -252,7 +250,7 @@ export const LookupProvider = () =>
           //    state. UpdateLookup changes only the fields it is given.
           const observedBody = yield* omni
             .getLookupData({ identifier: idOf(live.arn) })
-            .pipe(Effect.map((data) => text(data.rows)));
+            .pipe(Effect.map((data) => Redacted.value(data.rows)));
           const bodyChanged = !sameCsv(observedBody, body);
           const descriptionChanged = (live.description ?? "") !== (news.description ?? "");
           const keyChanged = news.kmsKeyArn !== undefined && live.kmsKeyArn !== news.kmsKeyArn;

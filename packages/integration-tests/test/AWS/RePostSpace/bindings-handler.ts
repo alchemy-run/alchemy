@@ -86,13 +86,13 @@ export default RePostSpaceBindingsFunction.make(
           // Create → read → rename round-trip; channels cannot be deleted,
           // but the whole space is destroyed at teardown so nothing leaks.
           const { channelId } = yield* createChannel({
-            channelName: "alchemy-bindings-channel",
-            channelDescription: "created by the alchemy bindings fixture",
+            channelName: Redacted.make("alchemy-bindings-channel"),
+            channelDescription: Redacted.make("created by the alchemy bindings fixture"),
           });
           const read = yield* getChannel({ channelId });
           yield* updateChannel({
             channelId,
-            channelName: "alchemy-bindings-channel-renamed",
+            channelName: Redacted.make("alchemy-bindings-channel-renamed"),
           });
           const reread = yield* getChannel({ channelId });
           return yield* HttpServerResponse.json({
@@ -186,8 +186,8 @@ export default RePostSpaceBindingsFunction.make(
         if (request.method === "POST" && pathname === "/invites/bogus") {
           const result = yield* sendInvites({
             accessorIds: [BOGUS_ACCESSOR_ID],
-            title: "alchemy bindings probe",
-            body: "This invite targets a nonexistent accessor on purpose.",
+            title: Redacted.make("alchemy bindings probe"),
+            body: Redacted.make("This invite targets a nonexistent accessor on purpose."),
           }).pipe(
             Effect.map(() => ({ ok: true as const })),
             Effect.catchTag(["ValidationException", "ResourceNotFoundException"], (e) =>

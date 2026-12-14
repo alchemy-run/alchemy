@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { Assets } from "../Assets.ts";
+import { redactValues } from "../internal/Sensitive.ts";
 import {
   buildMicrovmDockerfile,
   bundleMicrovmProgram,
@@ -324,7 +325,7 @@ const createImage = Effect.fn(function* (
       resources: news.resources,
       additionalOsCapabilities: news.additionalOsCapabilities,
       hooks: news.hooks,
-      environmentVariables: foldEnv(news.env),
+      environmentVariables: redactValues(foldEnv(news.env)),
       tags: desiredTags,
     })
     .pipe(
@@ -363,7 +364,7 @@ const updateImage = Effect.fn(function* (
     resources: news.resources,
     additionalOsCapabilities: news.additionalOsCapabilities,
     hooks: news.hooks,
-    environmentVariables: foldEnv(news.env),
+    environmentVariables: redactValues(foldEnv(news.env)),
   });
   return yield* waitForReady(updated.imageArn, session);
 });

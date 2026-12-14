@@ -6,6 +6,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -147,7 +148,7 @@ export const ConfigurationProfile = Resource<ConfigurationProfile>(
 const toWireValidators = (
   validators: ConfigurationValidator[] | undefined,
 ): appconfig.Validator[] | undefined =>
-  validators?.map((v) => ({ Type: v.type, Content: v.content }));
+  validators?.map((v) => ({ Type: v.type, Content: Redacted.make(v.content) }));
 
 export const ConfigurationProfileProvider = () =>
   Provider.effect(

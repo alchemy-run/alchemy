@@ -8,6 +8,7 @@ import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
 import { withQueryEndpoint } from "./internal.ts";
@@ -321,7 +322,7 @@ export const ScheduledQueryProvider = () =>
             yield* withQueryEndpoint(
               TSQ.createScheduledQuery({
                 Name: name,
-                QueryString: news.queryString,
+                QueryString: Redacted.make(news.queryString),
                 ScheduleConfiguration: {
                   ScheduleExpression: news.scheduleExpression,
                 },

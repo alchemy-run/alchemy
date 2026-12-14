@@ -5,8 +5,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -180,7 +180,7 @@ export const PolicyStoreProvider = () =>
           if (store === undefined) {
             const created = yield* avp.createPolicyStore({
               validationSettings: { mode: validationMode },
-              description: news.description,
+              description: redactOptional(news.description),
               deletionProtection: news.deletionProtection,
               tags: desiredTags,
             });
@@ -197,12 +197,7 @@ export const PolicyStoreProvider = () =>
           const observedMode = store.validationSettings.mode;
           // description decodes as a Redacted (SensitiveString) — unwrap to
           // compare against the desired plain-string value
-          const observedDescription =
-            store.description === undefined
-              ? undefined
-              : Redacted.isRedacted(store.description)
-                ? Redacted.value(store.description)
-                : store.description;
+          const observedDescription = revealOptional(store.description);
           const observedProtection = store.deletionProtection ?? "DISABLED";
           const desiredProtection = news.deletionProtection ?? "DISABLED";
           if (
@@ -213,7 +208,7 @@ export const PolicyStoreProvider = () =>
             yield* avp.updatePolicyStore({
               policyStoreId: store.policyStoreId,
               validationSettings: { mode: validationMode },
-              description: news.description,
+              description: redactOptional(news.description),
               deletionProtection: news.deletionProtection,
             });
           }

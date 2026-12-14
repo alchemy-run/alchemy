@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { asRedactedValues } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class MWAAEnvironmentNotReady extends Data.TaggedError("MWAAEnvironmentNotReady")<{
@@ -534,7 +535,7 @@ export const EnvironmentProvider = () =>
                 WeeklyMaintenanceWindowStart: props.weeklyMaintenanceWindowStart,
                 KmsKey: props.kmsKey,
                 EndpointManagement: props.endpointManagement,
-                AirflowConfigurationOptions: props.airflowConfigurationOptions,
+                AirflowConfigurationOptions: asRedactedValues(props.airflowConfigurationOptions),
                 PluginsS3Path: props.pluginsS3Path,
                 PluginsS3ObjectVersion: props.pluginsS3ObjectVersion,
                 RequirementsS3Path: props.requirementsS3Path,
@@ -669,7 +670,9 @@ export const EnvironmentProvider = () =>
               observed.AirflowConfigurationOptions,
             )
           ) {
-            update.AirflowConfigurationOptions = props.airflowConfigurationOptions;
+            update.AirflowConfigurationOptions = asRedactedValues(
+              props.airflowConfigurationOptions,
+            );
             mutated = true;
           }
           if (

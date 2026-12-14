@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readForecastTags, syncForecastTags, toForecastName } from "./internal.ts";
+import { readForecastTags, syncForecastTags, toForecastName, toWireTags } from "./internal.ts";
 
 export interface DatasetGroupProps {
   /**
@@ -173,10 +173,7 @@ export const DatasetGroupProvider = () =>
               DatasetGroupName: name,
               Domain: news.domain,
               DatasetArns: desiredArns,
-              Tags: Object.entries(desiredTags).map(([Key, Value]) => ({
-                Key,
-                Value,
-              })),
+              Tags: toWireTags(desiredTags),
             });
             group = yield* describe(created.DatasetGroupArn!);
           } else {

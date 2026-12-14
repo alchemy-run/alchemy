@@ -143,8 +143,8 @@ export default FraudDetectorTestFunction.make(
               },
             ],
             eventVariables: {
-              [emailVarName]: body.email,
-              [ipVarName]: body.ip ?? "1.2.3.4",
+              [emailVarName]: Redacted.make(body.email),
+              [ipVarName]: Redacted.make(body.ip ?? "1.2.3.4"),
             },
           });
           const outcomes = (result.ruleResults ?? []).flatMap((r) => r.outcomes ?? []);
@@ -173,8 +173,8 @@ export default FraudDetectorTestFunction.make(
               },
             ],
             eventVariables: {
-              [emailVarName]: body.email,
-              [ipVarName]: body.ip ?? "1.2.3.4",
+              [emailVarName]: Redacted.make(body.email),
+              [ipVarName]: Redacted.make(body.ip ?? "1.2.3.4"),
             },
           });
           return yield* HttpServerResponse.json({ ok: true });
@@ -221,7 +221,7 @@ export default FraudDetectorTestFunction.make(
         if (request.method === "POST" && pathname === "/list/append") {
           const body = (yield* request.json) as { element: string };
           yield* updateList({
-            elements: [body.element],
+            elements: [Redacted.make(body.element)],
             updateMode: "APPEND",
           });
           return yield* HttpServerResponse.json({ ok: true });

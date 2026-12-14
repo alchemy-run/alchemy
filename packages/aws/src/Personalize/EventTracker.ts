@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
 export class EventTrackerNotReady extends Data.TaggedError("EventTrackerNotReady")<{
   readonly message: string;
@@ -217,10 +217,7 @@ export const EventTrackerProvider = () =>
               .createEventTracker({
                 name,
                 datasetGroupArn: news.datasetGroupArn,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.eventTrackerArn!),

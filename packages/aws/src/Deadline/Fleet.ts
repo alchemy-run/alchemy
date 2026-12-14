@@ -12,9 +12,9 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
+import { asRedacted, redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   retryThroughIamPropagation,
@@ -181,8 +181,12 @@ const toWireHostConfiguration = (
   config: FleetHostConfiguration | undefined,
 ): deadline.HostConfiguration | undefined => {
   if (config === undefined) return undefined;
-  const { scriptTimeout, ...rest } = config;
-  return { ...rest, scriptTimeoutSeconds: toWireSeconds(scriptTimeout) };
+  const { scriptTimeout, scriptBody, ...rest } = config;
+  return {
+    ...rest,
+    scriptBody: asRedacted(scriptBody),
+    scriptTimeoutSeconds: toWireSeconds(scriptTimeout),
+  };
 };
 
 export interface FleetProps {
@@ -543,7 +547,7 @@ export const FleetProvider = () =>
               .createFleet({
                 farmId,
                 displayName,
-                description: news.description,
+                description: redactOptional(news.description),
                 roleArn: news.roleArn,
                 minWorkerCount: news.minWorkerCount,
                 maxWorkerCount: news.maxWorkerCount,
@@ -561,7 +565,7 @@ export const FleetProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              news.description !== (revealOptional(described.description) ?? "")) ||
             news.roleArn !== described.roleArn ||
             (news.minWorkerCount !== undefined &&
               news.minWorkerCount !== described.minWorkerCount) ||
@@ -574,7 +578,7 @@ export const FleetProvider = () =>
                   farmId,
                   fleetId: state.attrs.fleetId,
                   displayName,
-                  description: news.description,
+                  description: redactOptional(news.description),
                   roleArn: news.roleArn,
                   minWorkerCount: news.minWorkerCount,
                   maxWorkerCount: news.maxWorkerCount,

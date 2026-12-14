@@ -4,6 +4,7 @@ import { expect } from "@alchemy.run/test";
 import * as organizations from "@distilled.cloud/aws/organizations";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as OrganizationLease from "./OrganizationLease.ts";
 
 // Exclusive: the local lifecycle creates and deletes the account's single
@@ -61,8 +62,8 @@ test.provider.skipIf(process.env.ALCHEMY_TEST_DEV !== "1")(
       expect(created.managementAccountId).toBe("000000000000");
 
       const member = yield* organizations.createAccount({
-        AccountName: "floci-local-member",
-        Email: "floci-local-member@example.com",
+        AccountName: Redacted.make("floci-local-member"),
+        Email: Redacted.make("floci-local-member@example.com"),
       });
       const accountId = member.CreateAccountStatus?.AccountId;
       expect(accountId).toBeDefined();

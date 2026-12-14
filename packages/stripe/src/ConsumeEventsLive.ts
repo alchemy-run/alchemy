@@ -198,7 +198,7 @@ const handleDelivery = <Req>(
     const parsed = yield* Webhooks.constructEvent({
       payload,
       signature,
-      secret: Redacted.value(resolved),
+      secret: resolved,
     }).pipe(
       // node:crypto's constant-time compare; Workers have it under nodejs_compat.
       Effect.provide(TimingSafeEqualNode.layer),

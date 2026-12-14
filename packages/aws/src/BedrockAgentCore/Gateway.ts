@@ -7,6 +7,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createGatewayName,
@@ -14,7 +15,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 export interface GatewayProps {
@@ -286,7 +286,7 @@ export const GatewayProvider = () =>
             const created = yield* control
               .createGateway({
                 name,
-                description: props.description,
+                description: redactOptional(props.description),
                 roleArn: props.roleArn,
                 protocolType,
                 protocolConfiguration: props.protocolConfiguration,
@@ -320,8 +320,8 @@ export const GatewayProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(gateway.description) ?? undefined) !==
-              (props.description ?? unredact(gateway.description)) ||
+            (revealOptional(gateway.description) ?? undefined) !==
+              (props.description ?? revealOptional(gateway.description)) ||
             gateway.roleArn !== props.roleArn ||
             gateway.authorizerType !== authorizerType ||
             (gateway.protocolType ?? "MCP") !== protocolType ||
@@ -338,7 +338,7 @@ export const GatewayProvider = () =>
               .updateGateway({
                 gatewayIdentifier: gateway.gatewayId,
                 name,
-                description: props.description,
+                description: redactOptional(props.description),
                 roleArn: props.roleArn,
                 protocolType,
                 protocolConfiguration: props.protocolConfiguration,

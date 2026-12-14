@@ -8,9 +8,9 @@ import { createInternalTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as EffectStream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   reapDeadlineLogGroups,
@@ -252,7 +252,7 @@ export const FarmProvider = () =>
           if (state === undefined) {
             const created = yield* deadline.createFarm({
               displayName,
-              description: news.description,
+              description: redactOptional(news.description),
               kmsKeyArn: news.kmsKeyArn,
               costScaleFactor: news.costScaleFactor,
               tags: desiredTags,
@@ -271,14 +271,14 @@ export const FarmProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              news.description !== (revealOptional(described.description) ?? "")) ||
             (news.costScaleFactor !== undefined &&
               news.costScaleFactor !== described.costScaleFactor);
           if (needsUpdate) {
             yield* deadline.updateFarm({
               farmId: state.attrs.farmId,
               displayName,
-              description: news.description,
+              description: redactOptional(news.description),
               costScaleFactor: news.costScaleFactor,
             });
             yield* session.note(`Updated farm ${displayName}`);

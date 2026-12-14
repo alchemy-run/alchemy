@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -289,7 +290,7 @@ export const AppProvider = () =>
                         description: news.description,
                         platform: news.platform ?? "WEB",
                         environmentVariables: news.environmentVariables,
-                        buildSpec: news.buildSpec,
+                        buildSpec: redactOptional(news.buildSpec),
                         customRules: news.customRules,
                         enableBasicAuth: news.enableBasicAuth,
                         basicAuthCredentials: news.basicAuthCredentials,
@@ -314,7 +315,7 @@ export const AppProvider = () =>
                 description: news.description,
                 platform: news.platform ?? "WEB",
                 environmentVariables: news.environmentVariables,
-                buildSpec: news.buildSpec,
+                buildSpec: redactOptional(news.buildSpec),
                 customRules: news.customRules,
                 enableBasicAuth: news.enableBasicAuth,
                 basicAuthCredentials: news.basicAuthCredentials,

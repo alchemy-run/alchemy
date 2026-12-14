@@ -8,6 +8,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readB2biTags, syncB2biTags, toWireTags } from "./internal.ts";
 
@@ -200,8 +201,8 @@ export const ProfileProvider = () =>
             const created = yield* b2bi.createProfile({
               name: news.name,
               businessName: news.businessName,
-              phone: news.phone,
-              email: news.email,
+              phone: Redacted.make(news.phone),
+              email: redactOptional(news.email),
               logging: news.logging ?? "ENABLED",
               tags: toWireTags(desiredTags),
             });
@@ -209,20 +210,19 @@ export const ProfileProvider = () =>
           } else {
             // 3. Sync — converge mutable settings (name/businessName/phone/
             // email). logging is immutable after create (diff replaces).
-            // phone/email are sensitive members that may decode as Redacted.
-            const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-              Redacted.isRedacted(v) ? Redacted.value(v) : v;
+            // phone/email are sensitive members, so the SDK returns them Redacted.
             const nameDrift = live.name !== news.name;
             const bizDrift = live.businessName !== news.businessName;
-            const phoneDrift = unwrap(live.phone) !== news.phone;
-            const emailDrift = news.email !== undefined && unwrap(live.email) !== news.email;
+            const phoneDrift = revealOptional(live.phone) !== news.phone;
+            const emailDrift =
+              news.email !== undefined && revealOptional(live.email) !== news.email;
             if (nameDrift || bizDrift || phoneDrift || emailDrift) {
               yield* b2bi.updateProfile({
                 profileId: live.profileId,
                 name: news.name,
                 businessName: news.businessName,
-                phone: news.phone,
-                email: news.email,
+                phone: Redacted.make(news.phone),
+                email: redactOptional(news.email),
               });
               live = yield* b2bi.getProfile({ profileId: live.profileId });
             }

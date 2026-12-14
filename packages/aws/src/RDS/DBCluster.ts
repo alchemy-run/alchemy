@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { asRedactedOptional, revealOptional } from "../internal/Sensitive.ts";
 import { reapLogGroupsByPrefix } from "../Logs/reapLogGroups.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -478,11 +479,8 @@ const resolveMasterCredentials = (props: DBClusterProps) =>
       const value = yield* secretsmanager.getSecretValue({
         SecretId: props.masterUserSecretArn,
       });
-      const secretString = value.SecretString
-        ? typeof value.SecretString === "string"
-          ? value.SecretString
-          : Redacted.value(value.SecretString)
-        : undefined;
+      // The secret's JSON is parsed for its username and password.
+      const secretString = revealOptional(value.SecretString);
       const secret = secretString
         ? (JSON.parse(secretString) as {
             username?: string;
@@ -491,13 +489,13 @@ const resolveMasterCredentials = (props: DBClusterProps) =>
         : {};
       return {
         MasterUsername: props.masterUsername ?? secret.username,
-        MasterUserPassword: props.masterUserPassword ?? secret.password,
+        MasterUserPassword: asRedactedOptional(props.masterUserPassword ?? secret.password),
       };
     }
 
     return {
       MasterUsername: props.masterUsername,
-      MasterUserPassword: props.masterUserPassword,
+      MasterUserPassword: asRedactedOptional(props.masterUserPassword),
     };
   });
 

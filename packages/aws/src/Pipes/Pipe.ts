@@ -10,6 +10,12 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import {
+  redactOptional,
+  redactValues,
+  revealOptional,
+  revealValues,
+} from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -247,20 +253,6 @@ const TRANSITIONAL_STATES: ReadonlySet<string> = new Set([
 
 const isFailedState = (state: string) => state.includes("FAILED");
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-const unwrapTags = (
-  tags: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
-): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(tags ?? {})) {
-    const plain = unwrap(value);
-    if (plain !== undefined) out[key] = plain;
-  }
-  return out;
-};
-
 /**
  * Bounded retry helpers with EXPLICIT `Effect.Effect<A, E, R>` annotations.
  * Inlining `Effect.retry` with options in provider lifecycle code leaves
@@ -343,7 +335,7 @@ const subsetMatches = (desired: unknown, observed: unknown): boolean => {
 
 const filterPatternsOf = (criteria: pipes.FilterCriteria | undefined): string[] =>
   (criteria?.Filters ?? [])
-    .map((filter) => unwrap(filter.Pattern))
+    .map((filter) => revealOptional(filter.Pattern))
     .filter((pattern): pattern is string => pattern !== undefined);
 
 const sameFilters = (a: string[], b: string[]) =>
@@ -519,7 +511,7 @@ export const PipeProvider = () =>
             pipeArn: described.Arn,
             currentState: described.CurrentState,
           };
-          const tags = unwrapTags(described.Tags);
+          const tags = revealValues(described.Tags) ?? {};
           return (yield* hasAlchemyTags(id, tags)) ? attrs : Unowned(attrs);
         }),
 
@@ -579,7 +571,7 @@ export const PipeProvider = () =>
             yield* pipes
               .createPipe({
                 Name: pipeName,
-                Description: news.description,
+                Description: redactOptional(news.description),
                 DesiredState: desiredState,
                 Source: news.source,
                 SourceParameters: news.sourceParameters,
@@ -588,7 +580,7 @@ export const PipeProvider = () =>
                 Target: news.target,
                 TargetParameters: news.targetParameters,
                 RoleArn: news.roleArn,
-                Tags: desiredTags,
+                Tags: redactValues(desiredTags),
                 LogConfiguration: news.logConfiguration,
                 KmsKeyIdentifier: news.kmsKeyIdentifier,
               })
@@ -612,7 +604,8 @@ export const PipeProvider = () =>
           //    removal-sensitive; parameter objects compare user-specified
           //    fields only (AWS fills the rest with defaults).
           const needsUpdate =
-            (news.description !== undefined && unwrap(observed.Description) !== news.description) ||
+            (news.description !== undefined &&
+              revealOptional(observed.Description) !== news.description) ||
             (observed.DesiredState ?? "RUNNING") !== desiredState ||
             observed.Target !== news.target ||
             (observed.Enrichment !== undefined && observed.Enrichment !== ""
@@ -636,7 +629,7 @@ export const PipeProvider = () =>
             yield* pipes
               .updatePipe({
                 Name: pipeName,
-                Description: news.description,
+                Description: redactOptional(news.description),
                 DesiredState: desiredState,
                 SourceParameters: toUpdateSourceParameters(news.sourceParameters),
                 // "" clears a previously-configured enrichment.
@@ -662,12 +655,12 @@ export const PipeProvider = () =>
 
           // 3b. SYNC TAGS — diff against OBSERVED cloud tags so adoption
           //     converges (never against olds/output).
-          const observedTags = unwrapTags(observed.Tags);
+          const observedTags = revealValues(observed.Tags) ?? {};
           const { upsert, removed } = diffTags(observedTags, desiredTags);
           if (upsert.length > 0) {
             yield* pipes.tagResource({
               resourceArn: observed.Arn,
-              tags: Object.fromEntries(upsert.map((t) => [t.Key, t.Value])),
+              tags: redactValues(Object.fromEntries(upsert.map((t) => [t.Key, t.Value]))),
             });
           }
           if (removed.length > 0) {

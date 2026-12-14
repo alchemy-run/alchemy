@@ -221,11 +221,13 @@ export default CloudControlTestFunction.make(
           yield* cleanupRuntimeParam;
           const created = yield* createResource({
             TypeName: SSM_PARAMETER,
-            DesiredState: JSON.stringify({
-              Name: RUNTIME_PARAM,
-              Type: "String",
-              Value: body.value,
-            }),
+            DesiredState: Redacted.make(
+              JSON.stringify({
+                Name: RUNTIME_PARAM,
+                Type: "String",
+                Value: body.value,
+              }),
+            ),
           });
           const settled = yield* waitSettled(created.ProgressEvent!.RequestToken!);
           const result = yield* getResource({
@@ -243,7 +245,9 @@ export default CloudControlTestFunction.make(
           const updated = yield* updateResource({
             TypeName: SSM_PARAMETER,
             Identifier: RUNTIME_PARAM,
-            PatchDocument: JSON.stringify([{ op: "replace", path: "/Value", value: body.value }]),
+            PatchDocument: Redacted.make(
+              JSON.stringify([{ op: "replace", path: "/Value", value: body.value }]),
+            ),
           });
           const settled = yield* waitSettled(updated.ProgressEvent!.RequestToken!);
           const result = yield* getResource({

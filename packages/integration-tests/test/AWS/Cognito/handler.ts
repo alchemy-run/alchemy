@@ -100,11 +100,11 @@ export default CognitoTestFunction.make(
         if (request.method === "POST" && pathname === "/auth-flow") {
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
               UserAttributes: [
-                { Name: "email", Value: `${username}@example.com` },
-                { Name: "email_verified", Value: "true" },
+                { Name: "email", Value: Redacted.make(`${username}@example.com`) },
+                { Name: "email_verified", Value: Redacted.make("true") },
               ],
             })
             .pipe(
@@ -112,8 +112,8 @@ export default CognitoTestFunction.make(
               Effect.catchTag("UsernameExistsException", () => Effect.void),
             );
           yield* admin.adminSetUserPassword({
-            Username: username,
-            Password: PASSWORD,
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
             Permanent: true,
           });
           const signIn = yield* auth.initiateAuth({
@@ -121,8 +121,10 @@ export default CognitoTestFunction.make(
             AuthParameters: { USERNAME: username, PASSWORD },
           });
           const accessToken = plain(signIn.AuthenticationResult?.AccessToken);
-          const me = accessToken ? yield* auth.getUser({ AccessToken: accessToken }) : undefined;
-          yield* admin.adminDeleteUser({ Username: username });
+          const me = accessToken
+            ? yield* auth.getUser({ AccessToken: Redacted.make(accessToken) })
+            : undefined;
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           return yield* HttpServerResponse.json({
             challengeName: signIn.ChallengeName,
             idToken: plain(signIn.AuthenticationResult?.IdToken),
@@ -138,32 +140,32 @@ export default CognitoTestFunction.make(
         if (request.method === "POST" && pathname === "/user-lifecycle") {
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
-              UserAttributes: [{ Name: "email", Value: `${username}@example.com` }],
+              UserAttributes: [{ Name: "email", Value: Redacted.make(`${username}@example.com`) }],
             })
             .pipe(Effect.catchTag("UsernameExistsException", () => Effect.void));
-          const created = yield* admin.adminGetUser({ Username: username });
-          yield* admin.adminDisableUser({ Username: username });
-          const disabled = yield* admin.adminGetUser({ Username: username });
-          yield* admin.adminEnableUser({ Username: username });
+          const created = yield* admin.adminGetUser({ Username: Redacted.make(username) });
+          yield* admin.adminDisableUser({ Username: Redacted.make(username) });
+          const disabled = yield* admin.adminGetUser({ Username: Redacted.make(username) });
+          yield* admin.adminEnableUser({ Username: Redacted.make(username) });
           const groupName = yield* GroupName;
           yield* admin.adminAddUserToGroup({
-            Username: username,
+            Username: Redacted.make(username),
             GroupName: groupName,
           });
           const inGroup = yield* admin.listUsersInGroup({
             GroupName: groupName,
           });
           yield* admin.adminRemoveUserFromGroup({
-            Username: username,
+            Username: Redacted.make(username),
             GroupName: groupName,
           });
           const listed = yield* admin.listUsers({
             Filter: `username = "${username}"`,
           });
-          yield* admin.adminDeleteUser({ Username: username });
-          const gone = yield* admin.adminGetUser({ Username: username }).pipe(
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
+          const gone = yield* admin.adminGetUser({ Username: Redacted.make(username) }).pipe(
             Effect.map(() => false),
             Effect.catchTag("UserNotFoundException", () => Effect.succeed(true)),
           );
@@ -181,9 +183,9 @@ export default CognitoTestFunction.make(
         if (request.method === "POST" && pathname === "/sign-up-flow") {
           const signedUp = yield* auth
             .signUp({
-              Username: username,
-              Password: PASSWORD,
-              UserAttributes: [{ Name: "email", Value: `${username}@example.com` }],
+              Username: Redacted.make(username),
+              Password: Redacted.make(PASSWORD),
+              UserAttributes: [{ Name: "email", Value: Redacted.make(`${username}@example.com`) }],
             })
             .pipe(
               Effect.map((r) => ({
@@ -197,16 +199,16 @@ export default CognitoTestFunction.make(
                 }),
               ),
             );
-          yield* admin.adminConfirmSignUp({ Username: username }).pipe(
+          yield* admin.adminConfirmSignUp({ Username: Redacted.make(username) }).pipe(
             // NotAuthorizedException: already CONFIRMED on rerun
             Effect.catchTag("NotAuthorizedException", () => Effect.void),
           );
-          const confirmed = yield* admin.adminGetUser({ Username: username });
+          const confirmed = yield* admin.adminGetUser({ Username: Redacted.make(username) });
           const signIn = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
             AuthParameters: { USERNAME: username, PASSWORD },
           });
-          yield* admin.adminDeleteUser({ Username: username });
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           return yield* HttpServerResponse.json({
             userConfirmed: signedUp.userConfirmed,
             userSub: signedUp.userSub,
@@ -220,17 +222,17 @@ export default CognitoTestFunction.make(
         if (request.method === "POST" && pathname === "/self-service") {
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
               UserAttributes: [
-                { Name: "email", Value: `${username}@example.com` },
-                { Name: "email_verified", Value: "true" },
+                { Name: "email", Value: Redacted.make(`${username}@example.com`) },
+                { Name: "email_verified", Value: Redacted.make("true") },
               ],
             })
             .pipe(Effect.catchTag("UsernameExistsException", () => Effect.void));
           yield* admin.adminSetUserPassword({
-            Username: username,
-            Password: PASSWORD,
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
             Permanent: true,
           });
           const signIn = yield* auth.initiateAuth({
@@ -239,9 +241,9 @@ export default CognitoTestFunction.make(
           });
           const firstToken = plain(signIn.AuthenticationResult?.AccessToken)!;
           yield* auth.changePassword({
-            AccessToken: firstToken,
-            PreviousPassword: PASSWORD,
-            ProposedPassword: NEW_PASSWORD,
+            AccessToken: Redacted.make(firstToken),
+            PreviousPassword: Redacted.make(PASSWORD),
+            ProposedPassword: Redacted.make(NEW_PASSWORD),
           });
           const reAuth = yield* auth.initiateAuth({
             AuthFlow: "USER_PASSWORD_AUTH",
@@ -249,24 +251,24 @@ export default CognitoTestFunction.make(
           });
           const accessToken = plain(reAuth.AuthenticationResult?.AccessToken)!;
           yield* auth.updateUserAttributes({
-            AccessToken: accessToken,
-            UserAttributes: [{ Name: "nickname", Value: "self-service" }],
+            AccessToken: Redacted.make(accessToken),
+            UserAttributes: [{ Name: "nickname", Value: Redacted.make("self-service") }],
           });
-          const me = yield* auth.getUser({ AccessToken: accessToken });
+          const me = yield* auth.getUser({ AccessToken: Redacted.make(accessToken) });
           const nickname = plain(me.UserAttributes?.find((a) => a.Name === "nickname")?.Value);
           yield* auth.deleteUserAttributes({
-            AccessToken: accessToken,
+            AccessToken: Redacted.make(accessToken),
             UserAttributeNames: ["nickname"],
           });
-          const meAfter = yield* auth.getUser({ AccessToken: accessToken });
+          const meAfter = yield* auth.getUser({ AccessToken: Redacted.make(accessToken) });
           const nicknameAfter = plain(
             meAfter.UserAttributes?.find((a) => a.Name === "nickname")?.Value,
           );
           const refreshed = yield* auth.getTokensFromRefreshToken({
-            RefreshToken: plain(reAuth.AuthenticationResult?.RefreshToken)!,
+            RefreshToken: reAuth.AuthenticationResult?.RefreshToken!,
           });
-          yield* auth.deleteUser({ AccessToken: accessToken });
-          const gone = yield* admin.adminGetUser({ Username: username }).pipe(
+          yield* auth.deleteUser({ AccessToken: Redacted.make(accessToken) });
+          const gone = yield* admin.adminGetUser({ Username: Redacted.make(username) }).pipe(
             Effect.map(() => false),
             Effect.catchTag("UserNotFoundException", () => Effect.succeed(true)),
           );
@@ -284,40 +286,42 @@ export default CognitoTestFunction.make(
         if (request.method === "POST" && pathname === "/admin-extended") {
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
-              UserAttributes: [{ Name: "email", Value: `${username}@example.com` }],
+              UserAttributes: [{ Name: "email", Value: Redacted.make(`${username}@example.com`) }],
             })
             .pipe(Effect.catchTag("UsernameExistsException", () => Effect.void));
           yield* admin.adminUpdateUserAttributes({
-            Username: username,
-            UserAttributes: [{ Name: "nickname", Value: "admin-extended" }],
+            Username: Redacted.make(username),
+            UserAttributes: [{ Name: "nickname", Value: Redacted.make("admin-extended") }],
           });
           const withNickname = yield* admin.adminGetUser({
-            Username: username,
+            Username: Redacted.make(username),
           });
           yield* admin.adminDeleteUserAttributes({
-            Username: username,
+            Username: Redacted.make(username),
             UserAttributeNames: ["nickname"],
           });
           const withoutNickname = yield* admin.adminGetUser({
-            Username: username,
+            Username: Redacted.make(username),
           });
           const groupName = yield* GroupName;
           yield* admin.adminAddUserToGroup({
-            Username: username,
+            Username: Redacted.make(username),
             GroupName: groupName,
           });
           const userGroups = yield* admin.adminListGroupsForUser({
-            Username: username,
+            Username: Redacted.make(username),
           });
           const allGroups = yield* admin.listGroups();
-          const deviceCount = yield* admin.adminListDevices({ Username: username }).pipe(
-            Effect.map((r) => (r.Devices ?? []).length),
-            // device tracking is not configured on the fixture pool
-            Effect.catchTag("InvalidUserPoolConfigurationException", () => Effect.succeed(-1)),
-          );
-          yield* admin.adminDeleteUser({ Username: username });
+          const deviceCount = yield* admin
+            .adminListDevices({ Username: Redacted.make(username) })
+            .pipe(
+              Effect.map((r) => (r.Devices ?? []).length),
+              // device tracking is not configured on the fixture pool
+              Effect.catchTag("InvalidUserPoolConfigurationException", () => Effect.succeed(-1)),
+            );
+          yield* admin.adminDeleteUser({ Username: Redacted.make(username) });
           const nicknameOf = (user: typeof withNickname): string | undefined =>
             plain(user.UserAttributes?.find((a) => a.Name === "nickname")?.Value);
           return yield* HttpServerResponse.json({

@@ -6,9 +6,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 export interface BlueprintProps {
   /**
@@ -152,7 +153,7 @@ export const BlueprintProvider = () =>
 
       const toAttributes = (blueprint: bda.Blueprint) => ({
         blueprintArn: blueprint.blueprintArn,
-        blueprintName: unredact(blueprint.blueprintName),
+        blueprintName: Redacted.value(blueprint.blueprintName),
         blueprintStage: blueprint.blueprintStage ?? "LIVE",
         type: blueprint.type as string,
       });
@@ -172,7 +173,7 @@ export const BlueprintProvider = () =>
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
         return Array.from(summaries).find(
-          (s) => s.blueprintName !== undefined && unredact(s.blueprintName) === name,
+          (s) => s.blueprintName !== undefined && Redacted.value(s.blueprintName) === name,
         )?.blueprintArn;
       });
 
@@ -249,9 +250,9 @@ export const BlueprintProvider = () =>
           if (live === undefined) {
             live = yield* bda
               .createBlueprint({
-                blueprintName,
+                blueprintName: Redacted.make(blueprintName),
                 type: news.type,
-                schema: news.schema,
+                schema: Redacted.make(news.schema),
                 blueprintStage: news.blueprintStage,
                 encryptionConfiguration: news.encryptionConfiguration,
                 tags: toBdaTagList(desiredTags),
@@ -276,11 +277,11 @@ export const BlueprintProvider = () =>
           const kmsDrift =
             news.encryptionConfiguration !== undefined &&
             live.kmsKeyId !== news.encryptionConfiguration.kmsKeyId;
-          if (unredact(live.schema) !== news.schema || kmsDrift) {
+          if (Redacted.value(live.schema) !== news.schema || kmsDrift) {
             live = yield* bda
               .updateBlueprint({
                 blueprintArn: live.blueprintArn,
-                schema: news.schema,
+                schema: Redacted.make(news.schema),
                 blueprintStage: news.blueprintStage,
                 encryptionConfiguration: news.encryptionConfiguration,
               })

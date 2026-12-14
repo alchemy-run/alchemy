@@ -3,24 +3,24 @@ import { diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
-const unwrap = (v: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(v) ? Redacted.value(v) : v;
-
 /**
- * Convert a RolesAnywhere wire tag list (`{ key, value }[]`, values possibly
- * decoded as `Redacted`) into a plain record.
+ * Convert a RolesAnywhere wire tag list (`{ key, value }[]`, both `Redacted`
+ * because the model marks tags sensitive) into a plain record.
  */
 export const toTagRecord = (
   tags: ReadonlyArray<rolesanywhere.Tag> | undefined,
 ): Record<string, string> =>
-  Object.fromEntries((tags ?? []).map((t) => [unwrap(t.key), unwrap(t.value)]));
+  Object.fromEntries((tags ?? []).map((t) => [Redacted.value(t.key), Redacted.value(t.value)]));
 
 /**
  * Convert a desired tag record into the RolesAnywhere wire tag list for
  * create/import calls.
  */
 export const toWireTags = (tags: Record<string, string>): rolesanywhere.Tag[] =>
-  Object.entries(tags).map(([key, value]) => ({ key, value }));
+  Object.entries(tags).map(([key, value]) => ({
+    key: Redacted.make(key),
+    value: Redacted.make(value),
+  }));
 
 /**
  * Read the observed tags of a RolesAnywhere resource. Tag reads are
@@ -46,10 +46,13 @@ export const syncRolesAnywhereTags = Effect.fn(function* (
   if (upsert.length > 0) {
     yield* rolesanywhere.tagResource({
       resourceArn: arn,
-      tags: upsert.map(({ Key, Value }) => ({ key: Key, value: Value })),
+      tags: toWireTags(Object.fromEntries(upsert.map((t) => [t.Key, t.Value]))),
     });
   }
   if (removed.length > 0) {
-    yield* rolesanywhere.untagResource({ resourceArn: arn, tagKeys: removed });
+    yield* rolesanywhere.untagResource({
+      resourceArn: arn,
+      tagKeys: removed.map((key) => Redacted.make(key)),
+    });
   }
 });

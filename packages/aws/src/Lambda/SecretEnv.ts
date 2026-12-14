@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { revealOptional } from "../internal/Sensitive.ts";
 
 /**
  * The env var naming the function's secret parameter: `name:version`, or the
@@ -73,10 +74,7 @@ export const syncSecretEnv = Effect.fn(function* (
     Effect.map((result) => result.Parameter),
     Effect.catchTag("ParameterNotFound", () => Effect.undefined),
   );
-  const observedValue =
-    observed?.Value === undefined || !Redacted.isRedacted(observed.Value)
-      ? observed?.Value
-      : Redacted.value(observed.Value);
+  const observedValue = revealOptional(observed?.Value);
   if (observedValue === value && observed?.Version !== undefined) {
     return `${name}:${observed.Version}`;
   }
@@ -125,9 +123,7 @@ export const loadSecretEnv = Effect.gen(function* () {
       })
     : ssm.getParameter({ Name: ref, WithDecryption: true });
   const text = Parameter?.Value;
-  const values = JSON.parse(
-    text === undefined ? "{}" : Redacted.isRedacted(text) ? Redacted.value(text) : text,
-  ) as Record<string, string>;
+  const values = JSON.parse(revealOptional(text) ?? "{}") as Record<string, string>;
   yield* Effect.sync(() => Object.assign(process.env, values));
 });
 

@@ -121,7 +121,7 @@ export default BedrockTestFunction.make(
           const sessionId = yield* Effect.sync(() => crypto.randomUUID());
           const result = yield* invokeAgent({
             sessionId,
-            inputText: "What is the capital of France?",
+            inputText: Redacted.make("What is the capital of France?"),
           });
           const events = yield* Stream.runCollect(result.completion);
           const decoder = new TextDecoder();

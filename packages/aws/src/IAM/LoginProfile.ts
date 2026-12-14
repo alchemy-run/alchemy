@@ -5,8 +5,8 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { unwrapRedactedString } from "./common.ts";
 
 export interface LoginProfileProps {
   /**
@@ -104,7 +104,7 @@ export const LoginProfileProvider = () =>
         response = yield* iam
           .createLoginProfile({
             UserName: news.userName,
-            Password: unwrapRedactedString(news.password),
+            Password: asRedacted(news.password),
             PasswordResetRequired: news.passwordResetRequired,
           })
           .pipe(
@@ -112,7 +112,7 @@ export const LoginProfileProvider = () =>
               Effect.gen(function* () {
                 yield* iam.updateLoginProfile({
                   UserName: news.userName,
-                  Password: unwrapRedactedString(news.password),
+                  Password: asRedacted(news.password),
                   PasswordResetRequired: news.passwordResetRequired,
                 });
                 return yield* iam.getLoginProfile({
@@ -124,7 +124,7 @@ export const LoginProfileProvider = () =>
       } else {
         yield* iam.updateLoginProfile({
           UserName: news.userName,
-          Password: unwrapRedactedString(news.password),
+          Password: asRedacted(news.password),
           PasswordResetRequired: news.passwordResetRequired,
         });
         response = yield* iam.getLoginProfile({ UserName: news.userName });

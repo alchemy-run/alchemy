@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -263,7 +264,7 @@ export const BranchProvider = () =>
             environmentVariables: news.environmentVariables,
             enableBasicAuth: news.enableBasicAuth,
             basicAuthCredentials: news.basicAuthCredentials,
-            buildSpec: news.buildSpec,
+            buildSpec: redactOptional(news.buildSpec),
             ttl,
             enablePullRequestPreview: news.enablePullRequestPreview,
             pullRequestEnvironmentName: news.pullRequestEnvironmentName,

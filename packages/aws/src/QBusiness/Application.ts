@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class QBusinessApplicationInvalidProps extends Data.TaggedError(
@@ -401,7 +402,9 @@ export const ApplicationProvider = () =>
               clientIdsForOIDC: news.clientIdsForOIDC,
               roleArn: news.roleArn,
               description: news.description,
-              encryptionConfiguration: news.encryptionConfiguration,
+              encryptionConfiguration: news.encryptionConfiguration && {
+                kmsKeyId: redactOptional(news.encryptionConfiguration.kmsKeyId),
+              },
               attachmentsConfiguration: news.attachmentsConfiguration,
               qAppsConfiguration: news.qAppsConfiguration,
               personalizationConfiguration: news.personalizationConfiguration,

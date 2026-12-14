@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
+import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unwrapRedactedString } from "./common.ts";
+import { toTagRecord } from "./common.ts";
 
 export class SAMLProviderConflict extends Data.TaggedError("SAMLProviderConflict")<{
   readonly message: string;
@@ -217,9 +218,7 @@ export const SAMLProviderProvider = () =>
             Name: name,
             SAMLMetadataDocument: news.samlMetadataDocument,
             AssertionEncryptionMode: news.assertionEncryptionMode,
-            AddPrivateKey: news.addPrivateKey
-              ? unwrapRedactedString(news.addPrivateKey)
-              : undefined,
+            AddPrivateKey: news.addPrivateKey ? asRedacted(news.addPrivateKey) : undefined,
             Tags: Object.entries(desiredTags).map(([Key, Value]) => ({ Key, Value })),
           })
           .pipe(
@@ -252,9 +251,7 @@ export const SAMLProviderProvider = () =>
         const encryptionChanged =
           news.assertionEncryptionMode !== undefined &&
           observed.AssertionEncryptionMode !== news.assertionEncryptionMode;
-        const addPrivateKey = news.addPrivateKey
-          ? unwrapRedactedString(news.addPrivateKey)
-          : undefined;
+        const addPrivateKey = news.addPrivateKey ? asRedacted(news.addPrivateKey) : undefined;
         if (metadataChanged || encryptionChanged || addPrivateKey !== undefined) {
           yield* iam
             .updateSAMLProvider({

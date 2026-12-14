@@ -17,6 +17,7 @@ import * as glue from "@distilled.cloud/aws/glue";
 import * as lf from "@distilled.cloud/aws/lakeformation";
 import * as Output from "alchemy/Output";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -143,7 +144,7 @@ test.provider.skipIf(!RUN_SLOW)(
       //    for it yet) and deploy the Environment from it.
       const profile = yield* datazone.createEnvironmentProfile({
         domainIdentifier: base.domainId,
-        name: "alchemy-env-test-profile",
+        name: Redacted.make("alchemy-env-test-profile"),
         environmentBlueprintIdentifier: base.environmentBlueprintId,
         projectIdentifier: base.projectId,
         awsAccountId: base.accountId,

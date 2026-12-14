@@ -7,6 +7,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -14,7 +15,6 @@ import {
   retryWhileConflict,
   retryWhileValidation,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 /**
@@ -299,7 +299,7 @@ export const RuntimeProvider = () =>
             const created = yield* control
               .createAgentRuntime({
                 agentRuntimeName: name,
-                description: props.description,
+                description: redactOptional(props.description),
                 agentRuntimeArtifact: props.agentRuntimeArtifact,
                 roleArn: props.roleArn,
                 networkConfiguration,
@@ -336,8 +336,8 @@ export const RuntimeProvider = () =>
           // 3. SYNC — converge mutable settings from OBSERVED state. Each
           // update publishes a new immutable runtime version.
           const drifted =
-            (unredact(runtime.description) ?? undefined) !==
-              (props.description ?? unredact(runtime.description)) ||
+            (revealOptional(runtime.description) ?? undefined) !==
+              (props.description ?? revealOptional(runtime.description)) ||
             runtime.roleArn !== props.roleArn ||
             JSON.stringify(runtime.agentRuntimeArtifact ?? null) !==
               JSON.stringify(props.agentRuntimeArtifact) ||
@@ -356,7 +356,7 @@ export const RuntimeProvider = () =>
             yield* control
               .updateAgentRuntime({
                 agentRuntimeId: runtime.agentRuntimeId,
-                description: props.description,
+                description: redactOptional(props.description),
                 agentRuntimeArtifact: props.agentRuntimeArtifact,
                 roleArn: props.roleArn,
                 networkConfiguration,

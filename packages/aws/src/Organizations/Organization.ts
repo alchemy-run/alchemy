@@ -3,8 +3,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { retryOrganizations, unredact } from "./common.ts";
+import { retryOrganizations } from "./common.ts";
 
 export class OrganizationInvalidProps extends Data.TaggedError("OrganizationInvalidProps")<{
   readonly message: string;
@@ -168,7 +169,7 @@ const toAttrs = (org: organizations.Organization): Organization["Attributes"] =>
   featureSet: org.FeatureSet,
   managementAccountArn: org.MasterAccountArn,
   managementAccountId: org.MasterAccountId,
-  managementAccountEmail: unredact(org.MasterAccountEmail),
+  managementAccountEmail: revealOptional(org.MasterAccountEmail),
   availablePolicyTypes: org.AvailablePolicyTypes ?? [],
 });
 

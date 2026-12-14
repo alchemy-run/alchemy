@@ -3,9 +3,10 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { unwrapSensitive } from "./internal.ts";
 
 export interface AccountNameProps {
   /**
@@ -70,7 +71,7 @@ export const AccountNameProvider = () =>
       const observe = (accountId: string | undefined) =>
         account.getAccountInformation({ AccountId: accountId }).pipe(
           Effect.map((info) => ({
-            accountName: unwrapSensitive(info.AccountName) ?? "",
+            accountName: revealOptional(info.AccountName) ?? "",
             accountId: info.AccountId ?? accountId ?? "",
             accountState: info.AccountState,
             accountCreatedDate: info.AccountCreatedDate?.toISOString(),
@@ -94,7 +95,7 @@ export const AccountNameProvider = () =>
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           yield* account.putAccountName({
-            AccountName: news.accountName,
+            AccountName: Redacted.make(news.accountName),
             AccountId: news.accountId,
           });
           // putAccountName is eventually consistent: getAccountInformation

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readTags, syncTags, toWireTags } from "./internal.ts";
 
@@ -306,7 +307,7 @@ export const NamespaceProvider = () =>
               .createNamespace({
                 namespaceName: name,
                 dbName: news.dbName,
-                adminUsername: news.adminUsername,
+                adminUsername: redactOptional(news.adminUsername),
                 // Redshift generates the password when it manages it; passing
                 // one alongside manageAdminPassword is rejected.
                 adminUserPassword: news.manageAdminPassword ? undefined : news.adminUserPassword,

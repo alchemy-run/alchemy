@@ -8,6 +8,7 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { fromChatbotTags, inChatbotRegion, toChatbotTags } from "./internal.ts";
 
@@ -261,9 +262,9 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
             live = yield* chatbot
               .createMicrosoftTeamsChannelConfiguration({
                 ChannelId: news.teamsChannelId,
-                ChannelName: news.teamsChannelName,
+                ChannelName: redactOptional(news.teamsChannelName),
                 TeamId: news.teamId,
-                TeamName: news.teamName,
+                TeamName: redactOptional(news.teamName),
                 TenantId: news.tenantId,
                 ConfigurationName: configurationName,
                 IamRoleArn: news.iamRoleArn,
@@ -297,7 +298,7 @@ export const MicrosoftTeamsChannelConfigurationProvider = () =>
               .updateMicrosoftTeamsChannelConfiguration({
                 ChatConfigurationArn: arn,
                 ChannelId: news.teamsChannelId,
-                ChannelName: news.teamsChannelName,
+                ChannelName: redactOptional(news.teamsChannelName),
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
                 LoggingLevel: news.loggingLevel,

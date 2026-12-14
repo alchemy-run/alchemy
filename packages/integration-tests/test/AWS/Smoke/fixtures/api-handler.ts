@@ -97,11 +97,11 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
           const username = url.searchParams.get("username") ?? "smoke-user";
           yield* admin
             .adminCreateUser({
-              Username: username,
+              Username: Redacted.make(username),
               MessageAction: "SUPPRESS",
               UserAttributes: [
-                { Name: "email", Value: `${username}@example.com` },
-                { Name: "email_verified", Value: "true" },
+                { Name: "email", Value: Redacted.make(`${username}@example.com`) },
+                { Name: "email_verified", Value: Redacted.make("true") },
               ],
             })
             .pipe(
@@ -109,8 +109,8 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
               Effect.catchTag("UsernameExistsException", () => Effect.void),
             );
           yield* admin.adminSetUserPassword({
-            Username: username,
-            Password: PASSWORD,
+            Username: Redacted.make(username),
+            Password: Redacted.make(PASSWORD),
             Permanent: true,
           });
           const signIn = yield* auth.initiateAuth({
@@ -182,7 +182,7 @@ export const SmokeApiFunctionLive = SmokeApiFunction.make(
         if (request.method === "POST" && pathname === "/compute") {
           const body = (yield* request.json) as unknown;
           const result = yield* startSyncExecution({
-            input: JSON.stringify(body),
+            input: Redacted.make(JSON.stringify(body)),
           });
           return yield* HttpServerResponse.json({
             status: result.status,

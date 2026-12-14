@@ -8,8 +8,10 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface JobTemplateSparkSubmitJobDriver {
@@ -267,12 +269,26 @@ export class JobTemplateConsistencyError extends Data.TaggedError("JobTemplateCo
  */
 export const JobTemplate = Resource<JobTemplate>("AWS.EMRContainers.JobTemplate");
 
+const toWireJobDriver = (driver: JobTemplateJobDriver): emrc.JobDriver => ({
+  sparkSubmitJobDriver: driver.sparkSubmitJobDriver && {
+    entryPoint: Redacted.make(driver.sparkSubmitJobDriver.entryPoint),
+    entryPointArguments: driver.sparkSubmitJobDriver.entryPointArguments?.map((arg) =>
+      Redacted.make(arg),
+    ),
+    sparkSubmitParameters: redactOptional(driver.sparkSubmitJobDriver.sparkSubmitParameters),
+  },
+  sparkSqlJobDriver: driver.sparkSqlJobDriver && {
+    entryPoint: redactOptional(driver.sparkSqlJobDriver.entryPoint),
+    sparkSqlParameters: redactOptional(driver.sparkSqlJobDriver.sparkSqlParameters),
+  },
+});
+
 /** Convert declared props to the distilled wire shape. */
 const toJobTemplateData = (data: JobTemplateDataProps): emrc.JobTemplateData => ({
   executionRoleArn: data.executionRoleArn,
   releaseLabel: data.releaseLabel,
   configurationOverrides: data.configurationOverrides,
-  jobDriver: data.jobDriver,
+  jobDriver: toWireJobDriver(data.jobDriver),
   parameterConfiguration: data.parameterConfiguration,
   jobTags: data.jobTags,
 });

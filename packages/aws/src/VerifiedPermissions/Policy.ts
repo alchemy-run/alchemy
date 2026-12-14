@@ -4,6 +4,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class VerifiedPermissionsPolicyInvalidProps extends Data.TaggedError(
@@ -126,6 +128,12 @@ export interface Policy extends Resource<
 export const Policy = Resource<Policy>("AWS.VerifiedPermissions.Policy");
 
 /** Desired props → the wire `PolicyDefinition` union. */
+const toWireEntity = (entity: EntityIdentifier | undefined): avp.EntityIdentifier | undefined =>
+  entity && {
+    entityType: Redacted.make(entity.entityType),
+    entityId: Redacted.make(entity.entityId),
+  };
+
 const toDefinition = (news: PolicyProps) =>
   Effect.gen(function* () {
     if (news.templateId !== undefined && news.statement !== undefined) {
@@ -138,8 +146,8 @@ const toDefinition = (news: PolicyProps) =>
       return {
         templateLinked: {
           policyTemplateId: news.templateId,
-          principal: news.principal,
-          resource: news.resource,
+          principal: toWireEntity(news.principal),
+          resource: toWireEntity(news.resource),
         },
       } as const;
     }
@@ -149,7 +157,10 @@ const toDefinition = (news: PolicyProps) =>
       });
     }
     return {
-      static: { statement: news.statement, description: news.description },
+      static: {
+        statement: Redacted.make(news.statement),
+        description: redactOptional(news.description),
+      },
     } as const;
   });
 

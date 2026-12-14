@@ -4,18 +4,21 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 
 /**
- * Unwrap a Personalize `SensitiveString` (decoded as `Redacted`) to its plain
- * string value. `String(redacted)` would yield `"<redacted>"`, not the value.
- */
-export const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
-/**
- * Coerce a Personalize wire tag list (`{ tagKey, tagValue }[]`, values decode
- * as `Redacted`) into a plain `Record<string, string>`.
+ * Coerce a Personalize wire tag list (`{ tagKey, tagValue }[]`, both
+ * `Redacted` because the model marks tags sensitive) into a plain
+ * `Record<string, string>`.
  */
 export const toTagRecord = (tags: personalize.Tag[] | undefined): Record<string, string> =>
-  Object.fromEntries((tags ?? []).map((t) => [unredact(t.tagKey), unredact(t.tagValue)] as const));
+  Object.fromEntries(
+    (tags ?? []).map((t) => [Redacted.value(t.tagKey), Redacted.value(t.tagValue)] as const),
+  );
+
+/** A desired tag record as the Personalize wire tag list. */
+export const toWireTags = (tags: Record<string, string>): personalize.Tag[] =>
+  Object.entries(tags).map(([tagKey, tagValue]) => ({
+    tagKey: Redacted.make(tagKey),
+    tagValue: Redacted.make(tagValue),
+  }));
 
 /**
  * Read the observed tags of a Personalize resource by ARN. Tag reads are
@@ -41,12 +44,10 @@ export const syncPersonalizeTags = Effect.fn(function* (
   if (upsert.length > 0) {
     yield* personalize.tagResource({
       resourceArn: arn,
-      tags: upsert.map((t) => ({ tagKey: t.Key, tagValue: t.Value })),
+      tags: toWireTags(Object.fromEntries(upsert.map((t) => [t.Key, t.Value]))),
     });
   }
   if (removed.length > 0) {
-    // tagKeys decodes as SensitiveString — wrap in Redacted for the encoder
-    // (which unwraps back to the plain string on the wire).
     yield* personalize.untagResource({
       resourceArn: arn,
       tagKeys: removed.map((key) => Redacted.make(key)),

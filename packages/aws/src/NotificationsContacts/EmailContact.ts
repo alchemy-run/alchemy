@@ -116,10 +116,6 @@ export type EmailContactLookup =
  */
 export const EmailContact = Resource<EmailContact>("AWS.NotificationsContacts.EmailContact");
 
-/** Unwrap distilled `SensitiveString` values into plain strings. */
-const unwrapSensitive = (value: string | Redacted.Redacted<string>): string =>
-  typeof value === "string" ? value : Redacted.value(value);
-
 const readContactTags = Effect.fn(function* (arn: string) {
   return yield* contacts.listTagsForResource({ arn }).pipe(
     Effect.map((r) => (r.tags ?? {}) as Record<string, string>),
@@ -162,7 +158,7 @@ export const EmailContactProvider = () =>
       // reliable identity fallback when the ARN cache is missing.
       const findByAddress = Effect.fn(function* (emailAddress: string) {
         return yield* contacts.listEmailContacts.items({}).pipe(
-          Stream.filter((contact) => unwrapSensitive(contact.address) === emailAddress),
+          Stream.filter((contact) => Redacted.value(contact.address) === emailAddress),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
         );
@@ -177,8 +173,8 @@ export const EmailContactProvider = () =>
 
       const toAttrs = (live: contacts.EmailContact) => ({
         emailContactArn: live.arn,
-        name: unwrapSensitive(live.name),
-        emailAddress: unwrapSensitive(live.address),
+        name: Redacted.value(live.name),
+        emailAddress: Redacted.value(live.address),
         status: live.status,
       });
 
@@ -235,7 +231,7 @@ export const EmailContactProvider = () =>
           if (live === undefined) {
             const created = yield* contacts
               .createEmailContact({
-                name,
+                name: Redacted.make(name),
                 emailAddress: news.emailAddress,
                 tags: news.tags,
               })

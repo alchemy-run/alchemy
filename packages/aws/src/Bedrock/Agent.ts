@@ -9,6 +9,7 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import { toWireDays, toWireSeconds } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -474,7 +475,7 @@ export const AgentProvider = () =>
               bedrock.createAgent({
                 agentName: name,
                 foundationModel: news.foundationModel,
-                instruction: news.instruction,
+                instruction: Redacted.make(news.instruction),
                 description: news.description,
                 agentResourceRoleArn: roleArn,
                 idleSessionTTLInSeconds: toWireSeconds(news.idleSessionTTL),
@@ -493,7 +494,7 @@ export const AgentProvider = () =>
               agentId: agent.agentId,
               agentName: name,
               foundationModel: news.foundationModel,
-              instruction: news.instruction,
+              instruction: Redacted.make(news.instruction),
               description: news.description,
               agentResourceRoleArn: roleArn,
               idleSessionTTLInSeconds: toWireSeconds(news.idleSessionTTL),

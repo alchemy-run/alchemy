@@ -7,13 +7,14 @@ import { Resource } from "alchemy/Resource";
 import { hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
   readResourceTags,
   retryOrganizations,
-  unredact,
   updateResourceTags,
 } from "./common.ts";
 
@@ -229,8 +230,8 @@ export const AccountProvider = () =>
           if (!state) {
             const createResponse = yield* retryOrganizations(
               organizations.createAccount({
-                Email: news.email,
-                AccountName: news.name,
+                Email: Redacted.make(news.email),
+                AccountName: Redacted.make(news.name),
                 RoleName: news.roleName,
                 IamUserAccessToBilling: news.iamUserAccessToBilling,
               }),
@@ -266,7 +267,7 @@ export const AccountProvider = () =>
             yield* retryAccountManagement(
               accountManagement.putAccountName({
                 AccountId: state.accountId,
-                AccountName: news.name,
+                AccountName: Redacted.make(news.name),
               }),
             );
           }
@@ -381,8 +382,8 @@ const readAccountById = Effect.fn(function* (accountId: string) {
   return {
     accountId: described.Id,
     accountArn: described.Arn,
-    name: unredact(described.Name),
-    email: unredact(described.Email),
+    name: revealOptional(described.Name),
+    email: revealOptional(described.Email),
     parentId,
     status: described.Status,
     state: described.State,
@@ -398,7 +399,8 @@ const readAccountByNameOrEmail = Effect.fn(function* ({
 }: Pick<AccountProps, "name" | "email">) {
   const accounts = yield* listAccounts();
   const match = accounts.find(
-    (candidate) => unredact(candidate.Name) === name || unredact(candidate.Email) === email,
+    (candidate) =>
+      revealOptional(candidate.Name) === name || revealOptional(candidate.Email) === email,
   );
   return match?.Id ? yield* readAccountById(match.Id) : undefined;
 });

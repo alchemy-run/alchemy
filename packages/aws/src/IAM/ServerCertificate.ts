@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./common.ts";
 
@@ -215,10 +216,7 @@ export const ServerCertificateProvider = () =>
                 Path: news.path,
                 ServerCertificateName: name,
                 CertificateBody: news.certificateBody,
-                PrivateKey:
-                  typeof news.privateKey === "string"
-                    ? news.privateKey
-                    : Redacted.value(news.privateKey),
+                PrivateKey: asRedacted(news.privateKey),
                 CertificateChain: news.certificateChain,
                 Tags: createTagsList(desiredTags),
               })

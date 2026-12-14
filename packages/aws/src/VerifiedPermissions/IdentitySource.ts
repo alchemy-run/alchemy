@@ -5,13 +5,13 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
-const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-  v === undefined ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
+const revealAll = (vs: readonly Redacted.Redacted<string>[] | undefined) =>
+  vs?.map((v) => Redacted.value(v));
 
-const unwrapAll = (vs: readonly (string | Redacted.Redacted<string>)[] | undefined) =>
-  vs === undefined ? undefined : vs.map((v) => unwrap(v)!);
+const redactAll = (vs: readonly string[] | undefined) => vs?.map((v) => Redacted.make(v));
 
 /** Sorted copy, with empty/absent arrays collapsing to `undefined`. */
 const sortedOrUndefined = (vs: readonly string[] | undefined) =>
@@ -68,28 +68,31 @@ export interface OpenIdConnectConfiguration {
    * Which token type the identity source consumes — exactly one of
    * `accessTokenOnly` or `identityTokenOnly`.
    */
-  tokenSelection:
-    | {
-        /** Consume OIDC access tokens. */
-        accessTokenOnly: {
-          /** The claim to derive the principal entity ID from. @default "sub" */
-          principalIdClaim?: string;
-          /** The `aud` values to accept tokens for. */
-          audiences?: string[];
-        };
-        identityTokenOnly?: never;
-      }
-    | {
-        accessTokenOnly?: never;
-        /** Consume OIDC identity (ID) tokens. */
-        identityTokenOnly: {
-          /** The claim to derive the principal entity ID from. @default "sub" */
-          principalIdClaim?: string;
-          /** The client IDs (`aud`) to accept tokens for. */
-          clientIds?: string[];
-        };
-      };
+  tokenSelection: OpenIdConnectTokenSelection;
 }
+
+/** Which OIDC token type an identity source consumes. */
+export type OpenIdConnectTokenSelection =
+  | {
+      /** Consume OIDC access tokens. */
+      accessTokenOnly: {
+        /** The claim to derive the principal entity ID from. @default "sub" */
+        principalIdClaim?: string;
+        /** The `aud` values to accept tokens for. */
+        audiences?: string[];
+      };
+      identityTokenOnly?: never;
+    }
+  | {
+      accessTokenOnly?: never;
+      /** Consume OIDC identity (ID) tokens. */
+      identityTokenOnly: {
+        /** The claim to derive the principal entity ID from. @default "sub" */
+        principalIdClaim?: string;
+        /** The client IDs (`aud`) to accept tokens for. */
+        clientIds?: string[];
+      };
+    };
 
 /**
  * Exactly one of a Cognito user pool or an OIDC provider configuration.
@@ -197,25 +200,45 @@ export interface IdentitySourceLookup {
  */
 export const IdentitySource = Resource<IdentitySource>("AWS.VerifiedPermissions.IdentitySource");
 
+const toTokenSelection = (
+  selection: OpenIdConnectTokenSelection,
+): avp.OpenIdConnectTokenSelection =>
+  selection.accessTokenOnly !== undefined
+    ? {
+        accessTokenOnly: {
+          principalIdClaim: redactOptional(selection.accessTokenOnly.principalIdClaim),
+          audiences: selection.accessTokenOnly.audiences,
+        },
+      }
+    : {
+        identityTokenOnly: {
+          principalIdClaim: redactOptional(selection.identityTokenOnly.principalIdClaim),
+          clientIds: redactAll(selection.identityTokenOnly.clientIds),
+        },
+      };
+
 /** Desired props → the wire `Configuration` union. */
 const toConfiguration = (news: IdentitySourceProps): avp.Configuration =>
   news.cognito !== undefined
     ? {
         cognitoUserPoolConfiguration: {
           userPoolArn: news.cognito.userPoolArn,
-          clientIds: news.cognito.clientIds,
+          clientIds: redactAll(news.cognito.clientIds),
           groupConfiguration:
             news.cognito.groupEntityType === undefined
               ? undefined
-              : { groupEntityType: news.cognito.groupEntityType },
+              : { groupEntityType: Redacted.make(news.cognito.groupEntityType) },
         },
       }
     : {
         openIdConnectConfiguration: {
           issuer: news.openIdConnect.issuer,
-          entityIdPrefix: news.openIdConnect.entityIdPrefix,
-          groupConfiguration: news.openIdConnect.groupConfiguration,
-          tokenSelection: news.openIdConnect.tokenSelection,
+          entityIdPrefix: redactOptional(news.openIdConnect.entityIdPrefix),
+          groupConfiguration: news.openIdConnect.groupConfiguration && {
+            groupClaim: Redacted.make(news.openIdConnect.groupConfiguration.groupClaim),
+            groupEntityType: Redacted.make(news.openIdConnect.groupConfiguration.groupEntityType),
+          },
+          tokenSelection: toTokenSelection(news.openIdConnect.tokenSelection),
         },
       };
 
@@ -232,8 +255,8 @@ const toObservedConfiguration = (
     return {
       cognito: {
         userPoolArn: cognito.userPoolArn,
-        clientIds: unwrapAll(cognito.clientIds),
-        groupEntityType: unwrap(cognito.groupConfiguration?.groupEntityType),
+        clientIds: revealAll(cognito.clientIds),
+        groupEntityType: revealOptional(cognito.groupConfiguration?.groupEntityType),
       },
     };
   }
@@ -241,19 +264,21 @@ const toObservedConfiguration = (
   return {
     openIdConnect: {
       issuer: oidc.issuer,
-      entityIdPrefix: unwrap(oidc.entityIdPrefix),
+      entityIdPrefix: revealOptional(oidc.entityIdPrefix),
       groupConfiguration:
         oidc.groupConfiguration === undefined
           ? undefined
           : {
-              groupClaim: unwrap(oidc.groupConfiguration.groupClaim)!,
-              groupEntityType: unwrap(oidc.groupConfiguration.groupEntityType)!,
+              groupClaim: Redacted.value(oidc.groupConfiguration.groupClaim),
+              groupEntityType: Redacted.value(oidc.groupConfiguration.groupEntityType),
             },
       tokenSelection:
         oidc.tokenSelection.accessTokenOnly !== undefined
           ? {
               accessTokenOnly: {
-                principalIdClaim: unwrap(oidc.tokenSelection.accessTokenOnly.principalIdClaim),
+                principalIdClaim: revealOptional(
+                  oidc.tokenSelection.accessTokenOnly.principalIdClaim,
+                ),
                 audiences: oidc.tokenSelection.accessTokenOnly.audiences
                   ? [...oidc.tokenSelection.accessTokenOnly.audiences]
                   : undefined,
@@ -261,8 +286,10 @@ const toObservedConfiguration = (
             }
           : {
               identityTokenOnly: {
-                principalIdClaim: unwrap(oidc.tokenSelection.identityTokenOnly.principalIdClaim),
-                clientIds: unwrapAll(oidc.tokenSelection.identityTokenOnly.clientIds),
+                principalIdClaim: revealOptional(
+                  oidc.tokenSelection.identityTokenOnly.principalIdClaim,
+                ),
+                clientIds: revealAll(oidc.tokenSelection.identityTokenOnly.clientIds),
               },
             },
     },
@@ -376,7 +403,7 @@ export const IdentitySourceProvider = () =>
               .createIdentitySource({
                 policyStoreId: news.policyStoreId,
                 configuration: toConfiguration(news),
-                principalEntityType: news.principalEntityType,
+                principalEntityType: redactOptional(news.principalEntityType),
               })
               .pipe(
                 Effect.retry({
@@ -402,7 +429,7 @@ export const IdentitySourceProvider = () =>
           const observedConfiguration = toObservedConfiguration(existing.configuration);
           const observed =
             observedConfiguration === undefined ? undefined : normalize(observedConfiguration);
-          const observedPrincipalType = unwrap(existing.principalEntityType);
+          const observedPrincipalType = revealOptional(existing.principalEntityType);
           const principalDrift =
             news.principalEntityType !== undefined &&
             observedPrincipalType !== news.principalEntityType;
@@ -411,7 +438,7 @@ export const IdentitySourceProvider = () =>
               policyStoreId: news.policyStoreId,
               identitySourceId: existing.identitySourceId,
               updateConfiguration: toUpdateConfiguration(news),
-              principalEntityType: news.principalEntityType,
+              principalEntityType: redactOptional(news.principalEntityType),
             });
           }
 

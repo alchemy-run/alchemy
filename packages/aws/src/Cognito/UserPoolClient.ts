@@ -8,6 +8,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -235,9 +236,6 @@ export type UserPoolClientLookup =
  */
 export const UserPoolClient = Resource<UserPoolClient>("AWS.Cognito.UserPoolClient");
 
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined ? undefined : typeof value === "string" ? value : Redacted.value(value);
-
 /** The mutable desired state, in wire shape — used both as the update body
  * and (against the observed client) for drift detection. */
 const desiredConfig = (news: UserPoolClientProps) => ({
@@ -326,7 +324,7 @@ export const UserPoolClientProvider = () =>
         return yield* cip
           .describeUserPoolClient({
             UserPoolId: userPoolId,
-            ClientId: clientId,
+            ClientId: Redacted.make(clientId),
           })
           .pipe(
             Effect.map((r) => r.UserPoolClient),
@@ -349,13 +347,13 @@ export const UserPoolClientProvider = () =>
           .flatMap((page) => page.UserPoolClients ?? [])
           .find((client) => client.ClientName === clientName);
         if (match?.ClientId === undefined) return undefined;
-        return yield* describeClient(userPoolId, plain(match.ClientId)!);
+        return yield* describeClient(userPoolId, revealOptional(match.ClientId)!);
       });
 
       const attributesOf = (client: cip.UserPoolClientType) => {
-        const secret = plain(client.ClientSecret);
+        const secret = revealOptional(client.ClientSecret);
         return {
-          clientId: plain(client.ClientId)!,
+          clientId: revealOptional(client.ClientId)!,
           clientSecret: secret === undefined ? undefined : Redacted.make(secret),
           clientName: client.ClientName!,
           userPoolId: client.UserPoolId!,
@@ -436,7 +434,7 @@ export const UserPoolClientProvider = () =>
             observed = yield* cip
               .updateUserPoolClient({
                 UserPoolId: userPoolId,
-                ClientId: plain(observed.ClientId)!,
+                ClientId: observed.ClientId!,
                 ClientName: clientName,
                 ...desiredConfig(news),
               })
@@ -452,7 +450,7 @@ export const UserPoolClientProvider = () =>
           yield* cip
             .deleteUserPoolClient({
               UserPoolId: output.userPoolId,
-              ClientId: output.clientId,
+              ClientId: Redacted.make(output.clientId),
             })
             .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
         }),

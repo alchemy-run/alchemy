@@ -11,6 +11,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { asRedacted } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
   inFleetWiseRegion,
@@ -148,7 +149,7 @@ const toWireCollectionScheme = (scheme: CollectionScheme): iotfleetwise.Collecti
       }
     : {
         conditionBasedCollectionScheme: {
-          expression: scheme.conditionBasedCollectionScheme.expression,
+          expression: asRedacted(scheme.conditionBasedCollectionScheme.expression),
           minimumTriggerIntervalMs: toWireMillis(
             scheme.conditionBasedCollectionScheme.minimumTriggerInterval,
           ),
@@ -183,7 +184,7 @@ const toWireSignalsToFetch = (
           }
         : { conditionBased: signal.signalFetchConfig.conditionBased },
     conditionLanguageVersion: signal.conditionLanguageVersion,
-    actions: signal.actions,
+    actions: signal.actions.map(asRedacted),
   }));
 
 export interface CampaignProps {

@@ -7,8 +7,9 @@ import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as EffectStream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class ControlUnexpectedResponse extends Data.TaggedError("ControlUnexpectedResponse")<{
   readonly message: string;
@@ -301,11 +302,14 @@ export const ControlProvider = () =>
           if (control === undefined) {
             const created = yield* auditmanager.createControl({
               name,
-              description: news.description,
-              testingInformation: news.testingInformation,
-              actionPlanTitle: news.actionPlanTitle,
-              actionPlanInstructions: news.actionPlanInstructions,
-              controlMappingSources: news.controlMappingSources,
+              description: redactOptional(news.description),
+              testingInformation: redactOptional(news.testingInformation),
+              actionPlanTitle: redactOptional(news.actionPlanTitle),
+              actionPlanInstructions: redactOptional(news.actionPlanInstructions),
+              controlMappingSources: news.controlMappingSources.map((source) => ({
+                ...source,
+                troubleshootingText: redactOptional(source.troubleshootingText),
+              })),
               tags: desiredTags,
             });
             control = created.control;
@@ -321,16 +325,17 @@ export const ControlProvider = () =>
           const observedSources = (control.controlMappingSources ?? []).map((source) =>
             projectSource({
               ...source,
-              troubleshootingText: unredact(source.troubleshootingText),
+              troubleshootingText: revealOptional(source.troubleshootingText),
             }),
           );
           const desiredSources = news.controlMappingSources.map(projectSource);
           const drifted =
             (control.name ?? "") !== name ||
-            (unredact(control.description) ?? "") !== (news.description ?? "") ||
-            (unredact(control.testingInformation) ?? "") !== (news.testingInformation ?? "") ||
-            (unredact(control.actionPlanTitle) ?? "") !== (news.actionPlanTitle ?? "") ||
-            (unredact(control.actionPlanInstructions) ?? "") !==
+            (revealOptional(control.description) ?? "") !== (news.description ?? "") ||
+            (revealOptional(control.testingInformation) ?? "") !==
+              (news.testingInformation ?? "") ||
+            (revealOptional(control.actionPlanTitle) ?? "") !== (news.actionPlanTitle ?? "") ||
+            (revealOptional(control.actionPlanInstructions) ?? "") !==
               (news.actionPlanInstructions ?? "") ||
             JSON.stringify(observedSources) !== JSON.stringify(desiredSources);
           if (drifted) {
@@ -345,12 +350,13 @@ export const ControlProvider = () =>
             const updated = yield* auditmanager.updateControl({
               controlId: control.id ?? "",
               name,
-              description: news.description,
-              testingInformation: news.testingInformation,
-              actionPlanTitle: news.actionPlanTitle,
-              actionPlanInstructions: news.actionPlanInstructions,
+              description: redactOptional(news.description),
+              testingInformation: redactOptional(news.testingInformation),
+              actionPlanTitle: redactOptional(news.actionPlanTitle),
+              actionPlanInstructions: redactOptional(news.actionPlanInstructions),
               controlMappingSources: news.controlMappingSources.map((source) => ({
                 ...source,
+                troubleshootingText: redactOptional(source.troubleshootingText),
                 sourceId: observedByName.get(source.sourceName),
               })),
             });

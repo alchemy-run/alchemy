@@ -9,9 +9,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  asPlain,
   deadlineArnOf,
   fetchDeadlineTags,
   reapDeadlineLogGroups,
@@ -322,7 +322,7 @@ export const QueueProvider = () =>
               deadline.createQueue({
                 farmId,
                 displayName,
-                description: news.description,
+                description: redactOptional(news.description),
                 defaultBudgetAction: news.defaultBudgetAction,
                 jobAttachmentSettings: news.jobAttachmentSettings,
                 roleArn: news.roleArn,
@@ -355,7 +355,7 @@ export const QueueProvider = () =>
           const needsUpdate =
             displayName !== described.displayName ||
             (news.description !== undefined &&
-              news.description !== (asPlain(described.description) ?? "")) ||
+              news.description !== (revealOptional(described.description) ?? "")) ||
             (news.defaultBudgetAction !== undefined &&
               news.defaultBudgetAction !== described.defaultBudgetAction) ||
             (news.roleArn !== undefined && news.roleArn !== described.roleArn) ||
@@ -372,7 +372,7 @@ export const QueueProvider = () =>
                 farmId,
                 queueId: state.attrs.queueId,
                 displayName,
-                description: news.description,
+                description: redactOptional(news.description),
                 defaultBudgetAction: news.defaultBudgetAction,
                 jobAttachmentSettings: news.jobAttachmentSettings,
                 roleArn: news.roleArn,

@@ -8,9 +8,9 @@ import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { revealValues } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import type { Function } from "./Function.ts";
 
@@ -238,12 +238,7 @@ export const VersionProvider = () =>
             }
           : undefined,
         deadLetterConfig: configuration.DeadLetterConfig,
-        environment: Object.fromEntries(
-          Object.entries(configuration.Environment?.Variables ?? {}).map(([key, value]) => [
-            key,
-            Redacted.isRedacted(value) ? Redacted.value(value) : value,
-          ]),
-        ),
+        environment: revealValues(configuration.Environment?.Variables) ?? {},
         kmsKeyArn: configuration.KMSKeyArn,
         tracingConfig: configuration.TracingConfig,
         layers: configuration.Layers?.map((layer) => layer.Arn),

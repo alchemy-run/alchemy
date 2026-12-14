@@ -9,13 +9,13 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
   readAgentCoreTags,
   retryWhileConflict,
   syncAgentCoreTags,
-  unredact,
 } from "./internal.ts";
 
 /**
@@ -313,7 +313,7 @@ export const MemoryProvider = () =>
             const created = yield* control
               .createMemory({
                 name,
-                description: props.description,
+                description: redactOptional(props.description),
                 eventExpiryDuration,
                 encryptionKeyArn: props.encryptionKeyArn,
                 memoryExecutionRoleArn: props.memoryExecutionRoleArn,
@@ -342,15 +342,15 @@ export const MemoryProvider = () =>
 
           // 3. SYNC — converge mutable settings from OBSERVED state.
           const drifted =
-            (unredact(memory.description) ?? undefined) !==
-              (props.description ?? unredact(memory.description)) ||
+            (revealOptional(memory.description) ?? undefined) !==
+              (props.description ?? revealOptional(memory.description)) ||
             memory.eventExpiryDuration !== eventExpiryDuration ||
             (memory.memoryExecutionRoleArn ?? undefined) !==
               (props.memoryExecutionRoleArn ?? memory.memoryExecutionRoleArn);
           if (drifted) {
             yield* control.updateMemory({
               memoryId: memory.id,
-              description: props.description,
+              description: redactOptional(props.description),
               eventExpiryDuration,
               memoryExecutionRoleArn: props.memoryExecutionRoleArn,
             });

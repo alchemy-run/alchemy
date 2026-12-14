@@ -93,7 +93,7 @@ test.provider(
       const result = yield* sfn
         .startSyncExecution({
           stateMachineArn: outputs.machine.stateMachineArn,
-          input: JSON.stringify({ value: 6, items: [1, 2, 3] }),
+          input: Redacted.make(JSON.stringify({ value: 6, items: [1, 2, 3] })),
         })
         .pipe(
           Effect.flatMap((execution) =>
@@ -124,7 +124,7 @@ test.provider(
       const small = yield* sfn
         .startSyncExecution({
           stateMachineArn: outputs.machine.stateMachineArn,
-          input: JSON.stringify({ value: 2, items: [] }),
+          input: Redacted.make(JSON.stringify({ value: 2, items: [] })),
         })
         .pipe(
           Effect.flatMap((execution) =>

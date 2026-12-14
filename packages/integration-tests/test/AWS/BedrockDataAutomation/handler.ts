@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -216,7 +217,9 @@ export default BdaTestFunction.make(
                   {
                     vocabulary: {
                       language: "EN",
-                      phrases: [{ text: "Alchemy", displayAsText: "Alchemy" }],
+                      phrases: [
+                        { text: Redacted.make("Alchemy"), displayAsText: Redacted.make("Alchemy") },
+                      ],
                     },
                   },
                 ],

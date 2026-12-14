@@ -13,12 +13,12 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
 import { durationToDays } from "../IAM/common.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import { dnsSuffixOf, type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
@@ -2243,7 +2243,9 @@ const desiredEncryptionRule = (encryption?: BucketEncryption): s3.ServerSideEncr
   return {
     ApplyServerSideEncryptionByDefault: {
       SSEAlgorithm: algorithm,
-      KMSMasterKeyID: algorithm === "AES256" ? undefined : encryption?.kmsMasterKeyId,
+      KMSMasterKeyID: redactOptional(
+        algorithm === "AES256" ? undefined : encryption?.kmsMasterKeyId,
+      ),
     },
     BucketKeyEnabled: encryption?.bucketKeyEnabled ?? false,
     BlockedEncryptionTypes: {
@@ -2264,7 +2266,7 @@ export const objectEncryption = (
     ? { ServerSideEncryption: "AES256" }
     : {
         ServerSideEncryption: encryption.sseAlgorithm,
-        SSEKMSKeyId: encryption.kmsMasterKeyId,
+        SSEKMSKeyId: redactOptional(encryption.kmsMasterKeyId),
         BucketKeyEnabled: encryption.bucketKeyEnabled ?? false,
       };
 
@@ -2273,7 +2275,7 @@ const projectEncryption = (rule: s3.ServerSideEncryptionRule | undefined) => {
   const key = rule?.ApplyServerSideEncryptionByDefault?.KMSMasterKeyID;
   return {
     sseAlgorithm: rule?.ApplyServerSideEncryptionByDefault?.SSEAlgorithm,
-    kmsMasterKeyId: (Redacted.isRedacted(key) ? Redacted.value(key) : key) ?? undefined,
+    kmsMasterKeyId: revealOptional(key),
     bucketKeyEnabled: rule?.BucketKeyEnabled ?? false,
     blockedEncryptionTypes: [
       ...new Set(

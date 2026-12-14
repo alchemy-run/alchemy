@@ -49,7 +49,7 @@ describe.sequential(
 
           const restore = Effect.gen(function* () {
             if (originalName !== undefined) {
-              yield* account.putAccountName({ AccountName: originalName });
+              yield* account.putAccountName({ AccountName: Redacted.make(originalName) });
             }
           });
 

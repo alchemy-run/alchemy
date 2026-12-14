@@ -9,8 +9,9 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord, unwrapSensitive } from "./internal.ts";
+import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
 
 export class ManagedThingUnexpectedResponse extends Data.TaggedError(
   "ManagedThingUnexpectedResponse",
@@ -228,11 +229,11 @@ export const ManagedThingProvider = () =>
               AuthenticationMaterialType: news.authenticationMaterialType,
               Name: name,
               CredentialLockerId: news.credentialLockerId,
-              Owner: news.owner,
-              SerialNumber: news.serialNumber,
-              Brand: news.brand,
-              Model: news.model,
-              Classification: news.classification,
+              Owner: redactOptional(news.owner),
+              SerialNumber: redactOptional(news.serialNumber),
+              Brand: redactOptional(news.brand),
+              Model: redactOptional(news.model),
+              Classification: redactOptional(news.classification),
               CapabilityReport: news.capabilityReport,
               MetaData: news.metaData,
               Tags: desiredTags,
@@ -253,11 +254,11 @@ export const ManagedThingProvider = () =>
             const observed = {
               name: thing.Name,
               credentialLockerId: thing.CredentialLockerId,
-              owner: unwrapSensitive(thing.Owner),
-              serialNumber: unwrapSensitive(thing.SerialNumber),
-              brand: unwrapSensitive(thing.Brand),
-              model: unwrapSensitive(thing.Model),
-              classification: unwrapSensitive(thing.Classification),
+              owner: revealOptional(thing.Owner),
+              serialNumber: revealOptional(thing.SerialNumber),
+              brand: revealOptional(thing.Brand),
+              model: revealOptional(thing.Model),
+              classification: revealOptional(thing.Classification),
             };
             const desired = {
               name,
@@ -276,11 +277,11 @@ export const ManagedThingProvider = () =>
                 Identifier: thing.Id,
                 Name: name,
                 CredentialLockerId: news.credentialLockerId,
-                Owner: news.owner,
-                SerialNumber: news.serialNumber,
-                Brand: news.brand,
-                Model: news.model,
-                Classification: news.classification,
+                Owner: redactOptional(news.owner),
+                SerialNumber: redactOptional(news.serialNumber),
+                Brand: redactOptional(news.brand),
+                Model: redactOptional(news.model),
+                Classification: redactOptional(news.classification),
                 MetaData: news.metaData,
               });
               thing = yield* observeById(thing.Id);

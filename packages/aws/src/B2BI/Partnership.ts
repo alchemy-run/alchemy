@@ -5,7 +5,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { readB2biTags, syncB2biTags } from "./internal.ts";
 
@@ -187,8 +189,8 @@ export const PartnershipProvider = () =>
             const created = yield* b2bi.createPartnership({
               profileId: news.profileId,
               name: news.name,
-              email: news.email,
-              phone: news.phone,
+              email: Redacted.make(news.email),
+              phone: redactOptional(news.phone),
               capabilities: news.capabilities ?? [],
               capabilityOptions: news.capabilityOptions,
             });

@@ -245,7 +245,7 @@ const toDefinition = (d: BudgetActionDefinition): budgets.Definition => ({
 const toSubscribers = (subscribers: BudgetSubscriber[]): budgets.Subscriber[] =>
   subscribers.map((s) => ({
     SubscriptionType: s.subscriptionType,
-    Address: s.address,
+    Address: Redacted.make(s.address),
   }));
 
 /** The updatable slice of an action, in a canonical shape for comparison. */
@@ -281,12 +281,7 @@ const updatableSlice = (a: {
     // come back Redacted; unwrap so the observed-vs-desired comparison does
     // not see `<redacted>` and issue a dirty update on every reconcile.
     Subscribers: [...a.Subscribers]
-      .map(
-        (s) =>
-          `${s.SubscriptionType}:${
-            Redacted.isRedacted(s.Address) ? Redacted.value(s.Address) : s.Address
-          }`,
-      )
+      .map((s) => `${s.SubscriptionType}:${Redacted.value(s.Address)}`)
       .sort(),
   });
 

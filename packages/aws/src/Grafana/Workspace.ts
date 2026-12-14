@@ -9,9 +9,10 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
-import { syncGrafanaTags, toTagRecord, unredact } from "./internal.ts";
+import { syncGrafanaTags, toTagRecord } from "./internal.ts";
 
 export class GrafanaWorkspaceNotReady extends Data.TaggedError("GrafanaWorkspaceNotReady")<{
   readonly message: string;
@@ -224,9 +225,9 @@ export const WorkspaceProvider = () =>
               accountAccessType: news!.accountAccessType ?? "CURRENT_ACCOUNT",
               permissionType: news!.permissionType ?? "SERVICE_MANAGED",
               authenticationProviders: news!.authenticationProviders,
-              workspaceName: news!.name,
-              workspaceDescription: news!.description,
-              workspaceRoleArn: news!.workspaceRoleArn,
+              workspaceName: redactOptional(news!.name),
+              workspaceDescription: redactOptional(news!.description),
+              workspaceRoleArn: redactOptional(news!.workspaceRoleArn),
               workspaceDataSources: news!.dataSources,
               grafanaVersion: news!.grafanaVersion,
               tags: desiredTags,
@@ -235,17 +236,17 @@ export const WorkspaceProvider = () =>
           } else {
             // 3. Sync mutable settings via updateWorkspace when drifted.
             const drifted =
-              (news!.name ?? undefined) !== unredact(ws.name) ||
-              (news!.description ?? undefined) !== unredact(ws.description) ||
+              (news!.name ?? undefined) !== revealOptional(ws.name) ||
+              (news!.description ?? undefined) !== revealOptional(ws.description) ||
               JSON.stringify([...(news!.dataSources ?? [])].sort()) !==
                 JSON.stringify([...(ws.dataSources ?? [])].sort());
             if (drifted) {
               yield* grafana.updateWorkspace({
                 workspaceId: ws.id,
-                workspaceName: news!.name,
-                workspaceDescription: news!.description,
+                workspaceName: redactOptional(news!.name),
+                workspaceDescription: redactOptional(news!.description),
                 workspaceDataSources: news!.dataSources,
-                workspaceRoleArn: news!.workspaceRoleArn,
+                workspaceRoleArn: redactOptional(news!.workspaceRoleArn),
               });
               ws = yield* waitActive(ws.id);
             }

@@ -84,7 +84,7 @@ export default KMSTestFunction.make(
             context?: Record<string, string>;
           };
           const result = yield* encrypt({
-            Plaintext: yield* fromBase64(body.plaintextBase64),
+            Plaintext: Redacted.make(yield* fromBase64(body.plaintextBase64)),
             EncryptionContext: body.context,
           });
           return yield* HttpServerResponse.json({
@@ -214,7 +214,7 @@ export default KMSTestFunction.make(
         if (request.method === "POST" && pathname === "/mac") {
           const body = (yield* request.json) as { messageBase64: string };
           const result = yield* generateMac({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             MacAlgorithm: "HMAC_SHA_256",
           });
           return yield* HttpServerResponse.json({
@@ -229,7 +229,7 @@ export default KMSTestFunction.make(
             macBase64: string;
           };
           const result = yield* verifyMac({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             Mac: yield* fromBase64(body.macBase64),
             MacAlgorithm: "HMAC_SHA_256",
           }).pipe(
@@ -250,7 +250,7 @@ export default KMSTestFunction.make(
         if (request.method === "POST" && pathname === "/sign") {
           const body = (yield* request.json) as { messageBase64: string };
           const result = yield* sign({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             SigningAlgorithm: "ECDSA_SHA_256",
           });
           return yield* HttpServerResponse.json({
@@ -265,7 +265,7 @@ export default KMSTestFunction.make(
             signatureBase64: string;
           };
           const result = yield* verify({
-            Message: yield* fromBase64(body.messageBase64),
+            Message: Redacted.make(yield* fromBase64(body.messageBase64)),
             Signature: yield* fromBase64(body.signatureBase64),
             SigningAlgorithm: "ECDSA_SHA_256",
           }).pipe(

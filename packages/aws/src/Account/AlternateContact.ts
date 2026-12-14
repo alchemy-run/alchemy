@@ -3,8 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { unwrapSensitive as unwrap } from "./internal.ts";
 
 /**
  * The category of alternate contact. Each account has at most one contact of
@@ -123,19 +124,19 @@ export const AlternateContactProvider = () =>
           if (!contact) return undefined;
           return {
             alternateContactType: type,
-            name: unwrap(contact.Name) ?? output?.name ?? "",
-            title: unwrap(contact.Title) ?? output?.title ?? "",
-            emailAddress: unwrap(contact.EmailAddress) ?? output?.emailAddress ?? "",
-            phoneNumber: unwrap(contact.PhoneNumber) ?? output?.phoneNumber ?? "",
+            name: revealOptional(contact.Name) ?? output?.name ?? "",
+            title: revealOptional(contact.Title) ?? output?.title ?? "",
+            emailAddress: revealOptional(contact.EmailAddress) ?? output?.emailAddress ?? "",
+            phoneNumber: revealOptional(contact.PhoneNumber) ?? output?.phoneNumber ?? "",
           };
         }),
         reconcile: Effect.fn(function* ({ news, session }) {
           yield* account.putAlternateContact({
             AlternateContactType: news.alternateContactType,
-            Name: news.name,
-            Title: news.title,
-            EmailAddress: news.emailAddress,
-            PhoneNumber: news.phoneNumber,
+            Name: Redacted.make(news.name),
+            Title: Redacted.make(news.title),
+            EmailAddress: Redacted.make(news.emailAddress),
+            PhoneNumber: Redacted.make(news.phoneNumber),
             AccountId: news.accountId,
           });
           yield* session.note(`${news.alternateContactType}:${news.emailAddress}`);
@@ -159,10 +160,10 @@ export const AlternateContactProvider = () =>
                     contact
                       ? {
                           alternateContactType: type,
-                          name: unwrap(contact.Name) ?? "",
-                          title: unwrap(contact.Title) ?? "",
-                          emailAddress: unwrap(contact.EmailAddress) ?? "",
-                          phoneNumber: unwrap(contact.PhoneNumber) ?? "",
+                          name: revealOptional(contact.Name) ?? "",
+                          title: revealOptional(contact.Title) ?? "",
+                          emailAddress: revealOptional(contact.EmailAddress) ?? "",
+                          phoneNumber: revealOptional(contact.PhoneNumber) ?? "",
                         }
                       : undefined,
                   ),

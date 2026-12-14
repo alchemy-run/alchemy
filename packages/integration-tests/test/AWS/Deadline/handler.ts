@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import path from "pathe";
 
@@ -127,7 +128,7 @@ export default DeadlineTestFunction.make(
             // CreateJob idempotent if AWS accepted the first request but the
             // Lambda response was lost.
             clientToken: "alchemy-deadline-bindings-job",
-            template: JOB_TEMPLATE,
+            template: Redacted.make(JOB_TEMPLATE),
             templateType: "JSON",
             priority: 50,
           });

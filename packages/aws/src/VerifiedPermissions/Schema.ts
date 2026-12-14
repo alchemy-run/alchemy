@@ -3,6 +3,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 
 export interface SchemaProps {
@@ -107,7 +108,7 @@ export const SchemaProvider = () =>
           // PutSchema is a full upsert — idempotent for both create and update
           yield* avp.putSchema({
             policyStoreId: news.policyStoreId,
-            definition: { cedarJson: news.cedarJson },
+            definition: { cedarJson: Redacted.make(news.cedarJson) },
           });
           yield* session.note(news.policyStoreId);
           return { policyStoreId: news.policyStoreId };

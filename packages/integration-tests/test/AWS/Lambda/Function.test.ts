@@ -885,7 +885,10 @@ test.provider(
       yield* Lambda.updateFunctionConfiguration({
         FunctionName: fn.functionName,
         Environment: {
-          Variables: { ...deployed.Environment?.Variables, DRIFT_MARKER: "out-of-band" },
+          Variables: {
+            ...deployed.Environment?.Variables,
+            DRIFT_MARKER: Redacted.make("out-of-band"),
+          },
         },
         TracingConfig: { Mode: "Active" },
       }).pipe(
@@ -898,7 +901,7 @@ test.provider(
       yield* settled;
       yield* Lambda.updateFunctionCode({
         FunctionName: fn.functionName,
-        ZipFile: yield* zipCode("export const handler = async () => 'replaced';"),
+        ZipFile: Redacted.make(yield* zipCode("export const handler = async () => 'replaced';")),
       }).pipe(
         Effect.retry({
           while: (e) => e._tag === "ResourceConflictException",

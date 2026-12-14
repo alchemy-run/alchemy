@@ -113,10 +113,10 @@ export default IdentityCenterBindingsFunction.make(
     const ensureTestUser = Effect.gen(function* () {
       const created = yield* Effect.result(
         createUser({
-          UserName: TEST_USER_NAME,
-          DisplayName: "Alchemy Bindings Test User",
-          Name: { GivenName: "Alchemy", FamilyName: "Test" },
-          Emails: [{ Value: "alchemy-idc-test@example.com", Primary: true }],
+          UserName: Redacted.make(TEST_USER_NAME),
+          DisplayName: Redacted.make("Alchemy Bindings Test User"),
+          Name: { GivenName: Redacted.make("Alchemy"), FamilyName: Redacted.make("Test") },
+          Emails: [{ Value: Redacted.make("alchemy-idc-test@example.com"), Primary: true }],
         }),
       );
       if (Result.isSuccess(created) && created.success.UserId) {

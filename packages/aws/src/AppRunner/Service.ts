@@ -23,7 +23,6 @@ import * as Data from "effect/Data";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type * as rolldown from "rolldown";
@@ -32,6 +31,12 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import {
+  redactOptional,
+  redactValues,
+  revealOptional,
+  revealValues,
+} from "../internal/Sensitive.ts";
 import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
@@ -576,20 +581,6 @@ const normalizeMemory = (memory: string): string =>
     "12 GB": "12288",
   })[memory] ?? memory;
 
-/** Unwrap distilled's sensitive-string decoding to a plain value. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
-const plainRecord = (
-  record: { [key: string]: string | Redacted.Redacted<string> | undefined } | undefined,
-): Record<string, string> =>
-  Object.fromEntries(
-    Object.entries(record ?? {}).flatMap(([key, value]) => {
-      const v = plain(value);
-      return v === undefined ? [] : [[key, v]];
-    }),
-  );
-
 const sameRecord = (a: Record<string, string>, b: Record<string, string>): boolean => {
   const aKeys = Object.keys(a).sort();
   const bKeys = Object.keys(b).sort();
@@ -607,9 +598,9 @@ const toWireSource = (props: ResolvedServiceProps): apprunner.SourceConfiguratio
     ImageRepositoryType: props.imageRepository.imageRepositoryType,
     ImageConfiguration: {
       Port: props.imageRepository.port,
-      StartCommand: props.imageRepository.startCommand,
-      RuntimeEnvironmentVariables: props.imageRepository.runtimeEnvironmentVariables,
-      RuntimeEnvironmentSecrets: props.imageRepository.runtimeEnvironmentSecrets,
+      StartCommand: redactOptional(props.imageRepository.startCommand),
+      RuntimeEnvironmentVariables: redactValues(props.imageRepository.runtimeEnvironmentVariables),
+      RuntimeEnvironmentSecrets: redactValues(props.imageRepository.runtimeEnvironmentSecrets),
     },
   },
   AutoDeploymentsEnabled: props.autoDeploymentsEnabled,
@@ -690,15 +681,16 @@ const sourceDrifted = (
     image?.ImageIdentifier !== desired.imageIdentifier ||
     image?.ImageRepositoryType !== desired.imageRepositoryType ||
     (desired.port !== undefined && config?.Port !== desired.port) ||
-    (desired.startCommand !== undefined && plain(config?.StartCommand) !== desired.startCommand) ||
+    (desired.startCommand !== undefined &&
+      revealOptional(config?.StartCommand) !== desired.startCommand) ||
     (desired.runtimeEnvironmentVariables !== undefined &&
       !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentVariables),
+        revealValues(config?.RuntimeEnvironmentVariables) ?? {},
         desired.runtimeEnvironmentVariables,
       )) ||
     (desired.runtimeEnvironmentSecrets !== undefined &&
       !sameRecord(
-        plainRecord(config?.RuntimeEnvironmentSecrets),
+        revealValues(config?.RuntimeEnvironmentSecrets) ?? {},
         desired.runtimeEnvironmentSecrets,
       )) ||
     (news.autoDeploymentsEnabled !== undefined &&

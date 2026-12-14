@@ -10,6 +10,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 const { test } = Test.make({ providers: AWS.providers() });
@@ -71,7 +72,7 @@ test.provider(
       // provided default values (no console step required)
       const byClient = yield* cip.describeManagedLoginBrandingByClient({
         UserPoolId: created.pool.userPoolId,
-        ClientId: created.clientA.clientId,
+        ClientId: Redacted.make(created.clientA.clientId),
       });
       expect(byClient.ManagedLoginBranding?.ManagedLoginBrandingId).toBe(
         created.branding.managedLoginBrandingId,
@@ -108,7 +109,7 @@ test.provider(
       );
       const replacedByClient = yield* cip.describeManagedLoginBrandingByClient({
         UserPoolId: created.pool.userPoolId,
-        ClientId: created.clientB.clientId,
+        ClientId: Redacted.make(created.clientB.clientId),
       });
       expect(replacedByClient.ManagedLoginBranding?.ManagedLoginBrandingId).toBe(
         replaced.branding.managedLoginBrandingId,

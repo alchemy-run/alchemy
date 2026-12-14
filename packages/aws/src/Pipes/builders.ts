@@ -2,8 +2,10 @@ import type * as pipes from "@distilled.cloud/aws/pipes";
 import { toWireSeconds } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Table } from "../DynamoDB/Table.ts";
 import * as IAM from "../IAM/index.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Stream } from "../Kinesis/Stream.ts";
 import type { Function } from "../Lambda/Function.ts";
 import type { Queue } from "../SQS/Queue.ts";
@@ -160,7 +162,7 @@ const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
       ],
       fn.functionArn,
       {
-        InputTemplate: options.inputTemplate,
+        InputTemplate: redactOptional(options.inputTemplate),
         LambdaFunctionParameters: options.invocationType
           ? { InvocationType: options.invocationType }
           : undefined,
@@ -181,12 +183,12 @@ const makePipeBuilder = (state: PipeBuilderState): PipeBuilder => ({
       ],
       queue.queueArn,
       {
-        InputTemplate: options.inputTemplate,
+        InputTemplate: redactOptional(options.inputTemplate),
         SqsQueueParameters:
           options.messageGroupId !== undefined || options.messageDeduplicationId !== undefined
             ? {
-                MessageGroupId: options.messageGroupId,
-                MessageDeduplicationId: options.messageDeduplicationId,
+                MessageGroupId: redactOptional(options.messageGroupId),
+                MessageDeduplicationId: redactOptional(options.messageDeduplicationId),
               }
             : undefined,
       },
@@ -206,7 +208,11 @@ const sourceSpec = (state: PipeBuilderState): SourceSpec => {
   const maximumBatchingWindowInSeconds = toWireSeconds(options.maximumBatchingWindow);
   const filterCriteria: Pick<pipes.PipeSourceParameters, "FilterCriteria"> =
     filters.length > 0
-      ? { FilterCriteria: { Filters: filters.map((Pattern) => ({ Pattern })) } }
+      ? {
+          FilterCriteria: {
+            Filters: filters.map((pattern) => ({ Pattern: Redacted.make(pattern) })),
+          },
+        }
       : {};
   switch (source.Type) {
     case "AWS.SQS.Queue":

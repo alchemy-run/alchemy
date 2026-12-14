@@ -7,9 +7,11 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { syncManagedIntegrationsTags, toTagRecord, unwrapSensitive } from "./internal.ts";
+import { syncManagedIntegrationsTags, toTagRecord } from "./internal.ts";
 
 export class CredentialLockerUnexpectedResponse extends Data.TaggedError(
   "CredentialLockerUnexpectedResponse",
@@ -101,7 +103,7 @@ export const CredentialLockerProvider = () =>
       // the first match.
       const findByName = Effect.fn(function* (name: string) {
         const summary = yield* mi.listCredentialLockers.items({}).pipe(
-          Stream.filter((item) => unwrapSensitive(item.Name) === name),
+          Stream.filter((item) => revealOptional(item.Name) === name),
           Stream.take(1),
           Stream.runCollect,
           Effect.map((chunk) => Array.from(chunk)[0]),
@@ -111,7 +113,7 @@ export const CredentialLockerProvider = () =>
       });
 
       const toAttributes = Effect.fn(function* (locker: mi.GetCredentialLockerResponse) {
-        const name = unwrapSensitive(locker.Name);
+        const name = revealOptional(locker.Name);
         if (locker.Id === undefined || locker.Arn === undefined || name === undefined) {
           return yield* new CredentialLockerUnexpectedResponse({
             message: "credential locker response is missing Id, Arn, or Name",
@@ -157,7 +159,7 @@ export const CredentialLockerProvider = () =>
           // to race against; creation is idempotent via ClientToken).
           if (locker === undefined) {
             const created = yield* mi.createCredentialLocker({
-              Name: name,
+              Name: Redacted.make(name),
               Tags: desiredTags,
             });
             if (created.Id === undefined) {

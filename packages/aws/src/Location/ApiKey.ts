@@ -174,16 +174,10 @@ const createKeyName = (id: string, props: { keyName?: string | undefined }) =>
     return yield* createPhysicalName({ id, maxLength: 100 });
   });
 
-const unredact = (value: string | Redacted.Redacted<string>): string =>
-  Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const toRestrictions = (restrictions: location.ApiKeyRestrictions): ApiKeyRestrictions => ({
   allowActions: [...restrictions.AllowActions],
   allowResources: [...restrictions.AllowResources],
-  allowReferers:
-    restrictions.AllowReferers === undefined
-      ? undefined
-      : (restrictions.AllowReferers as (string | Redacted.Redacted<string>)[]).map(unredact),
+  allowReferers: restrictions.AllowReferers?.map((referer) => Redacted.value(referer)),
 });
 
 /** Order-insensitive structural comparison of key restrictions. */
@@ -205,7 +199,7 @@ const readKey = Effect.fn(function* (keyName: string) {
   return {
     keyName: found.KeyName,
     keyArn: found.KeyArn,
-    key: Redacted.make(unredact(found.Key)),
+    key: found.Key,
     restrictions: toRestrictions(found.Restrictions),
     expireTime: found.ExpireTime ? found.ExpireTime.toISOString() : undefined,
     description: found.Description ? found.Description : undefined,
@@ -260,7 +254,9 @@ export const ApiKeyProvider = () =>
           const desiredRestrictions: location.ApiKeyRestrictions = {
             AllowActions: news.restrictions.allowActions,
             AllowResources: news.restrictions.allowResources,
-            AllowReferers: news.restrictions.allowReferers,
+            AllowReferers: news.restrictions.allowReferers?.map((referer) =>
+              Redacted.make(referer),
+            ),
           };
 
           let state = yield* readKey(keyName);

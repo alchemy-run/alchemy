@@ -4,10 +4,8 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-
-const unwrap = (v: string | Redacted.Redacted<string> | undefined) =>
-  v === undefined ? undefined : Redacted.isRedacted(v) ? Redacted.value(v) : v;
 
 export interface PolicyTemplateProps {
   /**
@@ -157,8 +155,8 @@ export const PolicyTemplateProvider = () =>
           if (existing === undefined) {
             const created = yield* avp.createPolicyTemplate({
               policyStoreId: news.policyStoreId,
-              statement: news.statement,
-              description: news.description,
+              statement: Redacted.make(news.statement),
+              description: redactOptional(news.description),
             });
             yield* session.note(created.policyTemplateId);
             return {
@@ -168,8 +166,8 @@ export const PolicyTemplateProvider = () =>
           }
 
           // 3. SYNC — diff observed statement/description against desired
-          const observedStatement = unwrap(existing.statement);
-          const observedDescription = unwrap(existing.description);
+          const observedStatement = revealOptional(existing.statement);
+          const observedDescription = revealOptional(existing.description);
           if (
             observedStatement !== news.statement ||
             observedDescription !== (news.description ?? undefined)
@@ -177,8 +175,8 @@ export const PolicyTemplateProvider = () =>
             yield* avp.updatePolicyTemplate({
               policyStoreId: news.policyStoreId,
               policyTemplateId: existing.policyTemplateId,
-              statement: news.statement,
-              description: news.description,
+              statement: Redacted.make(news.statement),
+              description: redactOptional(news.description),
             });
           }
 

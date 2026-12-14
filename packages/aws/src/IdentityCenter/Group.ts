@@ -4,8 +4,10 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { listGroups, resolveIdentityStoreId, retryIdentityCenter, unredact } from "./common.ts";
+import { listGroups, resolveIdentityStoreId, retryIdentityCenter } from "./common.ts";
 
 export class GroupUnexpectedResponse extends Data.TaggedError("GroupUnexpectedResponse")<{
   readonly message: string;
@@ -164,8 +166,8 @@ export const GroupProvider = () =>
             const response = yield* retryIdentityCenter(
               identitystore.createGroup({
                 IdentityStoreId: identityStoreId,
-                DisplayName: news.displayName,
-                Description: news.description,
+                DisplayName: Redacted.make(news.displayName),
+                Description: redactOptional(news.description),
               }),
             );
 
@@ -266,8 +268,8 @@ const readGroupById = Effect.fn(function* (identityStoreId: string, groupId: str
     groupId: response.GroupId,
     // Sensitive-trait fields decode to Redacted at runtime — unwrap before
     // persisting into Attributes / diffing against desired props.
-    displayName: unredact(response.DisplayName),
-    description: unredact(response.Description),
+    displayName: revealOptional(response.DisplayName),
+    description: revealOptional(response.Description),
     createdAt: response.CreatedAt,
     updatedAt: response.UpdatedAt,
   } satisfies Group["Attributes"];
@@ -283,6 +285,6 @@ const readGroupByDisplayName = Effect.fn(function* ({
     instanceArn,
   });
   const groups = yield* listGroups(resolvedIdentityStoreId);
-  const match = groups.find((group) => unredact(group.DisplayName) === displayName);
+  const match = groups.find((group) => revealOptional(group.DisplayName) === displayName);
   return match?.GroupId ? yield* readGroupById(resolvedIdentityStoreId, match.GroupId) : undefined;
 });

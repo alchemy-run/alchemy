@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readPersonalizeTags, syncPersonalizeTags } from "./internal.ts";
+import { readPersonalizeTags, syncPersonalizeTags, toWireTags } from "./internal.ts";
 
 export class PersonalizeDatasetGroupNotReady extends Data.TaggedError(
   "PersonalizeDatasetGroupNotReady",
@@ -345,10 +345,7 @@ export const DatasetGroupProvider = () =>
                 roleArn: news.roleArn,
                 kmsKeyArn: news.kmsKeyArn,
                 domain: news.domain,
-                tags: Object.entries(desiredTags).map(([tagKey, tagValue]) => ({
-                  tagKey,
-                  tagValue,
-                })),
+                tags: toWireTags(desiredTags),
               })
               .pipe(
                 Effect.map((created) => created.datasetGroupArn!),

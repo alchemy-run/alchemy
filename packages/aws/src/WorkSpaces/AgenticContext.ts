@@ -8,9 +8,9 @@ import { createTagsList } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { asRedactedOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import {
-  bodyText,
   desiredTagsOf,
   inRegion,
   isOwned,
@@ -247,7 +247,7 @@ export const AgenticContextProvider = () =>
                     Description: news.description,
                     ContextType: news.contextType,
                     TargetFilePath: news.targetFilePath,
-                    ContextBody: news.body === undefined ? undefined : bodyText(news.body),
+                    ContextBody: asRedactedOptional(news.body),
                     Tags: createTagsList(desiredTags),
                   })
                   .pipe(

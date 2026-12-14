@@ -128,7 +128,7 @@ export default LexTestFunction.make(
             recognizeText({
               localeId: "en_US",
               sessionId: body.sessionId,
-              text: body.text,
+              text: Redacted.make(body.text),
             }),
             (reply) => ({
               intent: reply.sessionState?.intent?.name ?? null,
@@ -176,7 +176,7 @@ export default LexTestFunction.make(
                 sessionAttributes: body.attributes,
               },
               // ElicitIntent requires a message to relay to the user.
-              messages: [{ contentType: "PlainText", content: "How can I help?" }],
+              messages: [{ contentType: "PlainText", content: Redacted.make("How can I help?") }],
               // Default is speech — the test locale has no voice configured.
               responseContentType: "text/plain; charset=utf-8",
             }),

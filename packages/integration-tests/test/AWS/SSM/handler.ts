@@ -110,7 +110,7 @@ export default SSMTestFunction.make(
         // Write a new version of the mutable parameter, then read it back.
         if (request.method === "POST" && pathname === "/put") {
           const put = yield* putParameter({
-            Value: "v2-runtime",
+            Value: Redacted.make("v2-runtime"),
             Overwrite: true,
           });
           const history = yield* getHistory();

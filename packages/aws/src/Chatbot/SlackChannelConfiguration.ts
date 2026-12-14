@@ -8,6 +8,7 @@ import { createInternalTags, diffTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { fromChatbotTags, inChatbotRegion, toChatbotTags } from "./internal.ts";
 
@@ -248,7 +249,7 @@ export const SlackChannelConfigurationProvider = () =>
               .createSlackChannelConfiguration({
                 SlackTeamId: news.slackTeamId,
                 SlackChannelId: news.slackChannelId,
-                SlackChannelName: news.slackChannelName,
+                SlackChannelName: redactOptional(news.slackChannelName),
                 ConfigurationName: configurationName,
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
@@ -281,7 +282,7 @@ export const SlackChannelConfigurationProvider = () =>
               .updateSlackChannelConfiguration({
                 ChatConfigurationArn: arn,
                 SlackChannelId: news.slackChannelId,
-                SlackChannelName: news.slackChannelName,
+                SlackChannelName: redactOptional(news.slackChannelName),
                 IamRoleArn: news.iamRoleArn,
                 SnsTopicArns: news.snsTopicArns,
                 LoggingLevel: news.loggingLevel,

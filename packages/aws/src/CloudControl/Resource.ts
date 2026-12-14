@@ -6,6 +6,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface CloudControlResourceProps {
@@ -100,14 +101,10 @@ class ResourceRequestFailed extends Data.TaggedError("ResourceRequestFailed")<{
   readonly statusMessage: string | undefined;
 }> {}
 
-/** Unwrap distilled's sensitive-string decoding to a plain string. */
-const plain = (value: string | Redacted.Redacted<string> | undefined): string | undefined =>
-  value === undefined || typeof value === "string" ? value : Redacted.value(value);
-
 const parseProperties = (
-  properties: string | Redacted.Redacted<string> | undefined,
+  properties: Redacted.Redacted<string> | undefined,
 ): Record<string, unknown> => {
-  const raw = plain(properties);
+  const raw = revealOptional(properties);
   if (raw === undefined) return {};
   try {
     const parsed = JSON.parse(raw);
@@ -260,7 +257,7 @@ export const CloudControlResourceProvider = () =>
               TypeName: typeName,
               TypeVersionId: news.typeVersionId,
               RoleArn: news.roleArn,
-              DesiredState: JSON.stringify(news.desiredState),
+              DesiredState: Redacted.make(JSON.stringify(news.desiredState)),
             });
             const settled = yield* waitForRequest(created.ProgressEvent!.RequestToken!, typeName);
             identifier = settled.Identifier!;
@@ -279,7 +276,7 @@ export const CloudControlResourceProvider = () =>
                 TypeVersionId: news.typeVersionId,
                 RoleArn: news.roleArn,
                 Identifier: identifier,
-                PatchDocument: JSON.stringify(patch),
+                PatchDocument: Redacted.make(JSON.stringify(patch)),
               });
               yield* waitForRequest(updated.ProgressEvent!.RequestToken!, typeName);
               description = yield* getResource(typeName, identifier);

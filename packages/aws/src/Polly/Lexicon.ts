@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment } from "../Environment.ts";
+import { revealOptional } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -115,17 +116,11 @@ export interface LexiconLookup {
 export const Lexicon = Resource<Lexicon>("AWS.Polly.Lexicon");
 
 /**
- * Unwrap the lexicon `Content` (distilled types it as a `SensitiveString`,
- * which decodes to `Redacted`) to its plain PLS XML string.
+ * The lexicon `Content` (the model marks it sensitive, so the SDK returns it
+ * `Redacted`) as its plain PLS XML string.
  */
-const contentOf = (lexicon: polly.Lexicon | undefined): string | undefined => {
-  const content = lexicon?.Content;
-  return content === undefined
-    ? undefined
-    : Redacted.isRedacted(content)
-      ? Redacted.value(content)
-      : content;
-};
+const contentOf = (lexicon: polly.Lexicon | undefined): string | undefined =>
+  revealOptional(lexicon?.Content);
 
 const toAttributes = (
   name: string,
@@ -310,7 +305,9 @@ export const LexiconProvider = () =>
           // single call converges both the missing and the content-drift
           // cases. Skip the API entirely when the observed content matches.
           if (contentOf(observed?.Lexicon) !== news.content) {
-            yield* retryTransient(polly.putLexicon({ Name: name, Content: news.content }));
+            yield* retryTransient(
+              polly.putLexicon({ Name: name, Content: Redacted.make(news.content) }),
+            );
           }
 
           yield* session.note(name);

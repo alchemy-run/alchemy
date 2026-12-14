@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { asRedacted } from "../internal/Sensitive.ts";
 import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -431,7 +432,7 @@ export const ParameterProvider = () =>
             version = yield* ssm
               .putParameter({
                 Name: name,
-                Value: news.value,
+                Value: asRedacted(news.value),
                 Type: desiredType,
                 Description: news.description,
                 KeyId: news.keyId,
@@ -446,7 +447,7 @@ export const ParameterProvider = () =>
                   ssm
                     .putParameter({
                       Name: name,
-                      Value: news.value,
+                      Value: asRedacted(news.value),
                       Type: desiredType,
                       Description: news.description,
                       KeyId: news.keyId,
@@ -480,7 +481,7 @@ export const ParameterProvider = () =>
               version = yield* ssm
                 .putParameter({
                   Name: name,
-                  Value: news.value,
+                  Value: asRedacted(news.value),
                   Type: desiredType,
                   Description: news.description,
                   KeyId: news.keyId,

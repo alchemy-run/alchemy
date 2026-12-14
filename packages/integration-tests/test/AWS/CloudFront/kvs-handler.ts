@@ -85,7 +85,7 @@ export default CloudFrontKvsTestFunction.make(
           const meta = yield* describeStore({});
           const res = yield* putKey({
             Key: body.key,
-            Value: body.value,
+            Value: Redacted.make(body.value),
             IfMatch: meta.ETag,
           });
           return yield* HttpServerResponse.json({
@@ -102,7 +102,7 @@ export default CloudFrontKvsTestFunction.make(
           const meta = yield* describeStore({});
           const res = yield* updateKeys({
             IfMatch: meta.ETag,
-            Puts: body.puts?.map((p) => ({ Key: p.key, Value: p.value })),
+            Puts: body.puts?.map((p) => ({ Key: p.key, Value: Redacted.make(p.value) })),
             Deletes: body.deletes?.map((d) => ({ Key: d.key })),
           });
           return yield* HttpServerResponse.json({

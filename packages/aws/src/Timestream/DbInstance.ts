@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 
 export class DbInstanceInvalidProps extends Data.TaggedError("DbInstanceInvalidProps")<{
@@ -400,8 +401,8 @@ export const DbInstanceProvider = () =>
               allocatedStorage: news.allocatedStorage,
               vpcSubnetIds: news.vpcSubnetIds,
               vpcSecurityGroupIds: news.vpcSecurityGroupIds,
-              password: Redacted.value(news.password),
-              username: news.username,
+              password: news.password,
+              username: redactOptional(news.username),
               organization: news.organization,
               bucket: news.bucket,
               dbStorageType: news.dbStorageType,

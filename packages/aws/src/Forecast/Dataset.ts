@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { Providers } from "../Providers.ts";
-import { readForecastTags, syncForecastTags, toForecastName } from "./internal.ts";
+import { readForecastTags, syncForecastTags, toForecastName, toWireTags } from "./internal.ts";
 
 export interface SchemaAttribute {
   /** Name of the field in the dataset (e.g. `item_id`, `timestamp`). */
@@ -219,10 +219,7 @@ export const DatasetProvider = () =>
                     KMSKeyArn: news.encryptionConfig.kmsKeyArn,
                   }
                 : undefined,
-              Tags: Object.entries(desiredTags).map(([Key, Value]) => ({
-                Key,
-                Value,
-              })),
+              Tags: toWireTags(desiredTags),
             });
             dataset = yield* describe(created.DatasetArn!);
           } else {

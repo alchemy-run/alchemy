@@ -7,10 +7,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 // Explicitly-typed pipeable repeat helper. Inlining `Effect.repeat` in a
 // provider lifecycle op leaks its conditional return type into declaration
@@ -144,7 +146,7 @@ export const DataAutomationLibraryProvider = () =>
 
       const toAttributes = (library: bda.DataAutomationLibrary) => ({
         libraryArn: library.libraryArn,
-        libraryName: unredact(library.libraryName),
+        libraryName: Redacted.value(library.libraryName),
         status: library.status as string,
       });
 
@@ -158,7 +160,7 @@ export const DataAutomationLibraryProvider = () =>
       const findLibraryArn = Effect.fn(function* (name: string) {
         const summaries = yield* bda.listDataAutomationLibraries.items({}).pipe(Stream.runCollect);
         return Array.from(summaries).find(
-          (s) => s.libraryName !== undefined && unredact(s.libraryName) === name,
+          (s) => s.libraryName !== undefined && Redacted.value(s.libraryName) === name,
         )?.libraryArn;
       });
 
@@ -231,8 +233,8 @@ export const DataAutomationLibraryProvider = () =>
           if (live === undefined) {
             const createdArn = yield* bda
               .createDataAutomationLibrary({
-                libraryName,
-                libraryDescription: news.libraryDescription,
+                libraryName: Redacted.make(libraryName),
+                libraryDescription: redactOptional(news.libraryDescription),
                 encryptionConfiguration: news.encryptionConfiguration,
                 tags: toBdaTagList(desiredTags),
               })
@@ -256,10 +258,10 @@ export const DataAutomationLibraryProvider = () =>
 
           // 3. SYNC — diff the OBSERVED description against the desired one;
           //    apply the idempotent update only on drift.
-          if (unredact(live.libraryDescription ?? "") !== (news.libraryDescription ?? "")) {
+          if ((revealOptional(live.libraryDescription) ?? "") !== (news.libraryDescription ?? "")) {
             yield* bda.updateDataAutomationLibrary({
               libraryArn: live.libraryArn,
-              libraryDescription: news.libraryDescription ?? "",
+              libraryDescription: Redacted.make(news.libraryDescription ?? ""),
             });
             live = (yield* observeLibrary(live.libraryArn)) ?? live;
           }

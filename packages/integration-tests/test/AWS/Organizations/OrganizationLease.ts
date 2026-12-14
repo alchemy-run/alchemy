@@ -111,8 +111,8 @@ const ensureFixtureMember = Effect.gen(function* () {
   const existing = yield* findFixtureMember;
   if (existing?.Id !== undefined) return existing.Id;
   const created = yield* organizations.createAccount({
-    AccountName: FIXTURE_NAME,
-    Email: FIXTURE_MEMBER_EMAIL,
+    AccountName: Redacted.make(FIXTURE_NAME),
+    Email: Redacted.make(FIXTURE_MEMBER_EMAIL),
   });
   const requestId = created.CreateAccountStatus?.Id;
   if (requestId === undefined) {

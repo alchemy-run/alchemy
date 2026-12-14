@@ -3,8 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { unwrapSensitive } from "./internal.ts";
 
 export interface ContactInformationProps {
   /** Full name of the primary contact. */
@@ -106,18 +107,18 @@ export const ContactInformationProvider = () =>
     ContactInformation,
     Effect.gen(function* () {
       const toAttributes = (contact: account.ContactInformation) => ({
-        fullName: unwrapSensitive(contact.FullName) ?? "",
-        addressLine1: unwrapSensitive(contact.AddressLine1) ?? "",
-        addressLine2: unwrapSensitive(contact.AddressLine2),
-        addressLine3: unwrapSensitive(contact.AddressLine3),
-        city: unwrapSensitive(contact.City) ?? "",
-        stateOrRegion: unwrapSensitive(contact.StateOrRegion),
-        districtOrCounty: unwrapSensitive(contact.DistrictOrCounty),
-        postalCode: unwrapSensitive(contact.PostalCode) ?? "",
-        countryCode: unwrapSensitive(contact.CountryCode) ?? "",
-        phoneNumber: unwrapSensitive(contact.PhoneNumber) ?? "",
-        companyName: unwrapSensitive(contact.CompanyName),
-        websiteUrl: unwrapSensitive(contact.WebsiteUrl),
+        fullName: revealOptional(contact.FullName) ?? "",
+        addressLine1: revealOptional(contact.AddressLine1) ?? "",
+        addressLine2: revealOptional(contact.AddressLine2),
+        addressLine3: revealOptional(contact.AddressLine3),
+        city: revealOptional(contact.City) ?? "",
+        stateOrRegion: revealOptional(contact.StateOrRegion),
+        districtOrCounty: revealOptional(contact.DistrictOrCounty),
+        postalCode: revealOptional(contact.PostalCode) ?? "",
+        countryCode: revealOptional(contact.CountryCode) ?? "",
+        phoneNumber: revealOptional(contact.PhoneNumber) ?? "",
+        companyName: revealOptional(contact.CompanyName),
+        websiteUrl: revealOptional(contact.WebsiteUrl),
       });
 
       const observe = (accountId: string | undefined) =>
@@ -150,18 +151,18 @@ export const ContactInformationProvider = () =>
           // payload *is* the desired state.
           yield* account.putContactInformation({
             ContactInformation: {
-              FullName: news.fullName,
-              AddressLine1: news.addressLine1,
-              AddressLine2: news.addressLine2,
-              AddressLine3: news.addressLine3,
-              City: news.city,
-              StateOrRegion: news.stateOrRegion,
-              DistrictOrCounty: news.districtOrCounty,
-              PostalCode: news.postalCode,
-              CountryCode: news.countryCode,
-              PhoneNumber: news.phoneNumber,
-              CompanyName: news.companyName,
-              WebsiteUrl: news.websiteUrl,
+              FullName: Redacted.make(news.fullName),
+              AddressLine1: Redacted.make(news.addressLine1),
+              AddressLine2: redactOptional(news.addressLine2),
+              AddressLine3: redactOptional(news.addressLine3),
+              City: Redacted.make(news.city),
+              StateOrRegion: redactOptional(news.stateOrRegion),
+              DistrictOrCounty: redactOptional(news.districtOrCounty),
+              PostalCode: Redacted.make(news.postalCode),
+              CountryCode: Redacted.make(news.countryCode),
+              PhoneNumber: Redacted.make(news.phoneNumber),
+              CompanyName: redactOptional(news.companyName),
+              WebsiteUrl: redactOptional(news.websiteUrl),
             },
             AccountId: news.accountId,
           });

@@ -4,8 +4,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { unredact } from "./internal.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 
 export interface ProjectProps {
   /**
@@ -155,14 +156,16 @@ export const ProjectProvider = () =>
       });
 
       const findByName = Effect.fn(function* (domainId: string, name: string) {
-        const found = yield* datazone.listProjects({ domainIdentifier: domainId, name }).pipe(
-          Effect.catchTags({
-            ResourceNotFoundException: () => Effect.undefined,
-            AccessDeniedException: () => Effect.undefined,
-          }),
-        );
+        const found = yield* datazone
+          .listProjects({ domainIdentifier: domainId, name: Redacted.make(name) })
+          .pipe(
+            Effect.catchTags({
+              ResourceNotFoundException: () => Effect.undefined,
+              AccessDeniedException: () => Effect.undefined,
+            }),
+          );
         const summary = (found?.items ?? []).find(
-          (s) => unredact(s.name) === name && s.projectStatus !== "DELETING",
+          (s) => Redacted.value(s.name) === name && s.projectStatus !== "DELETING",
         );
         return summary?.id;
       });
@@ -197,7 +200,7 @@ export const ProjectProvider = () =>
       const toAttributes = (project: datazone.GetProjectOutput | datazone.CreateProjectOutput) => ({
         projectId: project.id,
         domainId: project.domainId,
-        name: unredact(project.name),
+        name: Redacted.value(project.name),
         projectStatus: project.projectStatus,
         domainUnitId: project.domainUnitId,
         createdBy: project.createdBy,
@@ -263,8 +266,8 @@ export const ProjectProvider = () =>
             project = yield* retryWhileUserProfilePropagates(
               datazone.createProject({
                 domainIdentifier: domainId,
-                name,
-                description: news.description,
+                name: Redacted.make(name),
+                description: redactOptional(news.description),
                 glossaryTerms: news.glossaryTerms,
               }),
             );
@@ -276,17 +279,18 @@ export const ProjectProvider = () =>
             const observedTerms = project.glossaryTerms ?? [];
             const desiredTerms = news.glossaryTerms ?? [];
             const drifted =
-              unredact(project.name) !== name ||
-              (project.description === undefined ? undefined : unredact(project.description)) !==
-                (news.description ?? undefined) ||
+              Redacted.value(project.name) !== name ||
+              (project.description === undefined
+                ? undefined
+                : Redacted.value(project.description)) !== (news.description ?? undefined) ||
               observedTerms.length !== desiredTerms.length ||
               desiredTerms.some((t) => !observedTerms.includes(t));
             if (drifted) {
               yield* datazone.updateProject({
                 domainIdentifier: domainId,
                 identifier: project.id,
-                name,
-                description: news.description,
+                name: Redacted.make(name),
+                description: redactOptional(news.description),
                 glossaryTerms: news.glossaryTerms,
               });
               project = (yield* getProjectOrUndefined(domainId, project.id)) ?? project;

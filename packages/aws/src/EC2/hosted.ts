@@ -26,6 +26,7 @@ import { Assets } from "../Assets.ts";
 import { roleHostBundle } from "../AWSBindings.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 
 export class EC2HostedInvalidProps extends Data.TaggedError("EC2HostedInvalidProps")<{
   readonly message: string;
@@ -1130,7 +1131,7 @@ systemctl enable --now ${unitName}.service
             Name: runtime.instanceProfileName,
           }
         : undefined,
-      UserData: encodedUserData,
+      UserData: redactOptional(encodedUserData),
       Placement: news.availabilityZone
         ? {
             AvailabilityZone: news.availabilityZone,

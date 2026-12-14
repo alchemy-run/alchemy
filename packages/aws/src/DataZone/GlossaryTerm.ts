@@ -3,8 +3,9 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { unredact } from "./internal.ts";
+import { redactOptional } from "../internal/Sensitive.ts";
 
 export interface GlossaryTermProps {
   /**
@@ -117,7 +118,7 @@ export const GlossaryTermProvider = () =>
         return (found?.items ?? []).find(
           (item) =>
             item.glossaryTermItem?.glossaryId === glossaryId &&
-            unredact(item.glossaryTermItem.name) === name,
+            Redacted.value(item.glossaryTermItem.name) === name,
         )?.glossaryTermItem?.id;
       });
 
@@ -125,7 +126,7 @@ export const GlossaryTermProvider = () =>
         termId: term.id,
         domainId: term.domainId,
         glossaryId: term.glossaryId,
-        name: unredact(term.name),
+        name: Redacted.value(term.name),
         status: term.status,
       });
 
@@ -180,9 +181,9 @@ export const GlossaryTermProvider = () =>
               .createGlossaryTerm({
                 domainIdentifier: domainId,
                 glossaryIdentifier: glossaryId,
-                name,
-                shortDescription: news.shortDescription,
-                longDescription: news.longDescription,
+                name: Redacted.make(name),
+                shortDescription: redactOptional(news.shortDescription),
+                longDescription: redactOptional(news.longDescription),
                 termRelations: Object.keys(termRelations).length > 0 ? termRelations : undefined,
                 status,
               })
@@ -206,9 +207,9 @@ export const GlossaryTermProvider = () =>
 
           // Sync: what DataZone holds against what is asked for.
           const text = (value: datazone.GetGlossaryTermOutput["shortDescription"]) =>
-            value === undefined ? undefined : unredact(value);
+            value === undefined ? undefined : Redacted.value(value);
           if (
-            unredact(term.name) !== name ||
+            Redacted.value(term.name) !== name ||
             text(term.shortDescription) !== news.shortDescription ||
             text(term.longDescription) !== news.longDescription ||
             !same(term.termRelations?.isA, news.isA) ||
@@ -219,10 +220,10 @@ export const GlossaryTermProvider = () =>
               domainIdentifier: domainId,
               glossaryIdentifier: glossaryId,
               identifier: term.id,
-              name,
+              name: Redacted.make(name),
               // An empty text takes a description away.
-              shortDescription: news.shortDescription ?? "",
-              longDescription: news.longDescription ?? "",
+              shortDescription: Redacted.make(news.shortDescription ?? ""),
+              longDescription: Redacted.make(news.longDescription ?? ""),
               termRelations,
               status,
             });

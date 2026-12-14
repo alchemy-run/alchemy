@@ -7,10 +7,12 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { bdaConfigEquals, readBdaTags, syncBdaTags, toBdaTagList, unredact } from "./internal.ts";
+import { bdaConfigEquals, readBdaTags, syncBdaTags, toBdaTagList } from "./internal.ts";
 
 // Explicitly-typed pipeable repeat helper. Inlining `Effect.repeat` in a
 // provider lifecycle op leaks its conditional return type into declaration
@@ -206,7 +208,7 @@ export const DataAutomationProjectProvider = () =>
 
       const toAttributes = (project: bda.DataAutomationProject) => ({
         projectArn: project.projectArn,
-        projectName: unredact(project.projectName),
+        projectName: Redacted.value(project.projectName),
         projectStage: project.projectStage ?? "LIVE",
         status: project.status as string,
       });
@@ -226,7 +228,7 @@ export const DataAutomationProjectProvider = () =>
           .items({ resourceOwner: "ACCOUNT" })
           .pipe(Stream.runCollect);
         return Array.from(summaries).find(
-          (s) => s.projectName !== undefined && unredact(s.projectName) === name,
+          (s) => s.projectName !== undefined && Redacted.value(s.projectName) === name,
         )?.projectArn;
       });
 
@@ -317,8 +319,8 @@ export const DataAutomationProjectProvider = () =>
           if (live === undefined) {
             const projectArn = yield* bda
               .createDataAutomationProject({
-                projectName,
-                projectDescription: news.projectDescription,
+                projectName: Redacted.make(projectName),
+                projectDescription: redactOptional(news.projectDescription),
                 projectStage: news.projectStage,
                 projectType: news.projectType,
                 standardOutputConfiguration: news.standardOutputConfiguration,
@@ -350,7 +352,7 @@ export const DataAutomationProjectProvider = () =>
           //    idempotent PUT only on drift. The server may fill defaulted
           //    fields, in which case the PUT re-applies harmlessly.
           const drift =
-            unredact(live.projectDescription ?? "") !== (news.projectDescription ?? "") ||
+            (revealOptional(live.projectDescription) ?? "") !== (news.projectDescription ?? "") ||
             !bdaConfigEquals(live.standardOutputConfiguration, news.standardOutputConfiguration) ||
             (news.customOutputConfiguration !== undefined &&
               !bdaConfigEquals(live.customOutputConfiguration, news.customOutputConfiguration)) ||
@@ -362,7 +364,7 @@ export const DataAutomationProjectProvider = () =>
             yield* bda.updateDataAutomationProject({
               projectArn: live.projectArn,
               projectStage: news.projectStage,
-              projectDescription: news.projectDescription,
+              projectDescription: redactOptional(news.projectDescription),
               standardOutputConfiguration: news.standardOutputConfiguration,
               customOutputConfiguration: news.customOutputConfiguration,
               overrideConfiguration: news.overrideConfiguration,

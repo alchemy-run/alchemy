@@ -112,10 +112,6 @@ export interface ListLookup {
  */
 export const List = Resource<List>("AWS.FraudDetector.List");
 
-/** Coerce a distilled sensitive element (`string | Redacted<string>`) to a plain string. */
-const toElement = (e: string | Redacted.Redacted<string>): string =>
-  typeof e === "string" ? e : Redacted.value(e);
-
 export const ListProvider = () =>
   Provider.effect(
     List,
@@ -140,7 +136,9 @@ export const ListProvider = () =>
       /** Read the full (paginated) element set of a list. */
       const getElements = Effect.fn(function* (name: string) {
         const pages = yield* frauddetector.getListElements.pages({ name }).pipe(Stream.runCollect);
-        return Array.from(pages).flatMap((page) => (page.elements ?? []).map(toElement));
+        return Array.from(pages).flatMap((page) =>
+          (page.elements ?? []).map((e) => Redacted.value(e)),
+        );
       });
 
       const toAttrs = (list: frauddetector.AllowDenyList) => ({
@@ -196,7 +194,7 @@ export const ListProvider = () =>
               name,
               description: news.description,
               variableType: news.variableType,
-              elements: desiredElements,
+              elements: desiredElements.map((e) => Redacted.make(e)),
               tags: Object.entries(desiredTags).map(([key, value]) => ({
                 key,
                 value,
@@ -222,7 +220,12 @@ export const ListProvider = () =>
             if (elementsChanged || descriptionChanged || variableTypeIntroduced) {
               yield* frauddetector.updateList({
                 name,
-                ...(elementsChanged ? { elements: desiredElements, updateMode: "REPLACE" } : {}),
+                ...(elementsChanged
+                  ? {
+                      elements: desiredElements.map((e) => Redacted.make(e)),
+                      updateMode: "REPLACE",
+                    }
+                  : {}),
                 ...(descriptionChanged ? { description: news.description } : {}),
                 ...(variableTypeIntroduced ? { variableType: news.variableType } : {}),
               });

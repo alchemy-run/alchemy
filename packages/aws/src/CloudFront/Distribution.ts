@@ -12,6 +12,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
@@ -1567,7 +1568,7 @@ const toOrigin = (origin: DistributionOrigin): cloudfront.Origin => {
           Quantity: Object.keys(origin.customHeaders).length,
           Items: Object.entries(origin.customHeaders).map(([name, value]) => ({
             HeaderName: name,
-            HeaderValue: value,
+            HeaderValue: Redacted.make(value),
           })),
         }
       : undefined,
@@ -1811,7 +1812,7 @@ const toConfig = (
         Items: props.customErrorResponses as cloudfront.CustomErrorResponse[],
       }
     : undefined,
-  Comment: props.comment ?? "",
+  Comment: Redacted.make(props.comment ?? ""),
   Logging: props.logging
     ? {
         Enabled: props.logging.enabled ?? true,

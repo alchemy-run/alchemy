@@ -4,6 +4,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import { createInternalTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import type { Providers } from "../Providers.ts";
 import { syncFraudDetectorTags } from "./internal.ts";
 
@@ -146,7 +147,7 @@ export const DetectorVersionProvider = () =>
             const created = yield* frauddetector.createRule({
               ruleId: rule.ruleId,
               detectorId,
-              expression: rule.expression,
+              expression: Redacted.make(rule.expression),
               language: rule.language ?? "DETECTORPL",
               outcomes: rule.outcomes,
               description: rule.description,

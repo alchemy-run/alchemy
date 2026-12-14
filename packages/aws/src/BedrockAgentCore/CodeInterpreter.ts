@@ -7,6 +7,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { redactOptional } from "../internal/Sensitive.ts";
 import {
   AgentCoreProvisioningFailed,
   createAgentCoreName,
@@ -253,7 +254,7 @@ export const CodeInterpreterProvider = () =>
             const created = yield* control
               .createCodeInterpreter({
                 name,
-                description: props.description,
+                description: redactOptional(props.description),
                 executionRoleArn: props.executionRoleArn,
                 networkConfiguration: props.networkConfiguration ?? {
                   networkMode: "SANDBOX",

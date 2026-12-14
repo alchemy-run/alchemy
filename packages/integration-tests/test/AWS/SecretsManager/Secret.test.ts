@@ -262,7 +262,7 @@ test.provider(
       const name = `alchemy-test-foreign-pending-${stack.stage}`;
       const foreign = yield* secretsmanager.createSecret({
         Name: name,
-        SecretString: "foreign",
+        SecretString: Redacted.make("foreign"),
       });
       yield* secretsmanager.deleteSecret({ SecretId: foreign.ARN!, RecoveryWindowInDays: 7 });
 
@@ -512,7 +512,7 @@ test.provider(
 
       yield* secretsmanager.putSecretValue({
         SecretId: secret.secretArn,
-        SecretString: "out-of-band",
+        SecretString: Redacted.make("out-of-band"),
       });
 
       const drifted = yield* waitForDrift(stack, "DriftSecret", "drifted");

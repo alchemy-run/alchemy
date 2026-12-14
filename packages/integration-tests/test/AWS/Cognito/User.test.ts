@@ -48,7 +48,7 @@ test.provider(
       // out-of-band verification via distilled
       const created = yield* cip.adminGetUser({
         UserPoolId: outputs.pool.userPoolId,
-        Username: outputs.user.username,
+        Username: Redacted.make(outputs.user.username),
       });
       expect(created.Enabled).toBe(true);
       expect(created.UserStatus).toBe("CONFIRMED");
@@ -78,7 +78,7 @@ test.provider(
       expect(updated.user.sub).toBe(outputs.user.sub);
       const afterUpdate = yield* cip.adminGetUser({
         UserPoolId: outputs.pool.userPoolId,
-        Username: outputs.user.username,
+        Username: Redacted.make(outputs.user.username),
       });
       expect(afterUpdate.Enabled).toBe(false);
       expect(attributeValue(afterUpdate.UserAttributes, "email")).toBe("admin2@example.com");
@@ -107,7 +107,7 @@ test.provider(
       const oldGone = yield* cip
         .adminGetUser({
           UserPoolId: outputs.pool.userPoolId,
-          Username: outputs.user.username,
+          Username: Redacted.make(outputs.user.username),
         })
         .pipe(
           Effect.map(() => false),
@@ -119,7 +119,7 @@ test.provider(
       const gone = yield* cip
         .adminGetUser({
           UserPoolId: outputs.pool.userPoolId,
-          Username: "explicit-admin",
+          Username: Redacted.make("explicit-admin"),
         })
         .pipe(
           Effect.map(() => false),

@@ -39,10 +39,10 @@ describe.sequential(
             if (original) {
               yield* account.putAlternateContact({
                 AlternateContactType: CONTACT_TYPE,
-                Name: unwrap(original.Name) ?? "",
-                Title: unwrap(original.Title) ?? "",
-                EmailAddress: unwrap(original.EmailAddress) ?? "",
-                PhoneNumber: unwrap(original.PhoneNumber) ?? "",
+                Name: original.Name ?? Redacted.make(""),
+                Title: original.Title ?? Redacted.make(""),
+                EmailAddress: original.EmailAddress ?? Redacted.make(""),
+                PhoneNumber: original.PhoneNumber ?? Redacted.make(""),
               });
             } else {
               yield* account

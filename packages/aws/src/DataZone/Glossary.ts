@@ -4,8 +4,9 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { unredact } from "./internal.ts";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 
 export interface GlossaryProps {
   /**
@@ -137,15 +138,16 @@ export const GlossaryProvider = () =>
             maxResults: 50,
           })
           .pipe(Effect.catchTag("AccessDeniedException", () => Effect.undefined));
-        return (found?.items ?? []).find((item) => unredact(item.glossaryItem?.name ?? "") === name)
-          ?.glossaryItem?.id;
+        return (found?.items ?? []).find(
+          (item) => (revealOptional(item.glossaryItem?.name) ?? "") === name,
+        )?.glossaryItem?.id;
       });
 
       const toAttributes = (glossary: datazone.GetGlossaryOutput) => ({
         glossaryId: glossary.id,
         domainId: glossary.domainId,
         projectId: glossary.owningProjectId,
-        name: unredact(glossary.name),
+        name: Redacted.value(glossary.name),
         status: glossary.status,
       });
 
@@ -205,8 +207,8 @@ export const GlossaryProvider = () =>
               .createGlossary({
                 domainIdentifier: domainId,
                 owningProjectIdentifier: projectId,
-                name,
-                description: news.description,
+                name: Redacted.make(name),
+                description: redactOptional(news.description),
                 status,
               })
               .pipe(
@@ -234,9 +236,9 @@ export const GlossaryProvider = () =>
 
           // Sync: what DataZone holds against what is asked for.
           const observed = {
-            name: unredact(glossary.name),
+            name: Redacted.value(glossary.name),
             description:
-              glossary.description === undefined ? undefined : unredact(glossary.description),
+              glossary.description === undefined ? undefined : Redacted.value(glossary.description),
             status: glossary.status,
           };
           if (
@@ -247,8 +249,8 @@ export const GlossaryProvider = () =>
             yield* datazone.updateGlossary({
               domainIdentifier: domainId,
               identifier: glossary.id,
-              name,
-              description: news.description,
+              name: Redacted.make(name),
+              description: redactOptional(news.description),
               status,
             });
             glossary = (yield* getOrUndefined(domainId, glossary.id)) ?? glossary;

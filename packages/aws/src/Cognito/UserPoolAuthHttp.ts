@@ -1,6 +1,7 @@
 import * as cip from "@distilled.cloud/aws/cognito-identity-provider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as AWSBindings from "../AWSBindings.ts";
 import { cognitoMethods } from "./BindingHttp.ts";
 import { UserPoolAuth, type UserPoolAuthClient } from "./UserPoolAuth.ts";
@@ -57,7 +58,7 @@ export const UserPoolAuthHttp = Layer.effect(
       }
       const methods = cognitoMethods("AWS.Cognito.UserPoolAuth", client.LogicalId);
       const withClient = methods.injecting(
-        Effect.map(ClientId, (id): ClientIdField => ({ ClientId: id })),
+        Effect.map(ClientId, (id): ClientIdField => ({ ClientId: Redacted.make(id) })),
       );
       const authClient: UserPoolAuthClient = {
         // client-scoped flows — the app client ID is injected

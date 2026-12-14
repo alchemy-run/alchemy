@@ -255,7 +255,7 @@ test.provider(
 
       yield* sfn.updateStateMachine({
         stateMachineArn: machine.stateMachineArn,
-        definition: JSON.stringify(passDefinition("out-of-band")),
+        definition: Redacted.make(JSON.stringify(passDefinition("out-of-band"))),
         tracingConfiguration: { enabled: true },
       });
       const { PolicyNames } = yield* iam.listRolePolicies({ RoleName: machine.roleName! });

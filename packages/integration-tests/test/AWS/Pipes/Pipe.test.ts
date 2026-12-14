@@ -69,7 +69,7 @@ describe(
                   target: target.queueArn,
                   roleArn: role.roleArn,
                   sourceParameters: {
-                    FilterCriteria: { Filters: [{ Pattern: pattern }] },
+                    FilterCriteria: { Filters: [{ Pattern: Redacted.make(pattern) }] },
                     SqsQueueParameters: { BatchSize: 1 },
                   },
                 });

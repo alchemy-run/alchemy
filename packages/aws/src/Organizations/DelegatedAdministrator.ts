@@ -4,8 +4,9 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { collectPages, retryOrganizations, unredact } from "./common.ts";
+import { collectPages, retryOrganizations } from "./common.ts";
 
 export class DelegatedAdministratorUnexpectedResponse extends Data.TaggedError(
   "DelegatedAdministratorUnexpectedResponse",
@@ -185,8 +186,8 @@ export const DelegatedAdministratorProvider = () =>
                           ({
                             accountId: admin.Id,
                             accountArn: admin.Arn,
-                            accountName: unredact(admin.Name),
-                            accountEmail: unredact(admin.Email),
+                            accountName: revealOptional(admin.Name),
+                            accountEmail: revealOptional(admin.Email),
                             servicePrincipal: service.ServicePrincipal,
                             delegationEnabledDate:
                               service.DelegationEnabledDate ?? admin.DelegationEnabledDate,
@@ -290,8 +291,8 @@ const readDelegatedAdministrator = Effect.fn(function* ({
     ? ({
         accountId,
         accountArn: account.Arn,
-        accountName: unredact(account.Name),
-        accountEmail: unredact(account.Email),
+        accountName: revealOptional(account.Name),
+        accountEmail: revealOptional(account.Email),
         servicePrincipal,
         delegationEnabledDate: service.DelegationEnabledDate ?? account.DelegationEnabledDate,
       } satisfies DelegatedAdministrator["Attributes"])

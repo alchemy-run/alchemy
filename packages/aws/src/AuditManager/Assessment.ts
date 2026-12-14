@@ -7,11 +7,13 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
-import { toTagRecord, unredact } from "./internal.ts";
+import { toTagRecord } from "./internal.ts";
 
 export class AssessmentUnexpectedResponse extends Data.TaggedError("AssessmentUnexpectedResponse")<{
   readonly message: string;
@@ -215,7 +217,7 @@ const createAssessmentName = (id: string, props: { name?: string | undefined }) 
 const toAttributes = (assessment: auditmanager.Assessment): Assessment["Attributes"] => ({
   assessmentId: assessment.metadata?.id ?? "",
   arn: assessment.arn ?? "",
-  name: unredact(assessment.metadata?.name) ?? "",
+  name: revealOptional(assessment.metadata?.name) ?? "",
   status: assessment.metadata?.status,
   frameworkId: assessment.framework?.id ?? "",
   tags: toTagRecord(assessment.tags),
@@ -232,7 +234,9 @@ const findAssessmentByName = Effect.fn(function* (name: string) {
   const pages = yield* auditmanager.listAssessments.pages({}).pipe(EffectStream.runCollect);
   const match = Array.from(pages)
     .flatMap((page) => page.assessmentMetadata ?? [])
-    .find((assessment) => unredact(assessment.name) === name && assessment.status !== "INACTIVE");
+    .find(
+      (assessment) => revealOptional(assessment.name) === name && assessment.status !== "INACTIVE",
+    );
   if (!match?.id) return undefined;
   return yield* readAssessmentById(match.id);
 });
@@ -339,8 +343,8 @@ export const AssessmentProvider = () =>
           if (assessment === undefined) {
             const created = yield* retryThroughIamPropagation(
               auditmanager.createAssessment({
-                name,
-                description: news.description,
+                name: Redacted.make(name),
+                description: redactOptional(news.description),
                 frameworkId: news.frameworkId,
                 assessmentReportsDestination: desiredDestination,
                 scope: desiredScope,
@@ -360,8 +364,8 @@ export const AssessmentProvider = () =>
           // Sync — diff observed against desired; update on drift.
           const metadata = assessment.metadata;
           const observed = projectAssessment({
-            name: unredact(metadata?.name) ?? "",
-            description: unredact(metadata?.description) ?? "",
+            name: revealOptional(metadata?.name) ?? "",
+            description: revealOptional(metadata?.description) ?? "",
             destinationType: metadata?.assessmentReportsDestination?.destinationType ?? "S3",
             destination: metadata?.assessmentReportsDestination?.destination ?? "",
             accountIds: (metadata?.scope?.awsAccounts ?? []).flatMap((account) =>
@@ -405,8 +409,8 @@ export const AssessmentProvider = () =>
             const updated = yield* retryThroughIamPropagation(
               auditmanager.updateAssessment({
                 assessmentId,
-                assessmentName: name,
-                assessmentDescription: news.description,
+                assessmentName: Redacted.make(name),
+                assessmentDescription: redactOptional(news.description),
                 scope: desiredScope,
                 assessmentReportsDestination: desiredDestination,
                 roles: news.roles,

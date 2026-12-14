@@ -91,7 +91,7 @@ export default SecretsManagerTestFunction.make(
               const password = unwrapString(generated.RandomPassword) ?? "";
               yield* putRotationValue({
                 ClientRequestToken: event.ClientRequestToken,
-                SecretString: `alchemy-sm-rotated-${password}`,
+                SecretString: Redacted.make(`alchemy-sm-rotated-${password}`),
                 VersionStages: ["AWSPENDING"],
               });
             }
@@ -144,7 +144,7 @@ export default SecretsManagerTestFunction.make(
 
         if (request.method === "POST" && pathname === "/put-string") {
           const body = (yield* request.json) as unknown as { value: string };
-          const result = yield* putStringSecret({ SecretString: body.value });
+          const result = yield* putStringSecret({ SecretString: Redacted.make(body.value) });
           return yield* HttpServerResponse.json({
             versionId: result.VersionId,
           });
@@ -155,7 +155,7 @@ export default SecretsManagerTestFunction.make(
           const bytes = yield* Effect.sync(
             () => new Uint8Array(Buffer.from(body.base64, "base64")),
           );
-          const result = yield* putBinarySecret({ SecretBinary: bytes });
+          const result = yield* putBinarySecret({ SecretBinary: Redacted.make(bytes) });
           return yield* HttpServerResponse.json({
             versionId: result.VersionId,
           });

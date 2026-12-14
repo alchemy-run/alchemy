@@ -7,8 +7,8 @@ import { Resource } from "alchemy/Resource";
 import { createInternalTags, diffTags, hasAlchemyTags, type Tags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
 import * as EffectStream from "effect/Stream";
+import { redactOptional, revealOptional } from "../internal/Sensitive.ts";
 import type { Providers } from "../Providers.ts";
 import { toTagRecord } from "./internal.ts";
 
@@ -143,9 +143,7 @@ const readMap = Effect.fn(function* (mapName: string) {
     mapName: found.MapName,
     mapArn: found.MapArn,
     style: found.Configuration.Style,
-    politicalView: Redacted.isRedacted(found.Configuration.PoliticalView)
-      ? Redacted.value(found.Configuration.PoliticalView)
-      : found.Configuration.PoliticalView,
+    politicalView: revealOptional(found.Configuration.PoliticalView),
     dataSource: found.DataSource,
     description: found.Description ? found.Description : undefined,
     tags: toTagRecord(found.Tags),
@@ -208,7 +206,7 @@ export const MapProvider = () =>
                 MapName: mapName,
                 Configuration: {
                   Style: news.configuration.style,
-                  PoliticalView: news.configuration.politicalView,
+                  PoliticalView: redactOptional(news.configuration.politicalView),
                 },
                 Description: news.description,
                 Tags: desiredTags,
@@ -231,7 +229,7 @@ export const MapProvider = () =>
               MapName: mapName,
               Description: news.description,
               ConfigurationUpdate: {
-                PoliticalView: news.configuration.politicalView,
+                PoliticalView: redactOptional(news.configuration.politicalView),
               },
             });
           }

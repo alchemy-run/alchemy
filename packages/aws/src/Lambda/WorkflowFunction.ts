@@ -28,6 +28,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Activity, Workflow, WorkflowEngine } from "effect/workflow";
 import * as AWSBindings from "../AWSBindings.ts";
+import { revealOptional } from "../internal/Sensitive.ts";
 import { DurableStep, type DurableOperations } from "./Durable.ts";
 import {
   DurableFunction,
@@ -492,9 +493,6 @@ interface Calls {
   readonly fail: (callbackId: string, errorType: string) => Effect.Effect<void>;
 }
 
-const unwrap = (value: string | Redacted.Redacted<string> | undefined) =>
-  value === undefined ? undefined : Redacted.isRedacted(value) ? Redacted.value(value) : value;
-
 const makeCalls = (
   provide: <A, E>(effect: Effect.Effect<A, E, LambdaServices>) => Effect.Effect<A, E>,
   functionName: Effect.Effect<string>,
@@ -533,7 +531,7 @@ const makeCalls = (
         Lambda.getDurableExecution({ DurableExecutionArn: executionArn }).pipe(
           Effect.map((execution) => ({
             status: execution.Status,
-            result: unwrap(execution.Result),
+            result: revealOptional(execution.Result),
           })),
         ),
       ),
@@ -556,7 +554,7 @@ const makeCalls = (
       run(
         Lambda.sendDurableExecutionCallbackFailure({
           CallbackId: callbackId,
-          Error: { ErrorType: errorType, ErrorMessage: errorType },
+          Error: { ErrorType: Redacted.make(errorType), ErrorMessage: Redacted.make(errorType) },
         }).pipe(Effect.asVoid),
       ),
   };
