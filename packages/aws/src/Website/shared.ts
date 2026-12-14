@@ -19,7 +19,7 @@ export interface WebsiteRouterBindTargets {
    * The Router's CloudFront distribution — bound hostnames become
    * distribution aliases.
    */
-  distribution?: Distribution;
+  distribution?: Distribution | undefined;
   /**
    * The Router's managed ACM certificate — bound hostnames become
    * certificate SANs (a SAN change replaces the certificate, create-first).
@@ -27,7 +27,7 @@ export interface WebsiteRouterBindTargets {
    * then already cover attached-site hostnames (e.g. a wildcard
    * certificate).
    */
-  certificate?: Certificate;
+  certificate?: Certificate | undefined;
   /**
    * The Router's alias record set (`AWS.Route53.Records` by default, or
    * the record set of the Router domain's DNS adapter, e.g.
@@ -36,7 +36,7 @@ export interface WebsiteRouterBindTargets {
    * Without an explicit zone, the set infers it from the first bound
    * hostname.
    */
-  records?: DnsAliasSet;
+  records?: DnsAliasSet | undefined;
 }
 
 /**
