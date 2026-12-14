@@ -1470,7 +1470,12 @@ const isMissingDockerResource = (args: string[], stderr: string): boolean => {
       /^get\s+\S+:\s+no such volume\b/i.test(diagnostic)
     );
   }
-  if (/^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*:/i.test(diagnostic)) {
+  // Podman quotes the name instead: `Error: no such volume "<name>"`.
+  if (
+    /^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*(?::|"[^"]*"\s*$)/i.test(
+      diagnostic,
+    )
+  ) {
     return true;
   }
   return (
