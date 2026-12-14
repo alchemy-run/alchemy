@@ -316,17 +316,28 @@ export interface BindWorker {
 export const bindWorkerSource = Effect.fn(function* <Req = never>(
   workerEff: Worker | Effect.Effect<Worker, never, Req>,
   entrypoint: string,
+  binding?: { name: string; props: Record<string, unknown> },
 ) {
   const self = yield* Worker;
   if (isHostWorker(workerEff, self)) {
     return cloudflare_workers.pipe(
-      Effect.map(({ exports }) => (exports as Record<string, unknown>)[entrypoint]),
+      Effect.map(({ exports }) => {
+        const loopback = (exports as Record<string, unknown>)[entrypoint];
+        return binding === undefined
+          ? loopback
+          : (loopback as (options: { props: unknown }) => unknown)({ props: binding.props });
+      }),
     );
   }
   const worker = isYieldableEffectLike(workerEff)
     ? yield* workerEff as Effect.Effect<Worker, never, Req>
     : workerEff;
-  const name = yield* declareServiceBinding(self, worker, { entrypoint });
+  const name = yield* declareServiceBinding(
+    self,
+    worker,
+    { entrypoint, props: binding?.props },
+    binding?.name,
+  );
   return WorkerEnvironment.pipe(Effect.map((env) => (env as Record<string, unknown>)[name]));
 });
 
