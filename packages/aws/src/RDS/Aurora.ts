@@ -5,6 +5,7 @@ import { toWireSeconds } from "alchemy/Util/Duration";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as AWSBindings from "../AWSBindings.ts";
 import type { SecurityGroupId } from "../EC2/SecurityGroup.ts";
 import type { SubnetId } from "../EC2/Subnet.ts";
 import * as IAM from "../IAM/index.ts";
@@ -187,7 +188,9 @@ export interface AuroraProps {
     tags?: Record<string, Input<string>>;
   };
   /**
-   * Whether to enable the Aurora Data API.
+   * Whether to enable the Aurora Data API. Turn it off to fork the cluster
+   * with `AWS.RDS.Branch`: a cluster with the Data API enabled can't be
+   * branched.
    * @default true
    */
   dataApi?: boolean;
@@ -209,7 +212,7 @@ export interface AuroraProps {
    * Lambda inside the VPC.
    * @default "data-api" when `dataApi` is enabled, otherwise "direct"
    */
-  migrationsTransport?: MigrationsTransport;
+  migrationsTransport?: Input<MigrationsTransport>;
   /**
    * Backup retention period (e.g. `"7 days"`), forwarded to the cluster.
    */
@@ -493,7 +496,9 @@ export const Aurora = (id: string, props: AuroraProps) =>
                 ],
               },
               managedPolicyArns: [
-                "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole",
+                AWSBindings.partitionArn(
+                  "iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole",
+                ),
               ],
               tags: mergeTags(commonTags, undefined),
             })

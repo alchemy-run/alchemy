@@ -1,6 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnvironment";
 import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as workers from "@distilled.cloud/cloudflare/workers";
+import * as workflows from "@distilled.cloud/cloudflare/workflows";
 import { inMemoryState } from "alchemy/State";
 import type { Status } from "alchemy/Workflows";
 import * as Data from "effect/Data";
@@ -39,6 +42,7 @@ describe.concurrent.each([
   },
   { engine: "native", dev: true, stage: `${Test.defaultStage()}-native-engine-local` },
   { engine: "native", dev: false, stage: `${Test.defaultStage()}-native-engine-live` },
+  { engine: "native-eu", dev: false, stage: `${Test.defaultStage()}-native-engine-eu-live` },
 ] as const)("Workflows on the $engine engine (dev: $dev)", ({ engine, dev, stage }) => {
   const state = dev ? inMemoryState() : Cloudflare.state();
   const Stack = makeStack(state, engine);
@@ -86,11 +90,37 @@ describe.concurrent.each([
     // The Durable Object engine retries a run with its alarm backoff: 5 then
     // 10 seconds, then the one-second sleep. Cloudflare Workflows retries a
     // step with its own policy.
-    recoveryWithinMillis: engine === "native" ? undefined : 30_000,
+    recoveryWithinMillis: engine.startsWith("native") ? undefined : 30_000,
     tags: ["provider:cloudflare", "provider:cloudflare:worker", dev ? "local" : "live"],
     timeout: 90_000,
-    unsupported: engine === "native" ? { raceAll: "aren't supported on Cloudflare Workflows" } : {},
+    unsupported: engine.startsWith("native")
+      ? { raceAll: "aren't supported on Cloudflare Workflows" }
+      : {},
   });
+
+  if (engine === "native-eu") {
+    // `test.provider` for the Cloudflare credentials: the Worker is the shared stack's.
+    test.provider(
+      "layerNativeEngine creates its Workflow in the jurisdiction (#3321)",
+      () =>
+        Effect.gen(function* () {
+          const { workerName } = yield* stack;
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const settings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: workerName,
+          });
+          const binding = (settings.bindings ?? []).find(
+            (binding) => binding.type === "workflow" && binding.name === "NativeEngine",
+          ) as { readonly workflowName: string } | undefined;
+          expect(binding).toBeDefined();
+          expect(
+            yield* workflows.getWorkflow({ accountId, workflowName: binding!.workflowName }),
+          ).toMatchObject({ jurisdiction: "eu" });
+        }),
+      { tags: ["provider:cloudflare", "provider:cloudflare:worker", "live"], timeout: 60_000 },
+    );
+  }
 
   if (engine === "native") {
     test(

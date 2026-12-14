@@ -23,8 +23,8 @@
  *   replacement's old-generation delete cannot kill the successor's watcher.
  * - **The dev diff policy** — the diff NEVER bundles or builds:
  *   resource-specific replacement rules run first (spec `replaceOn`), a
- *   fresh session with state rows but no registered watcher forces an
- *   `update` (converges the emulator and restarts the watcher), and
+ *   fresh session with state rows but no registered watcher requires an
+ *   `update` to restart the watcher (which may skip the live reconcile), and
  *   structurally-equal props (spec `normalizeProps`) are a `noop` because
  *   content-only changes are the watch loop's job. A `main` file URL is
  *   compared without the `alchemy-import-namespace` query that every stack
@@ -35,6 +35,7 @@
  *   an engine-driven converge.
  */
 
+import { Artifacts } from "alchemy/Artifacts";
 import { diffBindings, havePropsChanged, isResolved, stripEffects } from "alchemy/Diff";
 import { canonicalHash } from "alchemy/Local/LocalProvider";
 import * as RpcProvider from "alchemy/Local/RpcProvider";
@@ -94,7 +95,9 @@ export type DevReplaceDecision =
 export interface DevWatchContext<Props, Attrs> {
   readonly id: string;
   readonly instanceId: string;
-  /** The resolved props of the reconcile that started this watcher. */
+  /** True when the watcher must check for edits made since the last session. */
+  readonly resumed: boolean;
+  /** The resolved props that started this watcher. */
   readonly news: Props;
   /** Attributes at watch start. */
   readonly attrs: Attrs;
@@ -216,6 +219,8 @@ export interface DevWatchSpec<Props, Attrs> {
    * @default identity
    */
   readonly normalizeProps?: (props: Props) => unknown;
+  /** Read-only check for resuming a missing watcher on unchanged inputs. */
+  readonly canResume?: (news: Props, output: Attrs) => Effect.Effect<boolean, unknown, any>;
   /**
    * Pin `precreate`'s news to a stub-compatible shape (Lambda pins the
    * handler-affecting props to the 503 stub's own single-module shape).
@@ -226,7 +231,8 @@ export interface DevWatchSpec<Props, Attrs> {
    * The watch loop, forked (detached, in the provider scope) after every
    * successful reconcile that changes the watch config. Runs with the floci
    * override services provided; failures are logged, never propagated. A
-   * spec with nothing to watch for a given props shape simply returns.
+   * loop that ends counts as dead (the next apply restarts it), so
+   * a spec with nothing to watch for a given props shape must never end.
    */
   readonly startWatch: (ctx: DevWatchContext<Props, Attrs>) => Effect.Effect<void, any, any>;
 }
@@ -343,14 +349,18 @@ export const makeDevWatchProvider = <
               }),
             );
 
-      const ensureWatch = Effect.fn(function* (input: any, attrs: any) {
+      const isWatching = (entry: WatchEntry | undefined): entry is WatchEntry =>
+        entry !== undefined &&
+        (entry.fiber === undefined || entry.fiber.pollUnsafe() === undefined);
+
+      const ensureWatch = Effect.fn(function* (input: any, attrs: any, resumed = false) {
         const strippedNews = withoutImportNamespace(stripEffects(input.news));
         const configHash = yield* canonicalHash(
           spec.watchConfigOf(strippedNews as Props, attrs as Attrs),
         );
         const existing = watches.get(input.id);
         if (
-          existing !== undefined &&
+          isWatching(existing) &&
           existing.configHash === configHash &&
           existing.instanceId === input.instanceId
         ) {
@@ -413,6 +423,7 @@ export const makeDevWatchProvider = <
         const ctx: DevWatchContext<Props, Attrs> = {
           id: input.id,
           instanceId: input.instanceId,
+          resumed,
           news: strippedNews as Props,
           attrs: attrs as Attrs,
           currentAttrs: Effect.sync(() => entry.attrs as Attrs),
@@ -454,6 +465,11 @@ export const makeDevWatchProvider = <
         return (spec.normalizeProps?.(plain) ?? plain) as object;
       };
 
+      // Only diff receives the previous bindings. Keep them in the RPC
+      // provider's per-instance bag until reconcile can compare the actual
+      // resolved bindings. Without a matching diff, always reconcile.
+      const priorBindingsKey = "floci:prior-bindings";
+
       const provider: any = {
         // read / precreate / list / tail / logs / stables delegate to the
         // endpoint-wrapped live provider (spreading the Proxy materializes
@@ -462,6 +478,7 @@ export const makeDevWatchProvider = <
         diff: Effect.fn(function* ({
           id,
           olds,
+          force,
           news: rawNews,
           output,
           oldBindings = [],
@@ -471,9 +488,12 @@ export const makeDevWatchProvider = <
           olds: Props;
           news: Props;
           output: Attrs | undefined;
+          force?: boolean;
           oldBindings?: ResourceBinding[];
           newBindings?: ResourceBinding[];
         }) {
+          const artifacts = spec.canResume ? yield* Artifacts : undefined;
+          if (artifacts) yield* artifacts.delete(priorBindingsKey);
           // Runtime props (an Effect-native Function's handler, a Layer)
           // arrive as Effects, which `isResolved` classifies as unresolved.
           // They are irrelevant to the dev diff, so strip them BEFORE the
@@ -489,16 +509,12 @@ export const makeDevWatchProvider = <
             const decision = yield* spec.replaceOn({ id, olds, news, output });
             if (decision !== undefined) return decision;
           }
-          // A fresh dev session has state rows but no running watcher (and
-          // possibly a wiped emulator) — force a reconcile to converge floci
-          // and (re)start the watch loop. A DEAD watcher (its loop exited or
-          // was interrupted) counts as none: nothing is handling content
-          // changes for this id anymore.
           const entry = watches.get(id);
-          if (
-            entry === undefined ||
-            (entry.fiber !== undefined && entry.fiber.pollUnsafe() !== undefined)
-          ) {
+          if (!isWatching(entry)) {
+            // A noop skips reconcile, so the plan shows `update (local)`
+            // even when all we do is restart the watcher. With --force,
+            // leave the hint cleared so reconcile always redeploys.
+            if (artifacts && !force) yield* artifacts.set(priorBindingsKey, oldBindings);
             return { action: "update" as const };
           }
           // The watcher may have swapped content SINCE state was last
@@ -531,6 +547,23 @@ export const makeDevWatchProvider = <
         reconcile: Effect.fn(function* (input: any) {
           return yield* withLock(input.id)(
             Effect.gen(function* () {
+              if (spec.canResume) {
+                const artifacts = yield* Artifacts;
+                const priorBindings = yield* artifacts.get<ResourceBinding[]>(priorBindingsKey);
+                yield* artifacts.delete(priorBindingsKey);
+                if (
+                  priorBindings !== undefined &&
+                  input.olds !== undefined &&
+                  input.output !== undefined &&
+                  !havePropsChanged(normalize(input.olds), normalize(stripEffects(input.news))!) &&
+                  !isWatching(watches.get(input.id)) &&
+                  diffBindings(priorBindings, input.bindings).every((b) => b.action === "noop") &&
+                  (yield* spec.canResume(input.news, input.output).pipe(Effect.provide(services)))
+                ) {
+                  yield* ensureWatch(input, input.output, true);
+                  return input.output;
+                }
+              }
               const previous = (input.output ?? watches.get(input.id)?.attrs) as Attrs | undefined;
               const reconcileNews =
                 spec.transformReconcileNews !== undefined

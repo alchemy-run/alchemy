@@ -10,6 +10,7 @@ import * as Credentials from "./Credentials.ts";
 import { MySQLBranch, MySQLBranchProvider } from "./MySQL/MySQLBranch.ts";
 import { MySQLDatabase, MySQLDatabaseProvider } from "./MySQL/MySQLDatabase.ts";
 import { MySQLPassword, MySQLPasswordProvider } from "./MySQL/MySQLPassword.ts";
+import { PostgresBouncer, PostgresBouncerProvider } from "./Postgres/PostgresBouncer.ts";
 import { PostgresBranch, PostgresBranchProvider } from "./Postgres/PostgresBranch.ts";
 import { PostgresDatabase, PostgresDatabaseProvider } from "./Postgres/PostgresDatabase.ts";
 import {
@@ -48,6 +49,7 @@ export const providers = () =>
       MySQLPassword,
       PostgresRole,
       PostgresDefaultRole,
+      PostgresBouncer,
       ServiceToken,
     ]),
   ).pipe(
@@ -60,6 +62,7 @@ export const providers = () =>
         MySQLPasswordProvider(),
         PostgresRoleProvider(),
         PostgresDefaultRoleProvider(),
+        PostgresBouncerProvider(),
         ServiceTokenProvider(),
       ),
     ),

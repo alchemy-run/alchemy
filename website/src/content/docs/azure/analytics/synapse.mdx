@@ -1,0 +1,178 @@
+---
+title: Synapse & Data Factory
+description: Build a data platform on Azure — a Data Lake, a Synapse workspace with serverless SQL, a dedicated SQL pool and a Spark pool, and Data Factory pipelines on a schedule or started from a Function.
+---
+
+import Tree from "../../../../components/diagrams/Tree.astro";
+
+Azure's data platform is built around a **Data Lake**: a Storage account
+with a hierarchical namespace, holding files like Parquet and CSV.
+**Data Factory** moves data: its **pipelines** are lists of activities,
+like copying from a source into the lake, started by **triggers** or on
+demand. **Synapse Analytics** queries the lake: a **workspace** comes
+with a serverless SQL endpoint, and you add **dedicated SQL pools** (a
+data warehouse) and **Spark pools** for heavier work.
+
+<Tree
+  areas={["etl ws", "lake lake"]}
+  phoneAreas={["etl ws", "lake lake"]}
+  colGap={2}
+  nodes={[
+    { id: "etl", label: "Etl", type: "Data Factory", icon: "workflow", areas: ["pipeline"] },
+    { id: "pipeline", label: "nightly", type: "pipeline · Copy", parent: "etl", tone: "accent", icon: "list-checks" },
+    { id: "lake", label: "Lake", type: "Data Lake · Storage", icon: "hard-drive", areas: ["fs"] },
+    { id: "fs", label: "fs", type: "file system", parent: "lake", icon: "folder", dashed: true },
+    { id: "ws", label: "Ws", type: "Synapse workspace", icon: "chart-column", areas: ["sql spark"], phoneAreas: ["sql", "spark"], colGap: 1 },
+    { id: "sql", label: "Dw", type: "dedicated SQL pool", parent: "ws", icon: "database" },
+    { id: "spark", label: "Spark", type: "Spark pool", parent: "ws", icon: "zap" },
+  ]}
+  links={[
+    { from: "etl", to: "lake", label: "copies into" },
+    { from: "ws", to: "lake", label: "reads" },
+  ]}
+  caption="Data Factory copies data into the lake every night, and Synapse queries it there: serverless SQL with no pool, or a dedicated pool and Spark for heavier work."
+/>
+
+## Create a Data Lake
+
+```typescript
+// src/lake.ts
+import * as Azure from "@alchemy.run/azure";
+import * as Effect from "effect/Effect";
+
+export const Lake = Effect.gen(function* () {
+  const lake = yield* Azure.Storage.StorageAccount("Lake", { isHnsEnabled: true });
+  const fs = yield* Azure.Storage.BlobContainer("Fs", {
+    storageAccount: lake.storageAccountName,
+  });
+  return { lake, fs };
+});
+```
+
+`isHnsEnabled` makes the account a Data Lake Storage Gen2 account, with
+real directories. Each container is a file system.
+
+## Create a Synapse workspace
+
+```typescript
+import * as Config from "effect/Config";
+
+const { lake, fs } = yield* Lake;
+const workspace = yield* Azure.Synapse.Workspace("Ws", {
+  defaultDataLakeStorage: {
+    accountUrl: lake.primaryEndpoints.dfs.as<string>(),
+    filesystem: fs.containerName,
+  },
+  sqlAdministratorLogin: "sqladmin",
+  sqlAdministratorLoginPassword: yield* Config.redacted("SYNAPSE_SQL_PASSWORD"),
+});
+yield* Azure.Authorization.RoleAssignment("WsReadsLake", {
+  scope: lake.storageAccountId,
+  roleDefinitionId: Azure.Authorization.BuiltInRole.StorageBlobDataContributor,
+  principalId: workspace.principalId.as<string>(),
+  principalType: "ServicePrincipal",
+});
+```
+
+The workspace and its serverless SQL endpoint cost nothing while idle:
+serverless SQL bills per terabyte it reads. The role assignment lets
+Spark and serverless SQL read and write the lake. Destroying the
+workspace also deletes its managed resource group.
+
+## Add a data warehouse
+
+A dedicated SQL pool bills per hour by performance level while it's
+online. `DW100c` is the smallest:
+
+```typescript
+yield* Azure.Synapse.SqlPool("Dw", {
+  workspace: workspace.workspaceName,
+  sku: "DW100c",
+  storageAccountType: "LRS",
+});
+```
+
+Set `paused: true` to stop the compute charge. `PauseSqlPool` and
+`ResumeSqlPool` let a scheduled Function do it at night.
+
+## Add a Spark pool
+
+A Spark pool is only a definition. Nodes are billed while a Spark session
+runs, and auto-pause releases them after it goes idle:
+
+```typescript
+yield* Azure.Synapse.BigDataPool("Spark", {
+  workspace: workspace.workspaceName,
+  nodeSize: "Small",
+  autoScale: { enabled: true, minNodeCount: 3, maxNodeCount: 10 },
+  autoPause: { enabled: true, delayInMinutes: 15 },
+});
+```
+
+## Create a pipeline
+
+```typescript
+const factory = yield* Azure.DataFactory.Factory("Etl", {
+  identity: { type: "SystemAssigned" },
+});
+const nightly = yield* Azure.DataFactory.Pipeline("Nightly", {
+  factoryName: factory.factoryName,
+  activities: [
+    { name: "pause", type: "Wait", typeProperties: { waitTimeInSeconds: 5 } },
+  ],
+});
+```
+
+A real pipeline copies between **datasets**, each pointing into a
+**linked service** such as the lake: declare them with
+`Azure.DataFactory.LinkedService` and `Azure.DataFactory.Dataset`, then
+use a `Copy` activity. An empty factory is free; you pay per activity
+run.
+
+## Run it on a schedule
+
+```typescript
+yield* Azure.DataFactory.Trigger("Nightly", {
+  factoryName: factory.factoryName,
+  type: "ScheduleTrigger",
+  typeProperties: {
+    recurrence: {
+      frequency: "Day",
+      interval: 1,
+      startTime: "2026-01-01T02:00:00Z",
+      timeZone: "UTC",
+    },
+  },
+  pipelines: [{ pipelineName: nightly.pipelineName }],
+});
+```
+
+Alchemy starts the trigger after it deploys it, and stops it before each
+update, because Data Factory rejects changes to a started trigger.
+
+## Start a run from a Function
+
+`RunPipeline` assigns a custom role with only the run action, on this
+pipeline:
+
+```typescript
+// init
+const runPipeline = yield* Azure.DataFactory.RunPipeline(nightly);
+const getPipelineRun = yield* Azure.DataFactory.GetPipelineRun(factory);
+
+// runtime
+const { runId } = yield* runPipeline({ body: { inputPath: "raw/2026-10-25" } });
+const run = yield* getPipelineRun({ runId });
+// run.status → "InProgress" | "Succeeded" | "Failed" | …
+```
+
+Provide `Azure.DataFactory.RunPipelineHttp` and
+`Azure.DataFactory.GetPipelineRunHttp`.
+
+## Where next
+
+- [Storage](/azure/data/storage) — the account behind the lake.
+- [Data Explorer](/azure/analytics/data-explorer) — fast KQL over logs
+  and time series.
+- [Synapse reference](/providers/azure/synapse) and
+  [DataFactory reference](/providers/azure/datafactory) — every prop.

@@ -85,18 +85,12 @@ export type SslCertificate = Resource<
     type: SslCertificateType;
     /** User description with the Alchemy ownership prefix stripped. */
     description: string | undefined;
-    /** PEM certificate returned by the API (self-managed; empty until a managed cert is ACTIVE). */
+    /** PEM certificate returned by the API (self-managed certificates only; omitted for Google-managed certificates, which rotate automatically). */
     certificate: string | undefined;
-    /** RFC3339 expiry, if known. */
-    expireTime: string | undefined;
-    /** Subject alternative names on the certificate. */
+    /** Subject alternative names on the certificate (self-managed certificates only). */
     subjectAlternativeNames: string[];
     /** Google-managed domains, if this is a managed certificate. */
     managedDomains: string[];
-    /** Provisioning status of a managed certificate. */
-    managedStatus: string | undefined;
-    /** Per-domain status of a managed certificate. */
-    managedDomainStatus: Record<string, string>;
     /** Server-defined URL. */
     selfLink: string | undefined;
     /** Server-assigned numeric id. */
@@ -310,21 +304,19 @@ const toBody = (
 
 const toAttrs = (cert: compute.SslCertificate, project: string) => {
   const parsed = parseDescription(cert.description);
+  const type = asType(cert.type);
   return {
     sslCertificateName: cert.name ?? cert.id ?? "",
     project,
-    type: asType(cert.type),
+    type,
     description: parsed.description,
-    certificate: cert.certificate,
-    expireTime: cert.expireTime,
-    subjectAlternativeNames: cert.subjectAlternativeNames ?? [],
+    // For Google-managed certificates, Google populates and rotates
+    // `certificate` and `subjectAlternativeNames` asynchronously, and
+    // `expireTime`, `managedStatus`, and `managedDomainStatus` change on
+    // issuance and every renewal — storing them would read as drift.
+    certificate: type === "SELF_MANAGED" ? cert.certificate : undefined,
+    subjectAlternativeNames: type === "SELF_MANAGED" ? (cert.subjectAlternativeNames ?? []) : [],
     managedDomains: cert.managed?.domains ?? [],
-    managedStatus: cert.managed?.status,
-    managedDomainStatus: Object.fromEntries(
-      Object.entries(cert.managed?.domainStatus ?? {}).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    ),
     selfLink: cert.selfLink,
     sslCertificateId: cert.id,
     creationTimestamp: cert.creationTimestamp,
@@ -474,10 +466,7 @@ export const SslCertificateProvider = () =>
 
       if (current === undefined) {
         const created = yield* compute
-          .insertSslCertificates({
-            project: env.project,
-            body: desired,
-          })
+          .insertSslCertificates({ ...desired, project: env.project })
           .pipe(
             Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
             Effect.catchTag("Conflict", () => Effect.undefined),

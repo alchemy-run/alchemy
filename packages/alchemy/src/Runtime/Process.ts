@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -9,31 +8,14 @@ import type { Terminal } from "effect/Terminal";
 import type { HttpEffect } from "../Http.ts";
 import * as Http from "../Http.ts";
 import * as Output from "../Output.ts";
-import { packEnvValue, unpackEnvValue, type BaseRuntimeContext } from "../RuntimeContext.ts";
+import { packEnvValue, RuntimeContext, unpackEnvValue } from "../RuntimeContext.ts";
 import { serveSandboxAgent, type SandboxAgentConfig } from "../SandboxAgent.ts";
 import { SANDBOX_IDLE_TIMEOUT_ENV, SANDBOX_TOKEN_ENV } from "../SandboxAgentClient.ts";
 import { ManagedHttpShutdown } from "./ManagedHttpShutdown.ts";
 
 export type ProcessServices = ChildProcessSpawner | FileSystem | Path | Stdio | Terminal;
 
-export interface ProcessContext extends BaseRuntimeContext {
-  run: <Req = never, RunReq = never>(
-    effect: Effect.Effect<void, never, RunReq>,
-  ) => Effect.Effect<void, never, Req | RunReq>;
-}
-
-/**
- * Long-running host loop registration (`run`). Provided by `Platform` when the
- * execution context implements {@link ProcessContext} (i.e. carries `run`).
- *
- * `Platform` wires this automatically for every host runtime context that
- * implements `run` (EC2 instances, ECS tasks, processes), so an inline program
- * can `yield* ServerHost` and call `host.run(...)` during plan/deploy without
- * the caller providing the layer itself.
- */
-export class ServerHost extends Context.Service<ServerHost, Pick<ProcessContext, "run">>()(
-  "Alchemy::ServerHost",
-) {}
+import type { ProcessContext } from "./ServerHost.ts";
 
 /**
  * Deploy-time / plan-time host context for platforms that bundle a long-lived
@@ -69,7 +51,7 @@ export const createHostRuntimeContext =
     const runners: Effect.Effect<void, never, any>[] = [];
     const env: Record<string, any> = {};
 
-    return {
+    const context: HostRuntimeContext = {
       Type: type,
       id,
       env,
@@ -88,7 +70,7 @@ export const createHostRuntimeContext =
         Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
       run: (effect: Effect.Effect<void, never, any>) =>
         Effect.sync(() => {
-          runners.push(effect);
+          runners.push(Effect.provideService(effect, RuntimeContext, context));
         }),
       serve: ((handler) =>
         Effect.sync(() => {
@@ -121,7 +103,8 @@ export const createHostRuntimeContext =
           }),
         ),
       })),
-    } satisfies HostRuntimeContext;
+    };
+    return context;
   };
 
 /**

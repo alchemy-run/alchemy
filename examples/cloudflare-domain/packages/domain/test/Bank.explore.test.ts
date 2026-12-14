@@ -105,8 +105,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const report = yield* bank(3);
-      // Every way the saga says it can end is reached.
-      expect(report.endings.filter((ending) => !ending.story)).toEqual([]);
+      // Every way the transfer saga says it can end is reached. No command starts the
+      // erasure, so the explorer never runs it: `Bank.story.test.ts` does.
+      expect(
+        report.endings.filter((ending) => ending.saga !== "EraseCustomer" && !ending.story),
+      ).toEqual([]);
       // The debit ran, the credit was refused, and the refund ran before the failure was recorded.
       const refunded = report.endings.find(
         (ending) => ending.ending === "fails with DestinationClosed",
@@ -130,7 +133,8 @@ it.effect(
       expect(report.disagreements).toEqual([]);
       expect(report.unread).toEqual([]);
     }).pipe(Effect.provide(NodeServices.layer)),
-  300_000,
+  // About two and a half minutes on its own; longer beside the other tables under coverage.
+  600_000,
 );
 
 it.effect(
@@ -169,6 +173,29 @@ it.effect(
       // `check` fails where `report` only tells.
       const failed = yield* Explore.check(Careless, { ...options, depth: 1 }).pipe(Effect.flip);
       expect(failed._tag).toBe("InvariantBroken");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  60_000,
+);
+
+it.effect(
+  "a search that stops at its budget fails the check until that is allowed",
+  () =>
+    Effect.gen(function* () {
+      const options = {
+        source: new URL("../src/Bank.model.ts", import.meta.url),
+        apis: [CustomerApi, SupportApi],
+        depth: 2,
+        budget: 50,
+      };
+      const failed = yield* Explore.check(Bank, options).pipe(Effect.flip);
+      expect(failed._tag).toBe("Incomplete");
+      if (failed._tag !== "Incomplete") return;
+      expect(failed.report.truncated).toBe(true);
+      const report = yield* Explore.check(Bank, {
+        ...options,
+        allow: { truncated: true },
+      });
+      expect(report.truncated).toBe(true);
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000,
 );

@@ -210,6 +210,49 @@ test.provider(
   { tags, timeout: 300_000 },
 );
 
+/**
+ * Whether the store Worker's invocation logs are on, once Cloudflare reports
+ * `expected`. A just-replaced Worker's settings take a while to read back.
+ * Cloudflare omits a disabled configuration.
+ */
+const invocationLogs = (accountId: string, workerName: string, expected: boolean) =>
+  workers.getScriptScriptAndVersionSetting({ accountId, scriptName: workerName }).pipe(
+    Effect.map(
+      ({ observability }) =>
+        (observability?.enabled && observability.logs?.invocationLogs) ?? false,
+    ),
+    Effect.retry({
+      while: (e) => e._tag === "WorkerNotFound" || e._tag === "WorkerHasNoVersions",
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+    Effect.repeat({
+      until: (on) => on === expected,
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+  );
+
+test.provider(
+  "a store's observability follows the option, and the default without it",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("observability");
+      yield* teardownStateStore({ workerName });
+
+      yield* bootstrap({ workerName, observability: { enabled: false } });
+      expect(yield* invocationLogs(accountId, workerName, false)).toBe(false);
+
+      yield* bootstrap({ workerName, force: true });
+      expect(yield* invocationLogs(accountId, workerName, true)).toBe(true);
+
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+    }),
+  { tags, timeout: 300_000 },
+);
+
 test.provider(
   "a Worker name workers.dev can't serve fails before anything is created",
   () =>
@@ -254,6 +297,28 @@ test.provider(
       expect(yield* observeSecrets(accountId, workerName)).toEqual({ token: [], key: [] });
 
       yield* stack.destroy();
+    }),
+  { tags, timeout: 300_000 },
+);
+
+test.provider(
+  "a store accepts writes right after its first deploy",
+  () =>
+    Effect.gen(function* () {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const workerName = storeWorker("fresh");
+      // Teardown deletes the Worker, so the deploy creates a new Durable
+      // Object namespace. For seconds after that, calls to objects new to it
+      // fail with workerd's "internal error"; the store must ride that out.
+      yield* teardownStateStore({ workerName });
+      expect(yield* scriptExists(accountId, workerName)).toBe(false);
+
+      const state = yield* open({ workerName });
+      yield* state.set({ stack: "fresh", stage: "test", fqn: "a", value: record("a") });
+      expect(yield* state.get({ stack: "fresh", stage: "test", fqn: "a" })).toEqual(record("a"));
+      expect(yield* state.listStacks()).toContain("fresh");
+
+      yield* teardownStateStore({ workerName });
     }),
   { tags, timeout: 300_000 },
 );
@@ -350,6 +415,11 @@ test.provider(
       const secrets = yield* observeSecrets(accountId, workerName);
       expect(secrets.key).toHaveLength(1);
       expect(secrets.token).toEqual(token);
+      // `a` is still encrypted under the lost key. AES-CTR decrypts it to
+      // random bytes rather than failing, so it reads as absent instead of
+      // failing the request on `JSON.parse`.
+      expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "a" })).toBeUndefined();
+      expect(yield* restarted.getReplacedResources({ stack: "no-key", stage: "test" })).toEqual([]);
       yield* restarted.set({ stack: "no-key", stage: "test", fqn: "b", value: record("b") });
       expect(yield* restarted.get({ stack: "no-key", stage: "test", fqn: "b" })).toEqual(
         record("b"),

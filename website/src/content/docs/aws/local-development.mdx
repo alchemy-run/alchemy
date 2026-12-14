@@ -85,12 +85,10 @@ Save the file and the running function serves the new code in
 your code's module graph, rebuilds, and swaps the code under the
 live Function URL.
 
-## Websites run their own dev servers
+## Framework sites use their dev servers by default
 
-Every `AWS.Website.*` resource — Vite, Next.js, Astro, Nuxt,
-SvelteKit, Waku, Octane, StaticSite — runs its framework's own
-dev server under `alchemy dev`: native HMR, no cloud resources.
-The site's `url` is the local dev server's address:
+Under `alchemy dev`, AWS framework sites run their own dev servers with
+native HMR. The site's `url` points to the dev server.
 
 ```typescript
 const site = yield* AWS.Website.Vite("Web");
@@ -98,13 +96,47 @@ const site = yield* AWS.Website.Vite("Web");
 // deploy: site.url = the CloudFront distribution
 ```
 
+### Preview a production build locally
+
+Set `dev: { mode: "preview" }` to run the production build and serve it
+through emulated CloudFront. Static assets come from S3 and server-rendered
+pages run on Lambda, all in floci. Preview has no HMR and needs no AWS account.
+
+```typescript
+const api = yield* AWS.Lambda.WebFunction("Api", {
+  main: "./src/server.ts",
+  authType: "ApplicationManaged",
+});
+const router = yield* AWS.Website.Router("Router", {
+  routes: { "/api/*": { url: api.url } },
+});
+
+const web = yield* AWS.Website.EffectUI("Web", {
+  rootDir: "./web",
+  output: "server",
+  domain: { router },
+  dev: { mode: "preview" },
+});
+```
+
+Open `web.url` to test the built site and `/api/*` on the same origin.
+Without a Router, `web.url` points to the site's own emulated distribution.
+Remove `dev` to restore HMR. Switching back removes the local resources
+created for preview. `alchemy deploy` ignores this option, and wrapping the
+site in `Alchemy.remote()` still deploys it to AWS.
+
+### Web Functions
+
 A bare `AWS.Lambda.WebFunction` runs in the emulator instead. Its
 server answers at a local endpoint URL whose certificate the
 emulator signs with the authority in `~/.floci/ca.pem`, which
 `curl --cacert` or your system keychain can trust:
 
 ```typescript
-const api = yield* AWS.Lambda.WebFunction("Api", { main: "./src/server.ts" });
+const api = yield* AWS.Lambda.WebFunction("Api", {
+  main: "./src/server.ts",
+  authType: "ApplicationManaged",
+});
 // dev:    api.url = https://<id>.001.lambda-web.us-east-1.localhost:4566
 // deploy: api.url = https://<id>.<shard>.lambda-web.<region>.on.aws
 ```
@@ -215,6 +247,20 @@ ALCHEMY_FLOCI_IMAGE=floci:dev alchemy dev   # use your own emulator build
 
 The default image is our patched release
 (`ghcr.io/alchemy-run/floci`).
+
+Every `FLOCI_*` variable in your environment or `.env` is passed to
+the emulator, and the container is recreated when they change. Mock
+mode, for one, keeps EC2 instances and RDS databases as API state
+without starting a container for each:
+
+```sh
+FLOCI_SERVICES_EC2_MOCK=true FLOCI_SERVICES_RDS_MOCK=true alchemy dev
+```
+
+Instances still start, stop and report their status through the API.
+Floci's [environment variables](https://github.com/floci-io/floci/blob/main/docs/configuration/environment-variables.md)
+list the other settings. To drop a setting again, remove the
+container with `docker rm -f alchemy-floci`.
 
 To wipe everything inside the emulator without recreating the
 container, point [`nuke`](/cli/nuke) at the local providers:

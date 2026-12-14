@@ -812,6 +812,11 @@ test.provider(
         ],
       });
 
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.UnmanagedLockBucket?.action).toBe("unchanged");
+
       // A forced redeploy runs reconcile, which leaves the foreign rule alone.
       const redeployed = yield* stack.deploy(declaration(), { force: true });
       expect(redeployed.locks).toBeUndefined();
@@ -975,6 +980,79 @@ test.provider(
       expect(converged.rules?.[0]?.id).toEqual("range-reads");
       expect(converged.rules?.[0]?.allowed.origins).toEqual(["https://map.example.com"]);
 
+      yield* stack.destroy();
+      yield* waitForBucketToBeDeleted(bucketName, accountId);
+    }).pipe(logLevel),
+  { tags: ["provider:cloudflare", "provider:cloudflare:r2", "live"] },
+);
+
+test.provider(
+  "drift detects and repairs live bucket configuration without replacing the bucket",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const { bucketName } = yield* stack.deploy(
+        Cloudflare.R2.Bucket("ConfigBucket", { locks: [], localUploads: false }),
+      );
+      const scope = { accountId, bucketName };
+      const target = { name: stack.name, stage: stack.stage };
+      const detect = Drift.detect(target).pipe(Effect.provide(stack.state));
+      const before = yield* r2.getBucket(scope);
+      expect((yield* detect).resources.ConfigBucket?.action).toBe("unchanged");
+
+      yield* r2.putBucketLifecycle({
+        ...scope,
+        rules: [
+          {
+            id: "expire-logs",
+            enabled: true,
+            conditions: { prefix: "logs/" },
+            deleteObjectsTransition: { condition: { type: "Age", maxAge: 86400 } },
+          },
+        ],
+      });
+      yield* r2.putBucketCors({
+        ...scope,
+        rules: [{ id: "browser", allowed: { methods: ["GET"], origins: ["https://example.com"] } }],
+      });
+      yield* r2.putBucketLock({
+        ...scope,
+        rules: [
+          {
+            id: "retain",
+            enabled: true,
+            prefix: "raw/",
+            condition: { type: "Age", maxAgeSeconds: 60 },
+          },
+        ],
+      });
+      yield* r2.putBucketLocalUploads({ ...scope, enabled: true });
+      const managed = yield* r2.putBucketDomainManaged({ ...scope, enabled: true });
+
+      expect((yield* detect).resources.ConfigBucket).toMatchObject({
+        action: "drifted",
+        attr: {
+          lifecycleRules: [{ id: "expire-logs", prefix: "logs/" }],
+          cors: [{ id: "browser", allowedOrigins: ["https://example.com"] }],
+          locks: [{ id: "retain" }],
+          localUploads: true,
+          publicDomain: managed.domain,
+        },
+      });
+      expect((yield* r2.listBucketDomainManageds(scope)).enabled).toBe(true);
+      const repaired = yield* Drift.repair(target).pipe(Effect.provide(stack.state));
+      expect(repaired.resources.ConfigBucket?.action).toBe("repaired");
+      expect((yield* r2.getBucket(scope)).creationDate).toEqual(before.creationDate);
+      expect((yield* r2.getBucketLifecycle(scope)).rules ?? []).toEqual([]);
+      expect((yield* r2.getBucketLock(scope)).rules ?? []).toEqual([]);
+      expect((yield* r2.getBucketLocalUploads(scope)).enabled).toBe(false);
+      expect((yield* r2.listBucketDomainManageds(scope)).enabled).toBe(false);
+      const cors = yield* r2
+        .getBucketCors(scope)
+        .pipe(Effect.catchTag("NoCorsConfiguration", () => Effect.succeed({ rules: [] })));
+      expect(cors.rules ?? []).toEqual([]);
+      expect((yield* detect).resources.ConfigBucket?.action).toBe("unchanged");
       yield* stack.destroy();
       yield* waitForBucketToBeDeleted(bucketName, accountId);
     }).pipe(logLevel),
@@ -1218,9 +1296,9 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-eu-local-uploads-${stack.stage}`
-        .toLowerCase()
-        .replace(/[^a-z0-9-]/g, "-");
+      // A bucket's name is at most 63 characters, which a worktree's stage alone
+      // nearly fills: the stage's hash keeps it short.
+      const name = testName("alchemy-eu-local-uploads");
       const refused = yield* stack
         .deploy(
           Effect.gen(function* () {
