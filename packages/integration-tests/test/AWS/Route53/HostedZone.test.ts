@@ -117,6 +117,39 @@ const restoreLegacyZone = Effect.fn(function* (stack: { name: string; stage: str
 });
 
 test.provider(
+  "HostedZone migrates provider version 0 to 1 exactly once without replacing the zone",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const zone = HostedZone("Zone", { name: "alchemy-hostedzone-version.alchemy." });
+      const created = yield* stack.deploy(zone);
+      const key = yield* restoreLegacyZone(stack);
+      const state = yield* yield* State;
+      const legacy = yield* state.get(key);
+      if (!isResourceState(legacy)) return yield* Effect.die(new Error("Missing legacy zone"));
+      expect(legacy.providerVersion).toBe(0);
+      expect(legacy.attr?.id).toBe(created.hostedZoneId);
+      expect(legacy.attr?.hostedZoneId).toBeUndefined();
+
+      // No new consumers or prop changes should be needed to trigger the upgrade.
+      expect((yield* stack.plan(zone)).resources.Zone?.action).toBe("update");
+      const upgraded = yield* stack.deploy(zone);
+      expect(upgraded.hostedZoneId).toBe(created.hostedZoneId);
+      const migrated = yield* state.get(key);
+      if (!isResourceState(migrated)) return yield* Effect.die(new Error("Missing migrated zone"));
+      expect(migrated.instanceId).toBe(legacy.instanceId);
+      expect(migrated.providerVersion).toBe(1);
+      expect(migrated.attr?.hostedZoneId).toBe(created.hostedZoneId);
+      expect(migrated.attr?.id).toBeUndefined();
+      expect((yield* stack.plan(zone)).resources.Zone?.action).toBe("noop");
+
+      yield* stack.destroy();
+      yield* assertZoneGone(created.hostedZoneId);
+    }),
+  { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 120_000 },
+);
+
+test.provider(
   "an unchanged v0 hosted zone upgrades in place and supplies its ID to a record",
   (stack) =>
     Effect.gen(function* () {
@@ -124,7 +157,7 @@ test.provider(
       const name = "alchemy-hostedzone-migration.alchemy.";
       const zone = HostedZone("Zone", { name });
       const created = yield* stack.deploy(zone);
-      const key = yield* restoreLegacyZone(stack);
+      yield* restoreLegacyZone(stack);
       const record = yield* stack.deploy(
         Effect.gen(function* () {
           const current = yield* zone;
@@ -138,12 +171,6 @@ test.provider(
         }),
       );
       expect(record.hostedZoneId).toBe(created.hostedZoneId);
-      const state = yield* yield* State;
-      const migrated = yield* state.get(key);
-      if (!isResourceState(migrated)) return yield* Effect.die(new Error("Missing zone"));
-      expect(migrated.providerVersion).toBe(1);
-      expect(migrated.attr?.hostedZoneId).toBe(created.hostedZoneId);
-      expect(migrated.attr?.id).toBeUndefined();
       const observed = yield* route53.listResourceRecordSets({
         HostedZoneId: created.hostedZoneId,
       });
