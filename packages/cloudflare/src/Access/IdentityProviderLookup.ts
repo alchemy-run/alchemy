@@ -40,10 +40,14 @@ export const isSingletonType = (
  */
 export const getIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
   (zoneId !== undefined
-    ? zeroTrust.getIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.getIdentityProviderForAccount({ accountId, identityProviderId })
+    ? zeroTrust.getAccessIdentityProviderForZone({ zoneId, identityProviderId })
+    : zeroTrust.getAccessIdentityProviderForAccount({ accountId, identityProviderId })
   ).pipe(
-    Effect.map((idp): ObservedIdp | undefined => idp as ObservedIdp),
+    Effect.map(
+      (
+        idp: zeroTrust.IdentityProviders | zeroTrust.IdentityProvidersOutput,
+      ): ObservedIdp | undefined => idp as ObservedIdp,
+    ),
     Effect.catchTag("AccessIdentityProviderNotFound", () => Effect.undefined),
   );
 
@@ -55,10 +59,17 @@ export const findFirst = (
   accountId: string,
   predicate: (idp: { name: string; type: string }) => boolean,
 ) =>
-  (zoneId !== undefined
-    ? zeroTrust.listIdentityProvidersForZone.items({ zoneId })
-    : zeroTrust.listIdentityProvidersForAccount.items({ accountId })
-  ).pipe(
+  zoneId !== undefined
+    ? firstMatch(zeroTrust.listAccessIdentityProvidersForZone.items({ zoneId }), predicate)
+    : firstMatch(zeroTrust.listAccessIdentityProvidersForAccount.items({ accountId }), predicate);
+
+// The account and zone lists yield different item types; run the scan on
+// each one separately.
+const firstMatch = <A extends { name: string; type: string }, E, R>(
+  idps: Stream.Stream<A, E, R>,
+  predicate: (idp: { name: string; type: string }) => boolean,
+) =>
+  idps.pipe(
     Stream.filter(predicate),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),

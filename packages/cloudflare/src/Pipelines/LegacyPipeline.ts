@@ -281,7 +281,7 @@ export const LegacyPipelineProvider = () =>
 
       // 2. Ensure — create when missing.
       if (!observed) {
-        observed = yield* pipelines.createPipeline({
+        observed = yield* pipelines.createPipelineLegacy({
           accountId,
           name,
           source: toRequestSource(news.source),
@@ -302,7 +302,7 @@ export const LegacyPipelineProvider = () =>
         Redacted.value(news.destination.credentials.secretAccessKey) !==
           Redacted.value(olds.destination.credentials.secretAccessKey);
       if (credsRotated || drifted(observed, news)) {
-        observed = yield* pipelines.updatePipeline({
+        observed = yield* pipelines.updatePipelineLegacy({
           accountId,
           pipelineName: observed.name,
           name,
@@ -316,7 +316,7 @@ export const LegacyPipelineProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       yield* pipelines
-        .deletePipeline({
+        .deletePipelineLegacy({
           accountId: output.accountId,
           pipelineName: output.name,
         })
@@ -360,7 +360,7 @@ const legacyPipelineName = (id: string, name: string | undefined) =>
  * Cloudflare error code 1000) to `undefined`.
  */
 const getLegacyPipeline = (accountId: string, pipelineName: string) =>
-  pipelines.getPipeline({ accountId, pipelineName }).pipe(
+  pipelines.getPipelineLegacy({ accountId, pipelineName }).pipe(
     Effect.map((p): ObservedLegacyPipeline | undefined => p),
     Effect.catchTag("PipelineNotExists", () => Effect.undefined),
   );
@@ -385,11 +385,11 @@ const listLegacyPipelineSummaries = (accountId: string) => {
     acc: LegacyPipelineSummary[],
   ): Effect.Effect<
     LegacyPipelineSummary[],
-    pipelines.ListPipelinesError,
+    pipelines.ListPipelinesLegacyError,
     Credentials | HttpClient.HttpClient
   > =>
     Effect.gen(function* () {
-      const response = yield* pipelines.listPipelines({
+      const response = yield* pipelines.listPipelinesLegacy({
         accountId,
         page: String(page),
         perPage,

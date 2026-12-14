@@ -50,10 +50,7 @@ import { Worker, WorkerEnvironment } from "./Worker.ts";
 import type { WorkerEntrypointBinding, WorkerEntrypointOptions } from "./WorkerEntrypoint.ts";
 import type { WorkerLoader } from "./WorkerLoader.ts";
 
-type DistilledWorkerBinding = Exclude<
-  workers.PutScriptRequest["metadata"]["bindings"],
-  undefined
->[number];
+type DistilledWorkerBinding = workers.PutScriptBinding;
 
 /**
  * The `durable_object_namespace` metadata binding extended with alchemy-only
@@ -203,10 +200,7 @@ export const withoutDevOnlyBindings = <B extends WorkerBinding>(
       binding.type !== "r2_s3_credentials",
   );
 
-export type WorkerSettingsBinding = Exclude<
-  workers.GetScriptScriptAndVersionSettingResponse["bindings"],
-  null | undefined
->[number];
+export type WorkerSettingsBinding = workers.BindingItemOutput;
 
 export type WorkerBindingResource =
   // Config values

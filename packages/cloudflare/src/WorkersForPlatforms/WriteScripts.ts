@@ -48,7 +48,7 @@ export interface ScriptUpload {
 }
 
 /** A script's settings, as Cloudflare answers them. */
-export type ScriptSettings = wfp.GetDispatchNamespaceScriptSettingResponse;
+export type ScriptSettings = wfp.GetDispatchNamespaceScriptSettingsResponse;
 
 /** A secret bound to a script. Its value is never read back. */
 export interface ScriptSecret {
@@ -97,7 +97,11 @@ export interface WriteScriptsClient {
     namespace: string,
     name: string,
     script: ScriptUpload,
-  ): Effect.Effect<ScriptInfo, wfp.PutDispatchNamespaceScriptError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    ScriptInfo,
+    wfp.UpdateDispatchNamespaceScriptError | SecretError,
+    RuntimeContext
+  >;
   /** Read a script; `undefined` when the namespace has none with that name. */
   getScript(
     namespace: string,
@@ -155,7 +159,7 @@ export interface WriteScriptsClient {
     name: string,
   ): Effect.Effect<
     ScriptSettings | undefined,
-    | Without<wfp.GetDispatchNamespaceScriptSettingError, "DispatchNamespaceScriptNotFound">
+    | Without<wfp.GetDispatchNamespaceScriptSettingsError, "DispatchNamespaceScriptNotFound">
     | SecretError,
     RuntimeContext
   >;
@@ -173,7 +177,11 @@ export interface WriteScriptsClient {
     namespace: string,
     name: string,
     secret: { name: string; text: string },
-  ): Effect.Effect<void, wfp.PutDispatchNamespaceScriptSecretError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    void,
+    wfp.UpdateDispatchNamespaceScriptSecretError | SecretError,
+    RuntimeContext
+  >;
   /** Remove a secret from a script. A missing secret, or script, succeeds. */
   deleteScriptSecret(
     namespace: string,
@@ -205,7 +213,11 @@ export interface WriteScriptsClient {
     namespace: string,
     name: string,
     tags: string[],
-  ): Effect.Effect<string[], wfp.PutDispatchNamespaceScriptTagError | SecretError, RuntimeContext>;
+  ): Effect.Effect<
+    string[],
+    wfp.UpdateDispatchNamespaceScriptTagError | SecretError,
+    RuntimeContext
+  >;
   /** Remove a tag from a script. A missing tag succeeds. */
   deleteScriptTag(
     namespace: string,

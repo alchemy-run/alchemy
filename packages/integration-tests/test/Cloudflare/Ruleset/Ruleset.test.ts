@@ -171,15 +171,17 @@ describe.sequential(
 
         // A rule added outside this stack after the deploy. Remove it
         // even when an assertion below fails.
-        const withForeign = yield* rulesets.createRuleForZone({
-          zoneId: deployed.zoneId,
-          rulesetId: deployed.rulesetId,
-          body: {
-            description: "Foreign rule",
-            expression: 'http.request.uri.path eq "/__alchemy_ruleset_foreign__"',
-            action: "block",
-          },
-        });
+        const withForeign = yield* rulesets
+          .createRuleForZone({
+            zoneId: deployed.zoneId,
+            rulesetId: deployed.rulesetId,
+            body: {
+              description: "Foreign rule",
+              expression: 'http.request.uri.path eq "/__alchemy_ruleset_foreign__"',
+              action: "block",
+            },
+          })
+          .pipe(Effect.flatMap(Cloudflare.Ruleset.requireRuleset));
         const foreignId = withForeign.rules.find((r) => r.description === "Foreign rule")?.id;
         expect(foreignId).toBeTruthy();
         yield* Effect.addFinalizer(() =>
@@ -195,7 +197,7 @@ describe.sequential(
         yield* stack.destroy();
 
         // The entrypoint survives with only the foreign rule left in it.
-        const entrypoint = yield* rulesets.getPhasForZone({
+        const entrypoint = yield* rulesets.getEntrypointForZone({
           zoneId: deployed.zoneId,
           rulesetPhase: phase,
         });
@@ -414,7 +416,7 @@ describe.sequential(
 );
 
 const getPhaseRules = Effect.fn(function* (zoneId: string, phase: TestRulesetPhase) {
-  return yield* rulesets.getPhasForZone({ zoneId, rulesetPhase: phase }).pipe(
+  return yield* rulesets.getEntrypointForZone({ zoneId, rulesetPhase: phase }).pipe(
     Effect.map((ruleset) => ruleset.rules ?? []),
     Effect.catchTag("RulesetNotFound", () => Effect.succeed([])),
   );

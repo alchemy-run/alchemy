@@ -1,4 +1,4 @@
-import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
+import * as tunnelsSdk from "@distilled.cloud/cloudflare/tunnels";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -202,7 +202,7 @@ export const TunnelProvider = () =>
     // whose token is gone is dropped (typed per-item not-found).
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      const tunnels = yield* zeroTrust.listTunnels
+      const tunnels = yield* tunnelsSdk.listTunnelsAll
         .pages({ accountId, isDeleted: false, tunTypes: ["cfd_tunnel"] })
         .pipe(
           Stream.runCollect,
@@ -217,7 +217,7 @@ export const TunnelProvider = () =>
       const rows = yield* Effect.forEach(
         tunnels,
         (t) =>
-          zeroTrust.getTunnelCloudflaredToken({ accountId, tunnelId: t.id }).pipe(
+          tunnelsSdk.getToken({ accountId, tunnelId: t.id }).pipe(
             Effect.map((token): Tunnel["Attributes"] => ({
               tunnelId: t.id,
               tunnelName: t.name ?? t.id,
@@ -280,8 +280,8 @@ export const TunnelProvider = () =>
           }
         | undefined;
       if (output?.tunnelId) {
-        observed = yield* zeroTrust
-          .getTunnelCloudflared({
+        observed = yield* tunnelsSdk
+          .getTunnel({
             accountId: acct,
             tunnelId: output.tunnelId,
           })
@@ -295,8 +295,8 @@ export const TunnelProvider = () =>
       // name with a generic error; tolerate by adopting the
       // existing tunnel when the caller opted into adoption.
       if (!observed || !observed.id) {
-        observed = yield* zeroTrust
-          .createTunnelCloudflared({
+        observed = yield* tunnelsSdk
+          .createTunnel({
             accountId: acct,
             name,
             configSrc,
@@ -324,7 +324,7 @@ export const TunnelProvider = () =>
         yield* writeConfiguration(observed.id!, news.ingress, news.originRequest);
       }
 
-      const token = yield* zeroTrust.getTunnelCloudflaredToken({
+      const token = yield* tunnelsSdk.getToken({
         accountId: acct,
         tunnelId: observed.id!,
       });
@@ -342,8 +342,8 @@ export const TunnelProvider = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       // Observe — an already-(soft-)deleted tunnel means nothing to do.
-      const observed = yield* zeroTrust
-        .getTunnelCloudflared({
+      const observed = yield* tunnelsSdk
+        .getTunnel({
           accountId: output.accountId,
           tunnelId: output.tunnelId,
         })
@@ -353,8 +353,8 @@ export const TunnelProvider = () =>
       // Cloudflare transiently rejects the tunnel delete while they drain.
       // Retry bounded and let a persistent failure surface: a swallowed
       // failure silently leaks the tunnel.
-      yield* zeroTrust
-        .deleteTunnelCloudflared({
+      yield* tunnelsSdk
+        .deleteTunnel({
           accountId: output.accountId,
           tunnelId: output.tunnelId,
         })
@@ -368,15 +368,15 @@ export const TunnelProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       const tunnel =
         "tunnelId" in props
-          ? yield* zeroTrust
-              .getTunnelCloudflared({ accountId, tunnelId: props.tunnelId })
+          ? yield* tunnelsSdk
+              .getTunnel({ accountId, tunnelId: props.tunnelId })
               .pipe(Effect.catchTag("TunnelNotFound", () => Effect.undefined))
           : yield* findTunnelByName(props.name);
       // A deleted tunnel still answers by id until Cloudflare purges it.
       if (!tunnel?.id || tunnel.deletedAt) return undefined;
       const tunnelId = tunnel.id;
-      const token = yield* zeroTrust
-        .getTunnelCloudflaredToken({ accountId, tunnelId })
+      const token = yield* tunnelsSdk
+        .getToken({ accountId, tunnelId })
         .pipe(Effect.catchTag("TunnelTokenNotFound", () => Effect.undefined));
       if (token === undefined) return undefined;
       return {
@@ -394,15 +394,15 @@ export const TunnelProvider = () =>
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.tunnelId) {
-        return yield* zeroTrust
-          .getTunnelCloudflared({
+        return yield* tunnelsSdk
+          .getTunnel({
             accountId: output.accountId,
             tunnelId: output.tunnelId,
           })
           .pipe(
             Effect.flatMap((t) =>
-              zeroTrust
-                .getTunnelCloudflaredToken({
+              tunnelsSdk
+                .getToken({
                   accountId: output.accountId,
                   tunnelId: output.tunnelId,
                 })
@@ -428,7 +428,7 @@ export const TunnelProvider = () =>
       const existing = yield* findTunnelByName(name);
       if (!existing || !existing.id) return undefined;
 
-      const token = yield* zeroTrust.getTunnelCloudflaredToken({
+      const token = yield* tunnelsSdk.getToken({
         accountId,
         tunnelId: existing.id,
       });
@@ -460,7 +460,7 @@ const writeConfiguration = (
   Effect.gen(function* () {
     if (!ingress && !originRequest) return;
     const { accountId } = yield* yield* CloudflareEnvironment;
-    yield* zeroTrust.putTunnelCloudflaredConfiguration({
+    yield* tunnelsSdk.updateConfig({
       accountId,
       tunnelId,
       config: { ingress, originRequest },
@@ -469,7 +469,7 @@ const writeConfiguration = (
 
 const findTunnelByName = Effect.fn(function* (name: string) {
   const { accountId } = yield* yield* CloudflareEnvironment;
-  return yield* zeroTrust.listTunnels
+  return yield* tunnelsSdk.listTunnelsAll
     .items({
       accountId,
       name,

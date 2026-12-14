@@ -17,7 +17,7 @@ import {
 } from "@alchemy.run/cloudflare/StateStore/Token";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as secretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as secretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as Alchemist from "alchemy/Alchemist";
 import { CredentialsStore } from "alchemy/Auth/Credentials";
@@ -53,7 +53,7 @@ const inCI = <A, E, R>(env: Readonly<Record<string, string>>, effect: Effect.Eff
   );
 
 const scriptExists = (accountId: string, scriptName: string) =>
-  workers.getScriptSetting({ accountId, scriptName }).pipe(
+  workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
     Effect.as(true),
     Effect.catchTag(["WorkerNotFound", "InvalidRoute", "WorkerHasNoVersions"], () =>
       Effect.succeed(false),
@@ -192,7 +192,7 @@ const secretIds = (accountId: string, workerName: string) =>
     ];
     const store = yield* secretsStore.listStores.items({ accountId }).pipe(Stream.runHead);
     if (store._tag === "None") return [];
-    const secrets = yield* secretsStore.listStoreSecrets
+    const secrets = yield* secretsStore.listSecrets
       .items({ accountId, storeId: store.value.id })
       .pipe(Stream.runCollect);
     return names.map((name) => Array.from(secrets).find((secret) => secret.name === name)?.id);

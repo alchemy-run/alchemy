@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import * as SecretsStore from "@distilled.cloud/cloudflare/secrets-store";
+import * as SecretsStore from "@distilled.cloud/cloudflare/unstable/secrets_store";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import { AuthError } from "alchemy/Auth/AuthProvider";
 import { CredentialsStore } from "alchemy/Auth/Credentials";
@@ -369,7 +369,7 @@ export const teardownStateStore = (options: TeardownOptions = {}) =>
 
     // 1. Delete the state-store Worker.
     yield* Interaction.info(`Deleting state store worker '${scriptName}'...`);
-    yield* workers.deleteScript({ accountId, scriptName, force: true }).pipe(
+    yield* workers.deleteLegacyScript({ accountId, scriptName, force: true }).pipe(
       Effect.asVoid,
       Effect.catchTag("WorkerNotFound", () =>
         interaction.output.info(`  Worker '${scriptName}' not found (already gone).`),
@@ -398,17 +398,15 @@ export const teardownStateStore = (options: TeardownOptions = {}) =>
       Effect.catchTag("InvalidAccountId", () => Effect.succeed([])),
     );
     for (const store of stores) {
-      const secrets = yield* SecretsStore.listStoreSecrets
-        .items({ accountId, storeId: store.id })
-        .pipe(
-          Stream.runCollect,
-          Effect.map((chunk) => Array.from(chunk)),
-          Effect.catchTag(["StoreNotFound", "InvalidAccountId"], () => Effect.succeed([])),
-        );
+      const secrets = yield* SecretsStore.listSecrets.items({ accountId, storeId: store.id }).pipe(
+        Stream.runCollect,
+        Effect.map((chunk) => Array.from(chunk)),
+        Effect.catchTag(["StoreNotFound", "InvalidAccountId"], () => Effect.succeed([])),
+      );
       const ours = secrets.filter((s) => ourSecretNames.has(s.name));
       for (const secret of ours) {
         yield* Interaction.info(`Deleting secret '${secret.name}'...`);
-        yield* SecretsStore.deleteStoreSecret({
+        yield* SecretsStore.deleteSecret({
           accountId,
           storeId: store.id,
           secretId: secret.id,
@@ -712,7 +710,7 @@ export const loginWithCloudflare = Effect.fn("state_store.login", {
 );
 
 const isStateStoreAvailable = (accountId: string, scriptName: string) =>
-  workers.getScriptSetting({ accountId, scriptName }).pipe(
+  workers.getLegacyScriptSettings({ accountId, scriptName }).pipe(
     Effect.map((setting) => setting !== undefined),
     Effect.catchTags({
       WorkerNotFound: () => Effect.succeed(false),

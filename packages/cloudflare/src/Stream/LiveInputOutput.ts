@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { revealOptional } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Stream.LiveInputOutput" as const;
@@ -291,7 +292,7 @@ const toAttributes = (
   outputId: output.uid ?? "",
   liveInputId,
   accountId,
-  url: output.url ?? "",
-  streamKey: output.streamKey ?? "",
+  url: revealOptional(output.url) ?? "",
+  streamKey: revealOptional(output.streamKey) ?? "",
   enabled: output.enabled ?? true,
 });

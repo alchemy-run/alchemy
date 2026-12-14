@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto";
 import * as durableObjectsApi from "@distilled.cloud/cloudflare/durable-objects";
 import * as rulesets from "@distilled.cloud/cloudflare/rulesets";
+import * as previewsUnstable from "@distilled.cloud/cloudflare/unstable/previews";
+import * as workersUnstable from "@distilled.cloud/cloudflare/unstable/workers";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import * as wfp from "@distilled.cloud/cloudflare/workers-for-platforms";
 import { Unowned, Unresolved } from "alchemy/AdoptPolicy";
@@ -65,6 +67,7 @@ import { isAssetsOnly, makeSourceContext, resolveSource } from "./Source.ts";
 import { assertCloudflareTelemetryCompatibility } from "./Telemetry.ts";
 import {
   Worker,
+  type WorkerCache,
   type WorkerProps,
   type WorkerRouteConfig,
   type WorkerUploadMetadata,
@@ -308,20 +311,29 @@ const toPreviewWire = (value: unknown): unknown => {
 const previewVerbatimFields = new Set(["json", "algorithm", "keyJwk", "props"]);
 
 /** Convert Alchemy's binding array into wrangler's Preview `env` map. */
-const bindingsToPreviewEnv = (bindings: WorkerBinding[]): Record<string, unknown> => {
-  const env: Record<string, unknown> = {};
+const bindingsToPreviewEnv = (bindings: WorkerBinding[]): workersUnstable.WorkersEnv => {
+  const env: workersUnstable.WorkersEnv = {};
   for (const binding of bindings) {
     const { name, ...rest } = binding as unknown as { name?: unknown } & Record<string, unknown>;
     if (typeof name !== "string") continue;
-    env[name] = Object.fromEntries(
-      Object.entries(rest).map(([k, v]) => [
-        toPreviewWireKey(k),
-        previewVerbatimFields.has(k) ? v : toPreviewWire(v),
-      ]),
-    );
+    env[name] = {
+      type: binding.type,
+      ...Object.fromEntries(
+        Object.entries(rest).map(([k, v]) => [
+          toPreviewWireKey(k),
+          previewVerbatimFields.has(k) ? v : toPreviewWire(v),
+        ]),
+      ),
+    };
   }
   return env;
 };
+
+/** A Preview's cache options: the Preview API requires `enabled`. */
+const previewCacheOptions = (
+  cache: WorkerCache | undefined,
+): workersUnstable.CacheOptions | undefined =>
+  cache === undefined ? undefined : { ...cache, enabled: cache.enabled ?? false };
 
 /**
  * The traffic percentage a *self-owned* Worker's new version should receive,
@@ -704,9 +716,9 @@ const urlHostname = (url: string): string => {
 };
 
 /** The `rules` payload shape of a zone phase-entrypoint PUT. */
-type PutZoneRedirectRules = rulesets.PutPhasForZoneRequest["rules"];
+type PutZoneRedirectRules = rulesets.RequestRulesInput | undefined;
 /** A rule as a zone phase entrypoint read returns it. */
-type PhaseRule = NonNullable<rulesets.GetPhasResponse["rules"]>[number];
+type PhaseRule = rulesets.ResponseRule;
 
 /**
  * The *custom domain* hostnames recorded in a Worker's persisted legacy
@@ -784,16 +796,16 @@ const getScriptSettings = (
   // Effects, which `.pipe`/`catchTag` at the call sites can't consume.
   Effect.gen(function* () {
     if (dispatchNamespace) {
-      const settings = yield* wfp.getDispatchNamespaceScriptSetting({
+      const settings = yield* wfp.getDispatchNamespaceScriptSettings({
         accountId,
         dispatchNamespace,
         scriptName,
       });
       // The dispatch-namespace settings response is structurally identical to
       // the account-level one for the fields the provider reads.
-      return settings as unknown as workers.GetScriptScriptAndVersionSettingResponse;
+      return settings as unknown as workers.GetLegacyScriptAndVersionSettingsResponse;
     }
-    return yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName });
+    return yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName });
   });
 
 /**
@@ -831,9 +843,9 @@ const findDispatchNamespaceScript = (
  */
 const isBindingTargetNotFound = (
   e:
-    | Effect.Error<ReturnType<typeof workers.putScript>>
-    | Effect.Error<ReturnType<typeof wfp.putDispatchNamespaceScript>>
-    | Effect.Error<ReturnType<typeof workers.createScriptVersion>>,
+    | workers.UpdateLegacyScriptError
+    | wfp.UpdateDispatchNamespaceScriptError
+    | workers.CreateLegacyScriptVersionError,
 ): boolean =>
   e._tag === "SecretsStoreBindingNotFound" ||
   e._tag === "KVNamespaceNotFound" ||
@@ -905,7 +917,7 @@ export class WorkerIdNotFound extends Data.TaggedError("WorkerIdNotFound")<{
  * retried briefly before failing.
  */
 const findWorkerId = (accountId: string, scriptName: string) =>
-  workers.listScripts.items({ accountId }).pipe(
+  workers.listLegacyScripts.items({ accountId }).pipe(
     Stream.filter((script) => script.id === scriptName),
     Stream.runHead,
     Effect.map(Option.getOrUndefined),
@@ -962,13 +974,13 @@ export const putWorkerScript = (params: {
   accountId: string;
   scriptName: string;
   dispatchNamespace: string | undefined;
-  metadata: workers.PutScriptRequest["metadata"];
-  files: workers.PutScriptRequest["files"];
+  metadata: workers.PutScriptMetadata;
+  files: workers.UpdateLegacyScriptRequest["files"];
 }) =>
   Effect.gen(function* () {
     if (params.dispatchNamespace) {
       return yield* wfp
-        .putDispatchNamespaceScript({
+        .updateDispatchNamespaceScript({
           accountId: params.accountId,
           dispatchNamespace: params.dispatchNamespace,
           scriptName: params.scriptName,
@@ -983,7 +995,7 @@ export const putWorkerScript = (params: {
         );
     }
     return yield* workers
-      .putScript({
+      .updateLegacyScript({
         accountId: params.accountId,
         scriptName: params.scriptName,
         metadata: params.metadata,
@@ -1003,9 +1015,7 @@ export const putWorkerScript = (params: {
  *
  * @internal
  */
-const namespacedUploadMetadata = (
-  metadata: workers.PutScriptRequest["metadata"],
-): WorkerUploadMetadata => {
+const namespacedUploadMetadata = (metadata: workers.PutScriptMetadata): WorkerUploadMetadata => {
   const {
     tags: _tags,
     annotations: _annotations,
@@ -1047,7 +1057,7 @@ const deleteWorkerScript = (
         force: true,
       });
     }
-    return yield* workers.deleteScript({ accountId, scriptName, force: true }).pipe(
+    return yield* workers.deleteLegacyScript({ accountId, scriptName, force: true }).pipe(
       // The script is still registered as a queue consumer (even with
       // `force`). Normally the sibling Consumer resource detaches first,
       // but state loss (e.g. a consumer row rewritten by a pre-stamping
@@ -1056,7 +1066,7 @@ const deleteWorkerScript = (
       // consumer wiring pointing at it is dead — detach and retry.
       Effect.catchTag("QueueConsumerConflict", () =>
         detachQueueConsumersOfScript(accountId, scriptName).pipe(
-          Effect.andThen(workers.deleteScript({ accountId, scriptName, force: true })),
+          Effect.andThen(workers.deleteLegacyScript({ accountId, scriptName, force: true })),
         ),
       ),
     );
@@ -1353,15 +1363,15 @@ export const LiveWorkerProvider = () =>
       const stack = yield* Stack;
       const dotAlchemy = yield* dotAlchemyDirectory;
 
-      // const createScriptSubdomain = yield* workers.createScriptSubdomain;
-      // const deleteScript = yield* workers.deleteScript;
-      // const getScriptSubdomain = yield* workers.getScriptSubdomain;
+      // const createScriptSubdomain = yield* workers.createLegacyScriptSubdomain;
+      // const deleteScript = yield* workers.deleteLegacyScript;
+      // const getScriptSubdomain = yield* workers.getLegacyScriptSubdomain;
       // const getScriptSchedule = yield* workers.getScriptSchedule;
-      // const getScriptSettings = yield* workers.getScriptScriptAndVersionSetting;
+      // const getScriptSettings = yield* workers.getLegacyScriptAndVersionSettings;
       // const getSubdomain = yield* workers.getSubdomain;
-      // const putScript = yield* workers.putScript;
-      // const putScriptSchedule = yield* workers.putScriptSchedule;
-      // const putDomain = yield* workers.putDomain;
+      // const putScript = yield* workers.updateLegacyScript;
+      // const putScriptSchedule = yield* workers.updateScriptSchedule;
+      // const putDomain = yield* workers.updateDomain;
       // const listDomains = yield* workers.listDomains;
       // const deleteDomain = yield* workers.deleteDomain;
       // const listZones = yield* zones.listZones;
@@ -1397,7 +1407,7 @@ export const LiveWorkerProvider = () =>
       // `previews_enabled` the per-version preview URLs.
       const setWorkerSubdomain = Effect.fn(function* (name: string, desired: ResolvedWorkersDev) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        return yield* workers.createScriptSubdomain({
+        return yield* workers.createLegacyScriptSubdomain({
           accountId,
           scriptName: name,
           enabled: desired.enabled,
@@ -1467,7 +1477,11 @@ export const LiveWorkerProvider = () =>
           }
 
           const result = yield* workers
-            .putScriptSchedule({ accountId, scriptName, body: desired.map((cron) => ({ cron })) })
+            .updateScriptSchedule({
+              accountId,
+              scriptName,
+              body: desired.map((cron) => ({ cron })),
+            })
             .pipe(
               Effect.retry({
                 while: (error) => error._tag === "WorkerNotFound",
@@ -1607,7 +1621,7 @@ export const LiveWorkerProvider = () =>
                 : undefined;
             const previousGeneration = owner
               ? yield* workers
-                  .getScriptScriptAndVersionSetting({ accountId, scriptName: owner.service })
+                  .getLegacyScriptAndVersionSettings({ accountId, scriptName: owner.service })
                   .pipe(
                     Effect.map((settings) =>
                       hasAlchemyWorkerTags(logicalId, settings.tags ?? []) ? owner : undefined,
@@ -1642,7 +1656,7 @@ export const LiveWorkerProvider = () =>
             // to the previous generation, which still serves.
             const restorePrevious = previousGeneration
               ? workers
-                  .putDomain({
+                  .updateDomain({
                     accountId,
                     hostname,
                     service: previousGeneration.service,
@@ -1664,7 +1678,7 @@ export const LiveWorkerProvider = () =>
             // can return `WorkerNotFound` until Cloudflare's script
             // registry has propagated. Retry on that specific tag.
             const attach = workers
-              .putDomain({
+              .updateDomain({
                 accountId,
                 hostname,
                 service: scriptName,
@@ -1707,7 +1721,7 @@ export const LiveWorkerProvider = () =>
       // is the Worker's only workers.dev surface.
       const getPreviewUrl = Effect.fn(function* (scriptName: string, accountSubdomain: string) {
         const { accountId } = yield* yield* CloudflareEnvironment;
-        const deployments = yield* workers.listScriptDeployments({ accountId, scriptName }).pipe(
+        const deployments = yield* workers.listDeployments({ accountId, scriptName }).pipe(
           Effect.map((response) => response.deployments ?? []),
           Effect.orElseSucceed(() => []),
         );
@@ -1825,14 +1839,14 @@ export const LiveWorkerProvider = () =>
         const { zoneId, phase } = params;
         const entrypoint = yield* (
           rulesets
-            .getPhasForZone({ zoneId, rulesetPhase: phase })
+            .getEntrypointForZone({ zoneId, rulesetPhase: phase })
             // Only a missing entrypoint means no rules yet. Any other failure
             // stops here rather than treating the phase as empty.
             .pipe(Effect.catchTag("RulesetNotFound", () => Effect.undefined))
         );
         if (entrypoint === undefined) {
           if (params.desired.length === 0) return;
-          yield* rulesets.putPhasForZone({
+          yield* rulesets.updateEntrypointForZone({
             zoneId,
             rulesetPhase: phase,
             rules: [...params.desired] as unknown as PutZoneRedirectRules,
@@ -1859,7 +1873,7 @@ export const LiveWorkerProvider = () =>
           yield* rulesets.createRuleForZone({
             zoneId,
             rulesetId: entrypoint.id,
-            body: rule as unknown as rulesets.CreateRuleForZoneRequest["body"],
+            body: rule as unknown as rulesets.CreateRuleForZoneRequestBody,
           });
         }
         for (const existing of owned) {
@@ -2282,7 +2296,7 @@ export const LiveWorkerProvider = () =>
         ) {
           return undefined;
         }
-        const observedScripts = yield* workers.listScripts
+        const observedScripts = yield* workers.listLegacyScripts
           .items({ accountId: params.accountId })
           .pipe(Stream.runCollect);
         const logicalSources = new Set(
@@ -2701,7 +2715,7 @@ export const LiveWorkerProvider = () =>
           if (traffic >= 100) {
             return [{ versionId, percentage: 100 }];
           }
-          const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+          const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
           // Deployments are returned newest-first; the live version is the
           // highest-percentage version of the most recent deployment.
           const stable = deployments[0]?.versions
@@ -2717,7 +2731,7 @@ export const LiveWorkerProvider = () =>
           ];
         });
         const split = yield* resolveSplit;
-        const deployment = yield* workers.createScriptDeployment({
+        const deployment = yield* workers.createDeployment({
           accountId,
           scriptName,
           strategy: "percentage",
@@ -2794,8 +2808,8 @@ export const LiveWorkerProvider = () =>
         accountId: string,
         scriptName: string,
       ) {
-        const subdomain = yield* workers.getScriptSubdomain({ accountId, scriptName }).pipe(
-          Effect.orElseSucceed((): workers.GetScriptSubdomainResponse => ({
+        const subdomain = yield* workers.getLegacyScriptSubdomain({ accountId, scriptName }).pipe(
+          Effect.orElseSucceed((): workers.GetLegacyScriptSubdomainResponse => ({
             enabled: false,
             previewsEnabled: false,
           })),
@@ -2958,7 +2972,7 @@ export const LiveWorkerProvider = () =>
                 : item,
           ),
         );
-        let metadataAssets: workers.CreateScriptVersionRequest["metadata"]["assets"] | undefined;
+        let metadataAssets: workers.PutScriptMetadataAssets | undefined;
         if (assets) {
           yield* Effect.logInfo(`Cloudflare Worker version: uploading assets for ${parentName}`);
           const { jwt } = yield* uploadAssets(accountId, parentName, assets, session);
@@ -2974,7 +2988,7 @@ export const LiveWorkerProvider = () =>
         const parentExports = yield* getLiveDurableObjectExports(accountId, parentName);
         yield* session.note(`Uploading version of ${parentName} ...`, { kind: "status" });
         const created = yield* workers
-          .createScriptVersion({
+          .createLegacyScriptVersion({
             accountId,
             scriptName: parentName,
             metadata: {
@@ -3222,7 +3236,7 @@ export const LiveWorkerProvider = () =>
           `Cloudflare Worker Preview: ${previewName} of ${parentName} (from ${id})`,
         );
 
-        const existingPreview = yield* workers
+        const existingPreview = yield* workersUnstable
           .getPreview({ accountId, workerId: parentName, previewId: previewName })
           .pipe(
             Effect.catchTags({
@@ -3260,7 +3274,7 @@ export const LiveWorkerProvider = () =>
 
         const createdPreview =
           existingPreview ??
-          (yield* workers
+          (yield* workersUnstable
             .createPreview({
               accountId,
               workerId: parentName,
@@ -3270,7 +3284,7 @@ export const LiveWorkerProvider = () =>
             })
             .pipe(
               Effect.catchTag("PreviewAlreadyExists", () =>
-                workers
+                workersUnstable
                   .getPreview({ accountId, workerId: parentName, previewId: previewName })
                   .pipe(
                     Effect.retry({
@@ -3293,7 +3307,7 @@ export const LiveWorkerProvider = () =>
         // Preview may carry different or no observability.
         const previewResource = observabilityCovered(observability, createdPreview.observability)
           ? createdPreview
-          : yield* workers.updatePreview({
+          : yield* workersUnstable.editPreview({
               accountId,
               workerId: parentName,
               previewId: createdPreview.id,
@@ -3353,9 +3367,9 @@ export const LiveWorkerProvider = () =>
         );
         const hostedClasses = getDurableObjectBindings(bindings, parentName);
         const classNames = [...new Set(hostedClasses.map((c) => c.className))];
-        let migrations: unknown = undefined;
+        let migrations: workersUnstable.SingleStepMigrations | undefined = undefined;
         if (classNames.length > 0) {
-          const latest = yield* workers
+          const latest = yield* workersUnstable
             .getPreviewDeployment({
               accountId,
               workerId: parentName,
@@ -3371,7 +3385,7 @@ export const LiveWorkerProvider = () =>
           const oldTag = latest?.migrationTag ?? undefined;
           const previous = output?.previewDoClasses ?? [];
           if (oldTag === undefined) {
-            migrations = { new_tag: "alchemy:v1", new_sqlite_classes: classNames };
+            migrations = { newTag: "alchemy:v1", newSqliteClasses: classNames };
           } else {
             const added = classNames.filter((c) => !previous.includes(c));
             const deleted = previous.filter((c) => !classNames.includes(c));
@@ -3384,16 +3398,16 @@ export const LiveWorkerProvider = () =>
             }
             if (added.length > 0 || deleted.length > 0) {
               migrations = {
-                old_tag: oldTag,
-                new_tag: bumpMigrationTagVersion(oldTag) ?? "alchemy:v1",
-                ...(added.length > 0 ? { new_sqlite_classes: added } : {}),
-                ...(deleted.length > 0 ? { deleted_classes: deleted } : {}),
+                oldTag,
+                newTag: bumpMigrationTagVersion(oldTag) ?? "alchemy:v1",
+                ...(added.length > 0 ? { newSqliteClasses: added } : {}),
+                ...(deleted.length > 0 ? { deletedClasses: deleted } : {}),
               };
             }
           }
         }
 
-        let metadataAssets: workers.CreatePreviewDeploymentMetadata["assets"] | undefined;
+        let metadataAssets: workersUnstable.WorkersAssets | undefined;
         if (assets) {
           yield* Effect.logInfo(`Cloudflare Worker Preview: uploading assets for ${parentName}`);
           const { jwt } = yield* uploadAssets(accountId, parentName, assets, session);
@@ -3418,15 +3432,15 @@ export const LiveWorkerProvider = () =>
         const annotations =
           preview.message !== undefined || preview.tag !== undefined
             ? {
-                ...(preview.message !== undefined ? { "workers/message": preview.message } : {}),
-                ...(preview.tag !== undefined ? { "workers/tag": preview.tag } : {}),
+                ...(preview.message !== undefined ? { workersMessage: preview.message } : {}),
+                ...(preview.tag !== undefined ? { workersTag: preview.tag } : {}),
               }
             : undefined;
 
         yield* session.note(`Uploading Preview ${previewName} of ${parentName} ...`, {
           kind: "status",
         });
-        const deployment = yield* workers.createPreviewDeployment({
+        const deployment = yield* workersUnstable.createPreviewDeployment({
           accountId,
           workerId: parentName,
           previewId: previewResource.id,
@@ -3435,7 +3449,7 @@ export const LiveWorkerProvider = () =>
             assets: metadataAssets,
             compatibilityDate: compatibility.date,
             compatibilityFlags: compatibility.flags,
-            cacheOptions: news.cache ?? getCacheBinding(bindings),
+            cacheOptions: previewCacheOptions(news.cache ?? getCacheBinding(bindings)),
             annotations,
             migrations,
             containers: containers.length > 0 ? containers : undefined,
@@ -3454,12 +3468,12 @@ export const LiveWorkerProvider = () =>
             ? yield* getPreviewDurableObjectNamespaces(
                 accountId,
                 parentName,
-                deployment.previewId ?? previewResource.id,
+                previewResource.id,
                 classNames,
               )
             : {};
 
-        const refreshed = yield* workers
+        const refreshed = yield* workersUnstable
           .getPreview({ accountId, workerId: parentName, previewId: previewResource.id })
           .pipe(Effect.catchTag("PreviewNotFound", () => Effect.succeed(previewResource)));
 
@@ -3499,7 +3513,7 @@ export const LiveWorkerProvider = () =>
         olds: WorkerProps | undefined,
         output: Worker["Attributes"] | undefined,
         session: ScopedPlanStatusSession,
-        existingSettings?: workers.GetScriptScriptAndVersionSettingResponse,
+        existingSettings?: workers.GetLegacyScriptAndVersionSettingsResponse,
         /**
          * Classes of this script an earlier upload deleted: the account's namespace
          * listing can still show them for a while, and they must not be kept as exports.
@@ -3637,7 +3651,7 @@ export const LiveWorkerProvider = () =>
         // Read existing worker settings for migration tracking
         const oldSettings =
           existingSettings ??
-          (yield* workers.getScriptScriptAndVersionSetting({ accountId, scriptName: name }).pipe(
+          (yield* workers.getLegacyScriptAndVersionSettings({ accountId, scriptName: name }).pipe(
             Effect.map((s) => s as typeof s | undefined),
             Effect.orElseSucceed(() => undefined),
           ));
@@ -3822,7 +3836,7 @@ export const LiveWorkerProvider = () =>
           });
         }
 
-        let metadataAssets: workers.PutScriptRequest["metadata"]["assets"] | undefined;
+        let metadataAssets: workers.PutScriptMetadataAssets | undefined;
         let keepAssets = false;
         if (prebuiltAssets?.skip) {
           // Hash matched what's already on Cloudflare: keep the
@@ -4083,7 +4097,7 @@ export const LiveWorkerProvider = () =>
         const tailConsumers = resolveTailConsumers(news.tailConsumers);
         const streamingTailConsumers = resolveTailConsumers(news.streamingTailConsumers);
         const observability = yield* resolveObservability(news, bindings);
-        const metadata: workers.PutScriptRequest["metadata"] = {
+        const metadata: workers.PutScriptMetadata = {
           annotations: news.version
             ? { workersMessage: news.version.message, workersTag: news.version.tag }
             : undefined,
@@ -4161,7 +4175,7 @@ export const LiveWorkerProvider = () =>
             kind: "status",
           });
           const created = yield* workers
-            .createScriptVersion({
+            .createLegacyScriptVersion({
               accountId,
               scriptName: name,
               metadata: {
@@ -4364,7 +4378,7 @@ export const LiveWorkerProvider = () =>
             if (!liveSecretNames.includes(secretName)) continue;
             yield* session.note(`Deleting removed secret ${secretName} ...`, { kind: "status" });
             yield* workers
-              .deleteScriptSecret({ accountId, scriptName: name, secretName })
+              .deleteSecret({ accountId, scriptName: name, secretName })
               .pipe(Effect.catchTag("SecretNotFound", () => Effect.void));
           }
         }
@@ -4380,7 +4394,7 @@ export const LiveWorkerProvider = () =>
           // PATCH replaces observability; preserve the full observed configuration.
           const observed = settings.observability;
           yield* workers
-            .patchScriptSetting({
+            .editLegacyScriptSettings({
               accountId,
               scriptName: name,
               observability: {
@@ -4432,9 +4446,9 @@ export const LiveWorkerProvider = () =>
         // a previous failed/external action left it as).
         const workersDev = resolveWorkersDev(news.workersDev);
         const observedSubdomain = yield* workers
-          .getScriptSubdomain({ accountId, scriptName: name })
+          .getLegacyScriptSubdomain({ accountId, scriptName: name })
           .pipe(
-            Effect.orElseSucceed((): workers.GetScriptSubdomainResponse => ({
+            Effect.orElseSucceed((): workers.GetLegacyScriptSubdomainResponse => ({
               enabled: false,
               previewsEnabled: false,
             })),
@@ -4626,7 +4640,7 @@ export const LiveWorkerProvider = () =>
           // Worker's first deploy, GET /deployments can still return
           // `WorkerNotFound` (code 10007) after `putScript` succeeded (#2999).
           const { deployments } = yield* workers
-            .listScriptDeployments({ accountId, scriptName: name })
+            .listDeployments({ accountId, scriptName: name })
             .pipe(
               Effect.retry({
                 while: (error) => error._tag === "WorkerNotFound",
@@ -4855,7 +4869,7 @@ export const LiveWorkerProvider = () =>
             // (`url: undefined`, `durableObjectNamespaces: {}`,
             // `domains: []`, `crons: []`). `accountId` + `workerName` are
             // sufficient for `delete`.
-            return yield* workers.listScripts.pages({ accountId }).pipe(
+            return yield* workers.listLegacyScripts.pages({ accountId }).pipe(
               Stream.runCollect,
               Effect.map((chunk) =>
                 Array.from(chunk).flatMap((page) =>
@@ -5532,7 +5546,7 @@ export const LiveWorkerProvider = () =>
                 return undefined;
               }
               return yield* workers
-                .getScriptVersion({
+                .getLegacyScriptVersion({
                   accountId,
                   scriptName: output.versionOf,
                   versionId: output.versionId,
@@ -5546,7 +5560,7 @@ export const LiveWorkerProvider = () =>
               if (output?.previewOf === undefined || !output.previewId) {
                 return undefined;
               }
-              return yield* workers
+              return yield* workersUnstable
                 .getPreview({ accountId, workerId: output.previewOf, previewId: output.previewId })
                 .pipe(
                   Effect.map(() => output),
@@ -5641,7 +5655,7 @@ export const LiveWorkerProvider = () =>
             // only while that version exists.
             const uploadedVersionId = output?.versionId
               ? yield* workers
-                  .getScriptVersion({
+                  .getLegacyScriptVersion({
                     accountId,
                     scriptName: workerName,
                     versionId: output.versionId,
@@ -5656,13 +5670,13 @@ export const LiveWorkerProvider = () =>
             const observeCrons = shouldObserveWorkerCrons(olds, output);
             const [subdomain, settings, domainsList, routesList] = yield* Effect.all(
               [
-                workers.getScriptSubdomain({ accountId, scriptName: workerName }),
-                workers.getScriptScriptAndVersionSetting({ accountId, scriptName: workerName }),
+                workers.getLegacyScriptSubdomain({ accountId, scriptName: workerName }),
+                workers.getLegacyScriptAndVersionSettings({ accountId, scriptName: workerName }),
                 observeDomains
                   ? workers
                       .listDomains({ accountId, service: workerName })
                       .pipe(Effect.map((r) => r.result ?? []))
-                  : Effect.succeed([] as workers.ListDomainsResponse["result"]),
+                  : Effect.succeed([] as workers.ListDomainsResponseResult),
                 observeRoutes
                   ? readWorkerRoutes(workerName, output?.routes)
                   : Effect.succeed([] as Worker["Attributes"]["routes"]),
@@ -5780,8 +5794,8 @@ export const LiveWorkerProvider = () =>
             const { accountId } = yield* yield* CloudflareEnvironment;
             const [subdomain, settings] = yield* Effect.all(
               [
-                workers.getScriptSubdomain({ accountId, scriptName: name }),
-                workers.getScriptScriptAndVersionSetting({ accountId, scriptName: name }),
+                workers.getLegacyScriptSubdomain({ accountId, scriptName: name }),
+                workers.getLegacyScriptAndVersionSettings({ accountId, scriptName: name }),
               ],
               { concurrency: 1 },
             );
@@ -6080,11 +6094,11 @@ export const LiveWorkerProvider = () =>
               `Cloudflare Worker delete: releasing version ${output.versionId} of ${output.versionOf}`,
             );
             const { deployments } = yield* workers
-              .listScriptDeployments({ accountId: output.accountId, scriptName: output.versionOf })
+              .listDeployments({ accountId: output.accountId, scriptName: output.versionOf })
               .pipe(
                 Effect.catchTag("WorkerNotFound", () =>
                   Effect.succeed({
-                    deployments: [] as workers.ListScriptDeploymentsResponse["deployments"],
+                    deployments: [] as workers.ListDeploymentsResponseDeployments,
                   }),
                 ),
               );
@@ -6106,7 +6120,7 @@ export const LiveWorkerProvider = () =>
               return;
             }
             yield* workers
-              .createScriptDeployment({
+              .createDeployment({
                 accountId: output.accountId,
                 scriptName: output.versionOf,
                 strategy: "percentage",
@@ -6121,7 +6135,7 @@ export const LiveWorkerProvider = () =>
             yield* Effect.logInfo(
               `Cloudflare Worker delete: deleting Preview ${previewId} of ${output.previewOf}`,
             );
-            yield* workers
+            yield* previewsUnstable
               .deletePreview({ accountId: output.accountId, workerId: output.previewOf, previewId })
               .pipe(Effect.catchTag(["PreviewNotFound", "WorkerNotFound"], () => Effect.void));
             return;
@@ -6577,12 +6591,12 @@ const nonEmptyExports = (exports: Record<string, workers.PutScriptMetadataExport
  */
 const getLiveDurableObjectExports = (accountId: string, scriptName: string) =>
   Effect.gen(function* () {
-    const { deployments } = yield* workers.listScriptDeployments({ accountId, scriptName });
+    const { deployments } = yield* workers.listDeployments({ accountId, scriptName });
     const live = [...(deployments[0]?.versions ?? [])].sort(
       (a, b) => b.percentage - a.percentage,
     )[0];
     if (!live) return undefined;
-    const version = yield* workers.getScriptVersion({
+    const version = yield* workers.getLegacyScriptVersion({
       accountId,
       scriptName,
       versionId: live.versionId,
@@ -6662,7 +6676,7 @@ const commitDurableObjectTransfer = (params: {
   classNames: readonly string[];
   observedNamespaces: readonly ObservedDurableObjectNamespace[];
 }) =>
-  workers.patchScriptScriptAndVersionSetting({
+  workers.editLegacyScriptAndVersionSettings({
     accountId: params.accountId,
     scriptName: params.fromScript,
     settings: {
@@ -6793,7 +6807,7 @@ function mergeDurableObjectClasses(
 const durableObjectClassChanges = (
   scriptName: string,
   oldTags: ReadonlyArray<string>,
-  oldBindings: NonNullable<workers.GetScriptScriptAndVersionSettingResponse["bindings"]>,
+  oldBindings: workers.WorkersBindingsOutput,
   currentDoBindings: ReturnType<typeof getDurableObjectBindings>,
 ) => {
   // Parse the DO logical-id→class mapping from script tags (packed

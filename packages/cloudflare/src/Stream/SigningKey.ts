@@ -6,6 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 const TypeId = "Cloudflare.Stream.SigningKey" as const;
@@ -86,13 +87,13 @@ export const SigningKeyProvider = () =>
       // `id` + `created`. The key material (pem/jwk) is create-only and
       // can never be re-read, so — matching `read` for a key with no
       // cached state — we surface it as empty redacted values.
-      return yield* stream.getKey.pages({ accountId }).pipe(
+      return yield* stream.listKeys.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
             (page.result ?? [])
               .filter(
-                (key): key is stream.KeysGetResultItem & { id: string } =>
+                (key): key is stream.ListKeysResponseResultItem & { id: string } =>
                   typeof key.id === "string",
               )
               .map(
@@ -152,8 +153,8 @@ export const SigningKeyProvider = () =>
         keyId: created.id ?? "",
         accountId,
         created: created.created ?? undefined,
-        pem: Redacted.make(created.pem ?? ""),
-        jwk: Redacted.make(created.jwk ?? ""),
+        pem: toRedacted(created.pem ?? ""),
+        jwk: toRedacted(created.jwk ?? ""),
       } satisfies SigningKeyAttributes;
     }),
 
@@ -173,5 +174,5 @@ export const SigningKeyProvider = () =>
  */
 const findKey = (accountId: string, keyId: string) =>
   stream
-    .getKey({ accountId })
+    .listKeys({ accountId })
     .pipe(Effect.map((response) => (response.result ?? []).some((key) => key.id === keyId)));

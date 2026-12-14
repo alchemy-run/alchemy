@@ -1,4 +1,4 @@
-import * as calls from "@distilled.cloud/cloudflare/calls";
+import * as calls from "@distilled.cloud/cloudflare/realtime";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -127,7 +127,7 @@ export const TurnKeyProvider = () =>
       // modified) — the bearer `key` is returned only at creation and is
       // never re-readable, so we hydrate it as an empty redacted value to
       // match exactly what `read` would produce on a cold (stateless) read.
-      return yield* calls.listTurns.pages({ accountId }).pipe(
+      return yield* calls.listTurnKeys.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -152,7 +152,7 @@ export const TurnKeyProvider = () =>
         // Ensure — greenfield (or out-of-band delete): create and capture
         // the create-only key. Names are not unique on Cloudflare's side,
         // so there is no AlreadyExists race to tolerate.
-        const created = yield* calls.createTurn({ accountId, name });
+        const created = yield* calls.createTurnKey({ accountId, name });
         return toAttributes(created, accountId, toRedacted(created.secret));
       }
 
@@ -161,7 +161,7 @@ export const TurnKeyProvider = () =>
       if (observed.name === name) {
         return toAttributes(observed, output.accountId, output.key);
       }
-      const updated = yield* calls.updateTurn({
+      const updated = yield* calls.updateTurnKey({
         accountId: output.accountId,
         keyId: output.keyId,
         name,
@@ -170,7 +170,7 @@ export const TurnKeyProvider = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* calls
-        .deleteTurn({ accountId: output.accountId, keyId: output.keyId })
+        .deleteTurnKey({ accountId: output.accountId, keyId: output.keyId })
         .pipe(Effect.catchTag("TurnKeyNotFound", () => Effect.void));
     }),
   });
@@ -181,7 +181,7 @@ export const TurnKeyProvider = () =>
  */
 const getTurnKey = (accountId: string, keyId: string) =>
   calls
-    .getTurn({ accountId, keyId })
+    .getTurnKey({ accountId, keyId })
     .pipe(Effect.catchTag("TurnKeyNotFound", () => Effect.undefined));
 
 const createTurnKeyName = (id: string, name: string | undefined) =>
@@ -190,7 +190,7 @@ const createTurnKeyName = (id: string, name: string | undefined) =>
   });
 
 const toAttributes = (
-  turnKey: calls.GetTurnResponse | calls.CreateTurnResponse | calls.UpdateTurnResponse,
+  turnKey: calls.GetTurnKeyResponse | calls.CreateTurnKeyResponse | calls.UpdateTurnKeyResponse,
   accountId: string,
   key: Redacted.Redacted<string>,
 ): TurnKeyAttributes => ({

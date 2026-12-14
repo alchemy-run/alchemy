@@ -77,20 +77,11 @@ export interface AssetsWithHash extends AssetsProps {
   hash: string;
 }
 
-export interface WorkerObservability extends Exclude<
-  workers.PutScriptRequest["metadata"]["observability"],
-  undefined
-> {}
+export interface WorkerObservability extends workers.PutScriptMetadataObservability {}
 
-export interface WorkerLimits extends Exclude<
-  workers.PutScriptRequest["metadata"]["limits"],
-  undefined
-> {}
+export interface WorkerLimits extends workers.PutScriptMetadataLimits {}
 
-export interface WorkerCache extends Exclude<
-  workers.PutScriptRequest["metadata"]["cacheOptions"],
-  undefined
-> {}
+export interface WorkerCache extends workers.PutScriptMetadataCache {}
 
 /**
  * Per-entrypoint settings for one of a Worker's exports, keyed in
@@ -108,7 +99,7 @@ export interface WorkerEntrypointSettings {
   };
 }
 
-export type WorkerPlacement = Exclude<workers.PutScriptRequest["metadata"]["placement"], undefined>;
+export type WorkerPlacement = workers.PutScriptMetadataPlacement;
 
 /**
  * How a deploy rolls new code out to the Worker's running Durable Objects.

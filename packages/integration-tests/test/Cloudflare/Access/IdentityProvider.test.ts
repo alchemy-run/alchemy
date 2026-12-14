@@ -3,6 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
+import * as zeroTrustUnstable from "@distilled.cloud/cloudflare/unstable/zero_trust";
 import * as zeroTrust from "@distilled.cloud/cloudflare/zero-trust";
 import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
@@ -36,8 +37,8 @@ const resolveZoneId = Effect.gen(function* () {
 // account-level otherwise — mirroring the provider's own scoping.
 const getIdp = (zoneId: string | undefined, accountId: string, identityProviderId: string) =>
   (zoneId !== undefined
-    ? zeroTrust.getIdentityProviderForZone({ zoneId, identityProviderId })
-    : zeroTrust.getIdentityProviderForAccount({ accountId, identityProviderId })
+    ? zeroTrust.getAccessIdentityProviderForZone({ zoneId, identityProviderId })
+    : zeroTrust.getAccessIdentityProviderForAccount({ accountId, identityProviderId })
   ).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
@@ -196,7 +197,7 @@ test.provider(
       expect(initial.passkeys.type).toEqual("passkeys");
       expect(yield* liveAutoPrompt(initial.passkeys.identityProviderId)).toBe(false);
 
-      const liveApp = (yield* zeroTrust.getAccessApplicationForAccount({
+      const liveApp = (yield* zeroTrustUnstable.getAccessApplicationForAccount({
         accountId,
         appId: initial.app.applicationId,
       })) as unknown as { allowedIdps?: ReadonlyArray<string> | null };
@@ -431,7 +432,7 @@ const findLiveIdp = (
   predicate: (idp: { name: string; type: string }) => boolean,
 ) =>
   retryForbidden(
-    zeroTrust.listIdentityProvidersForAccount.items({ accountId }).pipe(
+    zeroTrust.listAccessIdentityProvidersForAccount.items({ accountId }).pipe(
       Stream.filter(predicate),
       Stream.runHead,
       Effect.map(Option.getOrUndefined),
@@ -469,7 +470,7 @@ test.provider(
       const pre =
         (yield* findLiveIdp(accountId, (idp) => idp.name === NAME)) ??
         (yield* retryForbidden(
-          zeroTrust.createIdentityProviderForAccount({
+          zeroTrust.createAccessIdentityProviderForAccount({
             accountId,
             name: NAME,
             type: "oidc",
@@ -533,7 +534,7 @@ test.provider(
       const pre1 =
         (yield* findWarp) ??
         (yield* retryForbidden(
-          zeroTrust.createIdentityProviderForAccount({
+          zeroTrust.createAccessIdentityProviderForAccount({
             accountId,
             name: "",
             type: "cloudflare",
@@ -559,7 +560,7 @@ test.provider(
       // their observed display name (no rename to a generated physical
       // name).
       const pre2 = yield* retryForbidden(
-        zeroTrust.createIdentityProviderForAccount({
+        zeroTrust.createAccessIdentityProviderForAccount({
           accountId,
           name: "",
           type: "cloudflare",

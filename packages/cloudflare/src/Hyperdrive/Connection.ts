@@ -316,7 +316,7 @@ export const ProviderLive = () =>
     stables: ["hyperdriveId", "accountId"],
     list: Effect.fn(function* () {
       const { accountId } = yield* yield* CloudflareEnvironment;
-      return yield* hyperdrive.listConfigs.pages({ accountId }).pipe(
+      return yield* hyperdrive.listHyperdrive.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -334,7 +334,7 @@ export const ProviderLive = () =>
       const config =
         "hyperdriveId" in props
           ? yield* hyperdrive
-              .getConfig({ accountId, hyperdriveId: props.hyperdriveId })
+              .getHyperdrive({ accountId, hyperdriveId: props.hyperdriveId })
               .pipe(Effect.catchTag("HyperdriveConfigNotFound", () => Effect.undefined))
           : yield* findByName(props.name);
       if (!config) return undefined;
@@ -377,7 +377,7 @@ export const ProviderLive = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       if (output?.hyperdriveId) {
         return yield* hyperdrive
-          .getConfig({
+          .getHyperdrive({
             accountId: output.accountId,
             hyperdriveId: output.hyperdriveId,
           })
@@ -409,7 +409,7 @@ export const ProviderLive = () =>
       // config deleted out of band falls through to create.
       const observed = output?.hyperdriveId
         ? yield* hyperdrive
-            .getConfig({ accountId: output.accountId, hyperdriveId: output.hyperdriveId })
+            .getHyperdrive({ accountId: output.accountId, hyperdriveId: output.hyperdriveId })
             .pipe(Effect.catchTag("HyperdriveConfigNotFound", () => Effect.undefined))
         : undefined;
 
@@ -439,20 +439,20 @@ export const ProviderLive = () =>
       // adoption).
       const synced = yield* (
         observed
-          ? hyperdrive.updateConfig({
+          ? hyperdrive.replaceHyperdrive({
               accountId: output?.accountId ?? accountId,
               hyperdriveId: observed.id,
               name: news.name ?? observed.name,
               ...requestBody,
             })
-          : hyperdrive.createConfig({ accountId, name, ...requestBody }).pipe(
+          : hyperdrive.createHyperdrive({ accountId, name, ...requestBody }).pipe(
               Effect.catchTag("InvalidHyperdriveConfig", (originalError) =>
                 Effect.gen(function* () {
                   const match = yield* findByName(name);
                   if (!match) {
                     return yield* originalError;
                   }
-                  return yield* hyperdrive.updateConfig({
+                  return yield* hyperdrive.replaceHyperdrive({
                     accountId,
                     hyperdriveId: match.id,
                     name,
@@ -481,7 +481,7 @@ export const ProviderLive = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       yield* hyperdrive
-        .deleteConfig({
+        .deleteHyperdrive({
           accountId: output.accountId,
           hyperdriveId: output.hyperdriveId,
         })
@@ -553,7 +553,7 @@ const createConfigName = (id: string, name: string | undefined) =>
 const findByName = (name: string) =>
   Effect.gen(function* () {
     const { accountId } = yield* yield* CloudflareEnvironment;
-    return yield* hyperdrive.listConfigs.items({ accountId }).pipe(
+    return yield* hyperdrive.listHyperdrive.items({ accountId }).pipe(
       Stream.filter((c) => c.name === name),
       Stream.runHead,
       Effect.map(Option.getOrUndefined),
@@ -583,7 +583,7 @@ const DEFAULT_STALE_WHILE_REVALIDATE = 15;
  * are never returned, so they come from `secrets`, the last-applied origin.
  */
 const toAttributes = (
-  config: hyperdrive.GetConfigResponse,
+  config: hyperdrive.GetHyperdriveResponse,
   {
     accountId,
     secrets,
@@ -604,7 +604,7 @@ const toAttributes = (
 });
 
 const observedOrigin = (
-  live: hyperdrive.GetConfigResponse["origin"],
+  live: hyperdrive.HyperdriveOriginFullOutput,
   secrets: Origin | undefined,
 ): Origin => {
   if ("serviceId" in live) {
@@ -667,7 +667,7 @@ const observedSettings = (config: {
  * desired request. Secrets are write-only and are not compared here.
  */
 const isInSync = (
-  observed: hyperdrive.GetConfigResponse,
+  observed: hyperdrive.GetHyperdriveResponse,
   name: string,
   desired: ReturnType<typeof toRequestBody>,
 ): boolean => {

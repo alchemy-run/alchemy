@@ -1,4 +1,4 @@
-import * as mtls from "@distilled.cloud/cloudflare/mtls-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
@@ -278,7 +278,7 @@ export const MtlsCertificateProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       const cert =
         "mtlsCertificateId" in props
-          ? yield* mtls
+          ? yield* ssl
               .getMtlsCertificate({ accountId, mtlsCertificateId: props.mtlsCertificateId })
               .pipe(Effect.catchTag("CertificateNotFound", () => Effect.undefined))
           : yield* findByName(accountId, props.name);
@@ -288,7 +288,7 @@ export const MtlsCertificateProvider = () =>
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
       if (output?.mtlsCertificateId) {
-        return yield* mtls
+        return yield* ssl
           .getMtlsCertificate({
             accountId: acct,
             mtlsCertificateId: output.mtlsCertificateId,
@@ -309,7 +309,7 @@ export const MtlsCertificateProvider = () =>
       // Account-scoped collection — exhaustively paginate the mTLS
       // certificate store and hydrate each item into the read Attributes
       // shape (the private key is write-only and never returned).
-      return yield* mtls.listMtlsCertificates.pages({ accountId }).pipe(
+      return yield* ssl.listMtlsCertificates.pages({ accountId }).pipe(
         Stream.runCollect,
         Effect.map((chunk) =>
           Array.from(chunk).flatMap((page) =>
@@ -334,7 +334,7 @@ export const MtlsCertificateProvider = () =>
       // a replacement under an explicit name must upload the new PEM, not
       // adopt the old certificate it is replacing (names are not unique).
       let observed = output?.mtlsCertificateId
-        ? yield* mtls
+        ? yield* ssl
             .getMtlsCertificate({
               accountId,
               mtlsCertificateId: output.mtlsCertificateId,
@@ -347,7 +347,7 @@ export const MtlsCertificateProvider = () =>
       // race (or an orphaned prior upload) by re-listing and adopting the
       // certificate with identical PEM content.
       if (!observed) {
-        observed = yield* mtls
+        observed = yield* ssl
           .createMtlsCertificate({
             accountId,
             ca: news.ca,
@@ -369,7 +369,7 @@ export const MtlsCertificateProvider = () =>
       return toAttributes(observed, accountId, news);
     }),
     delete: Effect.fn(function* ({ output }) {
-      yield* mtls
+      yield* ssl
         .deleteMtlsCertificate({
           accountId: output.accountId,
           mtlsCertificateId: output.mtlsCertificateId,
@@ -399,7 +399,7 @@ const createCertificateName = (id: string, name: string | undefined) =>
 
 const findByName = (accountId: string, name: string, certificates?: string) =>
   Effect.gen(function* () {
-    const list = yield* mtls.listMtlsCertificates({ accountId });
+    const list = yield* ssl.listMtlsCertificates({ accountId });
     return list.result.find(
       (c) =>
         c.name === name && (certificates === undefined || samePem(c.certificates, certificates)),
@@ -408,7 +408,7 @@ const findByName = (accountId: string, name: string, certificates?: string) =>
 
 const findByContent = (accountId: string, certificates: string) =>
   Effect.gen(function* () {
-    const list = yield* mtls.listMtlsCertificates({ accountId });
+    const list = yield* ssl.listMtlsCertificates({ accountId });
     return list.result.find((c) => samePem(c.certificates, certificates));
   });
 

@@ -3,7 +3,7 @@ import { CloudflareEnvironment } from "@alchemy.run/cloudflare/CloudflareEnviron
 import { findZoneByName } from "@alchemy.run/cloudflare/Zone/lookup";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
-import * as customCertificates from "@distilled.cloud/cloudflare/custom-certificates";
+import * as ssl from "@distilled.cloud/cloudflare/ssl";
 import * as Provider from "alchemy/Provider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,7 +49,7 @@ const readFixture = (name: string) =>
 const forbiddenRetrySchedule = Schedule.exponential("500 millis");
 
 const getCertificate = (zoneId: string, customCertificateId: string) =>
-  customCertificates.getCustomCertificate({ zoneId, customCertificateId }).pipe(
+  ssl.getCustomCertificate({ zoneId, customCertificateId }).pipe(
     Effect.retry({
       while: (e) => e._tag === "Forbidden",
       schedule: forbiddenRetrySchedule,
@@ -69,7 +69,7 @@ test.provider(
 
       // The standard testing zone is not on a Business/Enterprise plan —
       // the distilled call must fail with the typed entitlement tag.
-      const error = yield* customCertificates
+      const error = yield* ssl
         .createCustomCertificate({ zoneId, certificate, privateKey, type: "sni_custom" })
         .pipe(
           Effect.retry({
@@ -212,7 +212,7 @@ test.provider.skipIf(!entitledZoneId)(
       yield* stack.destroy();
 
       // Destroy deleted the certificate — the typed NotFound tag confirms.
-      const gone = yield* customCertificates
+      const gone = yield* ssl
         .getCustomCertificate({ zoneId, customCertificateId: replaced.certificateId })
         .pipe(
           Effect.retry({

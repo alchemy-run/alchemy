@@ -416,7 +416,7 @@ export const CustomHostnameProvider = () =>
       }
       if (Object.keys(patch).length > 0) {
         observed = narrowHostname(
-          yield* customHostnames.patchCustomHostname({
+          yield* customHostnames.editCustomHostname({
             zoneId,
             customHostnameId: observed.id,
             ...patch,

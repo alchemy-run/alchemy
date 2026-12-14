@@ -386,7 +386,7 @@ const credentialsRequest = (secret: SuperSlurperCredentials) => ({
   secretAccessKey: Redacted.value(secret.secretAccessKey),
 });
 
-const sourceRequest = (source: SuperSlurperSource): r2.SuperSlurperJobsCreateRequestSource =>
+const sourceRequest = (source: SuperSlurperSource): r2.SourceJobSchema =>
   source.vendor === "gcs"
     ? {
         ...source,

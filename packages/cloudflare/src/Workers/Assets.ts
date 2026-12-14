@@ -16,6 +16,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { reveal } from "../internal/SdkSecret.ts";
 
 const MAX_ASSET_SIZE = 1024 * 1024 * 25; // 25MB
 const MAX_ASSET_COUNT = 20_000;
@@ -546,13 +547,13 @@ export const uploadAssets = Effect.fn(function* (
   const runSession = Effect.fn(function* () {
     yield* note("Checking assets...", { kind: "status" });
     const session = dispatchNamespace
-      ? yield* wfp.createDispatchNamespaceScriptAssetUpload({
+      ? yield* wfp.createDispatchNamespaceScriptAssetUploadSession({
           accountId,
           dispatchNamespace,
           scriptName: workerName,
           manifest: assets.manifest,
         })
-      : yield* workers.createScriptAssetUpload({
+      : yield* workers.createAssetUploadSession({
           accountId,
           scriptName: workerName,
           manifest: assets.manifest,
@@ -564,7 +565,7 @@ export const uploadAssets = Effect.fn(function* (
           workerName,
         });
       }
-      return session.jwt;
+      return reveal(session.jwt);
     }
     if (!session.jwt) {
       return yield* new AssetUploadSessionError({
@@ -572,7 +573,7 @@ export const uploadAssets = Effect.fn(function* (
         workerName,
       });
     }
-    const uploadJwt = session.jwt;
+    const uploadJwt = reveal(session.jwt);
     let uploaded = 0;
     const total = session.buckets.flat().length;
     yield* note(`Uploaded ${uploaded} of ${total} assets...`);
@@ -587,7 +588,7 @@ export const uploadAssets = Effect.fn(function* (
         uploaded += bucket.length;
         yield* note(`Uploaded ${uploaded} of ${total} assets...`);
         if (result.jwt) {
-          jwt = result.jwt;
+          jwt = reveal(result.jwt);
         }
       }),
       { concurrency: BULK_UPLOAD_CONCURRENCY },
