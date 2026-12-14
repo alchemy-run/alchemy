@@ -375,10 +375,48 @@ const loadFormat = importOnce(() => import("./Cli/components/view/Format.tsx"));
 const loadSigilRuntime = importOnce(() => import("./Cli/components/view/Runtime.tsx"));
 const loadCapabilities = importOnce(() => import("./Cli/components/capabilities.ts"));
 
+/**
+ * Minimal readable terminal stream contract for {@link TerminalOptions}.
+ * Modeled structurally so emitted declarations do not depend on ambient
+ * `NodeJS` globals.
+ */
+export interface TerminalInputStream {
+  readonly isTTY?: boolean;
+  readonly readable?: boolean;
+  read?(size?: number): unknown;
+  setEncoding?(encoding: "utf8"): unknown;
+  pause?(): unknown;
+  resume?(): unknown;
+  setRawMode?(mode: boolean): unknown;
+  ref?(): unknown;
+  unref?(): unknown;
+  on?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  off?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  addListener?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  removeListener?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+}
+
+/**
+ * Minimal writable terminal stream contract for {@link TerminalOptions}.
+ * Modeled structurally so emitted declarations do not depend on ambient
+ * `NodeJS` globals.
+ */
+export interface TerminalOutputStream {
+  readonly isTTY?: boolean;
+  readonly columns?: number;
+  readonly rows?: number;
+  readonly writable?: boolean;
+  write(chunk: string): boolean;
+  on?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  off?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  addListener?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+  removeListener?(event: string | symbol, listener: (...args: Array<any>) => void): unknown;
+}
+
 export interface TerminalOptions {
-  readonly stdin?: NodeJS.ReadStream;
-  readonly stdout?: NodeJS.WriteStream;
-  readonly stderr?: NodeJS.WriteStream;
+  readonly stdin?: TerminalInputStream;
+  readonly stdout?: TerminalOutputStream;
+  readonly stderr?: TerminalOutputStream;
   /** Override automatic TTY input detection. Primarily useful for tests. */
   readonly input?: boolean;
   readonly colors?: boolean;

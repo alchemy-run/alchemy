@@ -351,9 +351,9 @@ export const makeRuntime = (
         <TerminalRoot store={store} />
       </CliEnvironment>,
       {
-        stdin,
-        stdout,
-        stderr,
+        stdin: stdin as NodeJS.ReadableStream,
+        stdout: stdout as NodeJS.WritableStream,
+        stderr: stderr as NodeJS.WritableStream,
         exitOnCtrlC: false,
         interactive: capabilities.input,
         alternateScreen: alternateScreen,
