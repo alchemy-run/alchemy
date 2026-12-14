@@ -213,14 +213,14 @@ test.provider(
             const zone = yield* AWS.Route53.HostedZone("Zone", { name });
             const cert = yield* AWS.ACM.Certificate("Cert", {
               domainName: fromZone ? zone.name.pipe(Output.map((n) => n.replace(/\.$/, ""))) : name,
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               dnsValidation: "external",
             });
             // An unknown tag alone must not replace a certificate.
             const tagged = yield* AWS.ACM.Certificate("Tagged", {
               domainName: `fixed.${suffix}`,
               dnsValidation: "external",
-              tags: { Zone: zone.id },
+              tags: { Zone: zone.hostedZoneId },
             });
             return { cert, tagged };
           }),

@@ -136,7 +136,7 @@ export const viteFrameworkOptions = (
  * const site = yield* AWS.Website.Vite("Web", {
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.id,
+ *     hostedZoneId: zone.hostedZoneId,
  *   },
  * });
  * ```

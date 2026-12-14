@@ -59,7 +59,7 @@ export type ReactRouterProps = FrameworkSiteProps;
  *   rootDir: "./app",
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.id,
+ *     hostedZoneId: zone.hostedZoneId,
  *   },
  * });
  * ```

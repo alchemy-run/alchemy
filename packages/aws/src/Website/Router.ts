@@ -37,7 +37,7 @@ import { normalizeWebsiteDomain, type RouterProps } from "./shared.ts";
  * ```typescript
  * const zone = yield* AWS.Route53.HostedZone("Zone", { name: "example.com" });
  * const router = yield* Router("WebsiteRouter", {
- *   domain: { name: "example.com", hostedZoneId: zone.id },
+ *   domain: { name: "example.com", hostedZoneId: zone.hostedZoneId },
  * });
  * ```
  *

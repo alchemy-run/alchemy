@@ -58,7 +58,7 @@ export type NuxtProps = FrameworkSiteProps<{
  *   rootDir: "./app",
  *   domain: {
  *     name: "app.example.com",
- *     hostedZoneId: zone.id,
+ *     hostedZoneId: zone.hostedZoneId,
  *   },
  * });
  * ```
