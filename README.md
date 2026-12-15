@@ -174,7 +174,7 @@ There are no Durable Object classes, bindings or IAM policies to write. Each Lay
 - **The same tests** run emulated in seconds, then against a live deployment in a stage of their own in about 20 seconds.
 - **Every pull request** gets its own deployment and a comment linking to it. Merging deploys to production.
 - **Production traces** speak the model's language: every command, event, policy and view is an OpenTelemetry span.
-- **Many platforms, one program.** AWS, Cloudflare, GCP, Fly, Hetzner, Kubernetes, Railway, Neon, PlanetScale, Stripe, and more.
+- **Many platforms, one program.** AWS, Azure, Cloudflare, GCP, Fly, Hetzner, Kubernetes, Railway, Neon, PlanetScale, Stripe, and more.
 
 ```sh
 pnpm add alchemy@latest @alchemy.run/cloudflare@latest effect @effect/platform-bun @effect/platform-node

@@ -373,6 +373,16 @@ credential/profile or from a layer the user provides (the AWS
 env vars exist only for CI credentials and for values the runtime platform
 itself sets.
 
+A container scope that every resource sits in (an Azure resource group,
+a project a stack creates) is stack context too, never a prop users repeat
+on every resource. Default it to one container per stack and stage
+(`<stack>-<stage>`), created on first use and deleted on destroy only when
+it is empty and owned. Let a layer replace it (`Azure.resourceGroup(...)`,
+like `AWS.Region(...)`), and keep the per-resource prop optional for the
+odd resource that lives elsewhere. Azure first shipped `resourceGroup:
+string` as required on 1,126 resources; the fix was one codemod
+(`packages/azure/src/StackResourceGroup.ts`).
+
 If `providers()` wires hundreds of resources, memoize it
 (`let cached; export const providers = () => (cached ??= make())`) and keep
 nested `Layer.mergeAll` groups of about 90; an unmemoized collection
@@ -396,6 +406,12 @@ are the mistakes that most often slip through review (each has a check in
 - **Identity changes replace.** If a user-chosen name or id is part of the
   resource's identity, `diff` returns `replace` when it changes; otherwise
   the old resource leaks.
+- **Updates that destroy data say so.** When an in-place update deletes
+  something inside the resource (a schema's table, a Durable Object
+  namespace, a bucket's objects), `diff` returns `{ action: "update",
+  deletes: [{ name, type }] }`, computed by the same function `reconcile`
+  uses and without API calls, so the plan draws each deletion under the row. See
+  **Diff** in `AGENTS.md`.
 - **Missing is not forbidden.** Only a typed not-found tag means "gone".
   A permission error treated as not-found drops the row from state and
   leaks the resource. If the API returns 403 for missing resources, patch

@@ -47,18 +47,18 @@ export class PasswordMissing extends Data.TaggedError("GCP.SQL.PasswordMissing")
 }> {}
 
 /**
- * Runtime binding that connects a Cloud Run service to a Cloud SQL
- * instance over the Cloud SQL Unix socket — no public IP allow-list, no
- * VPC.
+ * Runtime binding that connects a Cloud Run service, job or worker pool to
+ * a Cloud SQL instance over the Cloud SQL Unix socket — no public IP
+ * allow-list, no VPC.
  *
  * Binding it at init grants `roles/cloudsql.client` on the project under
  * an IAM Condition naming only this instance, mounts the instance as the
- * service's `cloudsql` volume (the socket appears at
+ * host's `cloudsql` volume (the socket appears at
  * `/cloudsql/{connectionName}`), and grants
  * `roles/secretmanager.secretAccessor` on the password secret. The
  * returned Effect reads the password and resolves a {@link ConnectionInfo}
  * on each execution; no socket is opened. Provide
- * {@link ConnectHttp}. Cloud Run services only.
+ * {@link ConnectHttp}. Cloud Run services, jobs and worker pools only.
  *
  * ### Connecting with Drizzle
  * **Example:** Drizzle over the Cloud SQL socket

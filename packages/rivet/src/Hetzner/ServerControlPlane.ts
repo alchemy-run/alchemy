@@ -15,7 +15,7 @@ import { Namespace } from "../Namespace.ts";
 export { ObjectStorageRequired, type ObjectStorage } from "../internal/ObjectStorage.ts";
 
 /** The engine release `RivetHetzner.ServerControlPlane` runs by default. */
-export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.1";
+export const DEFAULT_ENGINE_IMAGE = "rivetdev/engine:3.1.2-rc.12";
 
 /** Hetzner's Ubuntu image with Docker preinstalled. */
 const DOCKER_IMAGE = "docker-ce";
@@ -48,7 +48,7 @@ export interface ServerControlPlaneProps {
   diskSize?: number;
   /**
    * Engine image.
-   * @default "rivetdev/engine:3.1.1"
+   * @default "rivetdev/engine:3.1.2-rc.12"
    */
   image?: string;
   /**

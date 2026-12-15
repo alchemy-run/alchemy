@@ -26,7 +26,10 @@ import * as path from "node:path";
  * The container is started detached with a stable name — the DOCKER DAEMON
  * is the supervisor, not alchemy: it outlives `alchemy dev` sessions, so
  * queues/tables/functions stay warm between runs and the next session
- * reattaches via the health probe in milliseconds.
+ * reattaches via the health probe in milliseconds. Its storage is in memory
+ * unless {@link FlociConfig.storageDir} is set, so a Docker restart empties
+ * it; the next deploy recreates the resources it lost (`recreateMissing` in
+ * ./ProviderContext.ts).
  */
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -46,7 +49,7 @@ import * as Semaphore from "effect/Semaphore";
  * workflow. Bumping this pin (with a new `x.y.z-alchemy.N` tag) is how an
  * emulator change reaches users.
  */
-export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.6";
+export const DEFAULT_FLOCI_IMAGE = "ghcr.io/alchemy-run/floci:2.4.0-alchemy.7";
 
 /** Default gateway port (LocalStack-compatible). */
 export { DEFAULT_FLOCI_PORT } from "./FlociConstants.ts";

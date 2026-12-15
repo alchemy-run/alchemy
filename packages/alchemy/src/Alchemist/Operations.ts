@@ -280,7 +280,10 @@ export const plan = Effect.fn("Alchemist.plan")(function* <
   }
   // `operation` is "deploy" here; a generic `O` doesn't narrow.
   const deploy: DeployPlanOptions = input;
-  const built = yield* buildStack(input.stack, deploy);
+  // The planner reads state next: start the store's init while the providers build.
+  const built = yield* buildStack(input.stack, deploy).pipe(
+    Effect.provideService(Stack.StartStateEarly, true),
+  );
   const native = yield* Plan.make(built.stack, {
     force: deploy.force,
     include: deploy.include,

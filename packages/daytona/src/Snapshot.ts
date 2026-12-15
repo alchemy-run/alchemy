@@ -17,7 +17,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { uploadBuildContext } from "./internal/BuildContext.ts";
 import { declarable } from "./internal/Declared.ts";
@@ -586,7 +586,7 @@ const transientRegistry = Effect.fn(function* (name: string, regionId: string | 
     credentials: Effect.succeed({
       server: access.registryUrl,
       username: access.username,
-      password: access.secret,
+      password: Redacted.isRedacted(access.secret) ? access.secret : Redacted.make(access.secret),
     }),
   } satisfies ImageRegistryTarget;
 });

@@ -3,6 +3,7 @@ import { GcpEnvironment } from "@alchemy.run/gcp/Environment";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as compute from "@distilled.cloud/gcp/compute_v1";
+import * as Drift from "alchemy/Drift";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
@@ -53,8 +54,16 @@ test.provider(
       expect(created.type).toEqual("SELF_MANAGED");
       expect(created.description).toEqual("frontend tls a");
       expect(created.certificate).toContain("MIIDIDCCAgigAwIBAgIUD2oKsfjRQWSWaAiVXJCmak8GeWMw");
-      expect(created.expireTime).toEqual(expect.any(String));
       expect(created.selfLink).toEqual(expect.any(String));
+      // Service-mutated managed lifecycle fields are left out so issuance and renewals do not read as drift.
+      expect(created).not.toHaveProperty("expireTime");
+      expect(created).not.toHaveProperty("managedStatus");
+      expect(created).not.toHaveProperty("managedDomainStatus");
+
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.FrontendTls?.action).toEqual("unchanged");
 
       const fetched = yield* compute.getSslCertificates({
         project,
@@ -66,6 +75,7 @@ test.provider(
       expect(fetched.description).toContain("frontend tls a");
       expect(fetched.certificate).toContain("BEGIN CERTIFICATE");
       expect(fetched.certificate).toContain("MIIDIDCCAgigAwIBAgIUD2oKsfjRQWSWaAiVXJCmak8GeWMw");
+      expect(fetched.expireTime).toEqual(expect.any(String));
 
       const listed = yield* compute.listSslCertificates({
         project,

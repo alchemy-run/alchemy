@@ -102,8 +102,12 @@ export interface ListOptions {
 export interface DurableObjectStorage {
   get<T>(key: string): Effect.Effect<T | undefined>;
   put<T>(key: string, value: T): Effect.Effect<void>;
+  /** Write every entry, in as few statements as the database allows. */
+  put<T>(entries: Record<string, T>): Effect.Effect<void>;
   /** Whether the key existed. */
   delete(key: string): Effect.Effect<boolean>;
+  /** How many of the keys existed. */
+  delete(keys: ReadonlyArray<string>): Effect.Effect<number>;
   list<T>(options?: ListOptions): Effect.Effect<Map<string, T>>;
   /** Delete every key-value entry. SQL tables you created are kept. */
   deleteAll(): Effect.Effect<void>;
@@ -249,16 +253,25 @@ export const migrateStorage = async (db: ActorContextLike["db"]) => {
 
 // Values keep their structured-clone shape (Maps, Dates, typed arrays):
 // v8-serialized, base64 in a TEXT column.
+let v8Module: Promise<typeof import("node:v8")> | undefined;
+const v8 = () => (v8Module ??= import("node:v8"));
 const encode = (value: unknown) =>
-  Effect.promise(async () => {
-    const v8 = await import("node:v8");
-    return Buffer.from(v8.serialize(value)).toString("base64");
-  });
+  Effect.promise(async () => Buffer.from((await v8()).serialize(value)).toString("base64"));
 const decode = <T>(text: string) =>
-  Effect.promise(async () => {
-    const v8 = await import("node:v8");
-    return v8.deserialize(Buffer.from(text, "base64")) as T;
-  });
+  Effect.promise(async () => (await v8()).deserialize(Buffer.from(text, "base64")) as T);
+
+/**
+ * Rows one statement writes or deletes: well inside SQLite's limit on bound
+ * parameters. Each statement is a round trip, so a write of many keys takes
+ * a few instead of one per key.
+ */
+const STATEMENT_ROWS = 200;
+
+const chunks = <A>(items: ReadonlyArray<A>, size: number): Array<ReadonlyArray<A>> => {
+  const out: Array<ReadonlyArray<A>> = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+};
 
 /**
  * The transaction storage runs in, inside `storage.transaction`, and the
@@ -525,19 +538,42 @@ export const makeDurableObjectState = (
           rows[0] === undefined ? Effect.undefined : decode<T>(rows[0].value),
         ),
       ),
-    put: (key, value) =>
-      Effect.flatMap(encode(value), (encoded) =>
-        query(
-          c,
-          `INSERT INTO ${KV_TABLE} (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-          key,
-          encoded,
+    put: ((keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
+      Effect.forEach(
+        chunks(
+          typeof keyOrEntries === "string"
+            ? [[keyOrEntries, value] as const]
+            : Object.entries(keyOrEntries),
+          STATEMENT_ROWS,
         ),
-      ).pipe(Effect.asVoid),
-    delete: (key) =>
-      query<{ key: string }>(c, `DELETE FROM ${KV_TABLE} WHERE key = ? RETURNING key`, key).pipe(
-        Effect.map((rows) => rows.length > 0),
-      ),
+        (rows) =>
+          Effect.gen(function* () {
+            const args: unknown[] = [];
+            for (const [key, entry] of rows) args.push(key, yield* encode(entry));
+            yield* query(
+              c,
+              `INSERT INTO ${KV_TABLE} (key, value) VALUES ${rows.map(() => "(?, ?)").join(", ")} ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+              ...args,
+            );
+          }),
+        { discard: true },
+      )) as DurableObjectStorage["put"],
+    delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
+      Effect.map(
+        Effect.forEach(
+          chunks(typeof keyOrKeys === "string" ? [keyOrKeys] : keyOrKeys, STATEMENT_ROWS),
+          (keys) =>
+            query<{ key: string }>(
+              c,
+              `DELETE FROM ${KV_TABLE} WHERE key IN (${keys.map(() => "?").join(", ")}) RETURNING key`,
+              ...keys,
+            ),
+        ),
+        (deleted) => {
+          const count = deleted.reduce((sum, rows) => sum + rows.length, 0);
+          return typeof keyOrKeys === "string" ? count > 0 : count;
+        },
+      )) as DurableObjectStorage["delete"],
     list: <T>(options: ListOptions = {}) =>
       Effect.gen(function* () {
         const clauses: string[] = [];
@@ -616,8 +652,14 @@ export const makeDurableObjectState = (
     Effect.andThen(notAwaited(activation), gateStorage(effect));
   const storage: DurableObjectStorage = {
     get: <T>(key: string) => gated(ops.get<T>(key)),
-    put: (key, value) => gated(ops.put(key, value)),
-    delete: (key) => gated(ops.delete(key)),
+    put: ((keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
+      gated(
+        typeof keyOrEntries === "string" ? ops.put(keyOrEntries, value) : ops.put(keyOrEntries),
+      )) as DurableObjectStorage["put"],
+    delete: ((keyOrKeys: string | ReadonlyArray<string>) =>
+      typeof keyOrKeys === "string"
+        ? gated(ops.delete(keyOrKeys))
+        : gated(ops.delete(keyOrKeys))) as DurableObjectStorage["delete"],
     list: <T>(options?: ListOptions) => gated(ops.list<T>(options)),
     deleteAll: () => gated(ops.deleteAll()),
     sql: {

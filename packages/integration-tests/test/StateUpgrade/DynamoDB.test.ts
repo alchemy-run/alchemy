@@ -8,6 +8,7 @@ import * as dynamodb from "@distilled.cloud/aws/dynamodb";
 import * as kms from "@distilled.cloud/aws/kms";
 import * as s3 from "@distilled.cloud/aws/s3";
 import * as Alchemist from "alchemy/Alchemist";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -229,7 +230,7 @@ test.provider.skipIf(!!process.env.FAST)(
         Key: { PK: { S: "STORE" }, SK: { S: "FORMAT" } },
         ConsistentRead: true,
       });
-      expect(format.Item?.format?.N).toBe("1");
+      expect(format.Item?.format?.N).toBe(String(STATE_STORE_FORMAT));
 
       const sealedOne = yield* stageTexts(table, bucket, "one");
       expect([...sealedOne.keys()].sort()).toEqual([...one.keys()].sort());

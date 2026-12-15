@@ -3,12 +3,13 @@ import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
 import { resolveConnectionOptions } from "@alchemy.run/sql/PostgresTls";
-import { describe, expect } from "@alchemy.run/test";
+import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Alchemy from "alchemy";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -16,17 +17,28 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import {
+  createForeignDatabase,
+  expectSealedRow,
+  forgetRow,
+  readRow,
+  writeLegacyRow,
+} from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
 const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
+
+// Compares hosts, so a failing assertion never prints the password.
+const hostOf = (uri: Redacted.Redacted<string>) => new URL(Redacted.value(uri)).hostname;
 
 const distilled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
@@ -41,7 +53,7 @@ const firstOk = (rows: unknown): unknown => {
 };
 
 const selectOne = Effect.fn(
-  function* (_url: string) {
+  function* (_url: Redacted.Redacted<string>) {
     const sql = yield* PgClient.PgClient;
     return yield* sql`select 1 as ok`;
   },
@@ -49,7 +61,7 @@ const selectOne = Effect.fn(
     effect.pipe(
       Effect.provide(
         PgClient.layer({
-          ...resolveConnectionOptions(Redacted.make(url), { rejectUnauthorized: false }),
+          ...resolveConnectionOptions(url, { rejectUnauthorized: false }),
           // Bound each attempt so the retry schedule (not a hung socket) owns
           // the readiness budget.
           connectTimeout: "10 seconds",
@@ -81,7 +93,11 @@ const readService = Query.fn((id: string) => {
 
 const readServiceInstance = Query.fn((environmentId: string, serviceId: string) => {
   const instance = RailwayApi.serviceInstance({ environmentId, serviceId });
-  return { serviceId: instance.serviceId, image: instance.source.image };
+  return {
+    serviceId: instance.serviceId,
+    image: instance.source.image,
+    deletedAt: instance.deletedAt,
+  };
 });
 
 const readVolumeInstance = Query.fn((id: string) => {
@@ -91,6 +107,7 @@ const readVolumeInstance = Query.fn((id: string) => {
     volumeId: volume.volumeId,
     mountPath: volume.mountPath,
     serviceId: volume.serviceId,
+    deletedAt: volume.deletedAt,
   };
 });
 
@@ -185,13 +202,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.Postgres("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.Postgres.lookup({
           projectId: created.db.projectId,
@@ -218,10 +234,33 @@ test.provider(
       expect(created.db.tcpProxyDomain).toContain("proxy.rlwy.net");
       expect(created.db.tcpProxyPort).toEqual(expect.any(Number));
       expect(created.db.tcpProxyPort).toBeGreaterThan(0);
-      expect(created.db.connectionUri.includes(`${created.db.name}.railway.internal`)).toEqual(
-        true,
+      expect(hostOf(created.db.connectionUri)).toEqual(`${created.db.name}.railway.internal`);
+      assert(created.db.tcpProxyDomain !== undefined);
+      expect(hostOf(created.db.publicConnectionUri)).toEqual(created.db.tcpProxyDomain);
+
+      const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+        created.db.projectId,
+        created.db.environmentId,
+        created.db.serviceId,
       );
-      expect(created.db.publicConnectionUri.includes(created.db.tcpProxyDomain!)).toEqual(true);
+      assert(password !== undefined && password.length > 0);
+      yield* expectSealedRow(stack, "Db", password);
+
+      // A row written before the URIs were Redacted holds plain strings. The
+      // next deploy re-observes the database and stores them Redacted.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri", "publicConnectionUri"]);
+      const redeployed = yield* stack.deploy(program);
+      expect(redeployed.db.serviceId).toEqual(created.db.serviceId);
+      expect(redeployed.db.volumeId).toEqual(created.db.volumeId);
+      yield* expectSealedRow(stack, "Db", password);
+      const { attr: migrated } = yield* readRow(stack, "Db");
+      expect(migrated.serviceId).toEqual(created.db.serviceId);
+      expect(migrated.volumeId).toEqual(created.db.volumeId);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("noop");
+
+      // One plain URI is enough to plan the upgrade.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri"]);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("update");
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -259,23 +298,31 @@ test.provider(
 
       const nextName = created.db.name.slice(0, -1) + (created.db.name.endsWith("z") ? "y" : "z");
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.Postgres("Db", { project, environment, name: nextName });
-          return { project, environment, db };
-        }),
-      );
+      const renamed = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.Postgres("Db", { project, environment, name: nextName });
+        return { project, environment, db };
+      });
+      const updated = yield* stack.deploy(renamed);
+      yield* expectSealedRow(stack, "Db", password);
 
       expect(updated.db.serviceId).toEqual(created.db.serviceId);
       expect(updated.db.name).toEqual(nextName);
       expect(updated.db.projectId).toEqual(created.db.projectId);
       expect(updated.db.volumeId).toEqual(created.db.volumeId);
-      expect(updated.db.connectionUri.includes(`${nextName}.railway.internal`)).toEqual(true);
+      expect(hostOf(updated.db.connectionUri)).toEqual(`${nextName}.railway.internal`);
 
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);
       expect(fetchedUpdate.name).toEqual(nextName);
+
+      // Without its row, the next deploy adopts the database by name.
+      yield* forgetRow(stack, "Db");
+      const adopted = yield* stack.deploy(renamed);
+      expect(adopted.db.serviceId).toEqual(created.db.serviceId);
+      expect(adopted.db.volumeId).toEqual(created.db.volumeId);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
 
       yield* stack.destroy();
 
@@ -293,7 +340,159 @@ test.provider(
       "provider:railway:service",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "a postgres another environment created gets its instance in this one",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      // Railway doesn't fan an existing service out to other environments:
+      // the second Postgres attaches to the first's service, which has no
+      // instance in its environment until reconcile adds one.
+      const both = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const staging = yield* Railway.Environment("Staging", { project });
+        const prod = yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        const stage = yield* Railway.Postgres("DbStaging", {
+          project,
+          environment: staging,
+          name: prod.name,
+          public: false,
+        });
+        return { prod, stage };
+      });
+      const created = yield* stack.deploy(both);
+      expect(created.stage.serviceId).toEqual(created.prod.serviceId);
+
+      // Without public networking the public URI is empty, still Redacted.
+      for (const [fqn, db] of [
+        ["DbProd", created.prod],
+        ["DbStaging", created.stage],
+      ] satisfies ReadonlyArray<[string, typeof created.prod]>) {
+        expect(Redacted.value(db.publicConnectionUri).length).toEqual(0);
+        const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+          db.projectId,
+          db.environmentId,
+          db.serviceId,
+        );
+        assert(password !== undefined && password.length > 0);
+        yield* expectSealedRow(stack, fqn, password);
+      }
+      const plan = yield* stack.plan(both);
+      expect(plan.resources.DbProd?.action).toEqual("noop");
+      expect(plan.resources.DbStaging?.action).toEqual("noop");
+      expect(created.stage.environmentId).not.toEqual(created.prod.environmentId);
+
+      const instance = yield* readServiceInstance(
+        created.stage.environmentId,
+        created.stage.serviceId,
+      );
+      expect(instance.serviceId).toEqual(created.stage.serviceId);
+      expect(instance.image).toEqual(expect.stringContaining("postgres-ssl"));
+
+      const volume = yield* readVolumeInstance(created.stage.volumeInstanceId);
+      expect(volume.serviceId).toEqual(created.stage.serviceId);
+      expect(volume.mountPath).toEqual("/var/lib/postgresql/data");
+
+      // Dropping the staging Postgres must only delete its instance.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          yield* Railway.Environment("Staging", { project });
+          return yield* Railway.Postgres("DbProd", { project, environment, public: false });
+        }),
+      );
+      const prodInstance = yield* readServiceInstance(
+        created.prod.environmentId,
+        created.prod.serviceId,
+      );
+      expect(prodInstance.serviceId).toEqual(created.prod.serviceId);
+      expect(prodInstance.deletedAt).toBeNull();
+      const prodVolume = yield* readVolumeInstance(created.prod.volumeInstanceId);
+      expect(prodVolume.serviceId).toEqual(created.prod.serviceId);
+      expect(prodVolume.deletedAt).toBeNull();
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(created.prod.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(created.prod.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "adopts a postgres created outside the stack only when told to",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const foreign = yield* createForeignDatabase({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        image: Railway.DEFAULT_POSTGRES_IMAGE,
+        mountPath: Railway.POSTGRES_MOUNT_PATH,
+        variables: { POSTGRES_PASSWORD: crypto.randomUUID().replaceAll("-", "") },
+      });
+      const { name } = foreign;
+      const { POSTGRES_PASSWORD: password } = yield* readServiceVariables(
+        environment.projectId,
+        environment.environmentId,
+        foreign.serviceId,
+      );
+      assert(password !== undefined && password.length > 0);
+
+      const program = (allowAdoption: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Postgres("Foreign", { project, environment, name }).pipe(
+            adopt(allowAdoption),
+          );
+        });
+      const denied = yield* Effect.result(stack.deploy(program(false)));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (Result.isFailure(denied)) {
+        expect(denied.failure).toBeInstanceOf(OwnedBySomeoneElse);
+      }
+
+      const adopted = yield* stack.deploy(program(true));
+      expect(adopted.serviceId).toEqual(foreign.serviceId);
+      expect(adopted.volumeId).toEqual(foreign.volumeId);
+      expect(hostOf(adopted.connectionUri)).toEqual(`${name}.railway.internal`);
+      const { POSTGRES_PASSWORD: kept } = yield* readServiceVariables(
+        adopted.projectId,
+        adopted.environmentId,
+        adopted.serviceId,
+      );
+      expect(kept === password).toBe(true);
+      yield* expectSealedRow(stack, "Foreign", password);
+      expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
   },
 );
 

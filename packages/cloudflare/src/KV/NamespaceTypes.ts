@@ -1,11 +1,7 @@
 import * as Data from "effect/Data";
 
-export class NamespaceError extends Data.TaggedError("NamespaceError")<{
-  message: string;
-  cause: Error;
-}> {}
+export { NamespaceError } from "alchemy/Workers/Workerd/KV";
 
-/** The API returned a namespace with a different storage mode. */
 export class NamespaceModeMismatch extends Data.TaggedError("NamespaceModeMismatch")<{
   namespaceId: string;
   expected: "instant" | "classic";
