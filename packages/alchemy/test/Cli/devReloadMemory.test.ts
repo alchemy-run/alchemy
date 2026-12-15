@@ -13,17 +13,22 @@ import { nodePath, nodeSupportsDevMode } from "../nodeProbe.ts";
 const CLI = fileURLToPath(new URL("../../bin/cli.js", import.meta.url));
 const FIXTURES = fileURLToPath(new URL("./fixtures", import.meta.url));
 
+/** Elements of a filled array that take about 100 MB of heap. */
+const HUNDRED_MB = 12_500_000;
+
 /**
  * Each evaluation of the stack module reports its process and the version it
- * saw, and holds `ballast`: about 100 MB of heap that stays for as long as
- * the module does.
+ * saw, and holds `ballast`, heap that stays for as long as the module does.
+ * `pinned` elements are allocated once per process, whatever the reloads:
+ * the size the process starts at.
  */
-const STACK = `
+const stackSource = (pinned: number) => `
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ballast, version } from "./version.ts";
 
+(globalThis as { pinned?: unknown }).pinned ??= new Array(${pinned}).fill(0);
 console.error(\`GENERATION pid=\${process.pid} version=\${version} ballast=\${ballast.length}\`);
 
 export default Alchemy.Stack(
@@ -38,10 +43,17 @@ export default Alchemy.Stack(
  * (the loader only reloads files under the working directory, and the stack
  * must resolve `alchemy`), and returns the process each generation ran in.
  */
-const versionSource = (version: number) =>
-  `export const version = ${version};\nexport const ballast = new Array(12_500_000).fill(version);\n`;
+const versionSource = (version: number, ballast: number) =>
+  `export const version = ${version};\nexport const ballast = new Array(${ballast}).fill(version);\n`;
 
-const devGenerations = (count: number, env: Record<string, string>) =>
+const devGenerations = (options: {
+  readonly count: number;
+  /** Array elements each generation leaves behind. */
+  readonly ballast: number;
+  /** Array elements the process holds from its first generation on. */
+  readonly pinned?: number;
+  readonly env?: Record<string, string>;
+}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -51,8 +63,11 @@ const devGenerations = (count: number, env: Record<string, string>) =>
       prefix: ".dev-reload-",
     });
     const versionFile = path.join(project, "version.ts");
-    yield* fs.writeFileString(path.join(project, "alchemy.run.ts"), STACK);
-    yield* fs.writeFileString(versionFile, versionSource(1));
+    yield* fs.writeFileString(
+      path.join(project, "alchemy.run.ts"),
+      stackSource(options.pinned ?? 0),
+    );
+    yield* fs.writeFileString(versionFile, versionSource(1, options.ballast));
     const handle = yield* ChildProcess.make(nodePath!, [CLI, "dev", "--stage", "cli_dev_reload"], {
       cwd: project,
       env: {
@@ -62,7 +77,7 @@ const devGenerations = (count: number, env: Record<string, string>) =>
         // The Bun test runner's markers must not select Bun for the exec child.
         npm_execpath: "",
         npm_config_user_agent: "",
-        ...env,
+        ...options.env,
       },
       extendEnv: true,
       stdin: "ignore",
@@ -100,8 +115,8 @@ const devGenerations = (count: number, env: Record<string, string>) =>
         ),
       );
     const pids = [yield* generation(1)];
-    for (let version = 2; version <= count; version++) {
-      yield* fs.writeFileString(versionFile, versionSource(version));
+    for (let version = 2; version <= options.count; version++) {
+      yield* fs.writeFileString(versionFile, versionSource(version, options.ballast));
       pids.push(yield* generation(version));
     }
     return { pids, output: output() };
@@ -116,7 +131,11 @@ describe("alchemy dev reload memory under node", { tags: ["unit", "local"] }, ()
       Effect.gen(function* () {
         // Each generation leaves about 100 MB behind. Growth is counted from
         // the first reload, so the limit is passed at the reload to version 4.
-        const { pids, output } = yield* devGenerations(4, { ALCHEMY_DEV_RELOAD_HEAP_MB: "150" });
+        const { pids, output } = yield* devGenerations({
+          count: 4,
+          ballast: HUNDRED_MB,
+          env: { ALCHEMY_DEV_RELOAD_HEAP_MB: "150" },
+        });
         expect(pids[1]).toBe(pids[0]);
         expect(pids[2]).toBe(pids[0]);
         expect(pids[3]).not.toBe(pids[0]);
@@ -129,7 +148,25 @@ describe("alchemy dev reload memory under node", { tags: ["unit", "local"] }, ()
     "reloads under the default limit stay in one process",
     () =>
       Effect.gen(function* () {
-        const { pids, output } = yield* devGenerations(4, {});
+        const { pids, output } = yield* devGenerations({ count: 4, ballast: HUNDRED_MB });
+        expect(new Set(pids).size).toBe(1);
+        expect(output).not.toContain("Restarting the dev process");
+      }),
+    { timeout: 240_000 },
+  );
+
+  // A process whose heap starts out past half of V8's limit is that size
+  // again after a restart: restarting on size would restart on every reload.
+  it.live.skipIf(!nodeSupportsDevMode)(
+    "a process that starts out near the heap limit still reloads in place",
+    () =>
+      Effect.gen(function* () {
+        const { pids, output } = yield* devGenerations({
+          count: 4,
+          ballast: 0,
+          pinned: 4 * HUNDRED_MB,
+          env: { NODE_OPTIONS: "--max-old-space-size=600" },
+        });
         expect(new Set(pids).size).toBe(1);
         expect(output).not.toContain("Restarting the dev process");
       }),

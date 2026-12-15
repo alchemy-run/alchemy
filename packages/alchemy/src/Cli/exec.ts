@@ -151,9 +151,11 @@ const reloadHeapGrowth = Config.Number("ALCHEMY_DEV_RELOAD_HEAP_MB").pipe(
  * of importing another generation. Node keeps every generation's modules for
  * the life of the process (an ES module cannot be evicted), so the heap grows
  * on each reload, by megabytes for an ordinary stack, until it hits V8's
- * limit. Replace it once that growth passes {@link reloadHeapGrowth}, or the
- * heap is half of V8's limit where that comes first (`--max-old-space-size`,
- * a small machine), so the next generation has room to plan and apply.
+ * limit. Replace it once that growth passes {@link reloadHeapGrowth}, or half
+ * of the room the heap had left at the first reload where that is less
+ * (`--max-old-space-size`, a small machine), so the next generation can still
+ * plan and apply. Growth, not size, decides: a process that starts out large
+ * is as large again after a restart, and would restart on every reload.
  */
 const makeHeapRecycle = Effect.gen(function* () {
   const growth = yield* reloadHeapGrowth;
@@ -163,7 +165,7 @@ const makeHeapRecycle = Effect.gen(function* () {
       v8.getHeapStatistics(),
     );
     baseline ??= used;
-    if (used - baseline < growth && used < limit / 2) return false;
+    if (used - baseline < Math.min(growth, (limit - baseline) / 2)) return false;
     yield* Effect.logInfo(
       `Restarting the dev process to release memory held by earlier reloads (${Math.round(used / 1024 / 1024)} MB in use)`,
     );
