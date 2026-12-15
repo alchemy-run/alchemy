@@ -26,6 +26,7 @@ export const serve = (build: (version: 0 | 1) => Effect.Effect<Handler, unknown,
       DBOS.setConfig({
         name: "alchemy-test",
         applicationVersion: version,
+        executorID: `alchemy-test-v${version}`,
         systemDatabaseUrl: Redacted.value(url),
         // Leave room for state writes while projections poll child workflows.
         systemDatabasePoolSize: 32,

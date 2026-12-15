@@ -342,6 +342,26 @@ for (const inputGate of [false, true]) {
     );
 
     it.live(
+      "a participant can finish a transfer if its first outcome query never returns",
+      () => {
+        const commit = dieAt("txCommit", "b");
+        const outcome = dieAt("txOutcome", "a");
+        const intercept: Intercept = (call, run) =>
+          commit.intercept(call, outcome.intercept(call, run));
+        return Effect.gen(function* () {
+          const accounts = yield* funded;
+          yield* detached("t-1");
+          yield* eventually(Effect.sync(commit.died));
+          yield* accounts.send(new Deposit({ accountId: b, amount: 1 }));
+          expect(outcome.died()).toBe(true);
+          expect(yield* accounts.get(a)).toEqual({ balance: 70 });
+          expect(yield* accounts.get(b)).toEqual({ balance: 31 });
+        }).pipe(Effect.scoped, Effect.provide(onSimHost(intercept)));
+      },
+      { timeout: 60_000 },
+    );
+
+    it.live(
       "the second instance, not yet told of the commit, asks the primary before its next command",
       () => {
         const crash = dieAt("txCommit", "b");

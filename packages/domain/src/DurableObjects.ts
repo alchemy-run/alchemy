@@ -2308,9 +2308,14 @@ const aggregateObject = Effect.fn(function* (
       }
       const primary = peer(intent.primary);
       if (primary === undefined) return false;
+      // The primary may be waiting for this very instance to accept its
+      // commit. Yield the turn to that delivery and ask again on the next wake.
       const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
         primary.txOutcome(intent.primary.id, intent.txId),
-      ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
+      ).pipe(
+        Effect.timeout(RESUME_AFTER_MS),
+        Effect.catchCause(() => Effect.succeed("Pending" as const)),
+      );
       if (outcome === "Pending") return false;
       if (outcome === "Aborted") {
         yield* exclusively(dropIntent(intent.txId));

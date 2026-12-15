@@ -37,34 +37,38 @@ interface Host {
   readonly url: Effect.Effect<string>;
   readonly deploy: (
     version: 0 | 1,
-  ) => Effect.Effect<void, unknown, ChildProcessSpawner | Path.Path | Scope.Scope>;
+  ) => Effect.Effect<void, unknown, ChildProcessSpawner | Path.Path>;
 }
 
 /**
- * DBOS registers workflows process-wide. Give each suite a fresh process
- * and keep its Postgres database across versions of the application.
+ * DBOS registers workflows process-wide and dispatches them by application
+ * version. Route requests to the new process while the old one drains its work.
  */
 export const makeHost = (name: string, file: string, fixture: string): Host => {
   const options = { providers: Docker.providers() };
   const { test, beforeAll, afterAll } = Test.make(options);
   const stack = Core.scratchStack(options, name, file);
 
+  const servers = beforeAll(Effect.flatMap(Effect.scope, (scope) => Scope.fork(scope, "parallel")));
   const database = beforeAll(postgres(stack), { timeout: 180_000 });
-  let server: Scope.Closeable | undefined;
+  const addresses = new Map<0 | 1, string>();
   let url = "";
 
-  const stop = Effect.suspend(() => (server ? Scope.close(server, Exit.void) : Effect.void));
   const deploy = Effect.fn(function* (version: 0 | 1) {
-    yield* stop;
+    const running = addresses.get(version);
+    if (running !== undefined) {
+      url = running;
+      return;
+    }
     const path = yield* Path.Path;
     const connection = yield* database;
-    server = yield* Scope.fork(yield* Effect.scope);
+    const scope = yield* servers;
     const child = yield* ChildProcess.make("bun", [path.join(import.meta.dirname, fixture)], {
       env: { DATABASE_URL: connection, APP_VERSION: String(version) },
       extendEnv: true,
       stderr: "inherit",
       forceKillAfter: "10 seconds",
-    }).pipe(Scope.provide(server));
+    }).pipe(Scope.provide(scope));
     const address = yield* child.stdout.pipe(
       Stream.decodeText,
       Stream.splitLines,
@@ -75,11 +79,12 @@ export const makeHost = (name: string, file: string, fixture: string): Host => {
     );
     if (Option.isNone(address))
       return yield* Effect.fail(new Error(`${fixture} exited before serving`));
+    addresses.set(version, address.value);
     url = address.value;
   });
 
   beforeAll(deploy(0));
-  afterAll(stop);
+  afterAll(Effect.flatMap(servers, (scope) => Scope.close(scope, Exit.void)));
   afterAll.skipIf(!!process.env.NO_DESTROY)(stack.destroy(), { timeout: 120_000 });
 
   return { test, url: Effect.sync(() => url), deploy };

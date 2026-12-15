@@ -517,6 +517,11 @@ type Retry = ReturnType<typeof makeRetry>;
 /** A call that counts as lost if it hasn't answered in time: a hung call would stall its caller. */
 const bounded = <A, E>(call: Effect.Effect<A, E>) => call.pipe(Effect.timeout("20 seconds"));
 
+// On a host that serializes calls, the run can be waiting for the very
+// scanner or key asking about its phase. Let that delivery through before
+// the run's own call times out.
+const askRun = <A>(call: Effect.Effect<A>) => call.pipe(Effect.timeout("2 seconds"));
+
 /** Where `ref`'s live routing to `target` stopped; 0 (read it all) if it can't say (older code). */
 const cursorOf = (net: Network, ref: SourceRef, target: string) =>
   bounded(net.source.cursor(ref, target)).pipe(Effect.catchCause(() => Effect.succeed(0)));
@@ -820,11 +825,12 @@ export const makeScanner = (
     });
 
   /** Whether the run is past its barrier, as far as this scanner knows (it asks only if a commit started it). */
-  const pastBarrier = (target: string, state: ScanState) =>
+  const pastBarrier = (target: string, state: ScanState, caller: "run" | "job") =>
     Effect.gen(function* () {
       if (state.readied) return true;
-      if (!state.kicked) return false;
-      const phase = yield* net.run.phase(target);
+      // The run only calls scan in its discovery pass. Don't call back into it.
+      if (!state.kicked || caller === "run") return false;
+      const phase = yield* askRun(net.run.phase(target)).pipe(Effect.orDie);
       if (phase !== "ready" && phase !== "complete") return false;
       yield* storage.exclusive(
         Effect.gen(function* () {
@@ -861,6 +867,7 @@ export const makeScanner = (
    */
   const step = (
     target: string,
+    caller: "run" | "job",
   ): Effect.Effect<{ readonly pushed: boolean; readonly next: "now" | "later" | "never" }> =>
     Effect.gen(function* () {
       const found = yield* getState(target);
@@ -895,7 +902,7 @@ export const makeScanner = (
         const current = yield* getState(target);
         if (current === undefined || current.through !== state.through)
           return { pushed: state.scanned, next: "now" } as const;
-        if (yield* pastBarrier(target, current))
+        if (yield* pastBarrier(target, current, caller))
           yield* Effect.forEach(
             byKey.keys(),
             (key) => bounded(net.consumer.ready(target, key, 0)).pipe(Effect.orDie),
@@ -936,7 +943,7 @@ export const makeScanner = (
   const scanUntil = (target: string, until: number) =>
     Effect.gen(function* () {
       while (true) {
-        const { pushed, next } = yield* step(target);
+        const { pushed, next } = yield* step(target, "run");
         if (pushed) return true;
         if (next !== "now" || (yield* Clock.currentTimeMillis) >= until) {
           // The rest in jobs; the run asks again.
@@ -1005,7 +1012,7 @@ export const makeScanner = (
     /** Run a scheduled job by its id. */
     run: (id: string) =>
       Effect.gen(function* () {
-        const { next } = yield* step(id.slice("bf-scan:".length));
+        const { next } = yield* step(id.slice("bf-scan:".length), "job");
         if (next === "now") yield* jobs.schedule(id, 0);
       }).pipe(Effect.catchCause(() => retry.later(id, RETRY_MS))),
   };
@@ -1368,9 +1375,9 @@ export const makeConsumer = (
         // A key with history is told it is ready by the scanners that pushed it. One
         // fed only live (no history) asks the run, which tells it if it isn't there yet.
         if (backfill.pushed) return false;
-        const phase = yield* net.run
-          .whenReady(target, host.key)
-          .pipe(Effect.catchCause(() => Effect.void));
+        const phase = yield* askRun(net.run.whenReady(target, host.key)).pipe(
+          Effect.catchCause(() => Effect.void),
+        );
         if (phase === undefined)
           return yield* Effect.as(retry.later(jobId(target), RETRY_MS), true);
         yield* trace("waiting", { key: host.key, target, phase });
@@ -1444,7 +1451,9 @@ export const makeConsumer = (
           return false;
         }
         // A key's first delivery for this target: is a run still pushing history?
-        const phase = yield* net.run.phase(target);
+        const phase = yield* askRun(net.run.phase(target)).pipe(
+          Effect.catchTag("TimeoutError", () => Effect.succeed("unknown" as const)),
+        );
         return yield* storage.exclusive(
           Effect.gen(function* () {
             if (yield* storage.get(doneKey(target))) return true;
