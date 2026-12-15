@@ -54,7 +54,8 @@ const program = Effect.gen(function* () {
 await program.pipe(Effect.provide(layerObjectHost("App")), Effect.scoped, Effect.runPromise);
 ```
 
-The host name is the DBOS object type. Each class and key pair, such as
+The host name is the DBOS object type. Use distinct host names for
+applications sharing a DBOS schema. Each class and key pair, such as
 `Counter/visits`, gets its own partition on the `alchemy/App` queue. DBOS
 runs one call or callback at a time in a partition. Keep calls between
 objects acyclic. A call waits for its `waitUntil` work before releasing
@@ -71,5 +72,5 @@ reads and sleeps. Use DBOS steps for external I/O and change
 `applicationVersion` when the implementation changes. A scheduled callback
 can run on a later version, so keep its name and payload compatible.
 
-To run the integration tests, set `DBOS_TEST_DATABASE_URL` to a disposable
-Postgres database and run `pnpm test:integration test/DBOS` from the repo root.
+Run `pnpm test:integration test/DBOS` from the repo root. The suite starts
+its own Postgres database in Docker.

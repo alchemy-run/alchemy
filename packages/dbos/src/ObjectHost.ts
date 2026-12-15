@@ -68,14 +68,14 @@ const runObject = Effect.fn(function* (
   queueName: string,
 ) {
   const storage = yield* makeStorage(object.state);
-  const callbacks = makeCallbacks(object, queueName, storage);
+  const callbacks = yield* makeCallbacks(object, queueName, storage);
   const background = yield* FiberSet.make<void, never>();
   const run = Effect.gen(function* () {
     const methods = yield* impl;
     return "at" in event ? yield* callbacks.fire(event) : yield* invoke(methods, event);
   });
   return yield* run.pipe(
-    Effect.ensuring(FiberSet.awaitEmpty(background).pipe(Effect.andThen(callbacks.arm))),
+    Effect.ensuring(FiberSet.awaitEmpty(background)),
     Effect.provideService(ObjectState, {
       storage,
       // The queue already holds back every other event on this object.

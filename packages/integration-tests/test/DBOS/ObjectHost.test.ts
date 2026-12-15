@@ -1,15 +1,19 @@
 import { layerObjectHost } from "@alchemy.run/dbos";
+import * as Docker from "@alchemy.run/docker";
 import { describe, expect, it, layer } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Core from "@alchemy.run/test/Core";
 import { DBOS } from "@dbos-inc/dbos-sdk";
+import { PgClient } from "@effect/sql-pg";
 import { makeCallback } from "alchemy/Callback";
 import { Stack } from "alchemy/Stack";
 import { type Namespace, ObjectHost, ObjectState } from "alchemy/Workers/ObjectHost";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
+import { SqlClient } from "effect/sql/SqlClient";
 
 it.effect(
   "can plan the same host twice without registering DBOS workflows",
@@ -50,6 +54,10 @@ const counter = Effect.gen(function* () {
     read: () => exclusive(exclusive(read)),
     delayedAdd: (by: number) => Effect.sleep("10 millis").pipe(Effect.andThen(add(by))),
     background: () => waitUntil(Effect.asVoid(add(1))),
+    scheduleAndWait: () =>
+      later
+        .schedule("kept", { after: "2 seconds", payload: 3 })
+        .pipe(Effect.andThen(Effect.sleep("3 seconds"))),
     schedule: Effect.fn(function* () {
       yield* Effect.all(
         [
@@ -105,14 +113,18 @@ class Counters extends Context.Service<Counters, { first: Namespace; second: Nam
 ) {}
 
 const fresh = Effect.sync(() => crypto.randomUUID());
+const options = { providers: Docker.providers() };
+const { beforeAll, afterAll } = Test.make(options);
+const stack = Core.scratchStack(options, "DBOSObjectHost", import.meta.url);
+let url = "";
+
 const launch = Effect.gen(function* () {
-  const url = yield* Config.Redacted("DBOS_TEST_DATABASE_URL");
   const applicationVersion = yield* fresh;
   yield* Effect.sync(() =>
     DBOS.setConfig({
       name: "alchemy-test",
       applicationVersion,
-      systemDatabaseUrl: Redacted.value(url),
+      systemDatabaseUrl: url,
       logLevel: "error",
     }),
   );
@@ -140,10 +152,32 @@ const live = Layer.effect(
   }),
 ).pipe(Layer.provide(layerObjectHost("Counters")));
 
-// DBOS owns the process-wide registry. Run against a disposable Postgres database.
-describe
-  .skipIf(!process.env.DBOS_TEST_DATABASE_URL)
-  .sequential("DBOS Durable Objects", { tags: ["provider:dbos", "local"] }, () => {
+// DBOS owns the process-wide registry. The restart test needs the worker to itself.
+describe.sequential(
+  "DBOS Durable Objects",
+  { tags: ["provider:dbos", "provider:docker", "local"] },
+  () => {
+    beforeAll(
+      Effect.gen(function* () {
+        if (!process.env.NO_DESTROY) yield* stack.destroy();
+        const db = yield* stack.deploy(
+          Docker.Container("Postgres", {
+            image: "postgres:17-alpine",
+            environment: { POSTGRES_PASSWORD: "dbos" },
+            ports: [{ external: 0, internal: 5432, hostIp: "127.0.0.1" }],
+            start: true,
+          }),
+        );
+        url = `postgres://postgres:dbos@127.0.0.1:${db.ports["5432/tcp"]}/postgres`;
+        yield* Effect.flatMap(SqlClient, (sql) => sql`SELECT 1`).pipe(
+          Effect.provide(PgClient.layer({ url: Redacted.make(url), maxConnections: 1 })),
+          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+        );
+      }),
+      { timeout: 180_000 },
+    );
+    afterAll.skipIf(!!process.env.NO_DESTROY)(stack.destroy(), { timeout: 120_000 });
+
     layer(live, { excludeTestServices: true })((it) => {
       it.effect(
         "serializes increments by class and key",
@@ -244,6 +278,30 @@ describe
       );
 
       it.effect(
+        "keeps a scheduled callback when its caller times out before returning",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            const call = yield* Effect.exit(
+              Effect.tryPromise(() =>
+                DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.scheduleAndWait!())),
+              ),
+            );
+            expect(call._tag).toBe("Failure");
+            const count = yield* stub.read!().pipe(
+              Effect.repeat({
+                while: (n) => n === 0,
+                schedule: Schedule.spaced("200 millis"),
+                times: 20,
+              }),
+            );
+            expect(count).toBe(3);
+          }),
+        30_000,
+      );
+
+      it.effect(
         "runs pending callbacks on a new app version after the scheduling workflow expires",
         () =>
           Effect.gen(function* () {
@@ -267,4 +325,5 @@ describe
         30_000,
       );
     });
-  });
+  },
+);
