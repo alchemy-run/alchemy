@@ -1,4 +1,5 @@
 import * as Railway from "@alchemy.run/railway";
+import { waitOutVolumeCreateThrottle } from "@alchemy.run/railway/transient";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
@@ -29,6 +30,19 @@ const readVolumeInstance = Query.fn((id: string) => {
     serviceId: instance.serviceId,
   };
 });
+
+const createForeignVolume = Query.fn(
+  (input: { projectId: string; environmentId: string; mountPath: string }) => {
+    const volume = RailwayApi.volumeCreate({ input });
+    return { id: volume.id, name: volume.name };
+  },
+);
+
+const renameForeignVolume = Query.fn((volumeId: string, name: string) => ({
+  id: RailwayApi.volumeUpdate({ volumeId, input: { name } }).id,
+}));
+
+const deleteForeignVolume = Query.fn((volumeId: string) => RailwayApi.volumeDelete({ volumeId }));
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -317,5 +331,103 @@ test.provider(
       "live",
     ],
     timeout: 120_000,
+  },
+);
+
+test.provider(
+  "adopt an existing volume by volumeId without renaming it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const foreign = yield* waitOutVolumeCreateThrottle(
+        createForeignVolume({
+          projectId: environment.projectId,
+          environmentId: environment.environmentId,
+          mountPath: "/initial",
+        }),
+      );
+      yield* Effect.addFinalizer(() => deleteForeignVolume(foreign.id).pipe(Effect.ignore));
+      const foreignName = `foreign-vol-${environment.environmentId.slice(0, 8)}`;
+      yield* renameForeignVolume(foreign.id, foreignName);
+      // Railway materializes the volume instance asynchronously after volumeCreate.
+      const provider = yield* Provider.findProvider(Railway.Volume);
+      const listed = yield* provider.lookup!({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        volumeId: foreign.id,
+      }).pipe(
+        Effect.repeat({
+          until: (row) => row !== undefined && row.name === foreignName,
+          schedule: Schedule.spaced("2 seconds"),
+          times: 15,
+        }),
+      );
+      expect(listed).toBeDefined();
+
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const volume = yield* Railway.Volume("Adopted", {
+          project,
+          environment,
+          volumeId: foreign.id,
+          mountPath: "/app/data",
+        });
+        return { volume };
+      });
+
+      const adopted = yield* stack.deploy(program);
+      expect(adopted.volume.volumeId).toEqual(foreign.id);
+      expect(adopted.volume.name).toEqual(foreignName);
+      expect(adopted.volume.mountPath).toEqual("/app/data");
+
+      const fetched = yield* readVolumeInstance(adopted.volume.volumeInstanceId);
+      expect(fetched.volumeId).toEqual(foreign.id);
+      expect(fetched.volume.name).toEqual(foreignName);
+      expect(fetched.mountPath).toEqual("/app/data");
+
+      // Redeploying is a no-op.
+      expect((yield* stack.plan(program)).resources.Adopted?.action).toEqual("noop");
+
+      // Adopting a volumeId that does not exist fails instead of creating one.
+      const missing = yield* Effect.result(
+        stack.deploy(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            const volume = yield* Railway.Volume("Adopted", {
+              project,
+              environment,
+              volumeId: foreign.id,
+              mountPath: "/app/data",
+            });
+            const absent = yield* Railway.Volume("Missing", {
+              project,
+              environment,
+              volumeId: "00000000-0000-0000-0000-000000000000",
+              mountPath: "/missing",
+            });
+            return { volume, absent };
+          }),
+        ),
+      );
+      expect(Result.isFailure(missing)).toEqual(true);
+      if (Result.isFailure(missing)) {
+        expect(missing.failure._tag).toEqual("Railway.AdoptedVolumeNotFound");
+      }
+
+      // Destroy deletes the adopted volume.
+      yield* stack.destroy();
+      expect(yield* waitUntilVolumeGone(adopted.volume.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:volume",
+      "live",
+    ],
+    timeout: 180_000,
   },
 );

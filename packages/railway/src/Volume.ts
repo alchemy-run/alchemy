@@ -63,6 +63,16 @@ export type VolumeService = { readonly serviceId: string };
 
 export interface VolumeProps {
   /**
+   * ID of an existing volume to adopt, e.g. one created in the Railway
+   * dashboard. The first deploy takes over this volume instead of creating a
+   * new one, keeping its ID, existing name (unless {@link name} is also set)
+   * and data, and destroying the stack deletes it. An ID that does not exist
+   * in this project and environment fails with `Railway.AdoptedVolumeNotFound`
+   * rather than creating a new volume. Pointing at a different volume later
+   * replaces with that one.
+   */
+  volumeId?: string;
+  /**
    * Volume name. Unique per project. If omitted, a unique name is
    * generated from the stack, stage and logical ID. Changing it renames
    * the volume in place via `volumeUpdate`; the volume, its instance and
@@ -341,6 +351,21 @@ const VolumeResource = Resource<Volume>("Railway.Volume");
  * });
  * ```
  *
+ * ### Adopting an existing volume
+ * Pass `volumeId` to take over a volume created in the Railway dashboard or
+ * by another tool. The first deploy adopts it in place, keeping its ID, data
+ * and existing name (unless `name` is also passed), and converges `mountPath`
+ * and `service`.
+ *
+ * **Example:** Adopt a dashboard volume by ID
+ * ```typescript
+ * const data = yield* Railway.Volume("Data", {
+ *   project: site,
+ *   volumeId: "c9d0e1f2-…",
+ *   mountPath: "/data",
+ * });
+ * ```
+ *
  * ### Looking up an existing volume
  * `Volume.lookup` references a volume Alchemy doesn't manage (created in
  * the Railway dashboard or by another stack). It is read during
@@ -368,6 +393,16 @@ export class VolumeNotCreated extends Data.TaggedError("Railway.VolumeNotCreated
   resourceName: string;
   projectId: string;
 }> {}
+
+export class AdoptedVolumeNotFound extends Data.TaggedError("Railway.AdoptedVolumeNotFound")<{
+  readonly volumeId: string;
+  readonly projectId: string;
+  readonly environmentId: string;
+}> {
+  override get message() {
+    return `Railway volume '${this.volumeId}' does not exist in environment ${this.environmentId} of project ${this.projectId}.`;
+  }
+}
 
 export class VolumeProjectRequired extends Data.TaggedError("Railway.VolumeProjectRequired")<{
   message: string;
@@ -663,10 +698,12 @@ const readVolumeAttributes = Effect.fn(function* ({
   id,
   olds,
   output,
+  previous,
 }: {
   id: string;
   olds?: VolumeProps;
   output?: Partial<Volume["Attributes"]>;
+  previous?: Volume["Attributes"];
 }) {
   const projectId =
     output?.projectId ?? (olds !== undefined ? projectIdOf(olds.project) : undefined);
@@ -675,6 +712,29 @@ const readVolumeAttributes = Effect.fn(function* ({
     (olds !== undefined
       ? (environmentIdOf(olds.environment) ?? environmentIdOf(olds.project))
       : undefined);
+
+  // A volume named by `volumeId` is adopted on purpose: the ID is the consent.
+  // A replacement whose pin is the generation being replaced creates a new
+  // volume instead.
+  const adopting =
+    output === undefined && olds?.volumeId !== undefined && olds.volumeId !== previous?.volumeId;
+  if (adopting) {
+    if (projectId === undefined || environmentId === undefined) return undefined;
+    const adopted = yield* findInEnvironment(
+      environmentId,
+      projectId,
+      (instance) => instance.volumeId === olds.volumeId,
+    );
+    if (adopted === undefined) {
+      return yield* new AdoptedVolumeNotFound({
+        volumeId: olds.volumeId!,
+        projectId,
+        environmentId,
+      });
+    }
+    return toAttrs(adopted);
+  }
+
   const name = yield* resolveName(id, olds?.name, output?.name);
 
   const byInstance =
@@ -708,9 +768,18 @@ export const VolumeProvider = () =>
     stables: ["volumeId", "volumeInstanceId", "projectId", "environmentId", "createdAt"],
     nuke: { dependsOn: ["Railway.Project"] },
 
-    diff: Effect.fn(function* ({ news, output }) {
+    diff: Effect.fn(function* ({ olds, news, output }) {
       if (news === undefined || !isResolved(news)) return undefined;
       if (output === undefined) return undefined;
+      // Pointing `volumeId` at a volume this resource doesn't track adopts it
+      // as a replacement.
+      if (
+        news.volumeId !== undefined &&
+        news.volumeId !== olds?.volumeId &&
+        news.volumeId !== output.volumeId
+      ) {
+        return { action: "replace" as const };
+      }
       const nextProject = projectIdOf(news.project);
       const projectChanged = nextProject !== undefined && nextProject !== output.projectId;
       const nextEnv = environmentIdOf(news.environment);
