@@ -272,6 +272,49 @@ test.provider.skipIf(!runLifecycle)(
             const gone = yield* waitUntilGone(project, hostZone, hostId, created.pool.nodePoolId);
             expect(gone).toEqual("gone");
 
+            // GKE Sandbox is fixed when the pool is created. The host's
+            // default-pool is the pool without GKE Sandbox that GKE requires.
+            const sandboxProps: GCP.Container.ClustersNodePoolProps = {
+              cluster: hostId,
+              zone: hostZone,
+              nodeCount: POOL_NODE_COUNT,
+              machineType: "e2-standard-2",
+              diskSizeGb: 20,
+              imageType: "COS_CONTAINERD",
+              spot: true,
+              sandboxConfig: { type: "GVISOR" },
+            };
+            const sandboxed = (props: Partial<GCP.Container.ClustersNodePoolProps> = {}) =>
+              GCP.Container.ClustersNodePool("Sandboxed", { ...sandboxProps, ...props });
+
+            const sandbox = yield* stack.deploy(sandboxed());
+            expect(sandbox.sandboxConfig?.type).toEqual("GVISOR");
+            const liveSandbox = yield* container.getProjectsZonesClustersNodePools({
+              projectId: project,
+              zone: hostZone,
+              clusterId: hostId,
+              nodePoolId: sandbox.nodePoolId,
+            });
+            expect(liveSandbox.config?.sandboxConfig?.type).toEqual("GVISOR");
+
+            expect((yield* stack.plan(sandboxed())).resources.Sandboxed).toMatchObject({
+              action: "noop",
+            });
+            // Omitting the setting leaves the pool alone.
+            expect(
+              (yield* stack.plan(sandboxed({ sandboxConfig: undefined }))).resources.Sandboxed
+                ?.action,
+            ).not.toBe("replace");
+            expect(
+              (yield* stack.plan(sandboxed({ sandboxConfig: { type: "UNSPECIFIED" } }))).resources
+                .Sandboxed,
+            ).toMatchObject({ action: "replace", deleteFirst: true });
+
+            yield* stack.destroy();
+            expect(yield* waitUntilGone(project, hostZone, hostId, sandbox.nodePoolId)).toEqual(
+              "gone",
+            );
+
             // Adopting a pool created outside Alchemy: GKE injects metadata and
             // omits false booleans, which must not count as changes.
             const foreignId = "alch-cnp-foreign";
@@ -318,6 +361,20 @@ test.provider.skipIf(!runLifecycle)(
               action: "replace",
               deleteFirst: true,
             });
+            // GKE omits `sandboxConfig` on a pool without GKE Sandbox.
+            expect(
+              (yield* actionOf({
+                metadata: { "disable-legacy-endpoints": "true" },
+                sandboxConfig: { type: "UNSPECIFIED" },
+              })).action,
+            ).not.toBe("replace");
+            expect(
+              yield* actionOf({
+                metadata: { "disable-legacy-endpoints": "true" },
+                imageType: "COS_CONTAINERD",
+                sandboxConfig: { type: "GVISOR" },
+              }),
+            ).toMatchObject({ action: "replace", deleteFirst: true });
 
             const adoptedPool = yield* stack.deploy(
               adopted({ metadata: { "disable-legacy-endpoints": "true" } }),
@@ -329,10 +386,11 @@ test.provider.skipIf(!runLifecycle)(
         );
       }),
     ).pipe(logLevel),
-  // Host create ~6 min, pool create/update ~5 min, host delete ~5 min.
+  // Host create ~6 min, pool create/update ~5 min, sandbox pool ~5 min,
+  // host delete ~5 min.
   {
     tags: ["provider:gcp", "provider:gcp:container", "live"],
-    timeout: 1_800_000,
+    timeout: 2_400_000,
     retry: 0,
   },
 );
