@@ -496,55 +496,40 @@ test.provider(
 );
 
 test.provider(
-  "without a schema evaluation, a push that drops an index stops until it is confirmed",
+  "a failed schema evaluation stops the push and restores variables unless both checks are disabled",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
       const backend = yield* makeBackend;
-      const rootDir = yield* scratchApp("selfhosted-unsized");
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
+      const rootDir = yield* scratchApp("selfhosted-evaluation");
       const proxy = yield* lossyProxy(backend);
-      const schema = path.join(rootDir, "convex/schema.ts");
-      const file = path.join(rootDir, "convex/hello.ts");
-      const say = Effect.fn(function* (from: string, to: string) {
-        yield* fs.writeFileString(file, (yield* fs.readFileString(file)).replace(from, to));
-      });
-      const deploy = (mode: string, skipLargeIndexesCheck?: boolean) =>
+      const deploy = (mode: string, skipLargeIndexesCheck = false, allowUnstagingSchema = false) =>
         stack.deploy(
-          app("unsized", backend, {
+          app("evaluation", backend, {
             rootDir,
             env: { MODE: mode },
             url: proxy.url,
             skipLargeIndexesCheck,
+            allowUnstagingSchema,
           }),
         );
-      yield* fs.writeFileString(schema, schemaOf(`${MESSAGES}.index("by_body", ["body"])`));
-      yield* startBackend(stack, "unsized", backend);
-      proxy.state.refuseSchemaEvaluation = true;
-      // No index is dropped, so the push goes on.
+      yield* startBackend(stack, "evaluation", backend);
       yield* deploy("one");
-      yield* Effect.tryPromise(() =>
-        new ConvexHttpClient(backend.url).mutation(anyApi.messages!.add!, { body: "kept" }),
-      );
-
-      yield* fs.writeFileString(schema, schemaOf(MESSAGES));
-      yield* say("hello from the fixture", "hello again");
-      const failed = yield* deploy("two").pipe(Effect.flip);
-      expect(failed).toMatchObject({
-        _tag: "LargeIndexDeletion",
-        indexes: [{ componentPath: "", name: "messages.by_body" }],
-      });
-      expect(yield* hello(backend)).toBe("hello from the fixture");
-      expect((yield* variables(backend)).MODE).toBe("one");
-
-      yield* deploy("two", true);
-      expect(yield* hello(backend)).toBe("hello again");
+      delete proxy.state.startBody;
+      proxy.state.refuseSchemaEvaluation = true;
+      for (const [skip, allow] of [
+        [false, false],
+        [true, false],
+        [false, true],
+      ] as const) {
+        const failed = yield* deploy("two", skip, allow).pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
+        expect(proxy.state.startBody).toBeUndefined();
+        expect((yield* variables(backend)).MODE).toBe("one");
+      }
+      yield* deploy("two", true, true);
+      expect(proxy.state.startBody).toBeDefined();
       expect((yield* variables(backend)).MODE).toBe("two");
-
-      yield* say("hello again", "hello once more");
-      yield* deploy("three");
-      expect(yield* hello(backend)).toBe("hello once more");
       yield* stack.destroy();
     }),
   options,

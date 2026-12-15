@@ -218,7 +218,7 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-A deployment that can't evaluate the schema gives no table sizes. The deploy then stops with `LargeIndexDeletion` when the push drops any index, and the other two checks don't run.
+If Convex cannot evaluate the schema, Alchemy stops before pushing and reports `CodePushFailed` with `step: "evaluateSchema"`. This also applies to older backends that lack the endpoint. Alchemy skips evaluation only when both `skipLargeIndexesCheck` and `allowUnstagingSchema` are `true`.
 
 ## Bind resources from your functions
 

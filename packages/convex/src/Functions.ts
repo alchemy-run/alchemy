@@ -140,8 +140,7 @@ type PushOptions = {
    * Push when it drops an index of a table with 100,000 documents or more,
    * or adds one that is not staged to such a table. Without it the deploy
    * fails before the push, as `convex deploy` does without
-   * `--skip-large-indexes-check`. When the deployment gives no table sizes,
-   * it also fails for a push that drops any index.
+   * `--skip-large-indexes-check`.
    * @default false
    */
   skipLargeIndexesCheck?: boolean;
@@ -321,9 +320,9 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * and would wait for its backfill (`LargeIndexBackfill`), or discards the
  * validation of a staged validator (`StagedValidatorDeletion`).
  *
- * A deployment that cannot evaluate the schema gives no table sizes. The
- * deploy then stops with `LargeIndexDeletion` when the push drops any index,
- * and the other two checks do not run.
+ * If Convex cannot evaluate the schema, Alchemy stops before pushing.
+ * Only setting both `skipLargeIndexesCheck` and `allowUnstagingSchema` to
+ * `true` skips evaluation.
  *
  * **Example:** Allow a push that changes indexes of large tables
  * ```typescript

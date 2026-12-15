@@ -10,7 +10,7 @@ import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
 import type { buildPushRequest, PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
-import { checkRemovedIndexes, checkSchema } from "./schemaChecks.ts";
+import { checkSchema } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
 export interface PushTarget {
@@ -22,7 +22,7 @@ export interface PushTarget {
 export class CodePushFailed extends Data.TaggedError("CodePushFailed")<{
   /** What the deployment answered, with every secret removed. */
   readonly message: string;
-  readonly step: "evaluatePush" | "startPush" | "waitForSchema" | "finishPush";
+  readonly step: "evaluateSchema" | "startPush" | "waitForSchema" | "finishPush";
   /** The kind of failure, such as `InvalidConfig` or `BadAdminKey`. */
   readonly code: string;
 }> {}
@@ -68,7 +68,7 @@ const REFUSALS: ReadonlySet<Push.FinishPushError["_tag"]> = new Set([
   "InvalidInput",
 ]);
 
-/** The body of `startPush`, `evaluateSchema` and `evaluatePush`. */
+/** The body of `startPush` and `evaluateSchema`. */
 export const pushBody = (
   adminKey: Redacted.Redacted<string>,
   request: PushRequest,
@@ -141,32 +141,15 @@ export const pushCode = <R>(input: {
   const prepare = Effect.gen(function* () {
     const body = pushBody(adminKey, yield* input.request);
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
-      // As in the CLI, a failed evaluation skips the backfill check and the
-      // staged validator check. The deletion check then reads evaluatePush.
       const evaluation = yield* Push.evaluateSchema(body).pipe(
         onTarget,
-        Effect.catch((error) =>
-          Effect.as(
-            Effect.logWarning(
-              `Skipped the backfill and staged validator checks of the push to ${url}: evaluateSchema failed with ${error._tag}.`,
-            ),
-            undefined,
-          ),
-        ),
+        Effect.mapError(failed("evaluateSchema")),
       );
-      if (evaluation !== undefined) {
-        yield* checkSchema(evaluation, {
-          url,
-          skipLargeIndexesCheck: input.skipLargeIndexesCheck,
-          allowUnstagingSchema: input.allowUnstagingSchema,
-        });
-      } else if (!input.skipLargeIndexesCheck) {
-        const predicted = yield* Push.evaluatePush(body).pipe(
-          onTarget,
-          Effect.mapError(failed("evaluatePush")),
-        );
-        yield* checkRemovedIndexes(predicted, { url });
-      }
+      yield* checkSchema(evaluation, {
+        url,
+        skipLargeIndexesCheck: input.skipLargeIndexesCheck,
+        allowUnstagingSchema: input.allowUnstagingSchema,
+      });
     }
     const started = yield* Push.startPush(body).pipe(
       onTarget,
