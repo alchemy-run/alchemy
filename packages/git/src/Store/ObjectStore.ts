@@ -1,8 +1,3 @@
-import type * as cf from "@cloudflare/workers-types";
-import { RuntimeContext } from "alchemy/RuntimeContext";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 /**
  * The concrete object store: DO SQLite rows + R2 overflow (DESIGN.md §3.3).
  *
@@ -24,6 +19,11 @@ import * as Stream from "effect/Stream";
  * (`staged_push IS NULL`); staged rows become visible to fetches only after
  * the final `transactionSync` flips them live.
  */
+import type * as cf from "@cloudflare/workers-types";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type { BlobStoreError, BlobStoreShape } from "../BlobStore.ts";
 import type { ObjectType, Oid } from "../Protocol/ObjectCodec.ts";
 import { concatBytes, encodeTypeSize, type PackEntryType } from "../Protocol/ObjectCodec.ts";
@@ -35,7 +35,7 @@ import {
   type ObjectSource,
 } from "../Protocol/Store.ts";
 import * as Zlib from "../Protocol/Zlib.ts";
-import { objectKey, packKeyOf } from "./Keys.ts";
+import { objectWriteKey, packKeyOfRow } from "./Keys.ts";
 import type { ObjectMetaRow, SqlClient } from "./Sql.ts";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -151,6 +151,31 @@ export const LIVE_OBJECTS =
   "(staged_push IS NULL OR staged_push IN (SELECT push_id FROM pushes WHERE state = 'committed'))";
 
 /**
+ * Drops `oids` from GC's candidate list ("freshening", Jobs/Gc.ts). Called
+ * inside the transaction that relies on the objects — staging a push batch
+ * that deduplicates against them, the connectivity check — so a sweep
+ * batch either ran first (the object is gone, and the caller inserts it
+ * again or reports it missing) or will not delete it this run. One indexed
+ * probe when no run has candidates.
+ */
+export const freshenSync = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): void => {
+  if (oids.length === 0) return;
+  if (raw.exec(`SELECT 1 FROM gc_candidates LIMIT 1`).toArray().length === 0) return;
+  for (let at = 0; at < oids.length; at += 100) {
+    const part = oids.slice(at, at + 100);
+    const list = part.map(() => "?").join(", ");
+    // Its closure is kept too: a run in progress marks it before it
+    // deletes anything else (a run that starts later clears the queue and
+    // keeps the closure of every recent candidate).
+    raw.exec(
+      `INSERT OR IGNORE INTO gc_queue (oid) SELECT oid FROM gc_candidates WHERE oid IN (${list})`,
+      ...part,
+    );
+    raw.exec(`DELETE FROM gc_candidates WHERE oid IN (${list})`, ...part);
+  }
+};
+
+/**
  * Rows visible to push `?` (bind the push id twice): live rows, its own
  * staged rows, and staged rows another push owns that it staged too.
  */
@@ -161,8 +186,8 @@ export const STAGED_BY =
  * Records `pushId` as a second owner of the rows among `oids` that another
  * push staged and has not committed. Called in the transaction whose
  * `INSERT OR IGNORE` found them, so the other push cannot abort in between.
- * Taking the row over instead (to adopt a crashed push's rows) lost it
- * when the other push committed and this one then aborted.
+ * Taking the row over instead (as alchemy did, to adopt a crashed push's
+ * rows) lost it when the other push committed and this one then aborted.
  */
 export const shareStagedSync = (
   raw: cf.SqlStorage,
@@ -203,8 +228,9 @@ export const commitStagedSync = (raw: cf.SqlStorage, pushId: string): void => {
 
 /**
  * Drops an aborted (or crashed) push's staged rows: a row another push
- * also staged passes to that push; the rest are deleted. The caller
- * deletes the `pushes` row.
+ * also staged passes to that push; the rest are deleted (a commit a push
+ * adopted from a GC sweep, see {@link freshenStagedSync}, with its graph
+ * rows). The caller deletes the `pushes` row.
  */
 export const releaseStagedSync = (raw: cf.SqlStorage, pushId: string): void => {
   raw.exec(
@@ -222,7 +248,72 @@ export const releaseStagedSync = (raw: cf.SqlStorage, pushId: string): void => {
       WHERE EXISTS (SELECT 1 FROM objects o WHERE o.oid = staged_owners.oid AND o.staged_push = staged_owners.push_id)`,
   );
   raw.exec(`DELETE FROM staged_owners WHERE push_id = ?`, pushId);
+  for (const table of ["commit_parents", "commits"])
+    raw.exec(
+      `DELETE FROM ${table} WHERE oid IN (SELECT oid FROM objects WHERE staged_push = ? AND type = 1)`,
+      pushId,
+    );
   raw.exec(`DELETE FROM objects WHERE staged_push = ?`, pushId);
+};
+
+/**
+ * Freshens the objects a push's staged batch duplicates ({@link freshenSync}),
+ * except those a GC sweep in progress may have partly deleted
+ * ({@link doomedSync}): marking one would keep it, and a later push or ref
+ * write could rely on it, without what the sweep already took from under
+ * it. The push adopts those rows instead (as it adopts a crashed push's),
+ * which takes them out of the sweep: they become live again only if the
+ * push commits, after its connectivity check has checked everything they
+ * point at, and go with the push if it aborts.
+ */
+export const freshenStagedSync = (
+  raw: cf.SqlStorage,
+  oids: ReadonlyArray<string>,
+  pushId: string,
+): void => {
+  const doomed = doomedSync(raw, oids);
+  if (doomed.size > 0) {
+    const adopted = Array.from(doomed);
+    for (let at = 0; at < adopted.length; at += 99) {
+      const part = adopted.slice(at, at + 99);
+      const list = part.map(() => "?").join(", ");
+      raw.exec(`UPDATE objects SET staged_push = ? WHERE oid IN (${list})`, pushId, ...part);
+      raw.exec(`DELETE FROM gc_candidates WHERE oid IN (${list})`, ...part);
+    }
+  }
+  freshenSync(raw, doomed.size === 0 ? oids : oids.filter((oid) => !doomed.has(oid)));
+};
+
+/**
+ * Oids of `oids` that a GC sweep in progress may have partly deleted: due
+ * candidates (first seen unreachable at or before the sweep's cutoff) that
+ * nothing marked or kept. Some of what they reach may be gone already, so
+ * a caller that would make one reachable without its closure (a ref write,
+ * a push's connectivity check) treats it as missing. Empty when no sweep
+ * is running.
+ */
+export const doomedSync = (raw: cf.SqlStorage, oids: ReadonlyArray<string>): Set<string> => {
+  const doomed = new Set<string>();
+  if (oids.length === 0) return doomed;
+  const cutoff = raw
+    .exec<{ value: string }>(`SELECT value FROM config WHERE key = 'gc_sweep_cutoff'`)
+    .toArray()[0]?.value;
+  if (cutoff === undefined) return doomed;
+  for (let at = 0; at < oids.length; at += 99) {
+    const part = oids.slice(at, at + 99);
+    for (const row of raw
+      .exec<{ oid: string }>(
+        `SELECT c.oid FROM gc_candidates c
+          WHERE c.oid IN (${part.map(() => "?").join(", ")}) AND c.first_seen <= ?
+            AND NOT EXISTS (SELECT 1 FROM gc_mark m WHERE m.oid = c.oid)
+            AND NOT EXISTS (SELECT 1 FROM gc_keep k WHERE k.oid = c.oid)`,
+        ...part,
+        Number(cutoff),
+      )
+      .toArray())
+      doomed.add(row.oid);
+  }
+  return doomed;
 };
 
 export interface StagedObject {
@@ -276,12 +367,13 @@ export interface ObjectStore extends ObjectSource {
    * Stages one resolved object for `pushId` (DESIGN.md §3.6 step 4).
    *
    * Placement policy: compressed size > 1 MiB ⇒ the bytes are written to R2
-   * **first** (`{repoId}/objects/{oid}`, content-addressed so re-runs are
-   * idempotent), then the metadata row; otherwise the row carries the BLOB.
+   * **first** (`{repoId}/objects/{oid}.{nonce}`, a key per write), then the
+   * metadata row; otherwise the row carries the BLOB.
    *
-   * Existing oids are skipped (idempotent re-push). A row left staged by a
-   * **different** (crashed) push is adopted — re-stamped with this `pushId`
-   * so the connectivity check and the final live-flip see it.
+   * Existing oids are skipped (idempotent re-push). A row staged by a
+   * **different** push that has not committed (a concurrent or crashed one)
+   * is shared: this push owns it too ({@link shareStagedSync}), so it goes
+   * live when either commits and is deleted only if both abort.
    */
   readonly insertStaged: (
     pushId: string,
@@ -510,7 +602,7 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
         reason: `object ${oid} has location='pack' but no pack coordinates`,
       });
     }
-    const key = packKeyOf(repoId, row.pack_id);
+    const key = packKeyOfRow(repoId, { pack_id: row.pack_id, r2_key: row.r2_key });
     const offset = row.pack_offset;
     const windowIndex = Math.floor(offset / WINDOW_BYTES);
     const slab = yield* readWindow(key, windowIndex);
@@ -585,7 +677,11 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
     });
 
   const insertStagedOne = Effect.fn(function* (pushId: string, object: StagedObject) {
+    // The probe and the freshening are one transaction, so a GC sweep
+    // either deleted the row first (it is inserted again below) or keeps
+    // it for this push (Jobs/Gc.ts).
     const existing = yield* sql.transactionSync((raw) => {
+      freshenStagedSync(raw, [object.oid], pushId);
       // A row another push staged: this push owns it too (a crashed push's
       // included), so it goes live if either commits.
       shareStagedSync(raw, [object.oid], pushId);
@@ -594,8 +690,10 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
     if (existing !== undefined) return "exists" as const;
     if (object.zdata.byteLength > R2_OFFLOAD_THRESHOLD) {
       // R2 write FIRST, then the metadata row — a crash between the two
-      // leaves only a harmless content-addressed R2 orphan.
-      const key = objectKey(repoId, object.oid);
+      // leaves only a harmless R2 orphan. Each write has a key of its own:
+      // GC may have queued the key of an earlier copy for deletion, and a
+      // delayed delete must never remove this one.
+      const key = objectWriteKey(repoId, object.oid);
       yield* runBlob(blobs.put(key, object.zdata), `blob put ${key}`);
       const inserted = yield* sql.transactionSync((raw) => {
         const written = raw.exec(
@@ -608,7 +706,8 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
           key,
           pushId,
         ).rowsWritten;
-        // Another push inserted it meanwhile: share that row.
+        // Another push inserted it meanwhile: share that row (this key is
+        // left for GC's orphan sweep).
         if (written === 0) shareStagedSync(raw, [object.oid], pushId);
         return written > 0;
       });
@@ -804,13 +903,15 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
               pack_id: string | null;
               pack_offset: number | null;
               zsize: number;
+              r2_key: string | null;
             }>(
               (ph) =>
-                `SELECT oid, pack_id, pack_offset, zsize FROM objects WHERE oid IN (${ph}) AND ${LIVE_OBJECTS}`,
+                `SELECT oid, pack_id, pack_offset, zsize, r2_key FROM objects WHERE oid IN (${ph}) AND ${LIVE_OBJECTS}`,
               packList.map((entry) => entry.oid),
             );
             coords.sort(
               (a, b) =>
+                (a.r2_key ?? "").localeCompare(b.r2_key ?? "") ||
                 (a.pack_id ?? "").localeCompare(b.pack_id ?? "") ||
                 (a.pack_offset ?? 0) - (b.pack_offset ?? 0),
             );
@@ -828,7 +929,7 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
                   reason: `object ${coord.oid} is location='pack' without coordinates`,
                 });
               }
-              const key = packKeyOf(repoId, coord.pack_id);
+              const key = packKeyOfRow(repoId, { pack_id: coord.pack_id, r2_key: coord.r2_key });
               const window = Math.floor(coord.pack_offset / WINDOW_BYTES);
               let run = runs[runs.length - 1];
               if (run === undefined || run.key !== key || run.window !== window) {
@@ -844,7 +945,7 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
               oid: coord.oid,
               location: "pack",
               zdata: null,
-              r2_key: null,
+              r2_key: coord.r2_key,
               pack_id: coord.pack_id,
               pack_offset: coord.pack_offset,
               zsize: coord.zsize,
@@ -917,6 +1018,13 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
         // statement under the 100-parameter cap.
         const sorted = [...promoted].sort((a, b) => (a.oid < b.oid ? -1 : a.oid > b.oid ? 1 : 0));
         yield* sql.transactionSync((raw) => {
+          // A row these duplicate is kept by GC from here on (Jobs/Gc.ts).
+          freshenStagedSync(
+            raw,
+            sorted.map((object) => object.oid),
+            pushId,
+          );
+          let changed = 0;
           for (let at = 0; at < sorted.length; at += 14) {
             const part = sorted.slice(at, at + 14);
             const values = part.map(() => "(?, ?, ?, ?, 'pack', NULL, ?, ?, ?)").join(", ");
@@ -943,7 +1051,9 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
                 part.map((object) => object.oid),
                 pushId,
               );
+            changed += rowsWritten;
           }
+          return changed;
         });
       }
       if (inline.length === 0) return;
@@ -967,6 +1077,13 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
       // execution costs far more than binding six more parameters, and
       // staging was the largest slice of a push's ingest (7 s of 30 s).
       yield* sql.transactionSync((raw) => {
+        // A row these duplicate is kept by GC from here on (Jobs/Gc.ts).
+        freshenStagedSync(
+          raw,
+          rows.map((row) => row.oid),
+          pushId,
+        );
+        let changed = 0;
         for (let at = 0; at < rows.length; at += STAGE_INSERT_ROWS) {
           const part = rows.slice(at, at + STAGE_INSERT_ROWS);
           const values = part.map(() => "(?, ?, ?, ?, 'row', ?, ?)").join(", ");
@@ -987,7 +1104,9 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
               part.map((row) => row.oid),
               pushId,
             );
+          changed += cursor.rowsWritten;
         }
+        return changed;
       });
     }),
     readPrepared: (pushId, oid, maxBytes) =>
@@ -1029,13 +1148,29 @@ export const makeObjectStore = (options: ObjectStoreOptions): ObjectStore => {
         if (unique.length === 0) {
           return [];
         }
-        const rows = yield* sql.inChunks<{ oid: string }>(
-          (ph) =>
-            `SELECT oid FROM objects WHERE oid IN (${ph}) AND (${LIVE_OBJECTS} OR ${STAGED_BY})`,
-          unique,
-          { suffix: [pushId, pushId] },
-        );
-        const present = new Set(rows.map((row) => row.oid));
+        // One transaction with the freshening: a GC sweep either deleted an
+        // object first (it is reported missing) or keeps it for this push
+        // (Jobs/Gc.ts). One the sweep in progress may have partly deleted
+        // (its closure) is reported missing too, and the client resends it.
+        const present = yield* sql.transactionSync((raw) => {
+          const doomed = doomedSync(raw, unique);
+          const usable = doomed.size === 0 ? unique : unique.filter((oid) => !doomed.has(oid));
+          freshenSync(raw, usable);
+          const found = new Set<string>();
+          for (let at = 0; at < usable.length; at += 98) {
+            const part = usable.slice(at, at + 98);
+            for (const row of raw
+              .exec<{ oid: string }>(
+                `SELECT oid FROM objects WHERE oid IN (${part.map(() => "?").join(", ")}) AND (${LIVE_OBJECTS} OR ${STAGED_BY})`,
+                ...part,
+                pushId,
+                pushId,
+              )
+              .toArray())
+              found.add(row.oid);
+          }
+          return found;
+        });
         return unique.filter((oid) => !present.has(oid));
       }),
   };

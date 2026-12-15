@@ -4065,16 +4065,16 @@ export const LiveWorkerProvider = () =>
           exportsMap,
           yield* workerEntrypointExports(name, news.entrypoints, Object.keys(exportsMap)),
         );
-        // Cloudflare rejects the whole upload over the limit, so fail before
-        // anything is uploaded (#2976).
-        const exportCount = Object.keys(exportsMap).length;
-        if (exportCount > MAX_SCRIPT_EXPORTS) {
-          return yield* new TooManyWorkerExports({
-            scriptName: name,
-            count: exportCount,
-            tombstones: renamedClasses.length + deletedClasses.length,
-          });
-        }
+        const temporary = new Set([
+          ...renamedClasses.map(({ from }) => from),
+          ...deletedClasses,
+          ...bindings.flatMap((b) => b.data.retiringClasses?.map((c) => c.className) ?? []),
+        ]);
+        yield* checkExportLimit(
+          name,
+          Object.keys(exportsMap).length,
+          [...temporary].filter((key) => Object.hasOwn(exportsMap, key)).length,
+        );
         const transferringIn = new Set(transferredClasses.map((transfer) => transfer.to));
 
         const metadataContainers = containerClasses;
@@ -4917,6 +4917,38 @@ export const LiveWorkerProvider = () =>
               return { action: "replace" };
             }
           }
+          // Domain upgrades can also create Workflows. Reject an impossible
+          // upgrade during planning, even if a Workflow binding is unresolved.
+          const version = "version" in news ? news.version : undefined;
+          const preview = "preview" in news ? news.preview : undefined;
+          const entrypoints = "entrypoints" in news ? news.entrypoints : undefined;
+          if (
+            output &&
+            !output.versionOf &&
+            !output.previewOf &&
+            Array.isArray(newBindings) &&
+            isResolved(newName) &&
+            isResolved(version) &&
+            version?.parent == null &&
+            isResolved(preview) &&
+            preview?.of == null &&
+            !("namespace" in news && news.namespace != null) &&
+            !output.namespace
+          ) {
+            yield* checkPlannedWorkerExports(
+              output.workerName,
+              newBindings as ResourceBinding<Worker["Binding"]>[],
+              isResolved(entrypoints) ? Object.keys(entrypoints ?? {}) : [],
+              [
+                ...Object.keys(output.durableObjectNamespaces ?? {}),
+                ...Object.values(getDurableObjectTagMap(output.tags ?? [])),
+              ],
+              getScriptSettings(accountId, output.workerName, undefined).pipe(
+                Effect.map((settings) => settings.bindings),
+                Effect.catchTag(["WorkerNotFound", "WorkerHasNoVersions"], () => Effect.undefined),
+              ),
+            );
+          }
           if (!isResolved(news)) return withClassDeletions(undefined, output, newBindings);
           // An account-level script and a dispatch-namespace ("user worker")
           // script are distinct cloud resources; moving a Worker into, out of,
@@ -5381,6 +5413,16 @@ export const LiveWorkerProvider = () =>
               deletedClasses: [],
               transferredClasses: [],
             });
+            const plannedExports = new Set(Object.keys(doExports));
+            if (isResolved(news.entrypoints)) {
+              for (const key of Object.keys(news.entrypoints ?? {})) plannedExports.add(key);
+            }
+            // The placeholder also keeps existing namespaces that the
+            // real upload will rename or delete.
+            const finalClasses = new Set(doClasses);
+            for (const { className } of retiring) finalClasses.delete(className);
+            const temporary = Object.keys(doExports).filter((key) => !finalClasses.has(key));
+            yield* checkExportLimit(name, plannedExports.size, temporary.length);
             const compatibility = getCompatibility(news);
             const mainModule = "main.js";
             const placeholderScript = makePlaceholderScript(doClasses);
@@ -6349,6 +6391,54 @@ const buildDurableObjectExports = (params: {
  */
 const MAX_SCRIPT_EXPORTS = 100;
 
+const checkExportLimit = (scriptName: string, count: number, tombstones: number) =>
+  count > MAX_SCRIPT_EXPORTS
+    ? Effect.fail(new TooManyWorkerExports({ scriptName, count, tombstones }))
+    : Effect.void;
+
+/**
+ * Every current namespace needs one slot during an upgrade, whether it
+ * stays live, retires while Domain moves its objects, or becomes a rename
+ * or deletion marker. Count names once across the old and new layouts.
+ * Only consult settings when the saved state suggests overflow. A previous
+ * attempt may already have moved the data and removed the old classes.
+ * @internal
+ */
+export const checkPlannedWorkerExports = <E, R>(
+  scriptName: string,
+  bindings: ResourceBinding<Worker["Binding"]>[],
+  entrypoints: readonly string[],
+  previous: readonly string[],
+  readBindings: Effect.Effect<readonly unknown[] | null | undefined, E, R>,
+) =>
+  Effect.gen(function* () {
+    const retiring = new Set(
+      bindings.flatMap((b) => b.data.retiringClasses?.map((c) => c.className) ?? []),
+    );
+    const live = new Set(entrypoints);
+    const foreign = new Set<string>();
+    for (const binding of bindings) {
+      for (const item of binding.data.bindings ?? []) {
+        if (
+          item.type !== "durable_object_namespace" ||
+          !("className" in item) ||
+          typeof item.className !== "string"
+        )
+          continue;
+        if (item.scriptName !== undefined && item.scriptName !== scriptName) {
+          foreign.add(item.className);
+        } else if (!retiring.has(item.className)) {
+          live.add(item.className);
+        }
+      }
+    }
+    yield* checkExportLimit(scriptName, live.size, 0);
+    if (new Set([...live, ...previous]).size <= MAX_SCRIPT_EXPORTS) return;
+    const hosted = hostedClasses(yield* readBindings, [], scriptName);
+    const temporary = [...hosted].filter((name) => !live.has(name) && !foreign.has(name));
+    yield* checkExportLimit(scriptName, live.size + temporary.length, temporary.length);
+  });
+
 /** `bindings` without the Durable Object bindings of `classes` on this script. */
 const withoutClasses = (
   bindings: ResourceBinding<Worker["Binding"]>[],
@@ -6949,21 +7039,22 @@ class InvalidWorkerTags extends Data.TaggedError("InvalidWorkerTags")<{
 /**
  * A Worker upload would declare more `exports` (Durable Object classes, their
  * `renamed`/`deleted` tombstones, and entrypoints) than Cloudflare's limit of
- * 100. A tombstone is only declared by the deploy that renames or deletes its
- * class, so renaming or deleting fewer classes per deploy brings it under.
- * Checked before anything is uploaded.
+ * 100. Temporary slots include legacy classes kept while their objects move.
  */
 export class TooManyWorkerExports extends Data.TaggedError("TooManyWorkerExports")<{
   scriptName: string;
   count: number;
+  /** Slots occupied by retiring classes or rename/delete markers during this upgrade. */
   tombstones: number;
 }> {
   override get message() {
+    const final = this.count - this.tombstones;
+    const excess = this.count - MAX_SCRIPT_EXPORTS;
     return (
-      `Worker '${this.scriptName}' would declare ${this.count} exports, ${this.tombstones} of them for renamed or deleted Durable Object classes; Cloudflare allows at most ${MAX_SCRIPT_EXPORTS}. ` +
-      (this.count - this.tombstones <= MAX_SCRIPT_EXPORTS
-        ? "Rename or delete fewer classes in this deploy, or move some Durable Objects to another Worker."
-        : "Move some Durable Objects to another Worker.")
+      `Worker '${this.scriptName}' would declare ${this.count} exports. Cloudflare allows at most ${MAX_SCRIPT_EXPORTS}. ` +
+      (final <= MAX_SCRIPT_EXPORTS
+        ? `Retiring, renamed or deleted Durable Object classes account for ${this.tombstones} temporary entries. The final layout needs ${final} exports. Stage the upgrade across deploys to defer at least ${excess} export${excess === 1 ? "" : "s"}.`
+        : `The final layout alone needs ${final} exports. Reduce it by at least ${final - MAX_SCRIPT_EXPORTS} classes or entrypoints. Staging renames cannot fix this. Use namespace transfers to preserve data when moving classes to another Worker.`)
     );
   }
 }

@@ -57,8 +57,7 @@
   },
   "scripts": {
     "build": "pnpm -r --filter \"{.}...\" run build:package",
-    "build:package": "node scripts/build.ts",
-    "test": "bun test ./test"
+    "build:package": "node scripts/build.ts"
   },
   "devDependencies": {
     "@alchemy.run/aws": "workspace:*",
