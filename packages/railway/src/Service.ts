@@ -42,6 +42,20 @@ export type ServiceEnvironment = {
   readonly environmentId: string;
 };
 
+/**
+ * Configuration for a Service's generated `*.up.railway.app` domain.
+ *
+ * - `true` (default): create and manage a generated domain without taking over
+ *   existing unowned domains.
+ * - `false`: do not create a generated domain; remove only one this resource
+ *   owns.
+ * - `{ adopt }`: explicitly take over an existing generated domain on the
+ *   service by hostname instead of creating a second one. Fails with
+ *   `Railway.AdoptedServiceDomainNotFound` if that hostname is not on the
+ *   service.
+ */
+export type ServicePublicDomain = boolean | { readonly adopt: string };
+
 export interface ServiceProps extends PlatformProps {
   /**
    * Parent Railway Project. Accepts a `Railway.Project` or an Effect
@@ -106,10 +120,12 @@ export interface ServiceProps extends PlatformProps {
   port?: number;
   /**
    * Whether to create and manage a generated `*.up.railway.app` domain.
-   * Existing unowned generated or custom domains are not removed.
+   * Existing unowned generated or custom domains are not removed. Pass
+   * `{ adopt: "api-production.up.railway.app" }` to take over an existing
+   * generated domain on an adopted service instead of creating a second one.
    * @default true
    */
-  publicDomain?: boolean;
+  publicDomain?: ServicePublicDomain;
   /**
    * DNS label to claim for the generated domain, so its URL is
    * `https://{subdomain}.up.railway.app` and known before the service

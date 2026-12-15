@@ -1338,6 +1338,15 @@ const createForeignService = Query.fn(
   }),
 );
 
+const createForeignServiceDomain = Query.fn(
+  (input: { environmentId: string; serviceId: string }) => {
+    const created = RailwayApi.serviceDomainCreate({ input });
+    return { id: created.id, domain: created.domain };
+  },
+);
+
+const deleteForeignService = Query.fn((id: string) => RailwayApi.serviceDelete({ id }));
+
 const readVariableNames = Query.fn((projectId: string, environmentId: string, serviceId: string) =>
   RailwayApi.variables({ projectId, environmentId, serviceId, unrendered: true }),
 );
@@ -1382,6 +1391,113 @@ test.provider(
       );
 
       yield* stack.destroy();
+    }).pipe(logLevel),
+  {
+    tags: ["provider:railway", "provider:railway:service", "live"],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "adopts an existing generated domain on Service with publicDomain: { adopt }",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const name = `adopt-dom-${environment.environmentId.slice(0, 8)}`;
+      const foreign = yield* createForeignService({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        name,
+        image: "hashicorp/http-echo",
+      });
+      yield* Effect.addFinalizer(() => deleteForeignService(foreign.id).pipe(Effect.ignore));
+
+      // Wait for the foreign service's instance before generating its domain.
+      yield* readServiceInstance(environment.environmentId, foreign.id).pipe(
+        Effect.catchTag("RailwayNotFound", () => Effect.fail("pending" as const)),
+        Effect.retry({
+          while: (error) => error === "pending",
+          schedule: Schedule.spaced("2 seconds"),
+          times: 10,
+        }),
+      );
+      const foreignDomain = yield* createForeignServiceDomain({
+        environmentId: environment.environmentId,
+        serviceId: foreign.id,
+      });
+
+      const liveDomains = () =>
+        readServiceDomains({
+          projectId: environment.projectId,
+          environmentId: environment.environmentId,
+          serviceId: foreign.id,
+        }).pipe(
+          Effect.map(({ serviceDomains }) =>
+            serviceDomains.filter(
+              (domain) => domain.deletedAt == null && domain.syncStatus !== "DELETED",
+            ),
+          ),
+        );
+
+      // Naming a generated domain that does not exist fails instead of minting a second one.
+      const missing = yield* Effect.result(
+        stack.deploy(
+          Effect.gen(function* () {
+            const { project, environment } = yield* suitePartition;
+            return yield* Railway.Service("AdoptedDomain", {
+              project,
+              environment,
+              name,
+              image: "hashicorp/http-echo",
+              port: 5678,
+              publicDomain: { adopt: "missing-domain.up.railway.app" },
+            }).pipe(adopt(true));
+          }),
+        ),
+      );
+      expect(Result.isFailure(missing)).toEqual(true);
+      if (Result.isFailure(missing)) {
+        expect(missing.failure._tag).toEqual("Railway.AdoptedServiceDomainNotFound");
+      }
+      expect((yield* liveDomains()).map((row) => row.id)).toEqual([foreignDomain.id]);
+
+      const adoptedProgram = (publicDomain: Railway.ServicePublicDomain) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Service("AdoptedDomain", {
+            project,
+            environment,
+            name,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain,
+          }).pipe(adopt(true));
+        });
+
+      const withAdopt = adoptedProgram({ adopt: foreignDomain.domain });
+      const adopted = yield* stack.deploy(withAdopt);
+      expect(adopted.serviceId).toEqual(foreign.id);
+      expect(adopted.domainId).toEqual(foreignDomain.id);
+      expect(adopted.domain).toEqual(foreignDomain.domain);
+      expect(adopted.url).toEqual(`https://${foreignDomain.domain}`);
+
+      const afterAdopt = yield* liveDomains();
+      expect(afterAdopt.map((row) => row.id)).toEqual([foreignDomain.id]);
+      expect(afterAdopt[0]?.targetPort).toEqual(5678);
+
+      // Redeploying with the same props is a no-op.
+      expect((yield* stack.plan(withAdopt)).resources.AdoptedDomain?.action).toEqual("noop");
+
+      // Switching to `publicDomain: true` keeps the adopted domain without creating a second one.
+      const kept = yield* stack.deploy(adoptedProgram(true));
+      expect(kept.serviceId).toEqual(foreign.id);
+      expect(kept.domainId).toEqual(foreignDomain.id);
+      expect((yield* liveDomains()).map((row) => row.id)).toEqual([foreignDomain.id]);
+
+      yield* stack.destroy();
+      expect(yield* waitUntilGone(foreign.id)).toEqual("gone");
     }).pipe(logLevel),
   {
     tags: ["provider:railway", "provider:railway:service", "live"],

@@ -21,6 +21,7 @@ import { Stack } from "alchemy/Stack";
 import { tarGzipDirectory } from "alchemy/Util/tarGzip";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -44,12 +45,14 @@ import { createRailwayName, matchesAlchemyPhysicalName } from "./Metadata.ts";
 import { assertHostDisk, type MountSpec } from "./MountVolume.ts";
 import { ownedProjects } from "./Project.ts";
 import { RPC_TOKEN_ENV } from "./rpc-token.ts";
-import { Service } from "./Service.ts";
+import { Service, type ServicePublicDomain } from "./Service.ts";
 import { readServiceCheckSuites, syncCheckSuites } from "./ServiceChecks.ts";
 import {
   deleteOwnedServiceDomain,
   ensureServiceDomain,
+  findServiceDomainByHostname,
   findServiceDomainById,
+  resolveAdoptedServiceDomain,
   type ServiceDomainRecord,
 } from "./ServiceDomain.ts";
 import {
@@ -162,6 +165,9 @@ class ServiceDeployPending extends Data.TaggedError("Railway.ServiceDeployPendin
     return `deployment still ${this.status}`;
   }
 }
+
+const adoptDomainName = (publicDomain: ServicePublicDomain | undefined): string | undefined =>
+  typeof publicDomain === "object" && publicDomain !== null ? publicDomain.adopt : undefined;
 
 const projectIdOf = (value: unknown): string | undefined => {
   if (value === null || typeof value !== "object") return undefined;
@@ -1003,18 +1009,29 @@ export const ServiceProvider = () =>
           const instance =
             resolvedEnvId.length > 0 ? yield* getInstance(resolvedEnvId, found.id) : undefined;
           // A recorded domain id is the ownership boundary. Refresh an owned
-          // domain, but do not claim a generated domain found during adoption.
-          const domain =
-            output?.domainId !== undefined &&
-            resolvedProjectId.length > 0 &&
-            resolvedEnvId.length > 0
-              ? yield* findServiceDomainById({
-                  projectId: resolvedProjectId,
-                  environmentId: resolvedEnvId,
-                  serviceId: found.id,
-                  domainId: output.domainId,
-                })
-              : undefined;
+          // domain, or look up the hostname explicitly named in
+          // `publicDomain: { adopt }`, but never claim an arbitrary generated
+          // domain found during adoption.
+          const adoptDomain = adoptDomainName(olds?.publicDomain);
+          let domain: ServiceDomainRecord | undefined;
+          if (resolvedProjectId.length > 0 && resolvedEnvId.length > 0) {
+            if (output?.domainId !== undefined) {
+              domain = yield* findServiceDomainById({
+                projectId: resolvedProjectId,
+                environmentId: resolvedEnvId,
+                serviceId: found.id,
+                domainId: output.domainId,
+              });
+            } else if (adoptDomain !== undefined) {
+              const foundByHost = yield* findServiceDomainByHostname({
+                projectId: resolvedProjectId,
+                environmentId: resolvedEnvId,
+                serviceId: found.id,
+                domain: adoptDomain,
+              });
+              domain = Option.getOrUndefined(foundByHost);
+            }
+          }
           const placement =
             resolvedEnvId.length > 0
               ? yield* readServicePlacement({
@@ -1292,8 +1309,18 @@ export const ServiceProvider = () =>
             : yield* waitForInstance(environmentId, current.id);
 
           const publicDomain = props.publicDomain !== false;
+          const adoptDomain = adoptDomainName(props.publicDomain);
           let domain: ServiceDomainRecord | undefined;
-          if (publicDomain) {
+          if (adoptDomain !== undefined) {
+            domain = yield* resolveAdoptedServiceDomain({
+              projectId,
+              environmentId,
+              serviceId: current.id,
+              adoptDomain,
+              domainId: output?.domainId,
+              subdomain: props.subdomain,
+            });
+          } else if (publicDomain) {
             // Railway's generated-domain API refuses a service that already
             // has PORT (or other env) set — it returns "please try again"
             // forever. Create the hostname on a bare service, then sync env.

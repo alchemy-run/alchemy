@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import { environmentPatchCommit, waitUntilDeleted } from "./GraphQL.ts";
 import { sanitizeRailwayName } from "./Metadata.ts";
@@ -79,6 +80,19 @@ export class ServiceDomainNotCreated extends Data.TaggedError("Railway.ServiceDo
   environmentId: string;
 }> {}
 
+/** The generated domain named in `publicDomain: { adopt }` was not found on the service. */
+export class AdoptedServiceDomainNotFound extends Data.TaggedError(
+  "Railway.AdoptedServiceDomainNotFound",
+)<{
+  readonly serviceId: string;
+  readonly environmentId: string;
+  readonly domain: string;
+}> {
+  override get message() {
+    return `Railway service ${this.serviceId} has no generated domain '${this.domain}' to adopt.`;
+  }
+}
+
 type CloudDomain = DomainsResponseServiceDomainsItem;
 
 const isGone = (domain: CloudDomain | undefined) =>
@@ -127,6 +141,76 @@ export const findServiceDomainById = Effect.fn(function* (input: {
 }) {
   const domain = yield* findCloudDomainById(input);
   return domain === undefined || isGone(domain) ? undefined : toRecord(domain);
+});
+
+/** Case-insensitive match for a generated domain hostname on a service. */
+export const matchServiceDomainByHostname = <T extends { readonly domain: string }>(
+  domains: ReadonlyArray<T>,
+  hostname: string,
+): T | undefined => {
+  const normalized = hostname.trim().toLowerCase();
+  if (normalized.length === 0) return undefined;
+  return domains.find((candidate) => candidate.domain.toLowerCase() === normalized);
+};
+
+export const findServiceDomainByHostname = Effect.fn(function* (input: {
+  projectId: string;
+  environmentId: string;
+  serviceId: string;
+  domain: string;
+}) {
+  const rows = yield* listServiceDomains(input.projectId, input.environmentId, input.serviceId);
+  return Option.fromNullishOr(matchServiceDomainByHostname(rows, input.domain)).pipe(
+    Option.map(toRecord),
+  );
+});
+
+/**
+ * Resolve the generated domain named by `publicDomain: { adopt }`.
+ * Keeps an already-tracked domain when it matches (or when `subdomain`
+ * manages its label); otherwise looks up by hostname and fails with
+ * {@link AdoptedServiceDomainNotFound} instead of creating a second one.
+ */
+export const resolveAdoptedServiceDomain = Effect.fn(function* (input: {
+  projectId: string;
+  environmentId: string;
+  serviceId: string;
+  adoptDomain: string;
+  domainId?: string;
+  subdomain?: string;
+}) {
+  const normalized = input.adoptDomain.trim().toLowerCase();
+  const existing =
+    input.domainId !== undefined
+      ? yield* findServiceDomainById({
+          projectId: input.projectId,
+          environmentId: input.environmentId,
+          serviceId: input.serviceId,
+          domainId: input.domainId,
+        })
+      : undefined;
+  if (
+    existing !== undefined &&
+    (input.subdomain !== undefined || existing.domain.toLowerCase() === normalized)
+  ) {
+    return existing;
+  }
+  const found = yield* findServiceDomainByHostname({
+    projectId: input.projectId,
+    environmentId: input.environmentId,
+    serviceId: input.serviceId,
+    domain: input.adoptDomain,
+  });
+  return yield* Effect.fromOption(found).pipe(
+    Effect.mapError(
+      () =>
+        new AdoptedServiceDomainNotFound({
+          serviceId: input.serviceId,
+          environmentId: input.environmentId,
+          domain: input.adoptDomain,
+        }),
+    ),
+  );
 });
 
 export const deleteServiceDomainById = Effect.fn(function* (input: {
