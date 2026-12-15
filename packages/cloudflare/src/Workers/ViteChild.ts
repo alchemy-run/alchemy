@@ -9,9 +9,9 @@ import {
 } from "alchemy/Local/RpcServerEnvironment";
 import { Stack } from "alchemy/Stack";
 import { unwrapRedacted } from "alchemy/Util";
+import { optionalEnv } from "alchemy/Util/Env";
 import { nodeLoaderArgs } from "alchemy/Util/Node";
 import { moduleExtension } from "alchemy/Util/Node";
-import { optionalEnv } from "alchemy/Util/Env";
 import { pipedColorEnv } from "alchemy/Util/Terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -121,10 +121,10 @@ export const startViteChild = (
     const childEnv: Record<string, string | undefined> = {
       ALCHEMY_DIR: dotAlchemy,
       [RPC_SERVER_ENVIRONMENT_KEY]: JSON.stringify(childEnvironment),
-    // The parent CLI process sets NODE_ENV for its own React/renderer
-    // needs; that hack must not leak into the user's dev server (Vite
-    // derives its default mode from NODE_ENV, so an inherited value would
-    // silently override the project's own mode).
+      // The parent CLI process sets NODE_ENV for its own React/renderer
+      // needs; that hack must not leak into the user's dev server (Vite
+      // derives its default mode from NODE_ENV, so an inherited value would
+      // silently override the project's own mode).
       NODE_ENV: undefined,
     };
     const child = yield* spawner.spawn(

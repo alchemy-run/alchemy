@@ -302,7 +302,10 @@ export const ProfileStoreLive = Layer.effect(
 
         let credentialFile: string | undefined;
         for (const candidate of plan.candidates) {
-          const file = pathService.join(profileCredentialsDirPath(root, profile), `${candidate}.json`);
+          const file = pathService.join(
+            profileCredentialsDirPath(root, profile),
+            `${candidate}.json`,
+          );
           if (yield* fs.exists(file)) {
             credentialFile = file;
             break;

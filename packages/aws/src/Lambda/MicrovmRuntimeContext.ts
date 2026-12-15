@@ -50,8 +50,7 @@ export const makeMicrovmRuntimeContext = (id: string): ProcessContext => {
         env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
         return key;
       }),
-    get: <T>(key: string) =>
-      readEnvValue<T>(key) as Effect.Effect<T>,
+    get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
     run: ((effect: Effect.Effect<void, never, any>) =>
       Effect.sync(() => {
         runners.push(effect);

@@ -43,9 +43,7 @@ const parentTrace: Effect.Effect<TraceParent | undefined> = Effect.map(
  * {@link TRACE_PARENT_ENV}: its spans join that trace, and records logged
  * outside them carry it as {@link ProcessTrace}.
  */
-export const withProcessTrace = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
+export const withProcessTrace = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.flatMap(parentTrace, (parent) =>
     parent === undefined
       ? effect

@@ -1,5 +1,5 @@
-import * as Effect from "effect/Effect";
 import os from "node:os";
+import * as Effect from "effect/Effect";
 import path from "pathe";
 import { optionalEnv } from "../Util/Env.ts";
 

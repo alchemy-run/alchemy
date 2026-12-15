@@ -243,10 +243,7 @@ export const devKeepAlive = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Ef
 
 const makeExec = () =>
   Effect.gen(function* () {
-    const options = yield* Config.schema(
-      Schema.fromJsonString(DevOptions),
-      "ALCHEMY_EXEC_OPTIONS",
-    );
+    const options = yield* Config.schema(Schema.fromJsonString(DevOptions), "ALCHEMY_EXEC_OPTIONS");
     yield* installShutdownFeedback;
     // Subscribe to the spawner's sidecar log stream BEFORE the stack runs:
     // this process owns the terminal renderer, so sidecar output printed

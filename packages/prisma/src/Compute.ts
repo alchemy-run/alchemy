@@ -900,8 +900,7 @@ export const Compute: Platform<
           env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
           return key;
         }),
-      get: <T>(key: string) =>
-        readEnvValue<T>(key),
+      get: <T>(key: string) => readEnvValue<T>(key),
       run,
       serve,
       exports: Effect.sync(() => ({

@@ -125,11 +125,7 @@ const getCIEnvironment: Effect.Effect<{ provider: string; isCI: boolean }> = Eff
 );
 
 const TELEMETRY_DISABLED_ENV: Effect.Effect<boolean> = Effect.map(
-  Effect.all([
-    envFlag("ALCHEMY_TELEMETRY_DISABLED"),
-    envFlag("DO_NOT_TRACK"),
-    envFlag("NO_TRACK"),
-  ]),
+  Effect.all([envFlag("ALCHEMY_TELEMETRY_DISABLED"), envFlag("DO_NOT_TRACK"), envFlag("NO_TRACK")]),
   (flags) => flags.some(Boolean),
 );
 

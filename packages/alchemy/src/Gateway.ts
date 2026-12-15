@@ -315,8 +315,7 @@ export const make = <R>(
       // The program is the sandbox's, so its context reads the sandbox
       // platform's environment (a Worker's bindings, …). Here the values are
       // the gateway's, which its entry put in the process environment.
-      sandbox.get = <T>(key: string) =>
-        readEnvValue<T>(key) as Effect.Effect<T>;
+      sandbox.get = <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>;
       yield* install({
         in: "gateway",
         self: { Type: options.type, LogicalId: gatewayId(sandbox.id) },

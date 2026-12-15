@@ -64,8 +64,7 @@ export const createHostRuntimeContext =
           env[key] = output.pipe(Output.map(packEnvValue));
           return key;
         }),
-      get: <T>(key: string) =>
-        readEnvValue<T>(key) as Effect.Effect<T>,
+      get: <T>(key: string) => readEnvValue<T>(key) as Effect.Effect<T>,
       run: (effect: Effect.Effect<void, never, any>) =>
         Effect.sync(() => {
           runners.push(Effect.provideService(effect, RuntimeContext, context));
@@ -165,16 +164,13 @@ export const createContainerRuntimeContext =
  * The sandbox settings a binding passed this container when it started it.
  * Only a running container has them: a plan or deploy never serves the agent.
  */
-const sandboxAgentConfig: Effect.Effect<SandboxAgentConfig | undefined> = Effect.gen(
-  function* () {
-    if (!globalThis.__ALCHEMY_RUNTIME__) return undefined;
-    const token = yield* optionalEnv(SANDBOX_TOKEN_ENV);
-    if (token === undefined) return undefined;
-    const idleTimeoutMs = Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV));
-    return {
-      token,
-      idleTimeoutMs:
-        Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0 ? idleTimeoutMs : undefined,
-    };
-  },
-);
+const sandboxAgentConfig: Effect.Effect<SandboxAgentConfig | undefined> = Effect.gen(function* () {
+  if (!globalThis.__ALCHEMY_RUNTIME__) return undefined;
+  const token = yield* optionalEnv(SANDBOX_TOKEN_ENV);
+  if (token === undefined) return undefined;
+  const idleTimeoutMs = Number(yield* optionalEnv(SANDBOX_IDLE_TIMEOUT_ENV));
+  return {
+    token,
+    idleTimeoutMs: Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0 ? idleTimeoutMs : undefined,
+  };
+});
