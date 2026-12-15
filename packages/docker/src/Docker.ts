@@ -1478,6 +1478,10 @@ const isMissingDockerResource = (args: string[], stderr: string): boolean => {
   ) {
     return true;
   }
+  // Podman ends a missing image with `failed to find image <ref>: <ref>: image not known`.
+  if (/^Error:\s.*:\s*image not known\s*$/i.test(diagnostic)) {
+    return true;
+  }
   return (
     args[0] === "context" &&
     args[1] === "inspect" &&

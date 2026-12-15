@@ -22,9 +22,11 @@ const { test } = Test.make({
   state: inMemoryState(),
 });
 
-// The registry runs on the host's Docker: its published port is reachable
-// from the test and from Podman alike.
-const hostRegistry = () => authenticatedRegistry().pipe(Effect.provide(Docker.DockerLive));
+// The registry runs on Podman itself: a port published on the host's Docker
+// is unreachable from a Podman machine's VM, while Podman forwards its own
+// published ports to the host, so the test and Podman both reach this one.
+const hostRegistry = () =>
+  authenticatedRegistry().pipe(Effect.provide(Docker.dockerLive({ bin: podman ?? "podman" })));
 
 /** The digest the registry serves for `repository:tag`. */
 const registryDigest = (host: string, repository: string, tag: string) =>
