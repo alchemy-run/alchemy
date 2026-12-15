@@ -145,7 +145,7 @@ test.provider.skipIf(!!process.env.FAST)(
         Effect.gen(function* () {
           const zone = yield* HostedZone("DomainZone", { name: ZONE_NAME });
           if (!includeService) {
-            return { zoneId: zone.id.as<string>() };
+            return { zoneId: zone.hostedZoneId.as<string>() };
           }
           const cluster = yield* Cluster("DomainCluster", {
             clusterName: "alchemy-test-ecs-domain",
@@ -163,7 +163,7 @@ test.provider.skipIf(!!process.env.FAST)(
             },
           });
           return {
-            zoneId: zone.id.as<string>(),
+            zoneId: zone.hostedZoneId.as<string>(),
             url: service.url.as<string>(),
             loadBalancerArn: service.loadBalancerArn.as<string>(),
             listenerArn: service.listenerArn.as<string>(),

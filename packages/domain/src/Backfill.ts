@@ -326,6 +326,18 @@ export interface Progress {
   readonly lastError?: string;
 }
 
+/** Reuse terminal results from the previous Workflow step. A slow run must
+ * not spend the Worker's request budget polling every finished run again. */
+export const pollProgress = (
+  targets: ReadonlyArray<string>,
+  previous: ReadonlyArray<Progress>,
+  read: (target: string) => Effect.Effect<Progress>,
+) =>
+  Effect.forEach(targets, (target, index) => {
+    const run = previous[index];
+    return run?.target === target && run.phase === "complete" ? Effect.succeed(run) : read(target);
+  });
+
 /** How the roles reach each other. */
 export interface Network {
   readonly node: NodeRpc;

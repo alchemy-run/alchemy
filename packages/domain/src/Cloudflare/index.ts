@@ -483,11 +483,12 @@ const cloudflareHost = (
                     }
                     // Each check's output is the runs' progress: the deploy reads the latest one
                     // from the instance's steps, and reports it while it waits.
+                    let previous: ReadonlyArray<Backfill.Progress> = [];
                     for (let check = 0; ; check++) {
                       const progress = yield* task(
                         `check-${check}`,
                         reachable(
-                          Effect.forEach(targets, (target) =>
+                          Backfill.pollProgress(targets, previous, (target) =>
                             Effect.flatMap(root(target), (stub) =>
                               unwrapDefects<Backfill.Progress>(stub.bfRunProgress(target)),
                             ),
@@ -497,6 +498,7 @@ const cloudflareHost = (
                       );
                       if (progress.every((run) => run.phase === "complete"))
                         return { complete: true, progress };
+                      previous = progress;
                       yield* sleep(
                         `wait-${check}`,
                         // Soon at first, then less often: each check is a step (an instance has 10,000).
