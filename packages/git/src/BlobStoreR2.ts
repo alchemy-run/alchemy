@@ -96,6 +96,7 @@ export const makeBlobStoreR2 = (bucket: ReadWriteBucketClient): BlobStoreShape =
           const metas = page.objects.map((object): BlobMeta => ({
             key: object.key,
             size: object.size,
+            uploaded: object.uploaded?.getTime(),
           }));
           return [
             metas,

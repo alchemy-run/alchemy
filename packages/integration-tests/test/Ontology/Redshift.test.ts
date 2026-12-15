@@ -48,18 +48,14 @@ const check = Effect.fn(function* (functionUrl: string | undefined) {
   const events = (yield* json(`${url}/events`)) as { readonly failed?: string };
   expect(events.failed).toBeUndefined();
 
-  // Two reads Redshift has no way to answer, and says so:
-  // a recursive query only goes at the top of a statement, and a
-  // subquery cannot read its outer row through the union a derived
-  // property's pairs are.
+  // One read Redshift has no way to answer, and says so: a recursive
+  // query only goes at the top of a statement.
   expect(failed.map((failure) => failure.split(":")[0]).sort()).toEqual([
-    "derives a property from a chain",
     "symmetric and transitive properties imply their pairs",
   ]);
   expect(failed.join("\n")).toContain(
     "the transitive property DuplicateOf, which Redshift cannot close",
   );
-  expect(failed.join("\n")).toContain("correlated subquery pattern is not supported");
 });
 
 // A workgroup takes minutes to make, and bills while its statements run.

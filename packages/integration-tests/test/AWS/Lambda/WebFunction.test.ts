@@ -442,6 +442,55 @@ test.provider(
   { tags, timeout: 240_000 },
 );
 
+/** Retention in days of both of a Web Function's log groups. */
+const logRetention = (functionName: string) =>
+  Logs.describeLogGroups({ logGroupNamePrefix: `/aws/lambda/web/${functionName}` }).pipe(
+    Effect.map((result) =>
+      Object.fromEntries(
+        (result.logGroups ?? []).map((group) => [group.logGroupName, group.retentionInDays]),
+      ),
+    ),
+  );
+
+test.provider(
+  "logging.retention applies to both log groups and updates in place",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const deploy = (retention: Duration.Input | "forever") =>
+        stack.deploy(
+          AWS.Lambda.WebFunction("Retention", {
+            main: asyncServerMain,
+            authType: "ApplicationManaged",
+            logging: { retention },
+          }),
+        );
+
+      const fn = yield* deploy("2 weeks");
+      const groups = (days: number | undefined) => ({
+        [`/aws/lambda/web/${fn.functionName}`]: days,
+        [`/aws/lambda/web/${fn.functionName}.local`]: days,
+      });
+      expect(fn.logRetentionInDays).toBe(14);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(14));
+
+      // Rounded up to the next retention CloudWatch allows.
+      const updated = yield* deploy("20 days");
+      expect(updated.functionArn).toBe(fn.functionArn);
+      expect(updated.logRetentionInDays).toBe(30);
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(30));
+
+      const forever = yield* deploy("forever");
+      expect(forever.logRetentionInDays).toBeUndefined();
+      expect(yield* logRetention(fn.functionName)).toEqual(groups(undefined));
+
+      yield* stack.destroy();
+      yield* expectFunctionDeleted(fn.functionName, fn.roleName);
+    }).pipe(Effect.onError(() => stack.destroy().pipe(Effect.ignore))),
+  { tags: [...tags, "provider:aws:logs"], timeout: 300_000 },
+);
+
 test.provider(
   "a rejected create does not strand the execution role",
   (stack) =>

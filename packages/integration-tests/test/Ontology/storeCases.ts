@@ -101,6 +101,55 @@ export const storeCases: Record<string, (storeOf: StoreOf) => Effect.Effect<void
       expect(sorted(yield* store.members(Ontology.toClass(Customer)))).toEqual(["kim", "sam"]);
     }).pipe(Effect.provide(storeOf(Bank))),
 
+  "many writes at once have the outcome of making them in order": (storeOf) =>
+    Effect.gen(function* () {
+      const store = yield* seed;
+      yield* store.apply([
+        // The last value stated is the one kept.
+        { _tag: "Assert", property: Balance, subject: account("a-1"), value: 10 },
+        { _tag: "Assert", property: Balance, subject: account("a-1"), value: 20 },
+        // One value is taken back only where it is the value held.
+        { _tag: "Retract", property: Balance, subject: account("a-2"), value: 999 },
+        { _tag: "Retract", property: Balance, subject: account("a-4"), value: -5 },
+        { _tag: "Retract", property: HeldBy, subject: account("a-3") },
+        // Stated and taken back again, in either order.
+        { _tag: "Assert", property: HeldBy, subject: account("a-5"), value: kim },
+        { _tag: "Retract", property: HeldBy, subject: account("a-5"), value: kim },
+        { _tag: "Assert", property: Balance, subject: account("a-6"), value: 1 },
+        { _tag: "Retract", property: Balance, subject: account("a-6") },
+        { _tag: "Assert", property: Balance, subject: account("a-6"), value: 2 },
+        // A property that keeps each value.
+        { _tag: "Assert", property: SentBy, subject: transfer("t-2"), value: sam },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-2"), value: kim },
+        { _tag: "Retract", property: SentBy, subject: transfer("t-2"), value: sam },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-3"), value: sam },
+        { _tag: "Retract", property: SentBy, subject: transfer("t-3") },
+        { _tag: "Assert", property: SentBy, subject: transfer("t-3"), value: kim },
+        { _tag: "Declare", class: CheckingAccount, individual: account("a-7") },
+        { _tag: "Declare", class: CheckingAccount, individual: account("a-8") },
+        { _tag: "Undeclare", class: CheckingAccount, individual: account("a-8") },
+      ]);
+      expect(yield* store.values(Balance, account("a-1"))).toEqual([20]);
+      expect(yield* store.values(Balance, account("a-2"))).toEqual([-20]);
+      expect(yield* store.values(Balance, account("a-4"))).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-3"))).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-5"))).toEqual([]);
+      expect(yield* store.values(Balance, account("a-6"))).toEqual([2]);
+      expect(sorted(yield* store.values(SentBy, transfer("t-2")))).toEqual(["kim"]);
+      expect(sorted(yield* store.values(SentBy, transfer("t-3")))).toEqual(["kim"]);
+      expect(sorted(yield* store.members(CheckingAccount))).toEqual(["a-7"]);
+      // What an earlier write stated is taken back by a later one.
+      yield* store.apply([
+        { _tag: "Retract", property: SentBy, subject: transfer("t-2"), value: kim },
+        { _tag: "Undeclare", class: CheckingAccount, individual: account("a-7") },
+        { _tag: "Assert", property: HeldBy, subject: account("a-4"), value: sam },
+      ]);
+      expect(yield* store.values(SentBy, transfer("t-2"))).toEqual([]);
+      expect(yield* store.members(CheckingAccount)).toEqual([]);
+      expect(yield* store.values(HeldBy, account("a-4"))).toEqual(["sam"]);
+      yield* store.apply([]);
+    }).pipe(Effect.provide(storeOf(Bank))),
+
   "a functional property keeps one value; another keeps each": (storeOf) =>
     Effect.gen(function* () {
       const store = yield* seed;
