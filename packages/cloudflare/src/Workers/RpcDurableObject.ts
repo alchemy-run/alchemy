@@ -3,6 +3,7 @@ import type { HttpEffect } from "alchemy/Http";
 import type { Input } from "alchemy/Input";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass, taggedFunction } from "alchemy/Util/effect";
+import { HostedExport } from "alchemy/Workers/HostedExport";
 import { wrapRpcDurableObjectImpl } from "alchemy/Workers/Workerd/RpcDurableObject";
 import type { ConfigError } from "effect/Config";
 import * as Context from "effect/Context";
@@ -120,29 +121,34 @@ export interface RpcDurableObjectClass extends Effect.Effect<
     <Rpcs extends Rpc.Any>(
       name: string,
       props: RpcDurableObjectProps<Rpcs>,
-    ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Self> & {
-      new (_: never): {};
-      from(
-        scriptName: Input<string>,
-      ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService>;
-      from<Req = never>(
-        worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, ConfigError, Req>,
-      ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Req>;
-      make<Provided = never, InnerR = never, InitReq = never>(
-        impl: HandlerImplementation<Rpcs, Provided, InnerR, InitReq>,
-      ): Layer.Layer<Self, never, HandlerRequirements<Rpcs, Provided, InnerR, InitReq>>;
-      make<InnerR = never, InitReq = never>(
-        impl: Effect.Effect<
-          Effect.Effect<
-            Effect.Effect<HttpEffect<InnerR>, never, InnerR | RuntimeContext>,
-            never,
-            DurableObjectServices | RuntimeContext
+    ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Self> &
+      HostedExport & {
+        new (_: never): {};
+        from(
+          scriptName: Input<string>,
+        ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService>;
+        from<Req = never>(
+          worker: Dependencies<Self> | Effect.Effect<Dependencies<Self>, ConfigError, Req>,
+        ): Effect.Effect<RpcDurableObject<Self, Rpcs>, never, WorkerService | Req>;
+        make<Provided = never, InnerR = never, InitReq = never>(
+          impl: HandlerImplementation<Rpcs, Provided, InnerR, InitReq>,
+        ): Layer.Layer<Self, never, HandlerRequirements<Rpcs, Provided, InnerR, InitReq>>;
+        make<InnerR = never, InitReq = never>(
+          impl: Effect.Effect<
+            Effect.Effect<
+              Effect.Effect<HttpEffect<InnerR>, never, InnerR | RuntimeContext>,
+              never,
+              DurableObjectServices | RuntimeContext
+            >,
+            ConfigError,
+            InitReq
           >,
-          ConfigError,
-          InitReq
-        >,
-      ): Layer.Layer<Self, never, WorkerService | Exclude<InitReq | InnerR, DurableObjectServices>>;
-    };
+        ): Layer.Layer<
+          Self,
+          never,
+          WorkerService | Exclude<InitReq | InnerR, DurableObjectServices>
+        >;
+      };
     /** Inline handler Layer; the runtime supplies the RPC transports. */
     <Rpcs extends Rpc.Any, Provided = never, InnerR = never, InitReq = never>(
       name: string,
@@ -152,7 +158,8 @@ export interface RpcDurableObjectClass extends Effect.Effect<
       RpcDurableObject<Self, Rpcs>,
       never,
       HandlerRequirements<Rpcs, Provided, InnerR, InitReq>
-    > & { new (_: never): {} };
+    > &
+      HostedExport & { new (_: never): {} };
     /** Inline-impl form. */
     <Rpcs extends Rpc.Any, InnerR = never, InitReq = never>(
       name: string,
@@ -363,9 +370,8 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  *
  * ### Cross-script binding via `Counter.from(Worker)`
  * **Example:** Hosting on WorkerA, binding from WorkerB
- * The host Worker declares `Counter` in its `Deps` (third type
- * arg of `Worker<Self, Bindings, Deps>` or second of
- * `RpcWorker<Self, Deps>`) and provides `CounterLive`. Any other
+ * The host Worker lists `Counter` under `objects` (beside the id of a
+ * `Worker`, or in the props of an `RpcWorker`) and provides `CounterLive`. Any other
  * Worker uses `Counter.from(HostWorker)` to bind to the same DO
  * instances — writes through `HostWorker.getByName(name)` are
  * visible from `Counter.from(HostWorker).getByName(name)`.
@@ -373,10 +379,9 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * // host worker (declares + provides Counter)
  * import CounterLive, { Counter } from "./counter.ts";
  *
- * export class WorkerA extends Cloudflare.Worker<WorkerA, {}, Counter>()(
- *   "WorkerA",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerA extends Cloudflare.Worker<WorkerA>()("WorkerA", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerA.make(
  *   Effect.gen(function* () {
@@ -403,16 +408,15 @@ export interface RpcDurableObjectClass extends Effect.Effect<
  * ```
  *
  * **Example:** Self-hosted isolated namespace
- * A Worker that declares `Counter` in its own `Deps` and provides
+ * A Worker that lists `Counter` under its own `objects` and provides
  * `CounterLive` hosts its own isolated namespace — instances under
  * it are separate from any other host's. Use `Counter.from(Self)`
  * inside the host to be explicit about which script's namespace
  * you're binding to.
  * ```typescript
- * export class WorkerC extends Cloudflare.Worker<WorkerC, {}, Counter>()(
- *   "WorkerC",
- *   { main: import.meta.url },
- * ) {}
+ * export class WorkerC extends Cloudflare.Worker<WorkerC>()("WorkerC", {
+ *   objects: [Counter],
+ * }) {}
  *
  * export default WorkerC.make(
  *   Effect.gen(function* () {
@@ -522,7 +526,9 @@ const build = (
   const rpcBound = underlyingEff.pipe(
     Effect.map((rawNs) => rpcWrap(rawNs, props.schema)),
   ) as unknown as Effect.Effect<RpcDurableObject<any>>;
-  return effectClass(rpcBound);
+  return class extends effectClass(rpcBound) {
+    static readonly [HostedExport] = underlying[HostedExport] as string;
+  };
 };
 
 const buildModular = (name: string, props: RpcDurableObjectProps<any>) => {
@@ -543,6 +549,7 @@ const buildModular = (name: string, props: RpcDurableObjectProps<any>) => {
       RpcDurableObject<any>
     >,
   ) {
+    static readonly [HostedExport] = Underlying[HostedExport] as string;
     static make = (impl: Effect.Effect<Effect.Effect<any>>) =>
       Underlying.make(wrapImpl(impl, props));
 

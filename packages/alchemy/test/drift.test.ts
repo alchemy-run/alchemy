@@ -2110,6 +2110,41 @@ describe("recreated identities", { tags: ["unit", "local"] }, () => {
     }).pipe(withCloud(cloud));
   });
 
+  // A `flatMap` reads whatever its function returns, here the queue's ARN.
+  test.provider(
+    "a value a flatMap reads from a recreated resource gets its new identity",
+    (stack) => {
+      const cloud = makeTestCloud();
+      const program = Effect.gen(function* () {
+        const topic = yield* DriftResource("Topic", {});
+        const queue = yield* DriftResource("Queue", {});
+        const subscription = yield* DriftResource("Subscription", {
+          ref: topic.id.pipe(Output.flatMap(() => queue.arn as Output.Output<string>)),
+        });
+        return { subscription: subscription.ref };
+      });
+      return Effect.gen(function* () {
+        // Its source has to exist before the flatMap can be planned.
+        yield* stack.deploy(DriftResource("Topic", {}));
+        expect(yield* stack.deploy(program)).toEqual({ subscription: "Queue#1" });
+        cloud.resources.delete("Queue");
+        cloud.resources.delete("Subscription");
+
+        cloud.calls.length = 0;
+        const result = yield* runDrift();
+        expect(result.resources).toMatchObject({
+          Queue: { action: "recreated", attr: { arn: "Queue#2" } },
+          Subscription: { action: "recreated", attr: { ref: "Queue#2" } },
+        });
+        expect(reconcileCalls(cloud)).toEqual(["Queue", "Subscription"]);
+
+        cloud.calls.length = 0;
+        expect(yield* stack.deploy(program)).toEqual({ subscription: "Queue#2" });
+        expect(reconcileCalls(cloud)).toEqual([]);
+      }).pipe(withCloud(cloud));
+    },
+  );
+
   test.provider("a value nested in props is replaced where it sits", (stack) => {
     const cloud = makeTestCloud();
     const nested = Effect.gen(function* () {

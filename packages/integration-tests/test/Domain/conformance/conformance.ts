@@ -318,14 +318,13 @@ export const conformance = ({
       const { version } = yield* call<{ readonly version: number }>(`/import/${id}?n=${EVENTS}`);
       expect(version).toBe(EVENTS);
       // The history is what the view has applied when the read opens; a view
-      // still applying the import sends the rest one push per event. A view
-      // on Cloudflare applies an imported event in a round trip, so its 250
-      // take over a minute.
-      yield* eventually<{ readonly increments: number }>(
+      // still applying the import sends the rest one push per event. The
+      // import reaches the view in batches, so it applies all of it promptly.
+      const total = yield* eventually<{ readonly increments: number }>(
         `/total/${id}`,
         (view) => view.increments === EVENTS,
-        150_000,
       );
+      expect(total.increments).toBe(EVENTS);
       const api = `${yield* url}/api`;
       const frames = yield* liveFrames(api, { tag: "CounterTotal.events", key: id }, EVENTS).pipe(
         Effect.timeout(within),
@@ -352,7 +351,7 @@ export const conformance = ({
       );
       expect(sent).toHaveLength(EVENTS - from);
     }),
-    { ...options, timeout: 240_000 },
+    options,
   );
 
   test(

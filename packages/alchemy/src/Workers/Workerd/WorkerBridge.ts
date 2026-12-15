@@ -31,6 +31,7 @@ import {
   SUPPORTED_RPC_VERSIONS,
 } from "../../Rpc.ts";
 import {
+  prewarmExport,
   getWorkerExport,
   handleRpcExit,
   type SharedBuildOptions,
@@ -38,7 +39,9 @@ import {
   type WorkerRuntimeContextLike,
 } from "../Worker.ts";
 import { dispatchRpcMethod, processEvent } from "../WorkerBridge.ts";
+import { makeRequestEffect } from "./HttpServer.ts";
 import workerdModule from "./Module.ts";
+import { fromWorkerdSocket, type TcpSocket } from "./Socket.ts";
 
 /** workerd's `WorkerEntrypoint` (or `DurableObject`) base class. */
 export type WorkerdEntrypointClass = abstract new (ctx: any, env: any) => object;
@@ -73,6 +76,11 @@ export interface WorkerdWorkerBridgeOptions<Runtime extends WorkerRuntimeContext
   readonly entrypoint: any;
   readonly stack: { readonly name: string; readonly stage: string };
   readonly buildOptions: SharedBuildOptions;
+  /**
+   * Start the shared build while the entry module evaluates instead of on
+   * the first event (see {@link prewarmExport}).
+   */
+  readonly prewarm?: boolean | undefined;
   /** The workerd handler methods the bridge installs (`fetch`, `queue`, …). */
   readonly handlers: readonly string[];
   /** Per-event services built from workerd's execution context and env. */
@@ -102,6 +110,7 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
   // The Worker's logical id, which callers name its methods' spans after.
   const serviceOf = (built: WorkerBuild<any, Runtime>): string | undefined =>
     built.runtimeContext?.id;
+  if (options.prewarm) prewarmExport("default", build);
 
   class WorkerBridge extends Base {
     constructor(
@@ -187,10 +196,7 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
       value: function (this: WorkerBridge, input: any) {
         return this.event(
           (built) => built.export[method](input, this.env, this.ctx),
-          (exit) =>
-            exit._tag === "Success"
-              ? Promise.resolve(exit.value)
-              : Promise.reject(Cause.squash(exit.cause)),
+          settleHandlerExit,
         );
       },
       writable: true,
@@ -199,3 +205,136 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
   }
   return WorkerBridge;
 };
+
+const settleHandlerExit = (exit: Parameters<typeof handleRpcExit>[0]) =>
+  exit._tag === "Success" ? Promise.resolve(exit.value) : Promise.reject(Cause.squash(exit.cause));
+
+/**
+ * The export record a named entrypoint registers on its Worker: the
+ * handlers and RPC methods its init returned, and the services that init
+ * ran with.
+ */
+export interface EntrypointExport {
+  readonly kind: "entrypoint";
+  readonly shape: Record<string, unknown>;
+  readonly services: Context.Context<never>;
+}
+
+/**
+ * Makes a factory of named `WorkerEntrypoint` classes: each bridges
+ * workerd's `fetch`/`connect` handlers and JSRPC calls into the Effect
+ * handlers a `{ kind: "entrypoint" }` export registered under its name.
+ * Every class shares the Worker's one instance build.
+ */
+export const makeEntrypointBridge =
+  <Runtime extends WorkerRuntimeContextLike>(
+    Base: WorkerdEntrypointClass,
+    options: Omit<WorkerdWorkerBridgeOptions<Runtime>, "handlers">,
+  ) =>
+  (exportName: string) => {
+    const { build } = getWorkerExport<EntrypointExport, Runtime>(
+      {
+        entrypoint: options.entrypoint,
+        stack: options.stack,
+        exportName,
+      },
+      options.buildOptions,
+    );
+
+    class EntrypointBridge extends Base {
+      constructor(
+        public readonly ctx: any,
+        public readonly env: any,
+      ) {
+        super(ctx, env);
+        // The protocol's envelope methods, as the default entrypoint serves
+        // them (see `makeWorkerBridge`). Spans are named after the entrypoint.
+        const request = (method: string) => (envelope: unknown) => {
+          if (!isRpcRequest(envelope) || envelope.method !== method) {
+            return Promise.reject(
+              new Error(`"${rpcRequestMethod(method)}" takes one RpcRequest for "${method}"`),
+            );
+          }
+          if (!SUPPORTED_RPC_VERSIONS.includes(envelope.v)) {
+            return Promise.reject(
+              new RpcUnsupportedVersion({ version: envelope.v, supported: SUPPORTED_RPC_VERSIONS }),
+            );
+          }
+          const parent = rpcParentOf(envelope.meta);
+          return this.event((built) => {
+            const call = dispatchRpcMethod(built.export.shape, method, envelope.args, exportName);
+            return [
+              Option.isSome(parent) ? Effect.withParentSpan(call, parent.value) : call,
+              built.export.services,
+            ] as const;
+          }, handleRpcExit);
+        };
+        return new Proxy(this, {
+          get: (target, prop) => {
+            const requested = methodOfRpcRequestMethod(prop);
+            if (requested !== undefined) return request(requested);
+            if (typeof prop !== "string" || prop in target) return (target as any)[prop];
+            return (...args: unknown[]) =>
+              target.event(
+                (built) =>
+                  [
+                    dispatchRpcMethod(built.export.shape, prop, args, exportName),
+                    built.export.services,
+                  ] as const,
+                handleRpcExit,
+              );
+          },
+        });
+      }
+
+      event<T>(
+        makeEffect: (
+          built: WorkerBuild<EntrypointExport, Runtime>,
+        ) => readonly [Effect.Effect<any, any, any>, Context.Context<never>],
+        onExit: (
+          exit: Parameters<typeof handleRpcExit>[0],
+          lifetime: Parameters<typeof handleRpcExit>[1] & {},
+        ) => Promise<T>,
+      ): Promise<T> {
+        return processEvent(build, {
+          makeEffect,
+          services: (built) => options.services(this.ctx, this.env, built),
+          waitUntil: (promise) => this.ctx.waitUntil(promise),
+          onExit,
+        });
+      }
+
+      fetch(request: cf.Request) {
+        return this.event(
+          (built) =>
+            [
+              Effect.isEffect(built.export.shape.fetch)
+                ? makeRequestEffect(request, built.export.shape.fetch as any, this.ctx)
+                : missingHandler(exportName, "fetch"),
+              built.export.services,
+            ] as const,
+          settleHandlerExit,
+        );
+      }
+
+      connect(socket: cf.Socket) {
+        return this.event((built) => {
+          const connect = built.export.shape.connect;
+          return [
+            typeof connect === "function"
+              ? (connect as (socket: TcpSocket) => Effect.Effect<void>)(fromWorkerdSocket(socket))
+              : missingHandler(exportName, "connect"),
+            built.export.services,
+          ] as const;
+        }, settleHandlerExit);
+      }
+    }
+    return EntrypointBridge;
+  };
+
+const missingHandler = (exportName: string, handler: string) =>
+  Effect.die(
+    new Error(
+      `Entrypoint '${exportName}' has no '${handler}' handler. Return one from the entrypoint's init.`,
+    ),
+  );

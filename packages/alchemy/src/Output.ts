@@ -547,6 +547,37 @@ export const refTarget = (ref: RefExpr<any>): ResourceLike | undefined =>
   boundRefs.get(rawExpr(ref));
 
 /**
+ * The Output a plan got by running a `flatMap`'s function on its resolved
+ * source. Until the source resolves, nothing can say what the `flatMap`
+ * reads; once the plan has run it, {@link upstream} and {@link references}
+ * look through the `flatMap` to what its function returned.
+ */
+const flatMapExpansions = new WeakMap<object, unknown>();
+
+/** Record what `expr`'s function returned for its resolved source. */
+export const expandFlatMap = (expr: FlatMapExpr<any, any, any, any>, output: unknown): void => {
+  flatMapExpansions.set(rawExpr(expr), output);
+};
+
+/** What `expr`'s function returned, once a plan has run it. */
+export const flatMapExpansion = (expr: FlatMapExpr<any, any, any, any>): unknown =>
+  flatMapExpansions.get(rawExpr(expr));
+
+/** Every `flatMap` in `value`, through the expressions and plain data {@link upstream} walks. */
+export const flatMapsIn = (
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+): FlatMapExpr<any, any, any, any>[] =>
+  isExpr(value)
+    ? [
+        ...(isFlatMapExpr(value) ? [value] : []),
+        ...inputsOf(value).flatMap((input) => flatMapsIn(input, seen)),
+      ]
+    : isPlainData(value) && !alreadySeen(value, seen)
+      ? Object.values(value).flatMap((child) => flatMapsIn(child, seen))
+      : [];
+
+/**
  * Every {@link RefExpr} reachable from `value` through the same expression and
  * plain-data structure {@link upstream} walks. Refs a `flatMap` produces at
  * evaluation time are not reachable, as for any upstream.
@@ -984,8 +1015,16 @@ export const references = (
     const read = inputsOf(value)
       .flatMap((input) => references(input))
       .map(({ fqn, attr }): Reference => ({ path, fqn, attr, computed: true }));
+    // A `flatMap`'s value is what its function returned for its source.
+    const expansion = isFlatMapExpr(value) ? flatMapExpansion(value) : undefined;
+    const refs =
+      expansion === undefined ? read : [...read, ...references(expansion, path, ancestors)];
     // An attribute read twice is one reference.
-    return [...new Map(read.map((ref) => [JSON.stringify([ref.fqn, ref.attr]), ref])).values()];
+    return [
+      ...new Map(
+        refs.map((ref) => [JSON.stringify([ref.fqn, ref.attr, ref.computed === true]), ref]),
+      ).values(),
+    ];
   }
   if (!isPlainData(value) || ancestors.has(value)) return [];
   const nested = new Set(ancestors).add(value);
@@ -1056,7 +1095,13 @@ export const upstream = <E extends Output<any, any>>(
     return upstream(expr.expr, seen);
   } else if (isAllExpr(expr)) {
     return Object.assign({}, ...expr.outs.map((out) => upstream(out, seen)));
-  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isFlatMapExpr(expr) || isNamedExpr(expr)) {
+  } else if (isFlatMapExpr(expr)) {
+    const expansion = flatMapExpansion(expr);
+    return {
+      ...upstream(expr.expr, seen),
+      ...(expansion === undefined ? {} : resolveUpstream(expansion, seen)),
+    };
+  } else if (isEffectExpr(expr) || isApplyExpr(expr) || isNamedExpr(expr)) {
     return upstream(expr.expr, seen);
   } else if (isPlainData(expr)) {
     if (alreadySeen(expr, seen)) {

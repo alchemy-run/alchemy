@@ -57,6 +57,7 @@ import {
   OptionalProps,
   optionalPropsReceived,
   lookupTargets,
+  DeletesResource,
   ModalResource,
   NoPrecreateBindingTarget,
   OverrideStablesResource,
@@ -809,6 +810,36 @@ test(
     expect(plan.resources.Database!.action).toBe("update");
     expect(plan.resources.Role!.action).toBe("create");
   }),
+  { tags: ["unit", "local"] },
+);
+
+test.provider(
+  "every provider diff sees force only for the requesting plan",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const program = Effect.gen(function* () {
+        const target = yield* BindingTarget("Target", { name: "target" });
+        yield* BindingTarget("Consumer", { string: target.string });
+      });
+      yield* stack.deploy(program);
+      for (const force of [true, false]) {
+        const observed: Array<boolean | undefined> = [];
+        const plan = yield* stack.plan(program, force ? { force } : {}).pipe(
+          Effect.provideService(TestResourceHooks, {
+            diff: (id, _bindings, requested) =>
+              Effect.sync(() => {
+                if (id === "Target") observed.push(requested);
+              }),
+          }),
+        );
+        // The consumer also triggers an upstream diff to determine stable outputs.
+        expect(observed.length).toBeGreaterThanOrEqual(2);
+        expect(observed.every((value) => value === force)).toBe(true);
+        expect(plan.resources.Target?.action).toBe(force ? "update" : "noop");
+      }
+      yield* stack.destroy();
+    }),
   { tags: ["unit", "local"] },
 );
 
@@ -2577,6 +2608,53 @@ describe("diff.stables overrides provider.stables", { tags: ["unit", "local"] },
       // ...while `providerStable` (omitted by the diff's stables) is left
       // for apply to re-evaluate against the forced reconcile's output.
       expect(Output.isExpr(bProps.stringArray[0])).toBe(true);
+    }),
+  );
+});
+
+describe("diff.deletes reaches the plan", { tags: ["unit", "local"] }, () => {
+  const seedStores = (stores: string[]) =>
+    seed({
+      A: {
+        instanceId,
+        providerVersion: 0,
+        logicalId: "A",
+        fqn: "A",
+        namespace: undefined,
+        resourceType: "Test.DeletesResource",
+        status: "created",
+        props: { stores },
+        attr: { stores },
+        downstream: [],
+        bindings: [],
+      },
+    });
+
+  test(
+    "an update carries what its diff says it deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a", "b"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toEqual([
+        { name: "store b", type: "Test.Store" },
+      ]);
+    }),
+  );
+
+  test(
+    "an update that deletes nothing carries no deletes",
+    Effect.gen(function* () {
+      yield* seedStores(["a"]);
+      const plan = yield* Effect.gen(function* () {
+        yield* DeletesResource("A", { stores: ["a", "b"] });
+      }).pipe(makePlan);
+      const node = plan.resources.A!;
+      expect(node.action).toBe("update");
+      expect(node.action === "update" ? node.deletes : undefined).toBeUndefined();
     }),
   );
 });
@@ -6752,6 +6830,61 @@ describe("references", { tags: ["unit", "local"] }, () => {
         bindings: { Env: [{ path: ["env", "A"], fqn: "A", attr: ["string"] }] },
       });
       expect(plan.resources.A!.refs).toEqual({ props: [], bindings: {} });
+    }),
+  );
+
+  // A `flatMap` reads what its function returns, once its source resolves:
+  // drift recreates that resource first, and destroy deletes this one first.
+  test(
+    "a flatMap's references and edges include what its function returned",
+    Effect.gen(function* () {
+      yield* seed({
+        A: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "A",
+          fqn: "A",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "a" },
+          attr: { string: "a" },
+          downstream: [],
+          bindings: [],
+        },
+        Q: {
+          instanceId,
+          providerVersion: 0,
+          logicalId: "Q",
+          fqn: "Q",
+          namespace: undefined,
+          resourceType: "Test.TestResource",
+          status: "created",
+          props: { string: "q" },
+          attr: { string: "q" },
+          downstream: [],
+          bindings: [],
+        },
+      });
+      const plan = yield* Effect.gen(function* () {
+        const A = yield* TestResource("A", { string: "a" });
+        const Q = yield* TestResource("Q", { string: "q" });
+        yield* TestResource("B", {
+          string: A.string.pipe(Output.flatMap(() => Q.string)),
+        });
+      }).pipe(makePlan);
+
+      expect(plan.resources.B).toMatchObject({
+        props: { string: "q" },
+        refs: {
+          props: [
+            { path: ["string"], fqn: "A", attr: ["string"], computed: true },
+            { path: ["string"], fqn: "Q", attr: ["string"] },
+          ],
+        },
+      });
+      expect(plan.resources.A!.downstream).toEqual(["B"]);
+      expect(plan.resources.Q!.downstream).toEqual(["B"]);
     }),
   );
 });

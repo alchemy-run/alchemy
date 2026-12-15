@@ -1,15 +1,18 @@
 /**
- * The shapes the latency benchmark times a command on. Each is one aggregate
- * that counts ticks, and differs only in the views its events reach, since
- * that is what a command waits for under `consistency: "strong"`:
+ * The shapes the latency and throughput benchmarks run on. Each is one
+ * aggregate that counts ticks, and differs only in where its events go: what
+ * a command waits for under `consistency: "strong"`, and what delivery feeds.
  *
  * - `Bare`: no view;
  * - `One`: one view, keyed by the aggregate;
  * - `Four`: four views, keyed by the aggregate;
  * - `Chain`: a view fed by a view, keyed by the aggregate;
- * - `Shared`: one view keyed by a group many instances share.
+ * - `Shared`: one view keyed by a group many instances share;
+ * - `Spread`: one view that routes each event to four keys of its own;
+ * - `Logged`: a projection, keyed by the aggregate, appending to a stream.
  */
 import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 const count = {
@@ -139,7 +142,72 @@ export class SharedByGroup extends Domain.View("SharedByGroup", {
   evolve: { SharedTicked: tick },
 }) {}
 
-export const latencyAggregates = [Bare, One, Four, Chain, Shared] as const;
+export class SpreadTicked extends Domain.Event("SpreadTicked", {}) {}
+export class TickSpread extends Domain.Command("TickSpread", {
+  input: { id: Schema.String },
+  events: [SpreadTicked],
+}) {}
+export class Spread extends Domain.Aggregate("Spread", {
+  id: Schema.String,
+  ...count,
+  commands: [TickSpread],
+  keyOf: (command) => command.id,
+  decide: { TickSpread: () => [new SpreadTicked({})] },
+  evolve: { SpreadTicked: tick },
+}) {}
+/** The keys {@link SpreadView} routes an instance's ticks to. */
+export const spreadKeys = (id: string) => ["a", "b", "c", "d"].map((route) => `${id}.${route}`);
+/** Each tick counted on four keys: `<id>.a` to `<id>.d`. */
+export class SpreadView extends Domain.View("SpreadView", {
+  from: [Spread],
+  key: Schema.String,
+  keyOf: {
+    SpreadTicked: {
+      a: ({ source }) => `${source.id}.a`,
+      b: ({ source }) => `${source.id}.b`,
+      c: ({ source }) => `${source.id}.c`,
+      d: ({ source }) => `${source.id}.d`,
+    },
+  },
+  ...count,
+  evolve: { SpreadTicked: { a: tick, b: tick, c: tick, d: tick } },
+}) {}
+
+export class LoggedTicked extends Domain.Event("LoggedTicked", {}) {}
+export class TickLogged extends Domain.Command("TickLogged", {
+  input: { id: Schema.String },
+  events: [LoggedTicked],
+}) {}
+export class Logged extends Domain.Aggregate("Logged", {
+  id: Schema.String,
+  ...count,
+  commands: [TickLogged],
+  keyOf: (command) => command.id,
+  decide: { TickLogged: () => [new LoggedTicked({})] },
+  evolve: { LoggedTicked: tick },
+}) {}
+export class LogLine extends Domain.Event("LogLine", {}) {}
+/** One line per tick, per instance. */
+export class LoggedLog extends Domain.Stream("LoggedLog", {
+  key: Logged,
+  entries: [LogLine],
+}) {}
+export class LoggedWriter extends Domain.Projection("LoggedWriter", {
+  from: [Logged],
+  key: Logged,
+  on: [LoggedTicked],
+  writes: [LoggedLog],
+}) {}
+export const LoggedWriterLive = LoggedWriter.toLayer(
+  Effect.gen(function* () {
+    const log = yield* LoggedLog;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) yield* log.append(input, new LogLine({}));
+    });
+  }),
+);
+
+export const latencyAggregates = [Bare, One, Four, Chain, Shared, Spread, Logged] as const;
 export const latencyViews = [
   OneView,
   FourA,
@@ -149,4 +217,7 @@ export const latencyViews = [
   ChainFirst,
   ChainSecond,
   SharedByGroup,
+  SpreadView,
 ] as const;
+export const latencyProjections = [LoggedWriter] as const;
+export const latencyStreams = [LoggedLog] as const;

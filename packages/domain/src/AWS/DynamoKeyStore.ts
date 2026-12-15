@@ -5,13 +5,14 @@ import type { Table } from "@alchemy.run/aws/DynamoDB/Table";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { KeyStore } from "../KeyStore.ts";
+import { DestroyedKey, KeyStore } from "../KeyStore.ts";
 import { VaultError } from "../VaultError.ts";
 
 /**
  * A Vault's keys in a DynamoDB table, one item per subject. The table's
- * partition key is `subject`, a string. Leave point-in-time recovery and
- * backups off for it: a restored table brings shredded keys back.
+ * partition key is `subject`, a string. A shredded subject's item stays,
+ * holding no key. Leave point-in-time recovery and backups off for it: a
+ * table restored in its place brings shredded keys back.
  *
  * ### Keeping keys in DynamoDB
  * **Example:** A table for the Vault's keys, wrapped under a KMS key
@@ -77,6 +78,11 @@ export const DynamoKeyStore = <E = never, R = never>(
                 Option.getOrElse(() => key),
               ),
             ),
+            Effect.mapError(failed(subject)),
+          ),
+        destroy: (subject) =>
+          putItem({ Item: { subject: { S: subject }, key: { S: DestroyedKey } } }).pipe(
+            Effect.asVoid,
             Effect.mapError(failed(subject)),
           ),
         delete: (subject) =>

@@ -526,18 +526,22 @@ export const CertificateProvider = () =>
             );
             return rows.filter((row): row is ReturnType<typeof toAttrs> => row !== undefined);
           }),
-        diff: Effect.fn(function* ({
-          olds,
-          news: _news,
-          output,
-          oldBindings,
-          newBindings: _newBindings,
-        }) {
-          if (!isResolved(_news) || !isResolved(_newBindings)) {
-            return undefined;
+        diff: Effect.fn(function* ({ olds, news, output, oldBindings, newBindings }) {
+          // ACM cannot change the requested names or issuance options in
+          // place. If one is unknown, an update could silently keep the old
+          // certificate. Unresolved tags and DNS settings are independent.
+          if (
+            !("domainName" in news) ||
+            !isResolved(news.domainName) ||
+            !isResolved(news.subjectAlternativeNames) ||
+            !isResolved(newBindings) ||
+            !isResolved(news.validationMethod) ||
+            !isResolved(news.keyAlgorithm) ||
+            !isResolved(news.region) ||
+            !isResolved(news.export)
+          ) {
+            return { action: "replace" } as const;
           }
-          const news = _news as typeof olds;
-          const newBindings = _newBindings as ResourceBinding<CertificateBinding>[];
           // An omitted region is the global region of the certificate's
           // partition, which its ARN names.
           const home = globalRegionOf(
@@ -557,6 +561,7 @@ export const CertificateProvider = () =>
             // An undefined side means "inferred" — only two explicit,
             // differing zones are a replacement.
             (olds.hostedZoneId !== undefined &&
+              isResolved(news.hostedZoneId) &&
               news.hostedZoneId !== undefined &&
               olds.hostedZoneId !== news.hostedZoneId) ||
             olds.keyAlgorithm !== news.keyAlgorithm ||

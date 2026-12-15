@@ -2,10 +2,8 @@ import * as r2 from "@distilled.cloud/cloudflare/r2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { authorizeWith } from "../HttpClientUtils.ts";
 import {
   baseObject,
-  makeHttpBucketBinding,
   makeR2HttpScope,
   readHttpMetadata,
   toBody,
@@ -13,26 +11,18 @@ import {
   type R2Auth,
 } from "./BucketHttp.ts";
 import { R2Error, type PutOptions } from "./BucketTypes.ts";
+import { makeS3BucketBinding, makeWriteS3Client } from "./internal/S3Bucket.ts";
 import { WriteBucket, type WriteBucketClient } from "./WriteBucket.ts";
 
 /**
- * HTTP-backed implementation of the {@link WriteBucket} binding.
+ * HTTP-backed implementation of the {@link WriteBucket} binding, over R2's S3 API.
  *
- * It creates a scoped {@link AccountApiToken} with the `Workers R2 Storage Read` and `Workers R2 Storage Write` permissions.
+ * It mints an {@link AccountApiToken} granted `Workers R2 Storage Bucket Item Write` on this bucket
+ * only, and signs each request with the S3 credentials R2 derives from it.
  */
 export const WriteBucketHttp = Layer.effect(
   WriteBucket,
-  Effect.suspend(() =>
-    makeHttpBucketBinding({
-      permissionGroups: ["Workers R2 Storage Write"],
-      makeClient: (token, bucketName, jurisdiction) =>
-        makeWriteR2HttpClient(
-          { authorize: authorizeWith(token), accountId: token.accountId },
-          bucketName,
-          jurisdiction,
-        ),
-    }),
-  ),
+  Effect.suspend(() => makeS3BucketBinding("write", makeWriteS3Client)),
 );
 
 /** Build the write half of the HTTP-backed {@link ReadWrite} client. */
