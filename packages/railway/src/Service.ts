@@ -1,4 +1,4 @@
-import type { Builder, RestartPolicyType } from "@distilled.cloud/railway";
+import type { RestartPolicyType } from "@distilled.cloud/railway";
 import type { HttpEffect } from "alchemy/Http";
 import { Platform, type Main, type MainRpc, type PlatformProps } from "alchemy/Platform";
 import type { Resource } from "alchemy/Resource";
@@ -16,6 +16,7 @@ import type { Project } from "./Project.ts";
 import type { Providers } from "./Providers.ts";
 import { serveRailwayRpc } from "./rpc-server.ts";
 import { mintRpcToken } from "./rpc-token.ts";
+import type { ServiceBuilder } from "./ServiceBuilder.ts";
 import type { ImageUpdates, ObservedImageUpdates } from "./ServiceImageUpdates.ts";
 import type { ServiceLimits } from "./ServiceLimits.ts";
 
@@ -25,7 +26,7 @@ import type { ServiceLimits } from "./ServiceLimits.ts";
  */
 type Ref<T> = T | Effect.Effect<T, never, Providers>;
 
-export type { ExtraFile, RailwayBuildOptions, ServiceLimits };
+export type { ExtraFile, RailwayBuildOptions, ServiceBuilder, ServiceLimits };
 export type {
   ImageUpdates,
   ImageUpdateTagMode,
@@ -292,9 +293,12 @@ export interface ServiceProps extends PlatformProps {
    */
   dockerfilePath?: string;
   /**
-   * Builder (`RAILPACK`, `NIXPACKS`, `HEROKU`, `PAKETO`).
+   * Builder Railway uses to build the service (`DOCKERFILE`, `RAILPACK`,
+   * `NIXPACKS`, `HEROKU`, `PAKETO`). Written to `build.builder` through
+   * `environmentPatchCommit`. Omit to leave the current Railway setting
+   * unchanged.
    */
-  builder?: Builder;
+  builder?: ServiceBuilder;
   /**
    * Git watch patterns that trigger a rebuild.
    */
@@ -327,6 +331,11 @@ export type Service = Resource<
     limits: ServiceLimits | undefined;
     /** Observed build command. */
     buildCommand: string | undefined;
+    /**
+     * Observed `build.builder` (`DOCKERFILE`, `RAILPACK`, `NIXPACKS`,
+     * `HEROKU`, `PAKETO`). `undefined` when Railway has not stored a value.
+     */
+    builder: string | undefined;
     /** Observed start command. */
     startCommand: string | undefined;
     /** Observed cron schedule. */

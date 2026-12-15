@@ -1,5 +1,6 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Railway from "@alchemy.run/railway";
+import { serviceBuilder } from "@alchemy.run/railway/ServiceBuilder";
 import { serviceCheckSuites } from "@alchemy.run/railway/ServiceChecks";
 import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { serviceIpv6Egress } from "@alchemy.run/railway/ServiceIpv6Egress";
@@ -1045,6 +1046,66 @@ test.provider(
       expect(disabled.api.serviceId).toEqual(created.api.serviceId);
       expect(disabled.api.ipv6Egress).toEqual(false);
       expect(yield* observed(disabled.api)).toEqual(Option.some(false));
+
+      yield* stack.destroy();
+
+      const gone = yield* waitUntilGone(created.api.serviceId);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "provider:railway:service",
+      "live",
+    ],
+    timeout: 180_000,
+  },
+);
+
+test.provider(
+  "set DOCKERFILE builder, leave it alone when omitted, then switch to RAILPACK",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const program = (builder: Railway.ServiceBuilder | undefined) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          const api = yield* Railway.Service("Builder", {
+            project,
+            environment,
+            image: "hashicorp/http-echo",
+            port: 5678,
+            publicDomain: false,
+            builder,
+          });
+          return { api };
+        });
+      const observed = (api: { environmentId: string; projectId: string; serviceId: string }) =>
+        readEnvironmentConfig(api.environmentId, api.projectId).pipe(
+          Effect.flatMap((environment) => serviceBuilder(environment.config, api.serviceId)),
+        );
+
+      const dockerfile = program("DOCKERFILE");
+      const created = yield* stack.deploy(dockerfile);
+      expect(created.api.builder).toEqual("DOCKERFILE");
+      expect(yield* observed(created.api)).toEqual(Option.some("DOCKERFILE"));
+
+      // Deploying the same builder again changes nothing.
+      expect((yield* stack.plan(dockerfile)).resources.Builder?.action).toEqual("noop");
+
+      // Omitted right after `DOCKERFILE`, so resetting to the default would show.
+      const left = yield* stack.deploy(program(undefined));
+      expect(left.api.serviceId).toEqual(created.api.serviceId);
+      expect(left.api.builder).toEqual("DOCKERFILE");
+      expect(yield* observed(left.api)).toEqual(Option.some("DOCKERFILE"));
+
+      const railpack = yield* stack.deploy(program("RAILPACK"));
+      expect(railpack.api.serviceId).toEqual(created.api.serviceId);
+      expect(railpack.api.builder).toEqual("RAILPACK");
+      expect(yield* observed(railpack.api)).toEqual(Option.some("RAILPACK"));
 
       yield* stack.destroy();
 
