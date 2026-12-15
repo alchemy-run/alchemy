@@ -2,6 +2,7 @@ import * as Drizzle from "@alchemy.run/drizzle/Postgres";
 import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
+import { serviceImageUpdates } from "@alchemy.run/railway/ServiceImageUpdates";
 import { resolveConnectionOptions } from "@alchemy.run/sql/PostgresTls";
 import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -105,11 +106,20 @@ const readVolumeInstance = Query.fn((id: string) => {
   return {
     id: volume.id,
     volumeId: volume.volumeId,
+    name: volume.volume.name,
     mountPath: volume.mountPath,
     serviceId: volume.serviceId,
     deletedAt: volume.deletedAt,
   };
 });
+
+const renameForeignVolume = Query.fn((volumeId: string, name: string) => ({
+  id: RailwayApi.volumeUpdate({ volumeId, input: { name } }).id,
+}));
+
+const readEnvironmentConfig = Query.fn((id: string, projectId: string) => ({
+  config: RailwayApi.environment({ id, projectId }).config,
+}));
 
 const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
   RailwayApi.tcpProxies({ environmentId, serviceId }).pipe(
@@ -479,6 +489,87 @@ test.provider(
       expect(kept === password).toBe(true);
       yield* expectSealedRow(stack, "Foreign", password);
       expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:postgres",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "preserves adopted postgres image and volume name, and manages imageUpdates",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const image18 = "ghcr.io/railwayapp-templates/postgres-ssl:18";
+      const foreign = yield* createForeignDatabase({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        image: image18,
+        mountPath: Railway.POSTGRES_MOUNT_PATH,
+        variables: { POSTGRES_PASSWORD: crypto.randomUUID().replaceAll("-", "") },
+      });
+      const customVolumeName = `pg-existing-${environment.environmentId.slice(0, 8)}`;
+      yield* renameForeignVolume(foreign.volumeId, customVolumeName);
+
+      const policy = {
+        type: "patch",
+        tagMode: "semver",
+        schedule: [{ day: 6, startHour: 2, endHour: 6 }],
+      } as const;
+
+      const program = (imageUpdates?: Railway.ImageUpdates) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.Postgres("Foreign18", {
+            project,
+            environment,
+            name: foreign.name,
+            public: false,
+            ...(imageUpdates !== undefined ? { imageUpdates } : {}),
+          }).pipe(adopt(true));
+        });
+
+      const first = program(policy);
+      const adopted = yield* stack.deploy(first);
+      expect(adopted.serviceId).toEqual(foreign.serviceId);
+      expect(adopted.volumeId).toEqual(foreign.volumeId);
+      expect(adopted.image).toEqual(image18);
+      expect(adopted.imageUpdates).toEqual(policy);
+
+      const liveInstance = yield* readServiceInstance(adopted.environmentId, adopted.serviceId);
+      expect(liveInstance.image).toEqual(image18);
+
+      const liveVolume = yield* readVolumeInstance(adopted.volumeInstanceId);
+      expect(liveVolume.name).toEqual(customVolumeName);
+
+      const observedPolicy = yield* readEnvironmentConfig(
+        adopted.environmentId,
+        adopted.projectId,
+      ).pipe(Effect.flatMap((row) => serviceImageUpdates(row.config, adopted.serviceId)));
+      expect(observedPolicy).toEqual(policy);
+
+      expect((yield* stack.plan(first)).resources.Foreign18?.action).toEqual("noop");
+
+      // Updating imageUpdates keeps the adopted image and volume name intact.
+      const updated = yield* stack.deploy(program({ type: "disabled" }));
+      expect(updated.serviceId).toEqual(foreign.serviceId);
+      expect(updated.image).toEqual(image18);
+      expect(updated.imageUpdates?.type).toEqual("disabled");
+      const volumeAfterUpdate = yield* readVolumeInstance(updated.volumeInstanceId);
+      expect(volumeAfterUpdate.name).toEqual(customVolumeName);
 
       yield* stack.destroy();
       expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
