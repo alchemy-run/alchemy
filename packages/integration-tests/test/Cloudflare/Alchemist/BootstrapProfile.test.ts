@@ -66,15 +66,16 @@ const withIsolatedHome = <A, E, R>(effect: (envFile: string) => Effect.Effect<A,
           }
         }),
     );
+    const tempHome = ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir }));
     return yield* effect(envFile).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layer.provide(ProfileStoreLive, PlatformServices),
-          Layer.provide(CredentialsStoreLive, PlatformServices),
+          // The stores read `ALCHEMY_HOME` through the ConfigProvider they're given.
+          Layer.provide(ProfileStoreLive, Layer.merge(PlatformServices, tempHome)),
+          Layer.provide(CredentialsStoreLive, Layer.merge(PlatformServices, tempHome)),
           Layer.succeed(AlchemyContext, { dotAlchemy: dir, dev: false, adopt: false }),
           Interaction.layerNonInteractive(),
-          // The stores read `ALCHEMY_HOME` through this provider.
-          ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: dir })),
+          tempHome,
           FetchHttpClient.layer,
           Layer.succeed(ArtifactStore, createArtifactStore()),
         ),
