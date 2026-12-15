@@ -75,10 +75,6 @@ jobs:
       - name: Run Domain tests
         run: timeout 240 pnpm test:integration test/Domain --retry 0
 
-      # The DBOS suites start their own Postgres containers.
-      - name: Run DBOS tests
-        run: timeout 1200 pnpm test:integration test/DBOS --retry 0
-
       - name: Test CLI launcher
         run: |
           timeout 240 pnpm test test/Cli/launcher.test.ts test/Cli/exitCodes.test.ts --retry 0 --concurrency 1

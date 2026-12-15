@@ -1,0 +1,64 @@
+name: DBOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packages/dbos/**"
+      - "packages/alchemy/src/Callback.ts"
+      - "packages/alchemy/src/Workers/**"
+      - "packages/alchemy/src/Workflow*.ts"
+      - "packages/domain/src/**"
+      - "packages/integration-tests/test/DBOS/**"
+      - "packages/integration-tests/test/Domain/conformance/**"
+      - "packages/integration-tests/test/Workflows/conformance/**"
+      - "examples/dbos-*/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/dbos.yml"
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - "packages/dbos/**"
+      - "packages/alchemy/src/Callback.ts"
+      - "packages/alchemy/src/Workers/**"
+      - "packages/alchemy/src/Workflow*.ts"
+      - "packages/domain/src/**"
+      - "packages/integration-tests/test/DBOS/**"
+      - "packages/integration-tests/test/Domain/conformance/**"
+      - "packages/integration-tests/test/Workflows/conformance/**"
+      - "examples/dbos-*/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/dbos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dbos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Durable Objects, workflows and Domain
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout distilled
+        run: git submodule update --init --depth=1 --checkout -- submodules/distilled
+
+      - name: Setup pnpm, Node.js, Bun and install dependencies
+        uses: pnpm/setup@703c52620218391530e48b9e8870d5c0082e1b9b # v2.1.0
+        with:
+          cache: true
+          install: true
+          require-lockfile: true
+
+      # Each suite starts a Postgres container on the runner.
+      - name: Run DBOS tests
+        run: pnpm test:integration test/DBOS --retry 0
