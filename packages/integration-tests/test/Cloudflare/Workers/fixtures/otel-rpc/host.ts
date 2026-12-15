@@ -12,9 +12,8 @@ export class OtelRpcObject extends Cloudflare.DurableObject<
 /** An Effect Worker that hosts {@link OtelRpcObject} and serves `greet` over RPC. */
 export class OtelRpcHost extends Cloudflare.Worker<
   OtelRpcHost,
-  { greet: (name: string) => Effect.Effect<string> },
-  OtelRpcObject
->()("OtelRpcHost") {}
+  { greet: (name: string) => Effect.Effect<string> }
+>()("OtelRpcHost", { objects: [OtelRpcObject] }) {}
 
 export default OtelRpcHost.make(
   { main: import.meta.url },
