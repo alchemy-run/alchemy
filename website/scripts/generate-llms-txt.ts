@@ -835,6 +835,14 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "DBOS",
+    intro:
+      "Run Durable Objects and Effect workflows in a DBOS application. Postgres stores each object's state and execution history.",
+    pages: {
+      slugs: ["dbos/index", "dbos/compute/effect-workflows"],
+    },
+  },
+  {
     heading: "Rivet",
     intro:
       "Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, AWS, GCP, Kubernetes, Fly, Hetzner or Railway (or Rivet Cloud), with key-value storage, SQL and alarms, called by name from any runtime.",
@@ -1298,6 +1306,7 @@ const SECTIONS: Section[] = [
         "domain/api",
         "domain/annotations",
         "domain/cloudflare",
+        "domain/dbos",
         "domain/rivet",
         "domain/workerd",
         "domain/effect-cluster",

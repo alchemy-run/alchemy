@@ -50,7 +50,7 @@ const launch = Effect.gen(function* () {
   yield* Effect.sync(() =>
     DBOS.setConfig({
       name: "counters",
-      applicationVersion: "1",
+      applicationVersion: "counters-v1",
       systemDatabaseUrl: Redacted.value(url),
     }),
   );
@@ -75,6 +75,13 @@ objects acyclic. A call waits for its `waitUntil` work before releasing
 the partition.
 
 Each call builds a fresh instance. Keep durable data in `DurableObjectState.storage`.
+An AI harness must persist its own session history across calls.
+
+Use [`Dbos.layerDurableObjectEngine()`](https://alchemy.run/dbos/compute/effect-workflows)
+to run Effect workflows. Each execution keeps its journal in a separate
+object. [`@alchemy.run/domain/DBOS`](https://alchemy.run/domain/dbos) provides
+`layerDurableObjects()` for Domain models, including their sagas.
+
 A transaction commits its writes and deletions together. Listing keys scans
 the object's key names and fetches values for the requested page. Storage
 uses `node:v8` for structured values, so use the same runtime across workers

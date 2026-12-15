@@ -278,6 +278,12 @@
     //   "path": "./website/tsconfig.json"
     // },
     {
+      "path": "./examples/dbos-counter/tsconfig.json"
+    },
+    {
+      "path": "./examples/dbos-effect-workflows/tsconfig.json"
+    },
+    {
       "path": "./examples/cloudflare-git-service/tsconfig.json"
     },
     {

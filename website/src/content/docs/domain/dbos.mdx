@@ -1,0 +1,44 @@
+---
+title: DBOS
+description: Host a Domain model on DBOS Durable Objects and keep its events, state, and views in Postgres.
+---
+
+import PackageManagers from "../../../components/PackageManagers.astro";
+
+Run a [Domain model](/domain/model) in a [DBOS application](/dbos). Each aggregate instance and each view key gets a named Durable Object. DBOS orders calls to the same object across workers.
+
+## Host the model
+
+Install the Domain and DBOS packages alongside Alchemy and Effect.
+
+<PackageManagers add="@alchemy.run/domain @alchemy.run/dbos @dbos-inc/dbos-sdk" />
+
+Provide `DomainDbos.layerDurableObjects()` to the model, then give it the application's object host.
+
+```typescript title="src/BankLive.ts"
+import * as Dbos from "@alchemy.run/dbos";
+import * as DomainDbos from "@alchemy.run/domain/DBOS";
+import { Bank, BankHandlers } from "@bank/domain/Bank.model";
+import * as Layer from "effect/Layer";
+
+export const BankLive = Bank.layer(BankHandlers).pipe(
+  Layer.provide(DomainDbos.layerDurableObjects()),
+  Layer.provide(Dbos.layerObjectHost("App")),
+);
+```
+
+## Start the application
+
+Provide `BankLive` to the program that handles commands and queries. Building the Layer registers the model's classes. Call [`DBOS.launch()`](/dbos#call-it-by-name) after registration and before the first command. Each worker must load the same model and connect to the same database.
+
+If the application hosts several models, merge their Layers and provide `Dbos.layerObjectHost("App")` once to the merged Layer. Give each model a distinct name so its classes have distinct names on the host.
+
+## Keep command receipts
+
+The model keeps receipts for accepted commands and committed decisions for 30 days by default. After that window, retrying a command can run it again. Set the window to cover the longest period in which your clients retry.
+
+```typescript
+DomainDbos.layerDurableObjects({
+  retention: { receipts: "90 days" },
+});
+```

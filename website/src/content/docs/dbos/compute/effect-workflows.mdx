@@ -1,0 +1,173 @@
+---
+title: Effect Workflows
+description: Run Effect workflows on DBOS Durable Objects. Keep a journal in Postgres, sleep durably, and resume from a signal sent by another process.
+---
+
+Each workflow execution gets one [DBOS Durable Object](/dbos). Its journal in Postgres holds the results of activities, timers and signals. A worker can pick up the run after another worker stops.
+
+## Define a workflow
+
+An order ID identifies one run. Starting `Order` again with the same ID returns the existing run.
+
+```typescript title="src/workflows.ts"
+import * as Schema from "effect/Schema";
+import { Workflow } from "effect/workflow";
+
+export const Order = Workflow.make("Order", {
+  payload: { id: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+});
+```
+
+## Implement its steps
+
+`Workflows.layer` registers the handler. An `Activity` names a step and gives its result a schema so the engine can store and restore it.
+
+```typescript title="src/workflows.ts"
+import * as Workflows from "alchemy/Workflows";
+import * as Effect from "effect/Effect";
+import { Activity } from "effect/workflow";
+
+export const OrderLive = Workflows.layer(
+  Order,
+  Effect.fn(function* ({ id }) {
+    return yield* Activity.make({
+      name: "confirm",
+      success: Schema.String,
+      execute: Effect.succeed(`Order ${id} confirmed`),
+    });
+  }),
+);
+```
+
+On replay, the handler starts at the top and a recorded activity returns its stored result. If a worker stops after an external write but before the result is recorded, that write can repeat. Use the order ID and step name as an idempotency key at the destination.
+
+## Run it on the Durable Object engine
+
+Provide the engine to the handler and keep it available to callers with `Layer.provideMerge`. The object host registers the workflow's class before the application launches DBOS.
+
+```typescript title="src/index.ts"
+import * as Dbos from "@alchemy.run/dbos";
+import { DBOS } from "@dbos-inc/dbos-sdk";
+import * as Workflows from "alchemy/Workflows";
+import * as Config from "effect/Config";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import { Order, OrderLive } from "./workflows.ts";
+
+const Live = OrderLive.pipe(
+  Layer.provideMerge(Dbos.layerDurableObjectEngine()),
+  Layer.provide(Dbos.layerObjectHost("Orders")),
+);
+```
+
+## Start a run
+
+Set `DATABASE_URL` as in the [counter example](/dbos#restart-the-process). Add this program to `src/index.ts`. It starts an order, prints the execution ID and waits for the result.
+
+```typescript title="src/index.ts"
+const main = Effect.gen(function* () {
+  const orders = yield* Workflows.RunWorkflow(Order);
+  const url = yield* Config.Redacted("DATABASE_URL");
+  yield* Effect.sync(() =>
+    DBOS.setConfig({
+      name: "orders",
+      applicationVersion: "orders-v1",
+      systemDatabaseUrl: Redacted.value(url),
+    }),
+  );
+  yield* Effect.acquireRelease(
+    Effect.promise(() => DBOS.launch()),
+    () => Effect.promise(() => DBOS.shutdown()),
+  );
+
+  const run = yield* orders.start({ id: "o-1" });
+  yield* Console.log(run.executionId);
+  yield* Console.log(yield* run.result);
+});
+
+await main.pipe(Effect.provide(Live), Effect.scoped, Effect.runPromise);
+```
+
+## Read a run
+
+For a long-running order, keep the execution ID and read the status later from any worker hosting the same workflow.
+
+```typescript
+const run = orders.get(executionId);
+const status = yield* run.status;
+```
+
+The status is `NotStarted`, `Running`, `Completed`, `Failed`, `Interrupted` or `Died`. A completed run carries its result.
+
+## Sleep durably
+
+Inside the handler, use `DurableClock` from `effect/workflow`. Set `inMemoryThreshold` to zero to persist even a short wait.
+
+```typescript
+yield* DurableClock.sleep({
+  name: "cool-off",
+  duration: "2 seconds",
+  inMemoryThreshold: 0,
+});
+```
+
+A worker must be running to pick up the wake-up. If all workers stop, the run can continue when one starts again.
+
+## Wait for a signal
+
+Declare a `DurableDeferred` beside the workflow and await it in the handler.
+
+```typescript
+import { DurableDeferred } from "effect/workflow";
+
+export const Approval = DurableDeferred.make("approval", { success: Schema.String });
+```
+
+```typescript
+const by = yield* DurableDeferred.await(Approval);
+```
+
+Another process can approve the order by its execution ID.
+
+```typescript
+yield* orders.get(executionId).signal(Approval, "sam");
+```
+
+## Undo a step when a later one fails
+
+Attach a compensation to a successful reservation. If the run later fails or you interrupt it with `run.interrupt`, the workflow releases the reservation. Compensations run in reverse order.
+
+```typescript
+yield* Activity.make({ name: "reserve", execute: reserve(id) }).pipe(
+  Order.withCompensation(() =>
+    Activity.make({ name: "release", execute: release(id) }),
+  ),
+);
+```
+
+## Use bindings in a step
+
+Resolve an object's namespace while the Layer builds, then call the object inside an activity. Here `Receipt` is a [Durable Object class](/dbos#declare-a-counter) whose `record` method stores the approver under a fixed key.
+
+```typescript
+export const OrderLive = Workflows.layer(
+  Order,
+  Effect.gen(function* () {
+    const receipts = yield* Receipt;
+    return Effect.fn(function* ({ id }) {
+      const by = yield* DurableDeferred.await(Approval);
+      yield* Activity.make({
+        name: "record-approval",
+        execute: receipts.getByName(id).record(by).pipe(Effect.orDie),
+      });
+      return `Order ${id} approved by ${by}`;
+    });
+  }),
+);
+```
+
+The [runnable example](https://github.com/alchemy-run/alchemy/tree/main/examples/dbos-effect-workflows) starts an order in one process, approves it in a second, and reads the completed run in a third.
