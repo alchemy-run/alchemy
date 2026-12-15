@@ -2521,6 +2521,7 @@ export default defineConfig({
               items: [
                 { label: "Cloning & pushing", link: "/git/clone-and-push" },
                 { label: "Repositories", link: "/git/repositories" },
+                { label: "Garbage collection", link: "/git/garbage-collection" },
                 { label: "Pull requests", link: "/git/pull-requests" },
                 {
                   label: "GitHub API compatibility",
