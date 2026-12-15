@@ -87,6 +87,7 @@ export const devCommand = Command.make(
       // stack graph itself. Under Node it reloads the graph in-process; under
       // Bun (which cannot evict evaluated modules) it tears down and exits
       // with DEV_RELOAD_EXIT_CODE, and this supervisor starts a fresh child.
+      // Node exits the same way once earlier generations fill its heap.
       let command: [string, ...string[]];
       const entry = fileURLToPath(import.meta.resolve("alchemy/bin/exec.js"));
       if (typeof globalThis.Bun !== "undefined") {
