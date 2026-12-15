@@ -98,10 +98,16 @@ const devGenerations = (options: {
       Effect.forkScoped,
     );
     const output = () => chunks.join("");
-    /** The pid of the process that evaluated the stack at `version`. */
+    /**
+     * The pid of the process that ran the stack at `version`, once that run
+     * has finished: the watcher only watches a generation's files after its
+     * import, so a save made any earlier is missed.
+     */
     const generation = (version: number) =>
       Effect.sync(() =>
-        output().match(new RegExp(`GENERATION pid=(\\d+) version=${version}\\b`)),
+        output().match(
+          new RegExp(`GENERATION pid=(\\d+) version=${version}\\b[^]*\\{ version: ${version} \\}`),
+        ),
       ).pipe(
         Effect.repeat({
           schedule: Schedule.spaced(Duration.millis(200)),
@@ -110,7 +116,7 @@ const devGenerations = (options: {
         }),
         Effect.flatMap((match) =>
           match === null
-            ? Effect.fail(new Error(`version ${version} never loaded:\n${output()}`))
+            ? Effect.fail(new Error(`version ${version} never ran:\n${output()}`))
             : Effect.succeed(Number(match[1])),
         ),
       );
