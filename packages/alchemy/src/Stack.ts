@@ -312,8 +312,10 @@ const startedEarly = (state: Layer.Layer<State, never, StackServices>) =>
   state.pipe(
     Layer.flatMap((context) =>
       Layer.effectContext(
-        Effect.forkScoped(Context.get(context, State)).pipe(
-          Effect.map((fiber) => Context.add(context, State, Fiber.join(fiber))),
+        context.pipe(
+          Context.get(State),
+          Effect.forkScoped,
+          Effect.map((fiber) => context.pipe(Context.add(State, Fiber.join(fiber)))),
         ),
       ),
     ),
