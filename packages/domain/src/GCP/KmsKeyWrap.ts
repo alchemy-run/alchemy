@@ -2,14 +2,14 @@ import type { CryptoKey } from "@alchemy.run/gcp/KMS/CryptoKey";
 import { Decrypt } from "@alchemy.run/gcp/KMS/Decrypt";
 import { Encrypt } from "@alchemy.run/gcp/KMS/Encrypt";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import {
   type IntermediateKeyOptions,
   intermediateKeyWrap,
   isIntermediate,
   KeyWrap,
-  newKey,
+  VaultCrypto,
   type WrappedKey,
 } from "../KeyWrap.ts";
 import { VaultError } from "../VaultError.ts";
@@ -104,9 +104,9 @@ export const KmsKeyWrap = <E = never, R = never>(
   key: CryptoKey | Effect.Effect<CryptoKey, E, R>,
   options: KmsKeyWrapOptions = {},
 ): Layer.Layer<KeyWrap, E, R | Encrypt | Decrypt> =>
-  Layer.effect(
-    KeyWrap,
+  KeyWrap.layer(
     Effect.gen(function* () {
+      const { newKey } = yield* VaultCrypto;
       const root = Effect.isEffect(key) ? yield* key : key;
       const encrypt = yield* Encrypt(root);
       const decrypt = yield* Decrypt(root);
@@ -165,7 +165,7 @@ export const KmsKeyWrap = <E = never, R = never>(
           return yield* unwrapKey(subject, wrapped.slice(KMS.length), subject);
         }),
       };
-      const intermediate: Calls = intermediateKeyWrap({
+      const intermediate: Calls = yield* intermediateKeyWrap({
         // With the option off, an intermediate key is only ever read: keep none.
         keep: options.intermediateKey?.keep ?? 0,
         // Base64 with no `.`: it is a field of what is stored.

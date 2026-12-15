@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudrun from "@distilled.cloud/gcp/run_v2";
 import * as storage from "@distilled.cloud/gcp/storage_v1";
+import * as Drift from "alchemy/Drift";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
@@ -223,6 +224,13 @@ test.provider(
         object: MOUNTED_OBJECT,
       });
       expect(mounted.size).toEqual(String("staged in memory".length));
+
+      // Running the job updates executionCount and latestCreatedExecution on
+      // Cloud Run, which must not report the job as drifted.
+      const drift = yield* Drift.detect({ name: stack.name, stage: stack.stage }).pipe(
+        Effect.provide(stack.state),
+      );
+      expect(drift.resources.MarkerJob?.action).toEqual("unchanged");
 
       yield* stack.destroy();
       const gone = yield* waitUntilGone(out.name);
