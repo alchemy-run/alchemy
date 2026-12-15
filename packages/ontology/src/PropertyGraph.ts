@@ -22,7 +22,13 @@ import {
   type NamedClass,
   type NamedProperty,
 } from "./Expression.ts";
-import { NotListable, ofTerms, type Store as OntologyStore, StoreError } from "./Store.ts";
+import {
+  type Change,
+  NotListable,
+  ofTerms,
+  type Store as OntologyStore,
+  StoreError,
+} from "./Store.ts";
 import type { Ontology, StoreKey } from "./Vocabulary.ts";
 
 /** One row of a query's result: what its `RETURN` names, by name. */
@@ -124,8 +130,120 @@ export const Store = <Name extends string>(
             )
           : Effect.succeed(property);
 
+      /** The node of an individual, made if it is missing. `id` is where a statement has its id. */
+      const nodeOf = (as: string, expression: ClassExpression, id: string) =>
+        `MERGE (${as}:${Individual} {id: ${id}}) SET ${as}${labelOf(expression) || `:${Individual}`}`;
       const node = (as: string, expression: ClassExpression, id: string) =>
-        `MERGE (${as}:${Individual} {id: $${id}}) SET ${as}${labelOf(expression) || `:${Individual}`}`;
+        nodeOf(as, expression, `$${id}`);
+
+      /**
+       * Many writes, as one statement for each run of the same kind of write
+       * to the same term. Writes to different terms touch different parts of
+       * a node, so each term's are made together, in the order given.
+       */
+      const apply = Effect.fn(function* (changes: ReadonlyArray<Change>) {
+        interface Run {
+          readonly kind: string;
+          readonly statement: string;
+          /** For a functional property, the row that stands for a subject: a later value replaces it. */
+          readonly bySubject?: Map<unknown, number>;
+          readonly rows: Array<Record<string, unknown> | undefined>;
+        }
+        const terms = new Map<string, Array<Run>>();
+        const into = (
+          term: string,
+          kind: string,
+          statement: () => string,
+          single: boolean,
+        ): Run => {
+          let runs = terms.get(term);
+          if (runs === undefined) terms.set(term, (runs = []));
+          let last = runs[runs.length - 1];
+          if (last === undefined || last.kind !== kind) {
+            last = {
+              kind,
+              statement: statement(),
+              rows: [],
+              ...(single ? { bySubject: new Map<unknown, number>() } : {}),
+            };
+            runs.push(last);
+          }
+          return last;
+        };
+        for (const change of changes) {
+          if (change._tag === "Declare" || change._tag === "Undeclare") {
+            const cls = change.class;
+            const id = yield* checked(`an individual of ${cls.name}`, change.individual);
+            const isSaid = change._tag === "Declare";
+            into(
+              `class ${cls.name}`,
+              change._tag,
+              () =>
+                isSaid
+                  ? `UNWIND $rows AS row ${nodeOf("n", cls, "row.id")}, n.${declaredAs(cls.name)} = true`
+                  : `UNWIND $rows AS row MATCH (n:${Individual} {id: row.id}) REMOVE n.${declaredAs(cls.name)}`,
+              false,
+            ).rows.push({ id });
+            continue;
+          }
+          const property = yield* kept(said(change.property));
+          const edge = named(property.name);
+          const subject = yield* checked(`a subject of ${property.name}`, change.subject);
+          const functional = property.characteristics.includes("Functional");
+          const data = isDataProperty(property);
+          if (change._tag === "Assert") {
+            const value = yield* checked(`a value of ${property.name}`, change.value);
+            const from = nodeOf("s", property.domain, "row.subject");
+            const run = into(
+              `property ${property.name}`,
+              "Assert",
+              () =>
+                !data
+                  ? `UNWIND $rows AS row ${from} ${nodeOf("o", property.range, "row.value")} MERGE (s)-[:${edge}]->(o)` +
+                    (functional
+                      ? ` WITH s, row MATCH (s)-[r:${edge}]->(x) WHERE x.id <> row.value DELETE r`
+                      : "")
+                  : functional
+                    ? `UNWIND $rows AS row ${from}, s.${edge} = row.value`
+                    : `UNWIND $rows AS row ${from} MERGE (v:${Literal} {value: row.value}) MERGE (s)-[:${edge}]->(v)`,
+              functional,
+            );
+            // A statement may make every row's value before it takes any other back:
+            // a subject given two values in it would be left with neither.
+            const before = run.bySubject?.get(subject);
+            if (before !== undefined) run.rows[before] = undefined;
+            run.bySubject?.set(subject, run.rows.length);
+            run.rows.push({ subject, value });
+            continue;
+          }
+          const only = change.value !== undefined;
+          const row = {
+            subject,
+            ...(only ? { value: yield* checked(`a value of ${property.name}`, change.value) } : {}),
+          };
+          into(
+            `property ${property.name}`,
+            `Retract ${only}`,
+            () =>
+              data && functional
+                ? `UNWIND $rows AS row MATCH (s:${Individual} {id: row.subject})${only ? ` WHERE s.${edge} = row.value` : ""} REMOVE s.${edge}`
+                : `UNWIND $rows AS row MATCH (s:${Individual} {id: row.subject})-[r:${edge}]->(o)${only ? ` WHERE o.${data ? "value" : "id"} = row.value` : ""} DELETE r` +
+                  // A value's node is kept only while something still has the value.
+                  (data
+                    ? ` WITH DISTINCT o OPTIONAL MATCH (o)<-[held]-() WITH o, count(held) AS holders WHERE holders = 0 DELETE o`
+                    : ""),
+            false,
+          ).rows.push(row);
+        }
+        for (const runs of terms.values()) {
+          for (const { statement, rows } of runs) {
+            const made = rows.filter((row) => row !== undefined);
+            for (let from = 0; from < made.length; from += 1000) {
+              yield* run(statement, { rows: made.slice(from, from + 1000) });
+            }
+          }
+        }
+      });
 
       const facts = Effect.gen(function* () {
         const edges = yield* run(
@@ -172,6 +290,7 @@ export const Store = <Name extends string>(
         });
 
       return ofTerms({
+        apply,
         assert: Effect.fn(function* (given, subject, value) {
           const listed = said(given);
           const property = yield* kept(listed);
@@ -239,12 +358,23 @@ export const Store = <Name extends string>(
           }),
         has: (expression, individual) =>
           Effect.map(facts, (evaluation) => evaluation.has(expression, individual)),
+        // Each read loads the graph: what is asked together is answered from one load.
+        hasEach: (expressions, individual) =>
+          Effect.map(facts, (evaluation) =>
+            expressions.map((expression) => evaluation.has(expression, individual)),
+          ),
+        pairs: (property, subjects) =>
+          Effect.map(facts, (evaluation) =>
+            subjects.flatMap((subject) =>
+              evaluation.values(property, subject).map((value) => [subject, value] as const),
+            ),
+          ),
         values: (property, subject) =>
           Effect.map(facts, (evaluation) => evaluation.values(property, subject)),
         subjects: (property, value) =>
           Effect.map(facts, (evaluation) => evaluation.subjects(property, value)),
         violations: Effect.map(facts, (evaluation) => evaluation.violations()),
-      } satisfies Omit<OntologyStore, "apply">);
+      } satisfies OntologyStore);
     }),
   );
 
