@@ -300,7 +300,7 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
         Effect.map(({ exports }) => (exports as Record<string, unknown>).default),
       ),
       // The loopback is this Worker's own bundle.
-      { protocol: "envelope" },
+      { protocol: "envelope", service: self.LogicalId },
     );
   }
   // Worker classes and regular Effects are both yieldable here.
@@ -328,5 +328,6 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
   // which reads the protocol envelope; any other Worker may be plain JS.
   return makeRpcStub<Shape>(stubEff, {
     protocol: typeof workerEff === "function" ? "envelope" : "direct",
+    service: worker.LogicalId,
   });
 });

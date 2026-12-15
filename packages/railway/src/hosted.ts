@@ -58,7 +58,9 @@ export const createRailwayFunctionRuntimeContext =
       serve: ((handler, options) =>
         Effect.sync(() => {
           if (!globalThis.__ALCHEMY_RUNTIME__) return;
-          const run = safeHttpEffect((globalThis as any).__R?.(options?.shape, handler) ?? handler);
+          const run = safeHttpEffect(
+            (globalThis as any).__R?.(options?.shape, handler, id) ?? handler,
+          );
           (
             globalThis as typeof globalThis & {
               __aFF?: (request: Request) => Promise<Response>;

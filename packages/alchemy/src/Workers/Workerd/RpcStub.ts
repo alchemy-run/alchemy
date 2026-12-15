@@ -11,6 +11,7 @@ import {
   RpcCallError,
   type RpcErrorClass,
   type RpcRequest,
+  withRpcClientSpan,
 } from "../../Rpc.ts";
 import { isYieldableEffect } from "../../Util/effect.ts";
 import { fromCloudflareFetcher } from "./Fetcher.ts";
@@ -53,6 +54,13 @@ export interface RpcStubOptions {
    * cluster that stopped): the call is tried again, on a renewed stub.
    */
   readonly stale?: ((cause: unknown) => boolean) | undefined;
+  /**
+   * The service the callee's methods belong to (a Durable Object's class, a
+   * Worker's logical id): each call runs in a client span named
+   * `<service>/<method>`, or `<method>` without it. The span never carries
+   * the method's wire name.
+   */
+  readonly service?: string | undefined;
 }
 
 /**
@@ -152,7 +160,7 @@ export const makeRpcStub = <Shape>(stubSource: unknown, options?: RpcStubOptions
                     ),
                   )
             ).pipe(Effect.flatMap((value) => decodeRpcResult(value, revive)));
-          }),
+          }).pipe(withRpcClientSpan({ service: options?.service, method: String(prop) })),
         );
     },
   }) as Shape;

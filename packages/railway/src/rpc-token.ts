@@ -73,6 +73,22 @@ export const withCallerSpan =
     );
   };
 
+/**
+ * Run one call in a span named `<service>/<method>`, as
+ * `alchemy/Rpc.withRpcClientSpan` and `withRpcServerSpan` name it.
+ */
+export const withRpcSpan =
+  (kind: "client" | "server", service: string | undefined, method: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.withSpan(effect, service === undefined ? method : `${service}/${method}`, {
+      kind,
+      attributes: {
+        "rpc.system": "alchemy",
+        "rpc.method": method,
+        ...(service === undefined ? {} : { "rpc.service": service }),
+      },
+    });
+
 export const RPC_TOKEN_ATTR = "rpcToken";
 
 const envKey = (logicalId: string, suffix: string) =>

@@ -226,13 +226,31 @@ const invoke = yield* AWS.Lambda.InvokeFunction(Resize);
 yield* counters.getByName("a").increment().pipe(Effect.withSpan("count"));
 ```
 
+Every call to a method is two spans named after the service and method,
+following OpenTelemetry's RPC conventions: a client span on the caller and a
+server span on the callee, its child. The callee's own spans nest under the
+server span:
+
+```
+count
+└─ Counter/increment        kind: client   rpc.system: alchemy
+   └─ Counter/increment     kind: server   rpc.service: Counter, rpc.method: increment
+      └─ the method's own spans
+```
+
+The service is a Durable Object's class, or a Worker's or service's logical
+id. A call whose callee has none, such as a sandbox created at run time, is
+named for the method alone. A Lambda Invoke runs the whole function rather
+than a method, so it has no method spans: the function's spans nest directly
+under the span that made the Invoke.
+
 Each call carries the caller's `traceparent` beside its arguments, never
 in them. Over HTTP it travels as an `x-alchemy-meta-traceparent` header,
 so a proxy that rewrites `traceparent` (Modal's ingress does) doesn't
 break the chain. On Cloudflare's native RPC it travels through a
-reserved method, `~alchemy/rpc/<method>`, and Cloudflare's own logs and
-traces still name your method. Lambda reads it from the synchronous
-Invoke's client context.
+reserved method, `~alchemy/rpc/<method>`. Cloudflare's own logs and
+traces show that name, with your method at the end; Alchemy's spans never
+carry it. Lambda reads it from the synchronous Invoke's client context.
 
 A few calls still start a new trace on the callee:
 

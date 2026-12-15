@@ -662,34 +662,47 @@ const rpcResponse = (result: unknown): HttpServerResponse.HttpServerResponse => 
  * {@link decodeRpcResult} to fail with. A defect is left to the caller.
  *
  * With `cbor`, the answer is CBOR, for a caller that called in CBOR. With
- * `parent`, the method runs as a child of the caller's span.
+ * `parent`, the method runs as a child of the caller's span. With `span`, it
+ * runs in a server span named for the method.
  */
 export const answerRpc = (
   invoked: unknown,
   options?: {
     readonly cbor?: boolean;
     readonly parent?: Option.Option<RpcParent>;
+    readonly span?: RpcSpanTarget;
   },
 ): Effect.Effect<HttpServerResponse.HttpServerResponse> => {
   const respond = options?.cbor ? cborResponse : rpcResponse;
   const parent = options?.parent ?? Option.none();
   const parented = (value: unknown) =>
     Stream.isStream(value) ? value.pipe(withRpcParentStream(parent)) : value;
+  const spanned = options?.span === undefined ? undefined : withRpcServerSpan(options.span);
   // A *genuine* `Stream` (not an Effect) is encoded directly. A nested-RPC
   // value built by {@link asEffectOrStream} is BOTH an Effect and a Stream —
   // it MUST be run as an effect (below), otherwise a forwarded value method
   // (e.g. a DO method returning `container.readObject(key)`) would be
   // mis-served as a stream envelope and decoded by the caller as a `Stream`
   // instead of the value.
-  if (isStreamOnly(invoked)) return Effect.sync(() => respond(parented(invoked)));
+  if (isStreamOnly(invoked)) {
+    return spanned === undefined
+      ? Effect.sync(() => respond(parented(invoked)))
+      : Effect.succeed(invoked).pipe(
+          spanned,
+          Effect.map((value) => respond(parented(value))),
+          withRpcParent(parent),
+        );
+  }
   // The resolved value may itself be a `Stream` (a forwarded nested
   // *streaming* RPC), or hold one: {@link rpcResponse} encodes each.
   return Effect.match(
     // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- a method's result, whose services the surrounding runtime provides
-    (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
-      unknown,
-      unknown
-    >,
+    (
+      (Effect.isEffect(invoked) ? invoked : Effect.succeed(invoked)) as Effect.Effect<
+        unknown,
+        unknown
+      >
+    ).pipe((effect) => (spanned === undefined ? effect : spanned(effect))),
     {
       onSuccess: (value) => respond(parented(value)),
       onFailure: (error) => {
@@ -1243,6 +1256,62 @@ export const withRpcParentStream =
   };
 
 /**
+ * What a call's spans are named after: the method, and the service it belongs
+ * to when the call site knows it (a Durable Object's class, a Worker or
+ * service's logical id). The wire name of a method (`~alchemy/rpc/<method>`)
+ * never appears in a span.
+ */
+export interface RpcSpanTarget {
+  readonly service?: string | undefined;
+  readonly method: string;
+}
+
+/** A call's span name, after OpenTelemetry's RPC conventions: `Service/method`. */
+export const rpcSpanName = (target: RpcSpanTarget): string =>
+  target.service === undefined ? target.method : `${target.service}/${target.method}`;
+
+const rpcSpanOptions = (target: RpcSpanTarget, kind: "client" | "server") => ({
+  kind,
+  attributes: {
+    "rpc.system": "alchemy",
+    "rpc.method": target.method,
+    ...(target.service === undefined ? {} : { "rpc.service": target.service }),
+  },
+});
+
+/**
+ * Run a call, made by this caller, in a client span named for the method. Read
+ * the call's metadata ({@link currentRpcMeta}) inside it, so the callee's
+ * server span is the client span's child.
+ */
+export const withRpcClientSpan =
+  (target: RpcSpanTarget) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.withSpan(effect, rpcSpanName(target), rpcSpanOptions(target, "client"));
+
+/**
+ * Run a call's method, on the callee, in a server span named for the method.
+ * A stream the method returns runs after the span ends, so its spans are
+ * parented by the server span explicitly.
+ */
+export const withRpcServerSpan =
+  (target: RpcSpanTarget) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.withSpan(
+      Effect.flatMap(effect, (value) =>
+        Stream.isStream(value) && !Effect.isEffect(value)
+          ? Effect.map(Effect.currentParentSpan.pipe(Effect.option), (span) =>
+              Option.isNone(span)
+                ? value
+                : (value.pipe(Stream.provideService(Tracer.ParentSpan, span.value)) as A),
+            )
+          : Effect.succeed(value),
+      ),
+      rpcSpanName(target),
+      rpcSpanOptions(target, "server"),
+    );
+
+/**
  * Validate a native-RPC {@link RpcRequest} envelope: its version must be one
  * this callee speaks.
  */
@@ -1556,6 +1625,9 @@ export const rpcMethodOf = (request: { readonly url: string }): string | undefin
  * The first call sends JSON. Once a response advertises CBOR
  * ({@link RPC_ACCEPT_HEADER}), later calls through this stub send CBOR, with
  * no extra request to find out.
+ *
+ * Each call runs in a client span named `<service>/<method>` (see
+ * {@link withRpcClientSpan}), or `<method>` without a `service`.
  */
 export const makeFetchRpcStub = <Shape>(options: {
   readonly fetch: (
@@ -1564,6 +1636,8 @@ export const makeFetchRpcStub = <Shape>(options: {
   readonly baseUrl?: string;
   /** Own properties that take precedence over remote-method dispatch. */
   readonly base?: Record<string, unknown>;
+  /** The service the callee's methods belong to, named in each call's span. */
+  readonly service?: string | undefined;
 }): Shape => {
   const baseUrl = options.baseUrl ?? "http://alchemy-rpc";
   const target: Record<string, unknown> = options.base ?? {};
@@ -1608,7 +1682,7 @@ export const makeFetchRpcStub = <Shape>(options: {
               Effect.mapError((cause) => new RpcCallError({ method: prop, cause })),
             );
             return yield* decodeRpcResult(value);
-          }),
+          }).pipe(withRpcClientSpan({ service: options.service, method: prop })),
         );
     },
   }) as Shape;
@@ -1628,10 +1702,17 @@ const capabilityHeaders = {
  * the request's metadata, and the result is encoded in the request's encoding
  * as a value, an error envelope, or a streamed body. Every response
  * advertises the protocol version and the encodings this callee reads.
+ *
+ * Each method runs in a server span named `<service>/<method>` (see
+ * {@link withRpcServerSpan}), or `<method>` without a `service`.
  */
 export const serveRpc = <Req = never>(
   shape: Record<string, unknown>,
   fallback: HttpEffect<Req>,
+  options?: {
+    /** The service these methods belong to, named in each call's span. */
+    readonly service?: string | undefined;
+  },
 ): HttpEffect<Req> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;
@@ -1640,7 +1721,7 @@ export const serveRpc = <Req = never>(
       return yield* fallback;
     }
 
-    return yield* answerRpcCall(request, name, shape).pipe(
+    return yield* answerRpcCall(request, name, shape, options?.service).pipe(
       Effect.map(HttpServerResponse.setHeaders(capabilityHeaders)),
     );
   });
@@ -1649,6 +1730,7 @@ const answerRpcCall = Effect.fn(function* (
   request: HttpServerRequest,
   name: string,
   shape: Record<string, unknown>,
+  service: string | undefined,
 ) {
   const headers = request.headers as Readonly<Record<string, string | undefined>>;
   const version = headers[RPC_PROTOCOL_HEADER];
@@ -1683,5 +1765,6 @@ const answerRpcCall = Effect.fn(function* (
   return yield* answerRpc((method as (...a: unknown[]) => unknown)(...args), {
     cbor: isCbor(headers["content-type"]),
     parent: rpcParentFrom(rpcMetaFromHeaders(headers), headers.traceparent),
+    span: { service, method: name },
   });
 });

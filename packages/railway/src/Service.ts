@@ -341,7 +341,7 @@ const createServiceRuntimeContext = (id: string): ServiceRuntimeContext => {
         (options?.shape === undefined
           ? handler
           : // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- the RPC server provides the request service at call time
-            serveRailwayRpc(options.shape, handler as HttpEffect)) as typeof handler,
+            serveRailwayRpc(options.shape, handler as HttpEffect, id)) as typeof handler,
         options,
       )) as ServiceRuntimeContext["serve"],
   });

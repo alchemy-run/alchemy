@@ -99,6 +99,9 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
     },
     options.buildOptions,
   );
+  // The Worker's logical id, which callers name its methods' spans after.
+  const service: string | undefined =
+    typeof options.entrypoint?.LogicalId === "string" ? options.entrypoint.LogicalId : undefined;
 
   class WorkerBridge extends Base {
     constructor(
@@ -127,10 +130,10 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
           (built) =>
             [
               Option.match(parent, {
-                onNone: () => dispatchRpcMethod(built.shape(), method, envelope.args),
+                onNone: () => dispatchRpcMethod(built.shape(), method, envelope.args, service),
                 onSome: (span) =>
                   Effect.withParentSpan(
-                    dispatchRpcMethod(built.shape(), method, envelope.args),
+                    dispatchRpcMethod(built.shape(), method, envelope.args, service),
                     span,
                   ),
               }),
@@ -146,7 +149,8 @@ export const makeWorkerBridge = <Runtime extends WorkerRuntimeContextLike>(
           if (typeof prop !== "string" || prop in target) return (target as any)[prop];
           return (...args: unknown[]) =>
             target.event(
-              (built) => [dispatchRpcMethod(built.shape(), prop, args), Context.empty()] as const,
+              (built) =>
+                [dispatchRpcMethod(built.shape(), prop, args, service), Context.empty()] as const,
               handleRpcExit,
             );
         },

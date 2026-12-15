@@ -226,6 +226,7 @@ export const InvokeServiceHttp: Layer.Layer<InvokeService, never, HttpClient.Htt
         }
         return makeFetchRpcStub<InvokeServiceClient>({
           baseUrl: "",
+          service: service.LogicalId,
           fetch: (request) =>
             httpClient.execute(request) as Effect.Effect<
               HttpClientResponse.HttpClientResponse,

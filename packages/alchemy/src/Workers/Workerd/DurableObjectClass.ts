@@ -142,7 +142,7 @@ export const makeDurableObjectClass = <
         // Worker's own classes, or an Effect Worker this stack deploys. Any
         // other host may be plain JS, so its calls carry only the caller's
         // arguments.
-        const stubOptions = { errors, protocol };
+        const stubOptions = { errors, protocol, service: className };
         const wrap = (ns: cf.DurableObjectNamespace | undefined): any => ({
           // `kind` + `scriptName`/`transferredFrom` let a namespace passed in
           // a Worker's `env` bind as the `durable_object_namespace` it is.

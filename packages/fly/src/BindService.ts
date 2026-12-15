@@ -260,6 +260,7 @@ export const bindService = <Shape, Req = never>(
     return makeFetchRpcStub<ServiceClient<Shape>>({
       fetch: send,
       base: { fetch: send },
+      service: logicalIdOf(target) || undefined,
     });
   });
 

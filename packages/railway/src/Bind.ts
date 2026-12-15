@@ -16,6 +16,7 @@ import {
   RPC_TOKEN_HEADER,
   RPC_TRACEPARENT_HEADER,
   rpcEnvKeys,
+  withRpcSpan,
 } from "./rpc-token.ts";
 
 export class RpcCallError extends Data.TaggedError("Railway.RpcCallError")<{
@@ -61,8 +62,13 @@ const logicalIdOf = (target: unknown): string => {
   return "";
 };
 
-const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: string }): Shape => {
-  const { baseUrl, token } = options;
+const makeStub = <Shape>(options: {
+  readonly baseUrl: string;
+  readonly token: string;
+  /** The target's logical id, which each call's client span is named after. */
+  readonly service: string | undefined;
+}): Shape => {
+  const { baseUrl, token, service } = options;
   return new Proxy(
     {},
     {
@@ -110,7 +116,7 @@ const makeStub = <Shape>(options: { readonly baseUrl: string; readonly token: st
               return yield* Effect.fail((value as { error: unknown }).error);
             }
             return value;
-          });
+          }).pipe(withRpcSpan("client", service, prop));
       },
     },
   ) as Shape;
@@ -144,7 +150,7 @@ const bindRpc = <Shape, Req = never>(
         ? `http://${hostName}:${port.length > 0 ? port : String(DEFAULT_RPC_PORT)}`
         : "";
 
-    return makeStub<Shape>({ baseUrl, token });
+    return makeStub<Shape>({ baseUrl, token, service: logicalIdOf(targetEff) || undefined });
   });
 
 /**

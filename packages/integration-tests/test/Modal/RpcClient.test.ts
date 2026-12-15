@@ -2,13 +2,14 @@ import { decodeCbor, encodeCbor } from "@alchemy.run/modal/Cbor";
 import { makeRpcClient, type InvokeOps } from "@alchemy.run/modal/InvokeFunctionHttp";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
+import * as Tracer from "effect/Tracer";
 
 /**
  * Modal's function-call API answering as a deployed `greet` method does: it
  * decodes the call's `[args, kwargs]` and either returns `hello <name>` or
  * fails the way the entrypoint does when it refuses a keyword argument.
  */
-const modal = (entrypoint: { readonly readsMeta: boolean }) => {
+const modal = (entrypoint: { readonly readsMeta: boolean; readonly service?: string }) => {
   const calls: Array<{ args: unknown[]; kwargs: Record<string, unknown> }> = [];
   let pending: { args: unknown[]; kwargs: Record<string, unknown> } | undefined;
   const ops = {
@@ -46,6 +47,7 @@ const modal = (entrypoint: { readonly readsMeta: boolean }) => {
     ops,
     Effect.succeed(["greet"]),
     Effect.succeed(undefined),
+    entrypoint.service,
   ) as { greet: (name: string) => Effect.Effect<string, unknown> };
   return { calls, client };
 };
@@ -77,11 +79,38 @@ describe(
       }),
     );
 
-    it.effect("sends no trace context outside a span", () =>
+    it.effect("runs each call in a client span named Function/method, which the call names", () =>
       Effect.gen(function* () {
-        const { calls, client } = modal({ readsMeta: false });
+        const spans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const { calls, client } = modal({ readsMeta: true, service: "Embed" });
+        yield* client.greet("world").pipe(Effect.withSpan("caller"), Effect.withTracer(tracer));
+        const span = spans.find((s) => s.name === "Embed/greet")!;
+        expect(span.kind).toBe("client");
+        expect(Object.fromEntries(span.attributes)).toEqual({
+          "rpc.system": "alchemy",
+          "rpc.service": "Embed",
+          "rpc.method": "greet",
+        });
+        expect(calls[0]!.kwargs.__alchemy_rpc_meta__).toEqual({
+          traceparent: `00-${span.traceId}-${span.spanId}-01`,
+        });
+      }),
+    );
+
+    it.effect("starts a trace at the call's client span outside any span", () =>
+      Effect.gen(function* () {
+        const { calls, client } = modal({ readsMeta: true });
         expect(yield* client.greet("world")).toBe("hello world");
-        expect(calls.map((call) => call.kwargs)).toEqual([{}]);
+        expect(calls.map((call) => call.kwargs)).toEqual([
+          { __alchemy_rpc_meta__: { traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-/) } },
+        ]);
       }),
     );
   },

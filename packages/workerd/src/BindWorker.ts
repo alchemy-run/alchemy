@@ -61,6 +61,7 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
     // a loopback to this Worker's default entrypoint.
     return makeRpcStub<Shape>(
       workerdModule.pipe(Effect.map(({ exports }) => (exports as Record<string, unknown>).default)),
+      { service: self.LogicalId },
     );
   }
   // Worker classes and regular Effects are both yieldable here.
@@ -76,5 +77,5 @@ export const bindWorker = Effect.fn(function* <Shape, Req = never>(
   const stub = WorkerEnvironment.pipe(
     Effect.map((env) => (env as Record<string, unknown>)[worker.LogicalId]),
   );
-  return makeRpcStub<Shape>(stub);
+  return makeRpcStub<Shape>(stub, { service: worker.LogicalId });
 });

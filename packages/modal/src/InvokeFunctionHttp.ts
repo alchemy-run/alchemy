@@ -5,6 +5,7 @@ import {
   decodeRpcResponseStream,
   decodeRpcResult,
   RpcCallError,
+  withRpcClientSpan,
 } from "alchemy/Rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -227,6 +228,8 @@ export const makeRpcClient = (
   ops: InvokeOps,
   methods: Effect.Effect<ReadonlyArray<string> | undefined>,
   key: Effect.Effect<string | undefined>,
+  /** The Function's logical id, which each call's client span is named after. */
+  service?: string,
 ): Record<string, unknown> => {
   const client = makeFunctionClient(resolved, ops);
   const callMethod = (name: string, args: ReadonlyArray<unknown>) =>
@@ -267,6 +270,7 @@ export const makeRpcClient = (
           : // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- RPC stub: the wire result is untyped; the stub's declared method types carry the program's errors
             decodeRpcResult(value),
       ),
+      withRpcClientSpan({ service, method: name }),
     );
   return new Proxy(
     {},
@@ -320,6 +324,7 @@ export const InvokeFunctionHttp = Layer.effect(
       make: Effect.fn(function* (resolved, ops, target: FunctionTarget) {
         if (isFunctionRef(target)) return makeFunctionClient(resolved, ops);
         // This host's key for the Function's RPC methods (minted at deploy).
+        const { LogicalId } = target as unknown as { readonly LogicalId: string };
         const key = yield* caller(target as unknown as { readonly LogicalId: string });
         // The program's methods, recorded at deploy (an attribute of the Function).
         const methods = yield* (
@@ -328,7 +333,7 @@ export const InvokeFunctionHttp = Layer.effect(
           }
         ).methods;
         // Typed by `InvokeFunction`'s call signatures from the target's program.
-        return makeRpcClient(resolved, ops, methods, key) as unknown as FunctionClient;
+        return makeRpcClient(resolved, ops, methods, key, LogicalId) as unknown as FunctionClient;
       }),
     });
   }),

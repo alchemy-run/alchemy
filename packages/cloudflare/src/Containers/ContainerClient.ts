@@ -593,6 +593,7 @@ export const makeContainerHandle = Effect.fnUntraced(function* <R>(
   );
   const rpcPort = client.getTcpPort(3000);
   return makeFetchRpcStub<ContainerClient>({
+    service: id,
     // RPC methods only run inside the Durable Object, where RuntimeContext is
     // always present; the stub's fetch type cannot carry it.
     fetch: (request) => {

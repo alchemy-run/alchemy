@@ -73,6 +73,7 @@ export const layerObjectHost = (): Layer.Layer<ObjectHost, never, Worker> =>
             ? ({
                 getByName: (key: string) =>
                   makeRpcStub(namespace.getByName(key), {
+                    service: name,
                     renew: () => namespace.getByName(key),
                   }),
               } as Namespace)

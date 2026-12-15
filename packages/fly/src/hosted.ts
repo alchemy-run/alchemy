@@ -55,7 +55,7 @@ export const createFlyHostRuntimeContext =
       const methods = rpcMethodsOf(shape);
       // `safeHttpEffect` also resolves a `fetch` given as an Effect that
       // builds the handler.
-      const wrapped = serveFlyRpc(methods, safeHttpEffect(handler));
+      const wrapped = serveFlyRpc(methods, safeHttpEffect(handler), id);
       const boots =
         shape === undefined || shape.fetch !== undefined || Object.keys(methods).length > 0;
       // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the Fly host provides FileSystem to every runner; HostRuntimeContext["serve"] can't name it

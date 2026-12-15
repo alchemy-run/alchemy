@@ -15,6 +15,7 @@ import {
   RPC_TOKEN_HEADER,
   RPC_TRACEPARENT_HEADER,
   withCallerSpan,
+  withRpcSpan,
 } from "./rpc-token.ts";
 
 const header = (headers: Record<string, string | undefined>, name: string): string =>
@@ -59,6 +60,8 @@ const unauthorized = HttpServerResponse.text("Unauthorized", { status: 401 });
 export const serveRailwayRpc = <Req = never>(
   shape: Record<string, unknown>,
   fallback: HttpEffect<Req>,
+  /** The Function's logical id, which its methods' spans are named after. */
+  service?: string,
 ): HttpEffect<Req> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;
@@ -128,6 +131,7 @@ export const serveRailwayRpc = <Req = never>(
     const result = yield* Effect.result(
       // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion, effecttsgo/any-unknown-in-error-context -- RPC methods are pre-provided service Effects of any shape
       (invoked as Effect.Effect<unknown, unknown>).pipe(
+        withRpcSpan("server", service, name),
         withCallerSpan(
           header(headers, RPC_TRACEPARENT_HEADER) || undefined,
           header(headers, "traceparent") || undefined,

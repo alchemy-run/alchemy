@@ -51,7 +51,7 @@ export const createModalRuntimeContext =
         const fallback = safeHttpEffect(handler);
         const callers = parseCallers(yield* base.get<unknown>(RPC_CALLERS_ENV));
         return yield* serveBase(
-          requireRpcCaller(callers, serveRpc(methods, fallback), fallback),
+          requireRpcCaller(callers, serveRpc(methods, fallback, { service: id }), fallback),
           options,
         );
       });

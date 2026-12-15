@@ -89,6 +89,7 @@ export const makeDurableObjectBridge =
         this.#state = state;
         this.#core = makeDurableObjectInstance({
           build,
+          service: className,
           initialize: () => initializeAlarmCallbacks(state),
           // This instance's part in a move: read by its storage, `waitUntil` and alarms.
           services: Context.add(adapter.services(state, env), MoveTracking, makeMoveTracker()),

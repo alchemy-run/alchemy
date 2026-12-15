@@ -22,7 +22,9 @@ export const makeMicrovmRuntimeContext = (id: string): ProcessContext => {
     options?: { shape?: Record<string, unknown> },
   ) =>
     Effect.sync(() => {
-      const finalHandler = options?.shape ? serveRpc(options.shape, handler) : handler;
+      const finalHandler = options?.shape
+        ? serveRpc(options.shape, handler, { service: id })
+        : handler;
       runners.push(
         Effect.gen(function* () {
           const httpServer = yield* Effect.serviceOption(HttpServer).pipe(

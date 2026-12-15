@@ -102,6 +102,8 @@ const unauthorized = HttpServerResponse.text("Unauthorized", { status: 401 });
 export const serveFlyRpc = <Req = never>(
   shape: Record<string, unknown>,
   fallback: HttpEffect<Req>,
+  /** The Service's logical id, which its methods' spans are named after. */
+  service?: string,
 ): HttpEffect<Req | FileSystem.FileSystem> =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest;
@@ -121,7 +123,7 @@ export const serveFlyRpc = <Req = never>(
     if (caller === undefined) return unauthorized;
     // Methods answer only the Apps of the Services that bind this one.
     if (isRpc && !env.callers.split(",").includes(caller)) return unauthorized;
-    return yield* serveRpc(shape, fallback);
+    return yield* serveRpc(shape, fallback, { service });
   });
 
 /** Methods on an impl shape that are served as RPC. */

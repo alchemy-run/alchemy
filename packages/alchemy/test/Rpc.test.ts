@@ -5,7 +5,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { safeHttpEffect } from "@/Http";
 import * as Rpc from "@/Rpc";
 
@@ -561,6 +563,12 @@ describe("Rpc protocol", { tags: ["unit", "local"] }, () => {
         traceId: span.traceId,
         spanId: span.spanId,
       })),
+    // The span the call's server span is a child of: the caller's.
+    caller: () =>
+      Effect.map(Effect.currentParentSpan, (server) => {
+        const caller = Option.getOrUndefined((server as Tracer.Span).parent);
+        return { traceId: caller?.traceId, spanId: caller?.spanId };
+      }),
     rows: (n: number) => Stream.range(1, n).pipe(Stream.map((i) => ({ i }))),
     blobs: () => Stream.fromIterable([new Uint8Array([1, 2]), new Uint8Array(70_000).fill(9)]),
   };
@@ -672,15 +680,16 @@ describe("Rpc protocol", { tags: ["unit", "local"] }, () => {
     ),
   );
 
-  it.effect("the callee runs the method as a child of the caller's span", () =>
+  it.effect("the callee runs the method in the caller's trace", () =>
     withRecordedRpc(methods, (stub, sent) =>
       Effect.gen(function* () {
         const caller = yield* Effect.currentSpan;
         const seen = (yield* stub.parent()) as { traceId: string; spanId: string };
-        expect(seen).toEqual({ traceId: caller.traceId, spanId: caller.spanId });
-        // The call's own header, which proxies leave alone.
-        expect(sent[0]!.headers.get("x-alchemy-meta-traceparent")).toBe(
-          `00-${caller.traceId}-${caller.spanId}-01`,
+        expect(seen.traceId).toBe(caller.traceId);
+        // The call's own header, which proxies leave alone, names the call's
+        // client span (see "Rpc spans").
+        expect(sent[0]!.headers.get("x-alchemy-meta-traceparent")).toMatch(
+          new RegExp(`^00-${caller.traceId}-[0-9a-f]{16}-01$`),
         );
       }).pipe(Effect.withSpan("caller")),
     ),
@@ -689,7 +698,7 @@ describe("Rpc protocol", { tags: ["unit", "local"] }, () => {
   it.effect("a proxy rewriting traceparent doesn't move the parent", () =>
     Effect.gen(function* () {
       const response = yield* rawCall(methods, {
-        path: "/__rpc__/parent",
+        path: "/__rpc__/caller",
         body: "[]",
         headers: {
           "content-type": "application/json",
@@ -708,7 +717,7 @@ describe("Rpc protocol", { tags: ["unit", "local"] }, () => {
   it.effect("a caller that predates the protocol is parented by its bare traceparent", () =>
     Effect.gen(function* () {
       const response = yield* rawCall(methods, {
-        path: "/__rpc__/parent",
+        path: "/__rpc__/caller",
         body: "[]",
         headers: {
           "content-type": "application/json",
@@ -803,5 +812,110 @@ describe("Rpc argument encoding", { tags: ["unit", "local"] }, () => {
         expect(error._tag).toBe("RpcDecodeError");
       }
     }),
+  );
+});
+
+/** A tracer that keeps every span it starts. */
+const recordingTracer = () => {
+  const spans: Tracer.NativeSpan[] = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      spans.push(span);
+      return span;
+    },
+  });
+  return { spans, tracer };
+};
+
+/** The caller and callee of one `serveRpc`, both recording into one tracer. */
+const withTracedRpc = <A, E>(
+  methods: Record<string, unknown>,
+  service: string | undefined,
+  use: (stub: any, spans: ReadonlyArray<Tracer.NativeSpan>) => Effect.Effect<A, E, any>,
+): Effect.Effect<A, E> => {
+  const { spans, tracer } = recordingTracer();
+  const webHandler = HttpEffect.toWebHandler(
+    safeHttpEffect(Rpc.serveRpc(methods, fallback, { service }).pipe(Effect.withTracer(tracer))),
+  );
+  const fetchImpl = ((url: any, init?: any) =>
+    webHandler(new Request(url, init))) as typeof globalThis.fetch;
+  return Effect.gen(function* () {
+    const client = yield* HttpClient.HttpClient;
+    const stub = Rpc.makeFetchRpcStub<any>({
+      fetch: (request) => client.execute(request),
+      baseUrl: "http://rpc",
+      service,
+    });
+    return yield* use(stub, spans);
+  }).pipe(
+    Effect.withTracer(tracer),
+    Effect.provide(FetchHttpClient.layer),
+    Effect.provideService(FetchHttpClient.Fetch, fetchImpl),
+  ) as Effect.Effect<A, E>;
+};
+
+const parentOf = (span: Tracer.NativeSpan) => Option.getOrUndefined(span.parent);
+const named = (spans: ReadonlyArray<Tracer.NativeSpan>, name: string) =>
+  spans.filter((span) => span.name === name);
+
+describe("Rpc spans", { tags: ["unit", "local"] }, () => {
+  const greeter = {
+    greet: (name: string) => Effect.succeed(`hello ${name}`).pipe(Effect.withSpan("work")),
+    // Each element is the span id the stream runs under.
+    parents: (n: number) =>
+      Stream.range(1, n).pipe(
+        Stream.mapEffect(() => Effect.map(Effect.currentParentSpan, (span) => span.spanId)),
+      ),
+  };
+
+  it.effect("a call is a client span and a server span named Service/method", () =>
+    withTracedRpc(greeter, "Greeter", (stub, spans) =>
+      Effect.gen(function* () {
+        expect(yield* stub.greet("sam").pipe(Effect.withSpan("caller"))).toBe("hello sam");
+        const [caller] = named(spans, "caller");
+        const calls = named(spans, "Greeter/greet");
+        const client = calls.find((span) => span.kind === "client")!;
+        const server = calls.find((span) => span.kind === "server")!;
+        expect(calls).toHaveLength(2);
+        expect(parentOf(client)?.spanId).toBe(caller!.spanId);
+        // The callee's span is the caller's client span's child, across the wire.
+        expect(parentOf(server)?.spanId).toBe(client.spanId);
+        expect(server.traceId).toBe(caller!.traceId);
+        expect(parentOf(named(spans, "work")[0]!)?.spanId).toBe(server.spanId);
+        for (const span of [client, server]) {
+          expect(Object.fromEntries(span.attributes)).toEqual({
+            "rpc.system": "alchemy",
+            "rpc.service": "Greeter",
+            "rpc.method": "greet",
+          });
+        }
+        expect(spans.some((span) => span.name.includes("~alchemy"))).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("a streamed result's spans are the server span's children", () =>
+    withTracedRpc(greeter, "Greeter", (stub, spans) =>
+      Effect.gen(function* () {
+        const parents = Array.from(yield* Stream.runCollect(stub.parents(2)));
+        const server = named(spans, "Greeter/parents").find((span) => span.kind === "server")!;
+        expect(parents).toEqual([server.spanId, server.spanId]);
+      }),
+    ),
+  );
+
+  it.effect("without a service, the spans are named for the method", () =>
+    withTracedRpc(greeter, undefined, (stub, spans) =>
+      Effect.gen(function* () {
+        yield* stub.greet("sam");
+        const calls = named(spans, "greet");
+        expect(calls.map((span) => span.kind).sort()).toEqual(["client", "server"]);
+        expect(Object.fromEntries(calls[0]!.attributes)).toEqual({
+          "rpc.system": "alchemy",
+          "rpc.method": "greet",
+        });
+      }),
+    ),
   );
 });

@@ -833,6 +833,7 @@ export const makeNamespace = (
     }
     const fetcher = fromNativeFetcher(gatewayFetcher({ ...target, name, key }));
     return makeFetchRpcStub<Record<string, unknown>>({
+      service: name,
       fetch: (request: HttpClientRequest.HttpClientRequest) =>
         // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- erases RuntimeContext, which the caller's runtime provides at call time
         fetcher.fetch(request) as Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>,

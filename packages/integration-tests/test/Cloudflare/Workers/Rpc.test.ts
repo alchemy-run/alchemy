@@ -26,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 
 class MyError extends Data.TaggedError("MyError")<{ readonly message: string }> {}
 
@@ -725,6 +726,46 @@ describe(
         expect(yield* stub.greet("world")).toBe("hello world");
         expect(calls).toEqual(["envelope:greet"]);
       }),
+    );
+
+    it.effect(
+      "runs each call in a client span named Service/method, which the envelope names",
+      () =>
+        Effect.gen(function* () {
+          const spans: Tracer.NativeSpan[] = [];
+          const tracer = Tracer.make({
+            span: (options) => {
+              const span = new Tracer.NativeSpan(options);
+              spans.push(span);
+              return span;
+            },
+          });
+          const sent: Array<{ meta: Record<string, string> }> = [];
+          const host = {
+            "~alchemy/rpc/greet": async (request: {
+              args: unknown[];
+              meta: Record<string, string>;
+            }) => {
+              sent.push(request);
+              return `hello ${request.args[0]}`;
+            },
+          };
+          const stub = makeRpcStub<{ greet: (name: string) => Effect.Effect<string> }>(host, {
+            protocol: "envelope",
+            service: "Greeter",
+          });
+
+          yield* stub.greet("world").pipe(Effect.withSpan("caller"), Effect.withTracer(tracer));
+          const client = spans.find((span) => span.name === "Greeter/greet")!;
+          expect(client.kind).toBe("client");
+          expect(Object.fromEntries(client.attributes)).toEqual({
+            "rpc.system": "alchemy",
+            "rpc.service": "Greeter",
+            "rpc.method": "greet",
+          });
+          expect(sent[0]!.meta.traceparent).toBe(`00-${client.traceId}-${client.spanId}-01`);
+          expect(spans.some((span) => span.name.includes("~alchemy"))).toBe(false);
+        }),
     );
 
     // A host on an older alchemy (mid-deploy, or the old side of a gradual
