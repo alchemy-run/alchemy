@@ -47,6 +47,9 @@ export const plugin: Plugin.Plugin = {
       "policyName",
       "sagaName",
       "viewName",
+      "projectionName",
+      "rewriteName",
+      "compactionName",
       "tag",
     ])
       if (typeof cls[key] === "string") return `${key} ${cls[key]}`;

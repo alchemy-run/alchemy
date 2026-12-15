@@ -1015,6 +1015,8 @@ export const rewriteReport = (
     const loader = yield* Engine.loader(options);
     loader.adopt(aggregate);
     loader.adopt(rewrite);
+    // Before any file is loaded: a class is paired with the caller's as its file loads.
+    for (const given of options.compactions ?? []) loader.adopt(given.compaction);
     const solver = yield* Smt.solver;
     const interpreter = yield* Engine.interpreter(loader);
     interpreter.current.feasible = Solve.feasible(solver);
@@ -1037,7 +1039,6 @@ export const rewriteReport = (
     );
     for (const given of options.compactions ?? []) {
       if (given.compaction.definition.of !== aggregate) continue;
-      loader.adopt(given.compaction);
       const at = yield* fileOf(given.source);
       const found = History.compactionIn(yield* Paths.reach(loader, at), given.compaction);
       if (!found)
