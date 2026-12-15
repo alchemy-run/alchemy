@@ -68,7 +68,8 @@ against the same database and it prints `4`.
 
 `Dbos.layerObjectHost` provides the same [`ObjectHost`](https://github.com/alchemy-run/alchemy/blob/main/packages/alchemy/src/Workers/ObjectHost.ts)
 that Domain and AI use. The host name is the DBOS object type. Use distinct
-host names for applications sharing a DBOS schema. Each class and key pair, such as
+host names and application versions for applications sharing a DBOS schema.
+Each class and key pair, such as
 `Counter/visits`, gets its own partition on the `alchemy/App` queue. DBOS
 runs one call or callback at a time in a partition. Keep calls between
 objects acyclic. A call waits for its `waitUntil` work before releasing

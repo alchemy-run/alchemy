@@ -33,6 +33,12 @@ Provide `BankLive` to the program that handles commands and queries. Building th
 
 If the application hosts several models, merge their Layers and provide `Dbos.layerObjectHost("App")` once to the merged Layer. Give each model a distinct name so its classes have distinct names on the host.
 
+## Live reads and database connections
+
+With `Domain.protocolWebSocket`, the HTTP server holds the socket and polls the object that owns the view or stream. Each poll checks access and continues from the last cursor. An open subscription uses database queries even while the key is idle.
+
+Calls between objects also poll Postgres while waiting for results. If a burst of events slows down projections, check whether those queries leave enough connections for state writes. Set `systemDatabasePoolSize` in `DBOS.setConfig` for each worker and budget for the total across workers.
+
 ## Keep command receipts
 
 The model keeps receipts for accepted commands and committed decisions for 30 days by default. After that window, retrying a command can run it again. Set the window to cover the longest period in which your clients retry.
