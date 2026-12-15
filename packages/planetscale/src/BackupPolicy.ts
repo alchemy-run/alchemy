@@ -5,6 +5,7 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -20,6 +21,47 @@ export type BackupPolicyRetentionUnit = "hour" | "day" | "week" | "month" | "yea
 
 /** Unit for how often a backup policy runs. */
 export type BackupPolicyFrequencyUnit = "hour" | "day" | "week" | "month";
+
+/**
+ * How often a backup policy runs: a count and a unit, singular or plural
+ * (`"12 hours"`, `"1 day"`, `"1 week"`, `"1 month"`).
+ */
+export type BackupPolicyFrequency =
+  `${number} ${BackupPolicyFrequencyUnit | `${BackupPolicyFrequencyUnit}s`}`;
+
+/**
+ * How long a backup policy keeps its backups: a count and a unit, singular or
+ * plural (`"36 hours"`, `"30 days"`, `"12 weeks"`, `"6 months"`, `"1 year"`).
+ */
+export type BackupPolicyRetention =
+  `${number} ${BackupPolicyRetentionUnit | `${BackupPolicyRetentionUnit}s`}`;
+
+/** Day of the week a weekly or monthly backup runs. */
+export type BackupPolicyScheduleDay =
+  | "sunday"
+  | "monday"
+  | "tuesday"
+  | "wednesday"
+  | "thursday"
+  | "friday"
+  | "saturday";
+
+/** When a backup policy runs within its frequency. */
+export interface BackupPolicySchedule {
+  /**
+   * Time of day (UTC) the backup runs, in `HH:MM` format (e.g. `"02:00"`).
+   * If omitted, PlanetScale chooses one and Alchemy leaves it unchanged on
+   * later deploys.
+   */
+  time?: string;
+  /** Day of the week the backup runs. Required for weekly and monthly frequencies. */
+  day?: BackupPolicyScheduleDay;
+  /**
+   * Week of the month the backup runs, `1` (first) through `4` (fourth).
+   * Required for a monthly frequency.
+   */
+  week?: 1 | 2 | 3 | 4;
+}
 
 /**
  * Properties for creating or updating a PlanetScale backup policy.
@@ -53,47 +95,23 @@ export interface BackupPolicyProps {
   target?: BackupPolicyTarget;
 
   /**
-   * Number of units to retain backups created by this policy. Updates in place.
+   * How often the policy takes a backup, e.g. `"12 hours"`, `"1 day"`,
+   * `"1 week"` or `"1 month"`. Updates in place.
    */
-  retentionValue: number;
+  frequency: BackupPolicyFrequency;
 
   /**
-   * Unit for {@link retentionValue} (`"hour"`, `"day"`, `"week"`, `"month"`,
-   * or `"year"`). Updates in place.
+   * How long each backup is kept, e.g. `"30 days"`, `"12 weeks"` or
+   * `"1 year"`. Updates in place.
    */
-  retentionUnit: BackupPolicyRetentionUnit;
+  retention: BackupPolicyRetention;
 
   /**
-   * Number of units between scheduled backups. Updates in place.
+   * When the backup runs within its frequency: a time of day, plus a day of
+   * the week for weekly backups and a week of the month for monthly ones.
+   * Updates in place.
    */
-  frequencyValue: number;
-
-  /**
-   * Unit for {@link frequencyValue} (`"hour"`, `"day"`, `"week"`, or
-   * `"month"`). Updates in place.
-   */
-  frequencyUnit: BackupPolicyFrequencyUnit;
-
-  /**
-   * Time of day (UTC) the backup is scheduled to run, in `HH:MM` format
-   * (e.g. `"02:00"`). If omitted, PlanetScale chooses a schedule time and
-   * Alchemy leaves it unchanged on subsequent deploys. Updates in place.
-   */
-  scheduleTime?: string;
-
-  /**
-   * Day of the week the backup is scheduled (`0` for Sunday through `6` for
-   * Saturday). Required for `"week"` and `"month"` frequencies. Updates in
-   * place.
-   */
-  scheduleDay?: number;
-
-  /**
-   * Week of the month the backup is scheduled (`0` for the first week through
-   * `3` for the fourth week). Required for `"month"` frequency. Updates in
-   * place.
-   */
-  scheduleWeek?: number;
+  schedule?: BackupPolicySchedule;
 }
 
 /**
@@ -201,11 +219,9 @@ export type BackupPolicy = Resource<
  * const dailyBackups = yield* Planetscale.BackupPolicy("DailyBackups", {
  *   database,
  *   target: "production",
- *   frequencyValue: 1,
- *   frequencyUnit: "day",
- *   retentionValue: 30,
- *   retentionUnit: "day",
- *   scheduleTime: "02:00",
+ *   frequency: "1 day",
+ *   retention: "30 days",
+ *   schedule: { time: "02:00" },
  * });
  * ```
  *
@@ -219,12 +235,9 @@ export type BackupPolicy = Resource<
  *   database,
  *   name: "weekly-sunday-prod",
  *   target: "production",
- *   frequencyValue: 1,
- *   frequencyUnit: "week",
- *   retentionValue: 12,
- *   retentionUnit: "week",
- *   scheduleTime: "03:00",
- *   scheduleDay: 0,
+ *   frequency: "1 week",
+ *   retention: "12 weeks",
+ *   schedule: { time: "03:00", day: "sunday" },
  * });
  * ```
  *
@@ -232,28 +245,23 @@ export type BackupPolicy = Resource<
  * ```typescript
  * const monthlyBackups = yield* Planetscale.BackupPolicy("MonthlyBackups", {
  *   database,
- *   frequencyValue: 1,
- *   frequencyUnit: "month",
- *   retentionValue: 1,
- *   retentionUnit: "year",
- *   scheduleTime: "04:00",
- *   scheduleDay: 1,
- *   scheduleWeek: 0,
+ *   frequency: "1 month",
+ *   retention: "1 year",
+ *   // the first Monday of each month
+ *   schedule: { time: "04:00", day: "monday", week: 1 },
  * });
  * ```
  *
  * ### Updating a Backup Policy
  * **Example:** Extend retention and shift the schedule window in place
  * ```typescript
- * // Updating retention, frequency, target, name, or schedule updates the
+ * // Changing retention, frequency, target, name, or schedule updates the
  * // existing policy in place without recreating it.
  * const dailyBackups = yield* Planetscale.BackupPolicy("DailyBackups", {
  *   database,
- *   frequencyValue: 1,
- *   frequencyUnit: "day",
- *   retentionValue: 90,
- *   retentionUnit: "day",
- *   scheduleTime: "04:00",
+ *   frequency: "1 day",
+ *   retention: "90 days",
+ *   schedule: { time: "04:00" },
  * });
  * ```
  *
@@ -340,6 +348,7 @@ export const BackupPolicyProvider = () =>
       const database = databaseName(news.database);
       const desiredName = yield* resolveName(id, instanceId, news.name);
       const desiredTarget: BackupPolicyTarget = news.target ?? "production";
+      const desired = yield* desiredSettings(news);
 
       // 1. Observe — fetch live state by cached id when scoped to the same
       //    org/database, or fall back to matching a non-required policy by name
@@ -364,32 +373,20 @@ export const BackupPolicyProvider = () =>
           database,
           name: desiredName,
           target: desiredTarget,
-          retention_value: news.retentionValue,
-          retention_unit: news.retentionUnit,
-          frequency_value: news.frequencyValue,
-          frequency_unit: news.frequencyUnit,
-          schedule_time: news.scheduleTime,
-          schedule_day: news.scheduleDay,
-          schedule_week: news.scheduleWeek,
+          ...desired,
         });
       }
 
       // 3. Sync — compare observed cloud state against desired props and skip
       //    the update call when every managed field already matches.
-      if (needsUpdate(live, desiredName, desiredTarget, news)) {
+      if (needsUpdate(live, desiredName, desiredTarget, desired)) {
         live = yield* planetscale.updateBackupPolicy({
           organization,
           database,
           id: live.id,
           name: desiredName,
           target: desiredTarget,
-          retention_value: news.retentionValue,
-          retention_unit: news.retentionUnit,
-          frequency_value: news.frequencyValue,
-          frequency_unit: news.frequencyUnit,
-          schedule_time: news.scheduleTime,
-          schedule_day: news.scheduleDay,
-          schedule_week: news.scheduleWeek,
+          ...desired,
         });
       }
 
@@ -490,25 +487,85 @@ const needsUpdate = (
   live: planetscale.BackupPolicy,
   desiredName: string,
   desiredTarget: BackupPolicyTarget,
-  news: BackupPolicyProps,
-): boolean => {
-  if (live.name !== desiredName) return true;
-  if (live.target !== desiredTarget) return true;
-  if (live.retention_value !== news.retentionValue) return true;
-  if (live.retention_unit !== news.retentionUnit) return true;
-  if (live.frequency_value !== news.frequencyValue) return true;
-  if (live.frequency_unit !== news.frequencyUnit) return true;
-  if (news.scheduleTime !== undefined && (live.schedule_time ?? undefined) !== news.scheduleTime) {
-    return true;
-  }
-  if (news.scheduleDay !== undefined && (live.schedule_day ?? undefined) !== news.scheduleDay) {
-    return true;
-  }
-  if (news.scheduleWeek !== undefined && (live.schedule_week ?? undefined) !== news.scheduleWeek) {
-    return true;
-  }
-  return false;
+  desired: DesiredSettings,
+): boolean =>
+  live.name !== desiredName ||
+  live.target !== desiredTarget ||
+  live.retention_value !== desired.retention_value ||
+  live.retention_unit !== desired.retention_unit ||
+  live.frequency_value !== desired.frequency_value ||
+  live.frequency_unit !== desired.frequency_unit ||
+  // Unset schedule fields are left to PlanetScale, so only compare set ones.
+  (desired.schedule_time !== undefined && live.schedule_time !== desired.schedule_time) ||
+  (desired.schedule_day !== undefined && live.schedule_day !== desired.schedule_day) ||
+  (desired.schedule_week !== undefined && live.schedule_week !== desired.schedule_week);
+
+/** A `frequency` or `retention` string that isn't a whole count and a known unit. */
+export class InvalidBackupPolicyInterval extends Data.TaggedError("InvalidBackupPolicyInterval")<{
+  readonly prop: "frequency" | "retention";
+  readonly value: string;
+  readonly message: string;
+}> {}
+
+const scheduleDays: readonly BackupPolicyScheduleDay[] = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+
+/** Splits `"30 days"` into `{ value: 30, unit: "day" }`. */
+const parseInterval = <Unit extends string>(
+  prop: "frequency" | "retention",
+  value: string,
+  units: readonly Unit[],
+) => {
+  const match = /^\s*(\d+)\s+([a-z]+?)s?\s*$/i.exec(value);
+  const unit = match?.[2]?.toLowerCase() as Unit | undefined;
+  const count = match ? Number(match[1]) : 0;
+  return match && unit && units.includes(unit) && count > 0
+    ? Effect.succeed({ value: count, unit })
+    : Effect.fail(
+        new InvalidBackupPolicyInterval({
+          prop,
+          value,
+          message: `Invalid backup policy ${prop} "${value}": expected a positive whole number and one of ${units.join(", ")} (e.g. "1 ${units[1] ?? units[0]}")`,
+        }),
+      );
 };
+
+type DesiredSettings = Effect.Success<ReturnType<typeof desiredSettings>>;
+
+/** Maps `frequency`, `retention` and `schedule` onto the API's wire fields. */
+const desiredSettings = Effect.fnUntraced(function* (props: BackupPolicyProps) {
+  const frequency = yield* parseInterval("frequency", props.frequency, [
+    "hour",
+    "day",
+    "week",
+    "month",
+  ] as const);
+  const retention = yield* parseInterval("retention", props.retention, [
+    "hour",
+    "day",
+    "week",
+    "month",
+    "year",
+  ] as const);
+  const { time, day, week } = props.schedule ?? {};
+  return {
+    frequency_value: frequency.value,
+    frequency_unit: frequency.unit,
+    retention_value: retention.value,
+    retention_unit: retention.unit,
+    schedule_time: time,
+    schedule_day: day === undefined ? undefined : scheduleDays.indexOf(day),
+    // PlanetScale counts weeks of the month from 0.
+    schedule_week: week === undefined ? undefined : week - 1,
+  };
+});
 
 const toAttributes = (
   organization: string,

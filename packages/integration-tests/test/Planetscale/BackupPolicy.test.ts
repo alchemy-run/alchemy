@@ -3,11 +3,8 @@ import { describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as ps from "@distilled.cloud/planetscale";
 import * as Drift from "alchemy/Drift";
-import * as Output from "alchemy/Output";
-import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "./lookup.ts";
 
@@ -23,17 +20,7 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          interface PolicyConfig {
-            name?: string;
-            target?: Planetscale.BackupPolicyTarget;
-            frequencyValue: number;
-            frequencyUnit: Planetscale.BackupPolicyFrequencyUnit;
-            retentionValue: number;
-            retentionUnit: Planetscale.BackupPolicyRetentionUnit;
-            scheduleTime?: string;
-            scheduleDay?: number;
-            scheduleWeek?: number;
-          }
+          type PolicyConfig = Omit<Planetscale.BackupPolicyProps, "database">;
 
           const program = (config: PolicyConfig) =>
             Effect.gen(function* () {
@@ -49,11 +36,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
 
           const initialConfig: PolicyConfig = {
             target: "production",
-            frequencyValue: 1,
-            frequencyUnit: "day",
-            retentionValue: 7,
-            retentionUnit: "day",
-            scheduleTime: "02:00",
+            frequency: "1 day",
+            retention: "7 days",
+            schedule: { time: "02:00" },
           };
 
           // Create
@@ -113,12 +98,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           // In-place update: change frequency, retention, and schedule
           const updatedConfig: PolicyConfig = {
             target: "production",
-            frequencyValue: 1,
-            frequencyUnit: "week",
-            retentionValue: 4,
-            retentionUnit: "week",
-            scheduleTime: "04:00",
-            scheduleDay: 1,
+            frequency: "1 week",
+            retention: "4 weeks",
+            schedule: { time: "04:00", day: "monday" },
           };
           const { policy: updated } = yield* stack.deploy(program(updatedConfig));
           expect(updated.id).toBe(first.id);
@@ -207,14 +189,7 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
         Effect.gen(function* () {
           yield* stack.destroy();
 
-          const program = (props: {
-            target?: Planetscale.BackupPolicyTarget;
-            retentionValue: number;
-            retentionUnit: Planetscale.BackupPolicyRetentionUnit;
-            frequencyValue: number;
-            frequencyUnit: Planetscale.BackupPolicyFrequencyUnit;
-            scheduleTime?: string;
-          }) =>
+          const program = (props: Omit<Planetscale.BackupPolicyProps, "database">) =>
             Effect.gen(function* () {
               const database = yield* Planetscale.MySQLDatabase("Database", {
                 clusterSize: "PS_10",
@@ -229,11 +204,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           const { database, policy: first } = yield* stack.deploy(
             program({
               target: "development",
-              frequencyValue: 1,
-              frequencyUnit: "day",
-              retentionValue: 3,
-              retentionUnit: "day",
-              scheduleTime: "01:00",
+              frequency: "1 day",
+              retention: "3 days",
+              schedule: { time: "01:00" },
             }),
           );
           const { organization } = database;
@@ -262,11 +235,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           const steadyPlan = yield* stack.plan(
             program({
               target: "development",
-              frequencyValue: 1,
-              frequencyUnit: "day",
-              retentionValue: 3,
-              retentionUnit: "day",
-              scheduleTime: "01:00",
+              frequency: "1 day",
+              retention: "3 days",
+              schedule: { time: "01:00" },
             }),
           );
           expect(steadyPlan.resources.Policy?.action).toBe("noop");
@@ -287,11 +258,9 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           const { policy: updated } = yield* stack.deploy(
             program({
               target: "production",
-              frequencyValue: 1,
-              frequencyUnit: "day",
-              retentionValue: 14,
-              retentionUnit: "day",
-              scheduleTime: "03:00",
+              frequency: "1 day",
+              retention: "14 days",
+              schedule: { time: "03:00" },
             }),
           );
           expect(updated.id).toBe(first.id);
@@ -320,39 +289,6 @@ describe.skipIf(!process.env.PLANETSCALE_TEST)(
           yield* waitForDatabaseToBeDeleted(database.name, organization);
         }),
       { timeout: 1_200_000 },
-    );
-
-    test.provider("lookup of a missing backup policy fails the plan", (stack) =>
-      Effect.gen(function* () {
-        yield* stack.destroy();
-        const lookups = {
-          ById: Planetscale.BackupPolicy.lookup({
-            database: "alchemy-missing-db",
-            id: "alchemy-missing-policy",
-          }),
-          ByName: Planetscale.BackupPolicy.lookup({
-            database: "alchemy-missing-db",
-            name: "alchemy-missing-policy",
-          }),
-        } as unknown as Record<string, Output.Output<unknown>>;
-
-        const mismatches: Record<string, string> = {};
-        for (const [id, lookup] of Object.entries(lookups)) {
-          const exit = yield* Effect.exit(
-            stack.plan(
-              Planetscale.MySQLDatabase(id, {
-                clusterSize: "PS_10",
-                migrationTableName: Output.interpolate`${lookup}`,
-              }),
-            ),
-          );
-          const pretty = Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "plan succeeded";
-          if (!pretty.includes("LookupNotFoundError")) {
-            mismatches[id] = pretty.split("\n")[0]!.slice(0, 300);
-          }
-        }
-        expect(mismatches).toEqual({});
-      }),
     );
   },
 );

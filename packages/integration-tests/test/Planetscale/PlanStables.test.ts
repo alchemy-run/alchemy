@@ -411,11 +411,9 @@ describe(
         const basePolicyProps = {
           name: "daily-prod",
           target: "production" as const,
-          retentionValue: 7,
-          retentionUnit: "day" as const,
-          frequencyValue: 1,
-          frequencyUnit: "day" as const,
-          scheduleTime: "02:00",
+          frequency: "1 day" as const,
+          retention: "7 days" as const,
+          schedule: { time: "02:00" },
         };
 
         yield* seed({
@@ -452,11 +450,9 @@ describe(
             database: db,
             name: "weekly-dev",
             target: "development",
-            retentionValue: 4,
-            retentionUnit: "week",
-            frequencyUnit: "week",
-            scheduleDay: 1,
-            scheduleTime: "04:00",
+            frequency: "1 week",
+            retention: "4 weeks",
+            schedule: { time: "04:00", day: "monday" },
           });
         }).pipe(makePlan);
         expect(inPlace.resources.Db!.action).toBe("update");
