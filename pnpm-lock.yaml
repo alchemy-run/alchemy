@@ -5942,6 +5942,36 @@ importers:
         specifier: workspace:*
         version: link:../../packages/alchemy-test
 
+  examples/dbos-counter:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
+  examples/dbos-effect-workflows:
+    dependencies:
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../../packages/dbos
+      '@dbos-inc/dbos-sdk':
+        specifier: 'catalog:'
+        version: 5.8.0
+      alchemy:
+        specifier: workspace:*
+        version: link:../../packages/alchemy
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+
   examples/dev-stress:
     dependencies:
       '@alchemy.run/aws':
@@ -11413,6 +11443,9 @@ importers:
       '@alchemy.run/cloudflare':
         specifier: workspace:*
         version: link:../cloudflare
+      '@alchemy.run/dbos':
+        specifier: workspace:*
+        version: link:../dbos
       '@alchemy.run/effect-cluster':
         specifier: workspace:*
         version: link:../effect-cluster
