@@ -34,8 +34,12 @@ import {
 } from "../Host.ts";
 import {
   alchemyRuntimeEnv,
+  clearStaleBoundVolumes,
+  connectBoundVolumes,
+  hasBoundVolumes,
   isManagedServiceAccount,
   mergeContainerEnv,
+  mountBoundVolumes,
   releaseHostIdentity,
   resolveHostIdentity,
 } from "../HostRuntime.ts";
@@ -1058,6 +1062,14 @@ const makeWorkerPoolProvider = () =>
         }
       }
 
+      const mounted = mountBoundVolumes(template, hostBindings);
+      template.volumes = mounted.volumes;
+      template.containers = mounted.containers;
+      // Worker pools have no execution environment to choose.
+      template.vpcAccess = (yield* connectBoundVolumes(template, hostBindings, {
+        executionEnvironment: false,
+      })).vpcAccess;
+
       // `Redacted` env values go to Secret Manager before the service
       // account is granted to read them, and both before the revision.
       const secretHost = { project: env.project, hostType: HOST_TYPE, resourceName: name };
@@ -1139,11 +1151,16 @@ const makeWorkerPoolProvider = () =>
       // The template of a pool Alchemy builds (or that reads secrets Alchemy
       // keeps) is desired state too, so a new image or secret version rolls
       // out.
+      const synced = clearStaleBoundVolumes(template, current.template);
+      const staleVolumes = synced !== template;
+      Object.assign(template, synced);
       const templateChanged =
         (news.template !== undefined ||
           news.main !== undefined ||
           news.context !== undefined ||
-          hasSecretEnv(secretEnv.secrets, output?.secretEnv)) &&
+          hasSecretEnv(secretEnv.secrets, output?.secretEnv) ||
+          hasBoundVolumes(hostBindings) ||
+          staleVolumes) &&
         templateNeedsSync(template, current.template);
 
       if (

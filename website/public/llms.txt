@@ -121,6 +121,7 @@ The Cloudflare hub: overview, What is Cloudflare? (accounts, zones, Workers, bin
 - [Accounts and API tokens](https://alchemy.run/cloudflare/accounts-and-tokens) — How a Cloudflare account holds your Workers, storage and zones, how Alchemy signs in to it with OAuth or an API token, and how your Stack mints scoped tokens for CI and runtimes.
 - [Setup](https://alchemy.run/cloudflare/setup) — Install Alchemy, create a Cloudflare account, and connect the two — OAuth or API token, saved to a local profile. No environment variables required.
 - [Local development](https://alchemy.run/cloudflare/local-development) — alchemy dev runs Workers in workerd with local simulators for KV, R2, D1, Queues, Hyperdrive, Workflows, Containers, and the Worker binding surface — browser rendering, images, email, cron, Stream, and more.
+- [Migrating from Wrangler](https://alchemy.run/cloudflare/migrating-from-wrangler) — Move a Worker deployed by Wrangler, with its Durable Objects and R2 Buckets, to Alchemy without recreating it.
 
 ## Cloudflare — tutorial
 
@@ -145,6 +146,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 - [Browser rendering](https://alchemy.run/cloudflare/compute/browser-rendering) — Attach Cloudflare Browser Rendering to a Worker — run quick actions like markdown and scrape, stream screenshots and PDFs, or drive the raw binding with puppeteer.
 - [Worker Loader](https://alchemy.run/cloudflare/compute/worker-loader) — Load and run ephemeral Workers at runtime from inline source — each in its own sandboxed isolate, with optional outbound-network control and typed RPC entrypoints.
 - [Workers for Platforms](https://alchemy.run/cloudflare/compute/workers-for-platforms) — Run your customers' Workers in your own account — create a dispatch namespace, upload user Workers into it, and route requests from a platform Worker with the Get binding.
+- [A Worker per tenant](https://alchemy.run/cloudflare/compute/workers-for-platforms-multi-tenant) — Build a multi-tenant platform on Workers for Platforms — a template Worker, a Worker per tenant put at runtime with WriteScripts, an outbound Worker for egress, limits, and the namespace's protection.
 - [Accept TCP connections](https://alchemy.run/cloudflare/compute/tcp) — Serve raw TCP from a Worker's connect handler, expose it on a public port with Spectrum, and open TCP connections to it from other Workers.
 - [Code updates](https://alchemy.run/cloudflare/compute/code-updates) — What happens to running Workers and Durable Objects when you deploy, how to choose when Durable Objects pick up new code, and how to write tests that see the code you just deployed.
 - [Container lifecycle](https://alchemy.run/cloudflare/compute/container-lifecycle) — Start, stop, wait for, and restore a Cloudflare Container from its Durable Object — and save its filesystem as a snapshot to restore later.
@@ -153,6 +155,7 @@ A linear six-part walkthrough from zero to a tested, locally-developed, CI-deplo
 - [Effect workflows](https://alchemy.run/cloudflare/compute/effect-workflows) — Run Effect workflows on Cloudflare, on Durable Objects or Cloudflare Workflows. Declare a workflow with effect/workflow, implement it with Workflows.layer, start runs with Workflows.RunWorkflow, and let them sleep, wait for signals and undo steps durably.
 - [Gradual deployments](https://alchemy.run/cloudflare/compute/gradual-deployments) — Roll out Worker deploys incrementally — upload preview versions, canary a percentage of live traffic, ramp to 100%, pin users to a version during the rollout, and verify which version served each request.
 - [Python Workers](https://alchemy.run/cloudflare/compute/python-workers) — Deploy Cloudflare Python Workers by pointing main at a .py file — alchemy uploads the modules, vendors pyproject.toml dependencies with uv, and serves them locally through workerd's built-in Pyodide.
+- [Worker entrypoints](https://alchemy.run/cloudflare/compute/entrypoints) — Declare named WorkerEntrypoint classes as class tags, add them to a Worker beside its default export, and bind them from other Workers, from the Worker's own code, or as the route for a Container's outbound requests.
 - [Workers](https://alchemy.run/cloudflare/compute/workers) — Cloudflare Workers are the compute Runtime of every Alchemy app — declare the Worker and its handler in one file, bind resources with full type safety, and call other Workers over schemaless RPC.
 - [Workflows](https://alchemy.run/cloudflare/compute/workflows) — Cloudflare Workflows run durable multi-step jobs — define a typed workflow class, checkpoint steps with task and sleep, trigger instances from a Worker, and poll status until completion.
 
@@ -848,7 +851,7 @@ Serverless MySQL & Postgres as Stack resources. Composes with Cloudflare Hyperdr
 - [What is PlanetScale?](https://alchemy.run/planetscale/what-is-planetscale) — The concepts behind PlanetScale — organizations, databases, the Postgres and Vitess engines, cluster sizes, branches, credentials, connections, migrations and backups — and how @alchemy.run/planetscale models each of them.
 - [Organizations and tokens](https://alchemy.run/planetscale/organizations-and-tokens) — How a PlanetScale organization holds your databases and members, how Alchemy signs in with OAuth or a service token, and how database credentials differ from deploy credentials.
 - [Setup](https://alchemy.run/planetscale/setup) — Connect alchemy to PlanetScale — account, credentials, and profiles.
-- [Postgres](https://alchemy.run/planetscale/data/postgres) — PlanetScale Postgres as Stack resources — databases, branches, roles with least-privilege inherited roles, and direct vs pooled connection origins.
+- [Postgres](https://alchemy.run/planetscale/data/postgres) — PlanetScale Postgres as Stack resources — databases, branches, roles with least-privilege inherited roles, direct vs pooled connection origins, and dedicated PgBouncers.
 - [MySQL](https://alchemy.run/planetscale/data/mysql) — PlanetScale MySQL (Vitess) as Stack resources — databases, branches, and passwords, with SQL migrations per branch and a straight line into Cloudflare Hyperdrive.
 - [Migrations](https://alchemy.run/planetscale/data/migrations) — Apply SQL migrations and seed data to PlanetScale databases and branches as part of every deploy — ordered, hashed, tracked, and run over short-lived credentials.
 - [Credentials](https://alchemy.run/planetscale/data/credentials) — PlanetScale credentials as Stack resources — Postgres roles, the default role and forceReset, MySQL passwords, TTLs, CIDR allowlists, and direct vs pooled connection origins.
@@ -1384,6 +1387,37 @@ Products, prices, coupons, customers, payment links, and webhooks as Stack resou
 - [React to Stripe events](https://alchemy.run/stripe/guides/webhooks) — consumeEvents creates the webhook and runs one Effect per delivery. Which events to listen for, thin events, delivery to a Lambda through EventBridge, and managing the endpoint yourself.
 - [Collect tax and pay out](https://alchemy.run/stripe/guides/tax-and-payouts) — Stripe Tax settings, your business's tax ids, customers' tax status, and the payout schedule, declared in your Stack and restored when you destroy it.
 
+## Polar
+
+Polar products, prices, meters, benefits, discounts, checkout links and webhooks as Stack resources, with usage events, checkouts and customer entitlements as bindings in a Worker or Lambda.
+
+- [Polar](https://alchemy.run/polar) — Declare Polar products, prices, meters and benefits next to the code that sells them, and bill for usage from your Worker or Lambda.
+- [What is Polar?](https://alchemy.run/polar/what-is-polar) — The concepts behind Polar — organizations, products and prices, meters and usage events, benefits, customers, checkout and webhooks — and how @alchemy.run/polar models each of them.
+- [Setup](https://alchemy.run/polar/setup) — Connect Alchemy to a Polar organization with an organization access token, in production or the sandbox.
+- [Part 1: Track usage](https://alchemy.run/polar/tutorial/part-1) — Create a Worker that reports AI token usage to Polar, and a meter that adds it up.
+- [Part 2: Set up the catalog](https://alchemy.run/polar/tutorial/part-2) — Sell a Pro plan with a monthly fee, 100,000 included tokens, and a price per token after that.
+- [Part 3: Checkout and customers](https://alchemy.run/polar/tutorial/part-3) — Create a Polar customer per user, start a checkout for the Pro plan, and open the customer portal.
+- [Part 4: Sync customer state](https://alchemy.run/polar/tutorial/part-4) — Gate usage on a customer's token balance, and keep each user's plan up to date with Polar's customer.state_changed webhook.
+- [Part 5: Go live](https://alchemy.run/polar/tutorial/part-5) — Deploy the same Stack to a production Polar organization and pass Polar's account review.
+- [Organizations and tokens](https://alchemy.run/polar/organizations-and-tokens) — How a Polar organization holds your catalog, how sandbox and production stay apart, and which token your deploys and runtimes use.
+- [Events](https://alchemy.run/polar/usage/events) — Send usage events to Polar from a Worker or Lambda — the event's shape, idempotency, LLM token and cost fields, and the rules that decide which bill an event lands on.
+- [Meters](https://alchemy.run/polar/usage/meters) — Turn Polar usage events into billable quantities with meters — filters, aggregations, units, and archiving.
+- [Credits](https://alchemy.run/polar/usage/credits) — Include usage in a Polar plan with meter credits — when credits are granted, rollover, balances, overage, and crediting customers by hand.
+- [Products and pricing](https://alchemy.run/polar/catalog/products) — Declare Polar products — one-time purchases and subscriptions — with fixed, pay-what-you-want, per-seat, per-unit and metered prices, trials, currencies and tax behaviour.
+- [Benefits](https://alchemy.run/polar/catalog/benefits) — Feature flags, meter credits, license keys, downloads and integrations that a Polar purchase grants and revokes.
+- [License keys](https://alchemy.run/polar/catalog/license-keys) — Issue license keys with a Polar benefit, then activate, validate and deactivate them from your app or server — expiry, activation limits, usage limits and rotation.
+- [Discounts](https://alchemy.run/polar/catalog/discounts) — Polar discounts — percentage or fixed amounts off, for one payment, every payment, or some months — with codes, redemption limits and product scopes.
+- [Pricing as Code and Alchemy](https://alchemy.run/polar/catalog/pricing-as-code) — How Polar's own Pricing as Code (polar.config.ts and catalog versions) relates to declaring your catalog with Alchemy, and why one organization uses one or the other.
+- [Checkout](https://alchemy.run/polar/customers/checkout) — Sell with Polar's hosted checkout, through permanent checkout links or a checkout per visitor, with discounts, custom fields and embedding.
+- [Customers and entitlements](https://alchemy.run/polar/customers/customers) — Create Polar customers keyed by your user ids, check what they're entitled to, and send them to the customer portal, from a Worker or Lambda.
+- [Customer portal](https://alchemy.run/polar/customers/customer-portal) — Send customers to Polar's hosted customer portal with a customer session — what they can do there, how long a session lasts, and the settings that change what's allowed.
+- [Seats and teams](https://alchemy.run/polar/customers/seats) — Sell per-seat plans with Polar — team customers, assigning and revoking seats, invitations, and how benefits reach members.
+- [Subscriptions](https://alchemy.run/polar/billing/subscriptions) — How Polar subscriptions move through trialing, active, past due, paused and canceled — renewals, failed payments, plan changes and proration, trials, and cancelling — and how to drive them from a Worker.
+- [Orders, refunds and disputes](https://alchemy.run/polar/billing/orders-refunds-disputes) — Polar orders and why they're created, invoices and receipts, full and partial refunds, disputes and chargebacks, and charging a saved card off-session.
+- [Money flow](https://alchemy.run/polar/billing/money-flow) — How a payment through Polar becomes your payout — Polar as merchant of record, sales tax and VAT, Polar's fees, and your balance.
+- [Webhooks](https://alchemy.run/polar/webhooks) — Receive Polar events — orders paid, subscriptions canceled, benefits granted — in a Worker, verified with Standard Webhooks signatures.
+- [Metrics](https://alchemy.run/polar/metrics) — Read Polar's revenue, subscription, churn, cost and margin metrics from a Worker or Lambda, and how cost data from usage events feeds them.
+
 ## Docker
 
 Local and CI Docker as Stack resources — images, containers, networks, and volumes driven through the active Docker CLI context; cloud container runtimes (Cloudflare Containers, ECS) consume the pushed image refs from their own hubs.
@@ -1538,8 +1572,48 @@ A domain-driven design framework: model commands, events, aggregates, views, pro
 - [History at scale](https://alchemy.run/domain/backfill) — How a deploy backfills new views and projections on Cloudflare, how long it takes, and how to run a large Domain within Cloudflare's limits.
 - [Observability](https://alchemy.run/domain/observability) — Trace how commands, events and reactions flow through an @alchemy.run/domain model, across Durable Objects and over hours. Automatic spans, correlation ids and metrics, plus the attributes your handlers record.
 
+## Ontology
+
+Say what the words of a business mean: classes and properties defined over a Domain model, from which SQL tables and views, a lake, a property graph, a catalog's glossary and an agent's tools are derived.
+
+- [Ontology](https://alchemy.run/ontology) — Say what the words of your business mean, once. Define classes and properties over your Domain model, and derive SQL tables and views, a lake, a property graph and a catalog's glossary from the definitions.
+- [What is an ontology?](https://alchemy.run/ontology/what-is-an-ontology) — The concepts of an ontology: individuals, classes, properties, defined classes, facts and rules, and how one definition of a business's words lays out every store that holds its data.
+- [Class](https://alchemy.run/ontology/class) — A class is a kind of thing. Name one, say what it is a kind of, define it with an expression over properties, or state rules every member must keep.
+- [Property](https://alchemy.run/ontology/property) — A property is what can be said of a thing. Declare its domain and range, say how many values it has, derive it from other properties, and name the events that state it.
+- [Datatype](https://alchemy.run/ontology/datatype) — A property's values are described by an Effect Schema. Which schemas a range can be, how checks become conditions in a query, and what happens to a check a store has no words for.
+- [Ontology](https://alchemy.run/ontology/graph) — Gather classes and properties into one ontology. It names the store that keeps its facts, carries the rules for who may read, and gives every term an address.
+- [Facts](https://alchemy.run/ontology/facts) — State an ontology's properties from a Domain model's events. A Facts.Projection writes each property as its events arrive, reads what only a view can add up, and backfills from history.
+- [Store](https://alchemy.run/ontology/store) — A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
+- [Reading and access rules](https://alchemy.run/ontology/reading) — Read an ontology on behalf of whoever is calling. A rule per kind of thing says which individuals a caller may read, and it is applied inside the query.
+- [In memory](https://alchemy.run/ontology/in-memory) — Keep an ontology's facts in memory. Ontology.MemoryStore evaluates every expression, needs no database, and is what tests run on.
+- [Relational database](https://alchemy.run/ontology/relational-database) — Keep an ontology's facts in Postgres, MySQL, SQLite or Cloud Spanner. Each kind of thing is a table, each single-valued property a column, and each defined class a view anything that speaks SQL can query.
+- [Neon](https://alchemy.run/ontology/neon) — Keep an ontology's facts in a Neon Postgres branch. The store makes its tables and views there, and each Neon branch keeps its own copy of the facts.
+- [PlanetScale](https://alchemy.run/ontology/planetscale) — Keep an ontology's facts in PlanetScale, in Postgres or in MySQL. The store speaks whichever the database does.
+- [Aurora DSQL](https://alchemy.run/ontology/aurora-dsql) — Keep an ontology's facts in Amazon Aurora DSQL. A Function signs in with its IAM identity, and the store asks for its indexes the way DSQL makes them.
+- [Cloud Spanner](https://alchemy.run/ontology/cloud-spanner) — Keep an ontology's facts in Google Cloud Spanner. The store keeps the same tables, columns and views, and makes them in one schema change.
+- [SQLite](https://alchemy.run/ontology/sqlite) — Keep a small or per-tenant ontology in SQLite, in a Durable Object, Cloudflare D1 or Turso.
+- [Data lake](https://alchemy.run/ontology/data-lake) — Keep an ontology's facts in a lake. Every statement is a row of one append-only table, and the same tables and class views are views over it, so nothing is ever overwritten.
+- [Data warehouse](https://alchemy.run/ontology/data-warehouse) — Keep an ontology's facts in a data warehouse. Every statement is a row of one table in a data warehouse, and the same tables and class views are views the warehouse answers over it.
+- [BigQuery](https://alchemy.run/ontology/bigquery) — Keep an ontology's facts in BigQuery. Rows are streamed into one table of a dataset, and the tables and class views are views BigQuery answers over it.
+- [Amazon Redshift](https://alchemy.run/ontology/redshift) — Keep an ontology's facts in Amazon Redshift, on a Serverless workgroup or a provisioned cluster, over the Redshift Data API.
+- [ClickHouse](https://alchemy.run/ontology/clickhouse) — Keep an ontology's facts in ClickHouse, over its HTTP interface: ClickHouse Cloud, or a server you run.
+- [Snowflake](https://alchemy.run/ontology/snowflake) — Keep an ontology's facts in Snowflake, over its SQL API, signed in with a programmatic access token.
+- [Graph database](https://alchemy.run/ontology/graph-database) — Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
+- [Amazon Neptune](https://alchemy.run/ontology/neptune) — Keep an ontology's facts as a graph in Amazon Neptune: a Neptune Analytics graph, or a Neptune database cluster in your VPC.
+- [Neo4j](https://alchemy.run/ontology/neo4j) — Keep an ontology's facts as a graph in Neo4j, over its Query API: a server you run, or Neo4j Aura.
+- [Memgraph](https://alchemy.run/ontology/memgraph) — Keep an ontology's facts as a graph in Memgraph, or any other database that speaks Bolt.
+- [Data catalog](https://alchemy.run/ontology/data-catalog) — Publish what an ontology's words mean to the catalog people search. A term per class and property, each carrying the definition the store evaluates.
+- [AWS Glue](https://alchemy.run/ontology/glue) — Publish what an ontology's words mean to the AWS Glue Data Catalog's business glossary: a term per class and property.
+- [Amazon DataZone](https://alchemy.run/ontology/datazone) — Publish what an ontology's words mean to a business glossary of an Amazon DataZone domain, where its people search for data.
+- [Google Dataplex](https://alchemy.run/ontology/dataplex) — Publish what an ontology's words mean to a business glossary of Dataplex Universal Catalog on Google Cloud.
+- [DataHub](https://alchemy.run/ontology/datahub) — Publish what an ontology's words mean to DataHub's business glossary, through the REST API of its metadata service.
+- [Unity Catalog](https://alchemy.run/ontology/unity-catalog) — Register an ontology's lake in Unity Catalog, with each definition kept as a property of the table.
+- [Data lake on AWS](https://alchemy.run/ontology/data-lake-aws) — Keep an ontology's data lake on AWS. Write its rows to an Iceberg table of an S3 table bucket, ask Athena what it holds, and describe it in the Glue Data Catalog's business glossary.
+- [Data lake on Cloudflare](https://alchemy.run/ontology/data-lake-cloudflare) — Keep an ontology's data lake on Cloudflare. Rows go through a Pipelines stream into an Iceberg table of an R2 Data Catalog.
+- [Exporting OWL](https://alchemy.run/ontology/owl) — An ontology's expressions are OWL 2's. Print a term as the sentence it is, and export the whole ontology as functional syntax or Turtle for the tools that read OWL.
+
 ## API reference
 
 Service-level API reference, generated from JSDoc on the source `.ts` files via `bun scripts/generate-api-reference.ts`. Each page groups resources and capabilities by service, with a heading per resource and examples extracted from source JSDoc.
 
-The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~325 KB) — only fetch it when you need to locate a specific resource's reference page.
+The service-level pages are indexed in [llms-full.txt](https://alchemy.run/llms-full.txt), which repeats this entire file plus one link per service. Warning: it is large (~335 KB) — only fetch it when you need to locate a specific resource's reference page.

@@ -8,7 +8,14 @@ import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { expectFound } from "../lookup.ts";
-import MarkerJob, { MARKER_OBJECT } from "./fixtures/job.ts";
+import MarkerJobUnmounted from "./fixtures/job-unmounted.ts";
+import MarkerJob, {
+  BUCKET_PATH,
+  MARKER_OBJECT,
+  MarkerBucket,
+  MOUNTED_OBJECT,
+  SCRATCH_PATH,
+} from "./fixtures/job.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -72,10 +79,12 @@ test.provider(
             labels: { env: "prod", role: "migrate" },
             maxRetries: 1,
             timeout: "120s",
+            volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
             containers: [
               {
                 image: IMAGE,
                 env: [{ name: "STAGE", value: "prod" }],
+                volumeMounts: [{ name: "scratch", mountPath: "/scratch" }],
               },
             ],
           });
@@ -94,16 +103,67 @@ test.provider(
       expect(refetched.labels?.role).toEqual("migrate");
       expect(refetched.template?.template?.maxRetries).toEqual(1);
       expect(refetched.template?.template?.timeout).toEqual("120s");
+      expect(refetched.template?.template?.volumes).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "scratch" })]),
+      );
+      expect(refetched.template?.template?.containers?.[0]?.volumeMounts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ name: "scratch", mountPath: "/scratch" }),
+        ]),
+      );
       expect(refetched.template?.template?.containers?.[0]?.env).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "STAGE", value: "prod" })]),
       );
+
+      // Changing only a mount's subPath must still update the job.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId: created.jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            maxRetries: 1,
+            timeout: "120s",
+            volumes: [{ name: "scratch", emptyDir: { medium: "MEMORY", sizeLimit: "128Mi" } }],
+            containers: [
+              {
+                image: IMAGE,
+                env: [{ name: "STAGE", value: "prod" }],
+                volumeMounts: [{ name: "scratch", mountPath: "/scratch", subPath: "tmp" }],
+              },
+            ],
+          });
+        }),
+      );
+      const subPathed = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(subPathed.template?.template?.containers?.[0]?.volumeMounts).toEqual([
+        expect.objectContaining({ name: "scratch", mountPath: "/scratch", subPath: "tmp" }),
+      ]);
+
+      // `volumes: []` removes the volume along with its mount.
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          return yield* GCP.Run.Job("Migrate", {
+            jobId: created.jobId,
+            location: "us-central1",
+            labels: { env: "prod", role: "migrate" },
+            maxRetries: 1,
+            timeout: "120s",
+            volumes: [],
+            containers: [{ image: IMAGE, env: [{ name: "STAGE", value: "prod" }] }],
+          });
+        }),
+      );
+      const unmounted = yield* cloudrun.getProjectsLocationsJobs({ name: created.name });
+      expect(unmounted.template?.template?.volumes ?? []).toEqual([]);
+      expect(unmounted.template?.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
 
       yield* stack.destroy();
 
       const gone = yield* waitUntilGone(created.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
-  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 120_000 },
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 240_000 },
 );
 
 test.provider(
@@ -115,7 +175,8 @@ test.provider(
       const out = yield* stack.deploy(
         Effect.gen(function* () {
           const job = yield* MarkerJob;
-          return { name: job.name, project: job.project };
+          const bucket = yield* MarkerBucket;
+          return { name: job.name, bucket: bucket.bucketName };
         }),
       );
 
@@ -149,22 +210,64 @@ test.provider(
         );
       expect((execution.succeededCount ?? 0) >= 1).toEqual(true);
 
-      const listed = yield* storage.listBuckets({
-        project: out.project,
-        maxResults: 1000,
-      });
-      const markerBucket = (listed.items ?? []).find((bucket) =>
-        (bucket.labels?.["alchemy-id"] ?? "").includes("jobrunmarker"),
-      );
-      expect(markerBucket?.name).toEqual(expect.any(String));
       const object = yield* storage.getObjects({
-        bucket: markerBucket!.name!,
+        bucket: out.bucket,
         object: MARKER_OBJECT,
       });
       expect(object.name).toEqual(MARKER_OBJECT);
 
+      // The job staged the file in its in-memory volume and copied it into
+      // the bucket through its Cloud Storage mount.
+      const mounted = yield* storage.getObjects({
+        bucket: out.bucket,
+        object: MOUNTED_OBJECT,
+      });
+      expect(mounted.size).toEqual(String("staged in memory".length));
+
       yield* stack.destroy();
       const gone = yield* waitUntilGone(out.name);
+      expect(gone).toEqual("gone");
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 540_000 },
+);
+
+test.provider(
+  "a mount removed from the job's program is removed from the job",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const mounted = yield* stack.deploy(
+        Effect.gen(function* () {
+          const job = yield* MarkerJob;
+          return { name: job.name };
+        }),
+      );
+      const before = yield* cloudrun.getProjectsLocationsJobs({ name: mounted.name });
+      expect(
+        (before.template?.template?.containers?.[0]?.volumeMounts ?? [])
+          .map((mount) => mount.mountPath)
+          .sort(),
+      ).toEqual([BUCKET_PATH, SCRATCH_PATH]);
+      expect(before.template?.template?.volumes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ gcs: expect.objectContaining({ bucket: expect.any(String) }) }),
+          expect.objectContaining({ emptyDir: expect.objectContaining({ medium: "MEMORY" }) }),
+        ]),
+      );
+
+      yield* stack.deploy(
+        Effect.gen(function* () {
+          const job = yield* MarkerJobUnmounted;
+          return { name: job.name };
+        }),
+      );
+      const after = yield* cloudrun.getProjectsLocationsJobs({ name: mounted.name });
+      expect(after.template?.template?.volumes ?? []).toEqual([]);
+      expect(after.template?.template?.containers?.[0]?.volumeMounts ?? []).toEqual([]);
+
+      yield* stack.destroy();
+      const gone = yield* waitUntilGone(mounted.name);
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 540_000 },

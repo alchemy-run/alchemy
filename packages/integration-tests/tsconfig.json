@@ -109,6 +109,7 @@
     { "path": "../docker/tsconfig.json" },
     { "path": "../kubernetes/tsconfig.json" },
     { "path": "../domain/tsconfig.json" },
+    { "path": "../ontology/tsconfig.json" },
     { "path": "../aws/tsconfig.json" },
     { "path": "../gcp/tsconfig.json" },
     { "path": "../azure/tsconfig.json" },
@@ -140,6 +141,7 @@
     { "path": "../fly/tsconfig.json" },
     { "path": "../github/tsconfig.json" },
     { "path": "../stripe/tsconfig.json" },
+    { "path": "../polar/tsconfig.json" },
     { "path": "../cloudflare/tsconfig.json" }
   ]
 }

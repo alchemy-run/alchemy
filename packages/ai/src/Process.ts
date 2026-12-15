@@ -383,13 +383,14 @@ export interface Hosted {
   readonly client: (remote: Remote, local: () => unknown) => unknown;
 }
 
+// A group's members may be Domain mentions, so each is asked as prose would ask it.
 type ToolRequires<T> =
   T extends CodeModeGroup<infer Inner>
-    ? CodeModeConvention | ToolRequires<Inner[number]>
+    ? CodeModeConvention | Requires<Inner[number]>
     : T extends McpServerClass<infer Service, any>
       ? Service
       : T extends ToolGroup<infer Tools>
-        ? ToolRequires<Tools[number]>
+        ? Requires<Tools[number]>
         : T extends ToolTagClass<infer Service, any>
           ? Service
           : T extends ToolClass<any, any, any, infer Requires>
@@ -854,6 +855,40 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           Effect.flatMap(actingIn(harness), (as) => asSession(as)(inline.handler(parameters))),
       } as AnyTool;
     };
+    const mentioned = (
+      ref: Mentionable<unknown>,
+    ): Effect.Effect<ReadonlyArray<AnyTool>, never, any> =>
+      Effect.gen(function* () {
+        const mention = ref[MentionTypeId];
+        names.set(ref, mention.name);
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
+        const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
+        if (mention.acts !== true) return granted;
+        encoders.push(captureAs);
+        return granted.map(acting);
+      });
+    const expanded = new Map<unknown, unknown>();
+    const expandGroup = (tool: unknown): Effect.Effect<unknown, never, any> =>
+      Effect.gen(function* () {
+        if (!(isCodeMode(tool) || isToolGroup(tool))) return tool;
+        const known = expanded.get(tool);
+        if (known !== undefined) return known;
+        const listed = tool.tools as ReadonlyArray<unknown>;
+        const inner: Array<unknown> = [];
+        for (const item of listed) {
+          if (isMentionable(item)) inner.push(...(yield* mentioned(item)));
+          else inner.push(yield* expandGroup(item));
+        }
+        const unchanged =
+          inner.length === listed.length && inner.every((each, index) => each === listed[index]);
+        const group = unchanged
+          ? tool
+          : isCodeMode(tool)
+            ? CodeMode(...inner)
+            : ToolGroup(...inner);
+        expanded.set(tool, group);
+        return group;
+      });
 
     /** Gather one piece of prose: this process's, and that of every process it may follow. */
     const gather = (prose: Definition): Effect.Effect<void, never, any> =>
@@ -929,21 +964,13 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
           } else if (isModel(ref)) {
             models.push(ref);
           } else if (isMentionable(ref)) {
-            const mention = ref[MentionTypeId];
-            names.set(ref, mention.name);
-            // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- what the mention requires is a requirement of the process
-            const granted = yield* mention.tools as Effect.Effect<ReadonlyArray<AnyTool>>;
-            if (mention.acts !== true) {
-              tools.push(...granted);
-            } else {
-              encoders.push(captureAs);
-              tools.push(...granted.map(acting));
-            }
+            tools.push(...(yield* mentioned(ref)));
           } else {
+            const group = yield* expandGroup(ref);
             // A group stands for its tools: a harness is given each one.
             const each = (tool: unknown): ReadonlyArray<unknown> =>
               isToolGroup(tool) ? (tool.tools as ReadonlyArray<unknown>).flatMap(each) : [tool];
-            tools.push(...(yield* Effect.forEach(each(ref), guarded)));
+            tools.push(...(yield* Effect.forEach(each(group), guarded)));
           }
         }
       });
@@ -974,7 +1001,7 @@ const compileUnframed = (definition: Definition): Effect.Effect<ProcessService<a
         isCodeMode(tool) || isToolGroup(tool)
           ? (tool.tools as ReadonlyArray<unknown>).flatMap(each)
           : [`\`${isMcpServer(tool) ? tool.serverName : engine.toolName(tool)}\``];
-      return each(ref).join(", ");
+      return each(expanded.get(ref) ?? ref).join(", ");
     };
     const render = (engine: Engine, prose: Definition): string => {
       const strings = dedent(prose.strings);

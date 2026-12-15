@@ -61,7 +61,7 @@ export const run = (
     { aggregate: Aggregate.Any; id: string; state: unknown; version: number }
   >();
   const streams: Record<string, string | ReadonlyArray<string>> = {};
-  for (const [name, aggregate] of Object.entries(def.reads)) {
+  for (const [name, aggregate] of Object.entries(decision.reads)) {
     const streamOf = (id: string) => {
       const stream = `${aggregate.aggregateName}/${id}`;
       if (!read.has(stream)) {

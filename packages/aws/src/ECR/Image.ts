@@ -100,7 +100,8 @@ export const buildAndPushEcrImage = Effect.fn(function* (
   // helper contention) resolve on a bounded re-attempt.
   yield* docker.image.push(options.imageUri, credentials).pipe(
     Effect.retry({
-      while: (): boolean => true,
+      // A tag already taken on an IMMUTABLE repository never succeeds.
+      while: (error) => !(error._tag === "PlatformError" && error.reason._tag === "AlreadyExists"),
       schedule: Schedule.exponential("2 seconds"),
       times: 3,
     }),
@@ -507,6 +508,18 @@ export const ImageProvider = () =>
                 // rejects. Disable: single-manifest pushes work everywhere.
                 args: ["--provenance=false"],
               }),
+            ).pipe(
+              // A concurrent deploy of the same inputs pushed this tag first; on
+              // an IMMUTABLE repository our push is rejected. Adopt its image.
+              Effect.catchTag("PlatformError", (error) =>
+                error.reason._tag === "AlreadyExists"
+                  ? describeImage(repositoryName, imageTag).pipe(
+                      Effect.flatMap((image) =>
+                        image?.imageDigest ? Effect.void : Effect.fail(error),
+                      ),
+                    )
+                  : Effect.fail(error),
+              ),
             ),
           );
 

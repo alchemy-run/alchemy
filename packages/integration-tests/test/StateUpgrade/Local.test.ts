@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@alchemy.run/test";
+import { STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,7 +15,14 @@ import {
   workdir,
   type RunOptions,
 } from "./Harness.ts";
-import { expectPlaintext, expectSealed, secretsOfTexts, STACK } from "./Records.ts";
+import {
+  expectPlaintext,
+  expectSealed,
+  recordsByName,
+  secretsOfTexts,
+  STACK,
+  upgradedByName,
+} from "./Records.ts";
 
 /** Every state file of a stage, by file name. */
 const stageFiles = Effect.fn(function* (cwd: string, stage: string) {
@@ -55,13 +63,13 @@ describe(`local state written by ${RELEASED}`, { tags: ["local"] }, () => {
         const secrets = secretsOfTexts(original.values());
         expect(secrets).toHaveLength(4);
 
-        // Without a layer the new version keeps the files as they are, and
-        // records the store's format next to them.
+        // Without a layer the new version keeps the files, adding only the
+        // references it records, and records the store's format next to them.
         const upgraded = yield* succeeds(next, deployArgs("one"), on());
         expect(planLine(upgraded)).toBe("Plan: no changes");
-        expect(yield* stageFiles(cwd, "one")).toEqual(original);
+        expect(recordsByName(yield* stageFiles(cwd, "one"))).toEqual(upgradedByName(original));
         expect(JSON.parse(yield* fs.readFileString(`${cwd}/.alchemy/state.format.json`))).toEqual({
-          format: 1,
+          format: STATE_STORE_FORMAT,
         });
 
         // The released version still deploys it, and its `state` commands,

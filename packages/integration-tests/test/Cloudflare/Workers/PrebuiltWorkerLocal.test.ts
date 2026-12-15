@@ -160,7 +160,7 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const flags = pathe.resolve(import.meta.dirname, "fixtures/prebuilt/flags.mjs");
+      const flags = pathe.resolve(import.meta.dirname, "fixtures/prebuilt-flags/worker.mjs");
       const { declared, defaulted } = yield* stack.deploy(
         Effect.gen(function* () {
           const declared = yield* Cloudflare.Worker("PrebuiltDeclaredFlags", {

@@ -672,7 +672,19 @@ export interface ToolGroup<Tools extends ReadonlyArray<unknown> = ReadonlyArray<
 export const isToolGroup = (u: unknown): u is ToolGroup =>
   typeof u === "object" && u !== null && ToolGroupTypeId in u;
 
-/** Group tools so one name lists them all. */
+/**
+ * Group tools so one name lists them all. In an `AI.Process` prompt,
+ * Domain commands and views expand to their tools, even inside nested groups.
+ *
+ * ### Reusing a group in a process
+ * **Example:** Offer the same tools directly and from a program
+ * ```typescript
+ * const notes = AI.ToolGroup(Pads.Note, Add);
+ * const ScribeLive = Scribe.toLayer({ description: "Take notes." })`
+ *   Use ${notes} for one note or ${AI.CodeMode(notes)} for a batch.
+ * `;
+ * ```
+ */
 export const ToolGroup = <const Tools extends ReadonlyArray<unknown>>(
   ...tools: Tools
 ): ToolGroup<Tools> => ({ [ToolGroupTypeId]: true, tools });

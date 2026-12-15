@@ -8,7 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 
 // Fields Railway changes as a deployment settles after a write.
-const volatile = /^(updatedAt|deploymentId|deploymentStatus)$/;
+const volatile = /^(updatedAt|deploymentId)$/;
 
 // Redacted values compare by what they hold.
 const plain = (value: unknown): unknown =>

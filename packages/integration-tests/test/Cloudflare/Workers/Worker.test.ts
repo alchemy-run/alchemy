@@ -11,6 +11,7 @@ import { AlchemyContext } from "alchemy/AlchemyContext";
 import * as Command from "alchemy/Command";
 import * as Drift from "alchemy/Drift";
 import * as Output from "alchemy/Output";
+import type { Plan } from "alchemy/Plan";
 import * as Provider from "alchemy/Provider";
 import { Stack } from "alchemy/Stack";
 import { State } from "alchemy/State";
@@ -1449,6 +1450,111 @@ export default { fetch() { return new Response("adopted"); } };
       { tags: ["live"], timeout: 180_000 },
     );
 
+    // Cloudflare's settings read drops service-binding `props` and the Durable
+    // Object declarations, so a dispatch-namespace Worker records what it
+    // uploaded, and the hash Cloudflare computed for its code.
+    test.provider(
+      "a dispatch-namespace Worker records the metadata it uploaded and its code's etag",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+          const namespaceName = scriptName(stack, "rec-ns");
+          const name = scriptName(stack, "rec-user");
+          const script = (version: string) => `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch() { return new Response("${version}"); } };
+`;
+          const program = (version: string, label: string) =>
+            Effect.gen(function* () {
+              const namespace = yield* Cloudflare.WorkersForPlatforms.DispatchNamespace(
+                "RecordNamespace",
+                { name: namespaceName },
+              );
+              const target = yield* Cloudflare.Worker("RecordTarget", {
+                main,
+                workersDev: false,
+              });
+              const user = yield* Cloudflare.Worker("RecordUser", {
+                name,
+                namespace,
+                script: script(version),
+                env: {
+                  TARGET: Cloudflare.WorkerEntrypoint(target, { props: { owner: "acme" } }),
+                  Counter: Cloudflare.DurableObject("Counter"),
+                  LABEL: label,
+                  RECORD_SECRET: Redacted.make("record-secret-value"),
+                },
+              });
+              const plain = yield* Cloudflare.Worker("RecordPlain", {
+                main,
+                workersDev: false,
+              });
+              return { user, plain };
+            });
+          const liveEtag = wfp
+            .getDispatchNamespaceScript({
+              accountId,
+              dispatchNamespace: namespaceName,
+              scriptName: name,
+            })
+            .pipe(Effect.map(({ script }) => script?.etag ?? undefined));
+
+          const first = (yield* stack.deploy(program("one", "a"))).user;
+          expect(first.uploadMetadata?.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "service",
+              name: "TARGET",
+              props: { owner: "acme" },
+            }),
+          );
+          expect(first.uploadMetadata?.exports).toHaveProperty("Counter");
+          expect(first.etag).toBeDefined();
+          expect(first.etag).toBe(yield* liveEtag);
+
+          // A secret is uploaded, but its value must not land in the attribute.
+          expect(first.uploadMetadata?.bindings).toBeDefined();
+          expect(
+            first.uploadMetadata?.bindings?.filter(
+              (binding) =>
+                binding.type === "secret_text" ||
+                binding.type === "secret_key" ||
+                binding.name === "RECORD_SECRET",
+            ),
+          ).toEqual([]);
+
+          // The premise: Cloudflare's reads give back no service-binding props.
+          const at = { accountId, dispatchNamespace: namespaceName, scriptName: name };
+          const settings = yield* wfp.getDispatchNamespaceScriptSetting(at);
+          const bindings = yield* wfp.getDispatchNamespaceScriptBinding(at);
+          for (const read of [settings.bindings ?? [], bindings.result]) {
+            const target = read.find((binding) => binding.name === "TARGET");
+            expect(target).toMatchObject({ type: "service" });
+            expect((target as { props?: unknown } | undefined)?.props).toBeUndefined();
+          }
+
+          // Other code is another hash, and the attribute follows it.
+          const second = (yield* stack.deploy(program("two", "a"))).user;
+          expect(second.etag).not.toBe(first.etag);
+          expect(second.etag).toBe(yield* liveEtag);
+
+          // A binding change leaves the code, so the hash.
+          const third = (yield* stack.deploy(program("two", "b"))).user;
+          expect(third.etag).toBe(second.etag);
+          expect(third.uploadMetadata?.bindings).toContainEqual(
+            expect.objectContaining({ type: "plain_text", name: "LABEL", text: "b" }),
+          );
+
+          // Outside a namespace neither attribute is recorded.
+          const { plain } = yield* stack.deploy(program("two", "b"));
+          expect(plain.uploadMetadata).toBeUndefined();
+          expect(plain.etag).toBeUndefined();
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
+    );
+
     // #2540: a cyclic Worker whose namespace is still unresolved precreates a
     // stub that claims nothing. Its script must be checked once the namespace
     // resolves, before reconcile uploads over a foreign script there.
@@ -2028,6 +2134,19 @@ export default { fetch() { return new Response("adopted"); } };
             text: "set-outside-alchemy",
             type: "secret_text",
           });
+
+          // The plan shows the dropped secret: the Worker updates and the
+          // secret's binding is planned for removal (`[Worker/DROPPED] unbind`).
+          const droppedPlan = yield* stack.plan(program({ KEPT: Redacted.make("kept") }));
+          const droppedNode = Object.values(droppedPlan.resources).find(
+            (node) => node.resource.LogicalId === "RemovedSecretWorker",
+          );
+          expect(droppedNode?.action).toBe("update");
+          expect(
+            Object.fromEntries(
+              (droppedNode?.bindings ?? []).map((binding) => [binding.sid, binding.action]),
+            ),
+          ).toEqual({ DROPPED: "delete", KEPT: "noop" });
 
           const v2 = yield* stack.deploy(program({ KEPT: Redacted.make("kept") }));
           expect(yield* secretBindings(v2.workerName)).toEqual(["KEPT", "OUTSIDE"]);
@@ -3491,6 +3610,136 @@ export default {
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"], timeout: 360_000 },
+    );
+
+    // A plan names the Durable Object namespaces a deploy deletes.
+    /**
+     * A Worker hosting a SQLite Durable Object class per name; with `kv`, also
+     * bound to a KV namespace the same deploy creates, so its binding is
+     * unresolved at plan time.
+     */
+    const classesWorker = (classes: string[], options?: { kv?: boolean }) =>
+      Effect.gen(function* () {
+        const kv: Record<string, Cloudflare.KV.Namespace> = options?.kv
+          ? { KV: yield* Cloudflare.KV.Namespace("PlanDeletesKv") }
+          : {};
+        return {
+          worker: yield* Cloudflare.Worker("PlanDeletesWorker", {
+            script: `import { DurableObject } from "cloudflare:workers";\n${classes
+              .map((c) => `export class ${c} extends DurableObject {}`)
+              .join("\n")}\nexport default { fetch: () => new Response("ok") };\n`,
+            env: {
+              ...Object.fromEntries(classes.map((c) => [c, Cloudflare.DurableObject(c)])),
+              ...kv,
+            },
+          }),
+        };
+      });
+
+    /** What the plan says a resource's update deletes. */
+    const deletesOf = (plan: Plan, id: string) => {
+      const node = plan.resources[id];
+      return node?.action === "update" ? node.deletes : undefined;
+    };
+
+    test.provider(
+      "a plan that drops a hosted Durable Object class names its namespace as deleted",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const { worker } = yield* stack.deploy(classesWorker(["A", "B"]));
+
+          const dropped = yield* stack.plan(classesWorker(["A"]));
+          expect(dropped.resources.PlanDeletesWorker?.action).toBe("update");
+          expect(deletesOf(dropped, "PlanDeletesWorker")).toEqual([
+            { name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" },
+          ]);
+
+          // A plan that keeps every class deletes nothing.
+          expect(
+            deletesOf(yield* stack.plan(classesWorker(["A", "B"])), "PlanDeletesWorker"),
+          ).toBeUndefined();
+
+          // Another binding still unresolved at plan time (a namespace this
+          // deploy creates) doesn't hide the deletion.
+          expect(
+            deletesOf(yield* stack.plan(classesWorker(["A"], { kv: true })), "PlanDeletesWorker"),
+          ).toEqual([{ name: `${worker.workerName}_B`, type: "Cloudflare.DurableObject" }]);
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
+    );
+
+    const counterScript = `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch: () => new Response("ok") };
+`;
+
+    test.provider(
+      "a plan names neither a class renamed with renamedFrom nor one moved to another Worker as deleted",
+      (stack) =>
+        Effect.gen(function* () {
+          yield* stack.destroy();
+          const v1 = yield* stack.deploy(
+            Effect.gen(function* () {
+              return {
+                ...(yield* classesWorker(["A", "B"])),
+                from: yield* Cloudflare.Worker("PlanMoveFrom", {
+                  script: counterScript,
+                  env: { Counter: Cloudflare.DurableObject("Counter") },
+                }),
+                // The new host exists already, so its name resolves at plan time.
+                to: yield* Cloudflare.Worker("PlanMoveTo", {
+                  script: `export default { fetch: () => new Response("ok") };\n`,
+                }),
+              };
+            }),
+          );
+
+          const plan = yield* stack.plan(
+            Effect.gen(function* () {
+              // A becomes E under a new binding: the deploy renames it.
+              const worker = yield* Cloudflare.Worker("PlanDeletesWorker", {
+                script: `import { DurableObject } from "cloudflare:workers";
+export class E extends DurableObject {}
+export class B extends DurableObject {}
+export default { fetch: () => new Response("ok") };
+`,
+                env: {
+                  Gauge: Cloudflare.DurableObject("Gauge", { className: "E", renamedFrom: "A" }),
+                  B: Cloudflare.DurableObject("B"),
+                },
+              });
+              // Counter moves to another Worker, declared there; the former
+              // host binds it across scripts (#799).
+              const to = yield* Cloudflare.Worker("PlanMoveTo", {
+                script: counterScript,
+                env: {
+                  Counter: Cloudflare.DurableObject("Counter", {
+                    transferredFrom: "PlanMoveFrom",
+                  }),
+                },
+              });
+              // By its script name, as a move across stacks names it: known
+              // at plan time.
+              const from = yield* Cloudflare.Worker("PlanMoveFrom", {
+                script: counterScript,
+                env: {
+                  Counter: Cloudflare.DurableObject("Counter", { scriptName: v1.to.workerName }),
+                },
+              });
+              return { worker, to, from };
+            }),
+          );
+          expect(plan.resources.PlanDeletesWorker?.action).toBe("update");
+          expect(deletesOf(plan, "PlanDeletesWorker")).toBeUndefined();
+          expect(plan.resources.PlanMoveFrom?.action).toBe("update");
+          expect(deletesOf(plan, "PlanMoveFrom")).toBeUndefined();
+
+          yield* stack.destroy();
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 300_000 },
     );
   },
 );

@@ -33,6 +33,27 @@ describe("formatPlanLines", { tags: ["unit", "local"] }, () => {
     ).toEqual(["Plan: 1 to update, 1 to replace", "[First] update", "[Second] replace"]);
   });
 
+  test("names what an update deletes under its row, one line each", () => {
+    expect(
+      formatPlanLines(
+        planWith([
+          {
+            ...updateNode({ classes: ["Space", "Files", "Rooms"] }, { classes: ["Files"] }, "App"),
+            deletes: [
+              { name: "table app_Space", type: "Test.Table" },
+              { name: "table app_Rooms", type: "Test.Table" },
+            ],
+          },
+        ]),
+      ),
+    ).toEqual([
+      "Plan: 1 to update",
+      "[App] update",
+      "  - table app_Space (Test.Table)",
+      "  - table app_Rooms (Test.Table)",
+    ]);
+  });
+
   test("renders detailed creates and updates as YAML", () => {
     const output = formatPlanLines(
       planWith([

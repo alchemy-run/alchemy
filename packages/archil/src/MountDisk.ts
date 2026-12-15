@@ -114,14 +114,13 @@ const bindClientCapability = Effect.gen(function* () {
   ).bind("Archil.MountDisk", { mounts: [archilClientCapability] });
 });
 
-const modeFlags = (mode: DiskMountOptions["mode"]) =>
-  mode === "shared"
-    ? ["--shared"]
-    : mode === "conditional"
-      ? ["--conditional"]
-      : mode === "read-only"
-        ? ["--read-only"]
-        : [];
+// Without a mode flag, Archil manages the mount's delegations itself.
+const modeFlags = (options: Partial<DiskMountOptions>) =>
+  options.mode === "exclusive"
+    ? ["--exclusive", ...(options.queueMs !== undefined ? [`--queue=${options.queueMs}ms`] : [])]
+    : options.mode === "read-only"
+      ? ["--read-only"]
+      : [];
 
 const run = (
   spawner: ChildProcessSpawner["Service"],
@@ -219,7 +218,7 @@ const mountFor = (
       path,
       "--region",
       input.region,
-      ...modeFlags(input.options.mode),
+      ...modeFlags(input.options),
       ...(input.options.branch ? ["--branch", input.options.branch] : []),
       ...(input.options.force ? ["--force"] : []),
     ];
@@ -351,7 +350,7 @@ export interface MountAnyDiskOptions {
  * ### Passing a Mount to a Sandbox
  * **Example:** Mount the same disk into a sandbox created per task
  * ```typescript
- * const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace", mode: "conditional" });
+ * const workspace = yield* Archil.MountDisk(Workspace, { path: "/workspace" });
  * const sandboxes = yield* Archil.CreateSandbox();
  * // runtime
  * const sandbox = yield* sandboxes.create({ name: `task-${id}`, mounts: [workspace] });

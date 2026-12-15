@@ -45,18 +45,9 @@ import { upgrade } from "./WebSocket.ts";
 /** An object's storage over a Rivet Durable Object's. */
 const objectStorage = (storage: DurableObjectStorage): ObjectStorage => {
   const put = (keyOrEntries: string | Record<string, unknown>, value?: unknown) =>
-    typeof keyOrEntries === "string"
-      ? storage.put(keyOrEntries, value)
-      : Effect.forEach(Object.entries(keyOrEntries), ([key, entry]) => storage.put(key, entry), {
-          discard: true,
-        });
+    typeof keyOrEntries === "string" ? storage.put(keyOrEntries, value) : storage.put(keyOrEntries);
   const del = (keyOrKeys: string | ReadonlyArray<string>) =>
-    typeof keyOrKeys === "string"
-      ? storage.delete(keyOrKeys)
-      : Effect.map(
-          Effect.forEach(keyOrKeys, (key) => storage.delete(key)),
-          (deleted) => deleted.filter(Boolean).length,
-        );
+    typeof keyOrKeys === "string" ? storage.delete(keyOrKeys) : storage.delete(keyOrKeys);
   return {
     get: (key) => storage.get(key),
     put: put as ObjectStorage["put"],
