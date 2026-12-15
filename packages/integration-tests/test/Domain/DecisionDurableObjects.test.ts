@@ -30,16 +30,18 @@ const b = AccountId.make("b");
  * calls between them. With `inputGate`, each instance has the gate Rivet and
  * Effect Cluster run storage behind.
  */
-const hostOn = (inputGate: boolean) => (intercept?: Intercept) =>
-  Bank.layer(Layer.empty).pipe(
-    Layer.provideMerge(
-      DurableObjects.makePlatform(
-        simHost({ rowsRead: 0 }, { inputGate, ...(intercept === undefined ? {} : { intercept }) })
-          .host,
+const hostOn =
+  (inputGate: boolean) => (intercept?: Intercept, options?: DurableObjects.PlatformOptions) =>
+    Bank.layer(Layer.empty).pipe(
+      Layer.provideMerge(
+        DurableObjects.makePlatform(
+          simHost({ rowsRead: 0 }, { inputGate, ...(intercept === undefined ? {} : { intercept }) })
+            .host,
+          options,
+        ),
       ),
-    ),
-    Layer.provideMerge(SecureRandom.layerWebCrypto),
-  );
+      Layer.provideMerge(SecureRandom.layerWebCrypto),
+    );
 
 /** Account `a` with 100. */
 const funded = Effect.gen(function* () {
@@ -356,7 +358,10 @@ for (const inputGate of [false, true]) {
           expect(outcome.died()).toBe(true);
           expect(yield* accounts.get(a)).toEqual({ balance: 70 });
           expect(yield* accounts.get(b)).toEqual({ balance: 31 });
-        }).pipe(Effect.scoped, Effect.provide(onSimHost(intercept)));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(onSimHost(intercept, { statusTimeout: "2 seconds" })),
+        );
       },
       { timeout: 60_000 },
     );

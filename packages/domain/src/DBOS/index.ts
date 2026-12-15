@@ -1,6 +1,7 @@
 import { layerDurableObjectEngine } from "@alchemy.run/dbos/WorkflowEngine";
 import { ObjectHost } from "alchemy/Workers/ObjectHost";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { WorkflowEngine } from "effect/workflow";
@@ -12,6 +13,8 @@ export type { Retention } from "../DurableObjects.ts";
 export interface DurableObjectsOptions {
   /** How long to keep command receipts, policy deliveries and cancelled schedules. */
   readonly retention?: Retention;
+  /** How long a participant waits for a decision or backfill status before yielding its turn. Defaults to 2 seconds. */
+  readonly statusTimeout?: Duration.Input;
 }
 
 /**
@@ -51,7 +54,11 @@ export const layerDurableObjects = (
         claimKey: Effect.succeed(objects),
       };
       return Layer.merge(
-        makePlatform(host, { retention: options.retention ?? {}, pollWebSockets: true }),
+        makePlatform(host, {
+          retention: options.retention ?? {},
+          pollWebSockets: true,
+          statusTimeout: options.statusTimeout ?? "2 seconds",
+        }),
         layerDurableObjectEngine(),
       ).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
     }),

@@ -415,6 +415,12 @@ export interface PlatformOptions {
    * always takes precedence.
    */
   readonly pollWebSockets?: boolean;
+  /**
+   * Hosts that serialize a whole call must yield to an incoming commit or
+   * backfill delivery while waiting for its coordinator. Other hosts can
+   * accept the delivery during the call and need no timeout.
+   */
+  readonly statusTimeout?: Duration.Input;
 }
 
 type AgedKind = keyof Retention;
@@ -2310,12 +2316,12 @@ const aggregateObject = Effect.fn(function* (
       if (primary === undefined) return false;
       // The primary may be waiting for this very instance to accept its
       // commit. Yield the turn to that delivery and ask again on the next wake.
-      const outcome = yield* callOnce<TwoPhase.Outcome | "Pending">(
+      const query = callOnce<TwoPhase.Outcome | "Pending">(
         primary.txOutcome(intent.primary.id, intent.txId),
-      ).pipe(
-        Effect.timeout(RESUME_AFTER_MS),
-        Effect.catchCause(() => Effect.succeed("Pending" as const)),
       );
+      const outcome = yield* (
+        net.statusTimeout === undefined ? query : query.pipe(Effect.timeout(net.statusTimeout))
+      ).pipe(Effect.catchCause(() => Effect.succeed("Pending" as const)));
       if (outcome === "Pending") return false;
       if (outcome === "Aborted") {
         yield* exclusively(dropIntent(intent.txId));
@@ -3999,6 +4005,7 @@ export const makePlatform = <R>(
         /** Runs this isolate has seen complete: a key asks once per isolate, not on every first delivery. */
         const complete = new Set<string>();
         const net: Backfill.Network = {
+          statusTimeout: options.statusTimeout,
           node: {
             register: (path, ref) => unwrapDefects(nodeStub(path).register(path, ref)),
             child: (path, child) => unwrapDefects(nodeStub(path).child(path, child)),

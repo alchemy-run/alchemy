@@ -1386,6 +1386,24 @@ describe("a projection key fed by many sources", { tags: ["unit"] }, () => {
   );
 
   it.live(
+    "a slow phase read still lets a new key accept its first live delivery",
+    () => {
+      const t = countingSim({
+        around: (call, run) =>
+          call.method === "bfRunPhase" || call.method === "bfRunWhenReady"
+            ? Effect.delay(Effect.succeed("complete"), "3 seconds")
+            : run,
+      });
+      return Effect.gen(function* () {
+        yield* t.receive(counted("a", 1));
+        yield* eventually(() => t.handled.length === 1, "5 seconds");
+        expect(t.handled).toEqual(["Counter/a#1"]);
+      }).pipe(Effect.scoped, Effect.provide(t.layer()));
+    },
+    { timeout: 15_000 },
+  );
+
+  it.live(
     "drops a delivery it has accepted, by source and seq",
     () => {
       const t = countingSim();

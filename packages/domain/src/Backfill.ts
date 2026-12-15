@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Data from "effect/Data";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { type ReplayInput, type ReplayResult, type Routed, routeLive } from "./CatchUp.ts";
@@ -340,6 +341,8 @@ export const pollProgress = (
 
 /** How the roles reach each other. */
 export interface Network {
+  /** How long to wait when asking a coordinator that may itself be waiting on the caller. */
+  readonly statusTimeout?: Duration.Input;
   readonly node: NodeRpc;
   readonly source: SourceRpc;
   readonly consumer: ConsumerRpc;
@@ -520,7 +523,8 @@ const bounded = <A, E>(call: Effect.Effect<A, E>) => call.pipe(Effect.timeout("2
 // On a host that serializes calls, the run can be waiting for the very
 // scanner or key asking about its phase. Let that delivery through before
 // the run's own call times out.
-const askRun = <A>(call: Effect.Effect<A>) => call.pipe(Effect.timeout("2 seconds"));
+const askRun = <A>(net: Network, call: Effect.Effect<A>) =>
+  net.statusTimeout === undefined ? call : call.pipe(Effect.timeout(net.statusTimeout));
 
 /** Where `ref`'s live routing to `target` stopped; 0 (read it all) if it can't say (older code). */
 const cursorOf = (net: Network, ref: SourceRef, target: string) =>
@@ -829,8 +833,8 @@ export const makeScanner = (
     Effect.gen(function* () {
       if (state.readied) return true;
       // The run only calls scan in its discovery pass. Don't call back into it.
-      if (!state.kicked || caller === "run") return false;
-      const phase = yield* askRun(net.run.phase(target)).pipe(Effect.orDie);
+      if (!state.kicked || (caller === "run" && net.statusTimeout !== undefined)) return false;
+      const phase = yield* askRun(net, net.run.phase(target)).pipe(Effect.orDie);
       if (phase !== "ready" && phase !== "complete") return false;
       yield* storage.exclusive(
         Effect.gen(function* () {
@@ -1375,7 +1379,7 @@ export const makeConsumer = (
         // A key with history is told it is ready by the scanners that pushed it. One
         // fed only live (no history) asks the run, which tells it if it isn't there yet.
         if (backfill.pushed) return false;
-        const phase = yield* askRun(net.run.whenReady(target, host.key)).pipe(
+        const phase = yield* askRun(net, net.run.whenReady(target, host.key)).pipe(
           Effect.catchCause(() => Effect.void),
         );
         if (phase === undefined)
@@ -1451,7 +1455,7 @@ export const makeConsumer = (
           return false;
         }
         // A key's first delivery for this target: is a run still pushing history?
-        const phase = yield* askRun(net.run.phase(target)).pipe(
+        const phase = yield* askRun(net, net.run.phase(target)).pipe(
           Effect.catchTag("TimeoutError", () => Effect.succeed("unknown" as const)),
         );
         return yield* storage.exclusive(
