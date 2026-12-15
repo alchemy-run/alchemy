@@ -20,6 +20,7 @@ import {
   type DopplerAuthConfig,
   type DopplerResolvedCredentials,
 } from "./AuthProvider.ts";
+import { toSecretEnv } from "./internal/SecretValues.ts";
 
 export interface DopplerOptions {
   /** Project slug. Required with browser login or personal tokens. */
@@ -92,12 +93,12 @@ const resolveCredentials = Effect.gen(function* () {
   return credentials;
 }).pipe(Effect.provide(CredentialsConfig));
 
-/** Download every secret of the selected project/config as a flat env map. */
+/** Download every secret of the selected project/config. */
 const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
   options: DopplerOptions,
   credentials: DopplerCredentials,
 ) {
-  const secrets = yield* downloadSecret({
+  return yield* downloadSecret({
     project: options.project,
     config: options.config,
     format: "json",
@@ -107,12 +108,6 @@ const downloadSecrets = Effect.fn("downloadDopplerSecrets")(function* (
     Effect.timeout("30 seconds"),
     Effect.mapError((cause) => new DopplerSecretsError({ selection: options, credentials, cause })),
   );
-
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(secrets)) {
-    if (value !== undefined) env[key] = value;
-  }
-  return env;
 });
 
 /** A `secrets` entry that loads a Doppler config. */
@@ -160,7 +155,7 @@ export const Secrets = (options: SecretsOption<DopplerOptions> = {}) =>
           });
         }
 
-        const env = yield* downloadSecrets(resolved, credentials);
+        const env = toSecretEnv(yield* downloadSecrets(resolved, credentials));
         yield* logLoadedKeys(`Doppler (${describeSelection(resolved)})`, Object.keys(env));
         return ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
       }),
