@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import type { BaseDatabaseAttributes, BaseDatabaseProps } from "../Database.ts";
 import type { Providers } from "../Providers.ts";
 import {
+  cloudflareBillingFields,
   deleteUnprotectedDatabase,
   PlanetscaleConflict,
   replaceDatabase,
@@ -161,6 +162,16 @@ export interface MySQLDatabaseAttributes extends BaseDatabaseAttributes {
  * const db = yield* Planetscale.MySQLDatabase("MyDb", {
  *   clusterSize: "PS_10",
  *   deletionProtection: true,
+ * });
+ * ```
+ *
+ * ### Cloudflare billing
+ * **Example:** Bill the database to the Cloudflare account
+ * ```typescript
+ * // Needs Cloudflare.providers() in the stack.
+ * const db = yield* Planetscale.MySQLDatabase("MyDb", {
+ *   clusterSize: "PS_10",
+ *   cloudflareBilling: true,
  * });
  * ```
  *
@@ -380,6 +391,7 @@ export const MySQLDatabaseProvider = () =>
           region: news.region?.slug,
           kind: "mysql",
           cluster_size: clusterSize,
+          ...(yield* cloudflareBillingFields(news.cloudflareBilling)),
         });
       }
 

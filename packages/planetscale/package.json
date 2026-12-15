@@ -74,6 +74,8 @@
     "@distilled.cloud/planetscale": "workspace:*"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@distilled.cloud/cloudflare": "workspace:*",
     "@types/bun": "catalog:",
     "@types/pg": "catalog:",
     "alchemy": "workspace:*",
@@ -83,12 +85,20 @@
     "typescript": "catalog:"
   },
   "peerDependencies": {
+    "@alchemy.run/cloudflare": "workspace:*",
+    "@distilled.cloud/cloudflare": "workspace:*",
     "alchemy": "workspace:*",
     "effect": "catalog:",
     "mysql2": "catalog:",
     "pg": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@alchemy.run/cloudflare": {
+      "optional": true
+    },
+    "@distilled.cloud/cloudflare": {
+      "optional": true
+    },
     "mysql2": {
       "optional": true
     },
