@@ -3,6 +3,7 @@ import { PushOutcomeUnknown } from "@alchemy.run/convex/internal/push";
 import { runPush } from "@alchemy.run/convex/internal/runPush";
 import { expect, it } from "@alchemy.run/test";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 
 const tags = ["unit", "provider:convex", "local"];
@@ -138,6 +139,30 @@ it.effect(
           ),
         ),
       ).toMatchObject({ _tag: "InvalidConvexProject" });
+    }),
+  { tags },
+);
+
+it.effect(
+  "a failed strategy warns about live changes only after a confirmed push and preserves the error",
+  () =>
+    Effect.gen(function* () {
+      const messages: string[] = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(String(message));
+      });
+      const error = { _tag: "PublishFailed", message: "publish failed" };
+      const deploy = (afterPush: boolean) =>
+        runPush(
+          "Backend",
+          () => Effect.void,
+          (push) => Effect.andThen(afterPush ? push : Effect.void, Effect.fail(error)),
+        ).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([logger])), Effect.flip);
+      expect(yield* deploy(false)).toBe(error);
+      expect(messages).toEqual([]);
+      expect(yield* deploy(true)).toBe(error);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain("Retry the same revision");
     }),
   { tags },
 );

@@ -175,6 +175,11 @@ export interface FunctionsAttributes {
   salt: Redacted.Redacted<string>;
 }
 
+interface FunctionsState extends FunctionsAttributes {
+  /** The last successful declaration's mounts, null for a folder, absent in older state. */
+  componentNames?: string[] | null;
+}
+
 export type Functions = Resource<
   "Convex.Functions",
   ProviderProps,
@@ -320,7 +325,8 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * Use `withPushStrategy` to prepare inputs and run effects after a successful commit.
  * A change to `inputKey` triggers `run(push, target)`. Each push bundles
  * the current files. Once code goes live its variables must stay in place,
- * even if a later step fails. Deploy again to finish a partial deployment.
+ * even if a later step fails. Retry the same revision with the same variables
+ * so Alchemy can record which names it manages before you change or revert them.
  *
  * ### Failed Pushes
  * Convex makes the new code live in one last request. A failure before it,
@@ -826,6 +832,9 @@ const contentHash = Effect.fn(function* (
 
 const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
 
+const componentNames = (app: AppSpec | undefined) =>
+  app ? (app.components ?? []).map((component) => component.name) : null;
+
 /** The project's default variables for this deployment's type, which it took on creation. */
 const inheritedOf = Effect.fn(function* (deploymentName: string) {
   const { projectId, deploymentType } = yield* management.getDeployment({ deploymentName });
@@ -896,15 +905,18 @@ export const FunctionsProvider = () =>
             name: "environment variable " + name,
             type: "Convex.EnvironmentVariable",
           }));
-          if (olds && Boolean(olds.app) !== Boolean(app)) {
+          // On retry, olds describes the failed attempt. Use it only for pre-upgrade state.
+          const { componentNames: saved }: FunctionsState = output;
+          const previous = saved === undefined ? componentNames(olds?.app) : saved;
+          if (Boolean(previous) !== Boolean(app)) {
             deletes.push({
               name: "previous function set (switching between folder and declarations)",
               type: "Convex.Functions",
             });
           }
-          if (olds?.app && app && "modules" in app && isResolved(app.components)) {
+          if (previous && app && "modules" in app && isResolved(app.components)) {
             const names = new Set(app.components?.map((c) => c.name));
-            for (const { name } of olds.app.components ?? []) {
+            for (const name of previous) {
               if (!names.has(name))
                 deletes.push({ name: "component " + name, type: "Convex.Component" });
             }
@@ -1034,7 +1046,13 @@ export const FunctionsProvider = () =>
             if (after.length) yield* withTarget(news, remove);
           } else yield* commit(true);
 
-          return { url, envNames: Object.keys(desired).toSorted(), hash: hash(deployed), salt };
+          return {
+            url,
+            envNames: Object.keys(desired).toSorted(),
+            componentNames: componentNames(news.app),
+            hash: hash(deployed),
+            salt,
+          } satisfies FunctionsState;
         }),
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),

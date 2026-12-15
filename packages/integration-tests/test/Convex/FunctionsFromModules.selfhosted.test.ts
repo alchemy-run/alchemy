@@ -99,6 +99,7 @@ const app = (
   suffix: string,
   backend: Backend,
   push?: Push | ((containerId: Output.Output<string>) => Push),
+  strategy?: Convex.PushStrategy,
 ) =>
   Effect.gen(function* () {
     const container = yield* Docker.Container(`Backend-${suffix}`, {
@@ -117,10 +118,11 @@ const app = (
       start: true,
     });
     if (push !== undefined) {
-      yield* Convex.Functions(`Functions-${suffix}`, {
+      const resource = Convex.Functions(`Functions-${suffix}`, {
         backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
         ...(typeof push === "function" ? push(container.id) : push),
       });
+      yield* strategy ? resource.pipe(Convex.withPushStrategy(strategy)) : resource;
     }
   });
 
@@ -240,15 +242,10 @@ test.provider(
       );
       const query = () =>
         Effect.tryPromise(() => new ConvexHttpClient(backend.url).query(anyApi.info!.read!));
-      const withBackend = app("imports", backend);
-      yield* stack.deploy(withBackend);
+      yield* stack.deploy(app("imports", backend));
       yield* ready(backend);
       const program = (strategy?: Convex.PushStrategy) =>
-        Effect.gen(function* () {
-          yield* withBackend;
-          const resource = Convex.Functions("Functions", { backend, functions: [read] });
-          yield* strategy ? resource.pipe(Convex.withPushStrategy(strategy)) : resource;
-        });
+        app("imports", backend, { functions: [read] }, strategy);
       const action = (strategy?: Convex.PushStrategy) =>
         stack
           .plan(program(strategy))
@@ -916,12 +913,19 @@ test.provider(
       for (const name of ["audit", "auditWithJob", "shardedCounter"]) {
         expect(mounted).toContain(`"${name}"`);
       }
-      const plan = yield* stack.plan(
-        app("mixed-components", backend, {
-          functions: hitFunctions,
-          components: [Counter],
-        }),
+      // A failed attempt stores the requested mounts, but the old ones are still live.
+      const removal = app(
+        "mixed-components",
+        backend,
+        { functions: hitFunctions, components: [Counter] },
+        { inputKey: () => Effect.succeed("remove"), run: () => Effect.die("stopped before push") },
       );
+      const failed = yield* stack.deploy(removal).pipe(Effect.exit);
+      expect(Exit.isFailure(failed) ? Cause.pretty(failed.cause) : "").toContain(
+        "stopped before push",
+      );
+      expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
+      const plan = yield* stack.plan(removal);
       expect(
         Object.values(plan.resources).find((entry) => entry.resource.Type === "Convex.Functions"),
       ).toMatchObject({

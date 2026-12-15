@@ -37,7 +37,13 @@ export const runPush = <R, R2>(
         ),
       ),
     );
-    if (failure) return yield* Effect.failCause(failure);
-    if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause);
+    const cause = failure ?? (Exit.isFailure(result) ? result.cause : undefined);
+    if (cause) {
+      if (committed)
+        yield* Effect.logWarning(
+          "Convex accepted a push before the strategy failed. Code and variables may be live. Retry the same revision with the same variables before changing or reverting them.",
+        );
+      return yield* Effect.failCause(cause);
+    }
     if (!committed) return yield* invalid("The strategy finished without pushing functions.");
   });

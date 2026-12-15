@@ -160,6 +160,8 @@ yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 
 Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them.
 
+After a successful deployment, Alchemy saves the names in `components` so the plan can show which mounts a retry will remove. If you upgrade from a preview that didn't save these names, retry warnings become reliable after the first successful deployment with this version.
+
 ## How it differs from `convex deploy`
 
 - Alchemy pins esbuild to the version used by the Convex CLI in its integration tests. Other CLI versions can produce different JavaScript and source maps.
@@ -210,6 +212,8 @@ Convex makes the new code live in one last request. If a build or validation fai
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 
 If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
+
+If a push strategy fails after Convex accepts a push, Alchemy warns that the code and variables may already be live. **Retry the same revision with the same variables before reverting or changing them.** Alchemy records which variables it manages when the deployment finishes. Reverting first can leave a new variable on the deployment.
 
 ## Checks before the push
 
