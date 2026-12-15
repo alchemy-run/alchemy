@@ -378,28 +378,23 @@ const requireHomeRegion = (
     : Effect.void;
 
 /** The settings Lambda limits, as numbers (Outputs resolve at deploy). */
-const checkWebFunctionProps = (id: string, props: WebFunctionProps) =>
-  Effect.gen(function* () {
-    const number = (value: unknown) => (typeof value === "number" ? value : undefined);
-    yield* requireHomeRegion(
-      id,
-      props.vpc,
-      Array.isArray(props.regions) ? props.regions : undefined,
-    );
-    yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
-      rateLimit: number(props.rateLimit),
-      maxEnvironments: number(props.maxEnvironments),
-      maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
-      timeoutSeconds:
-        props.timeout === undefined || Output.isOutput(props.timeout)
-          ? undefined
-          : toTimeoutSeconds(props.timeout),
-      canary:
-        props.canary === undefined || number(props.canary.weight) === undefined
-          ? undefined
-          : props.canary,
-    });
+const checkWebFunctionProps = Effect.fn(function* (id: string, props: WebFunctionProps) {
+  const number = (value: unknown) => (typeof value === "number" ? value : undefined);
+  yield* requireHomeRegion(id, props.vpc, Array.isArray(props.regions) ? props.regions : undefined);
+  yield* validateWebFunctionSettings(`AWS.Lambda.WebFunction "${id}"`, {
+    rateLimit: number(props.rateLimit),
+    maxEnvironments: number(props.maxEnvironments),
+    maxConcurrencyPerEnvironment: number(props.maxConcurrencyPerEnvironment),
+    timeoutSeconds:
+      props.timeout === undefined || Output.isOutput(props.timeout)
+        ? undefined
+        : toTimeoutSeconds(props.timeout),
+    canary:
+      props.canary === undefined || number(props.canary.weight) === undefined
+        ? undefined
+        : props.canary,
   });
+});
 
 /**
  * An AWS Lambda Web Function: a serverless HTTP server. Lambda runs your
@@ -971,11 +966,8 @@ export const WebFunctionProvider = () =>
           Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
         );
 
-      const waitForFunctionActive = (
-        functionName: string,
-        session: { note: (note: string) => Effect.Effect<void> },
-      ) =>
-        Effect.gen(function* () {
+      const waitForFunctionActive = Effect.fn(
+        function* (functionName: string, session: { note: (note: string) => Effect.Effect<void> }) {
           const fn = yield* getFunction(functionName);
           if (fn?.state === "Active") return fn;
           if (fn?.state === "Failed") {
@@ -990,23 +982,26 @@ export const WebFunctionProvider = () =>
             resource: "function",
             state: fn?.state,
           });
-        }).pipe(
-          Effect.tapError((e) =>
-            e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+        },
+        (effect, _functionName, session) =>
+          effect.pipe(
+            Effect.tapError((e) =>
+              e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+            ),
+            Effect.retry({
+              while: (e) => e._tag === "WebFunctionNotReady",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 45,
+            }),
           ),
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 45,
-          }),
-        );
+      );
 
-      const waitForRevisionActive = (
-        functionName: string,
-        revisionId: string,
-        session: { note: (note: string) => Effect.Effect<void> },
-      ) =>
-        Effect.gen(function* () {
+      const waitForRevisionActive = Effect.fn(
+        function* (
+          functionName: string,
+          revisionId: string,
+          session: { note: (note: string) => Effect.Effect<void> },
+        ) {
           const revision = yield* getRevision(functionName, revisionId);
           if (revision?.state === "Active") return revision;
           if (revision?.state === "Failed") {
@@ -1026,19 +1021,22 @@ export const WebFunctionProvider = () =>
             resource: `revision ${revisionId}`,
             state: revision?.state,
           });
-        }).pipe(
-          Effect.tapError((e) =>
-            e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+        },
+        (effect, _functionName, _revisionId, session) =>
+          effect.pipe(
+            Effect.tapError((e) =>
+              e._tag === "WebFunctionNotReady" ? session.note(e.message) : Effect.void,
+            ),
+            Effect.retry({
+              while: (e) => e._tag === "WebFunctionNotReady",
+              schedule: Schedule.spaced("2 seconds"),
+              times: 60,
+            }),
           ),
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 60,
-          }),
-        );
+      );
 
-      const waitForFunctionGone = (functionName: string) =>
-        Effect.gen(function* () {
+      const waitForFunctionGone = Effect.fn(
+        function* (functionName: string) {
           const fn = yield* getFunction(functionName);
           if (fn === undefined) return;
           return yield* new WebFunctionNotReady({
@@ -1046,13 +1044,13 @@ export const WebFunctionProvider = () =>
             resource: "function",
             state: fn.state,
           });
-        }).pipe(
-          Effect.retry({
-            while: (e) => e._tag === "WebFunctionNotReady",
-            schedule: Schedule.spaced("2 seconds"),
-            times: 45,
-          }),
-        );
+        },
+        Effect.retry({
+          while: (e) => e._tag === "WebFunctionNotReady",
+          schedule: Schedule.spaced("2 seconds"),
+          times: 45,
+        }),
+      );
 
       /**
        * Lambda rejects a just-created execution role until IAM propagates
