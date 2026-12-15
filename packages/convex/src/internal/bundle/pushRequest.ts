@@ -7,6 +7,7 @@ import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
 import { bundle, type Entry } from "./esbuild.ts";
 import {
+  byPackageName,
   externalPackageVersions,
   findExternalPackages,
   type NodeDependency,
@@ -145,7 +146,7 @@ export const buildPushRequest = Effect.fn(function* (
       });
     const schema = yield* single("schema");
     const auth = yield* single("auth.config");
-    const functions = modules.filter((m) => !special.has(m.module));
+    const functions = modules.filter((m) => m.module === undefined || !special.has(m.module));
     const isolate = yield* bundle({
       ...options,
       environment: "isolate",
@@ -186,9 +187,8 @@ export const buildPushRequest = Effect.fn(function* (
     a.definitionPath < b.definitionPath ? -1 : a.definitionPath > b.definitionPath ? 1 : 0,
   );
   const nodeDependencies = yield* externalPackageVersions(allowed, imported);
-  // esbuild resolves imports concurrently. Keep the order stable for the request
-  // hash while preserving the CLI's order for folder projects.
-  if (spec) nodeDependencies.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  // Folder projects preserve the CLI's order on the wire.
+  if (spec) nodeDependencies.sort(byPackageName);
   const request: PushRequest = {
     dryRun: false,
     functions: config.functions,

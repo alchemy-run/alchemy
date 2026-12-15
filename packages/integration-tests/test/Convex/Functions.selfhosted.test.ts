@@ -803,6 +803,41 @@ test.provider(
 );
 
 test.provider(
+  "a folder tracks its configured functions and their imports outside rootDir",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const backend = yield* makeBackend;
+      const project = yield* scratchApp("selfhosted-sibling");
+      const rootDir = path.join(project, "frontend");
+      yield* fs.makeDirectory(rootDir);
+      yield* fs.writeFileString(path.join(rootDir, "convex.json"), '{"functions":"../convex/"}');
+      yield* startBackend(stack, "sibling", backend);
+      const deploy = app("sibling", backend, { rootDir });
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("hello from the fixture");
+
+      const shared = path.join(project, "shared.ts");
+      yield* fs.writeFileString(shared, 'export const message = "one";');
+      yield* fs.writeFileString(
+        path.join(project, "convex/hello.ts"),
+        `import { queryGeneric } from "convex/server";
+import { message } from "../shared";
+export const get = queryGeneric({ args: {}, handler: () => message });`,
+      );
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("one");
+      yield* fs.writeFileString(shared, 'export const message = "two";');
+      yield* stack.deploy(deploy);
+      expect(yield* hello(backend)).toBe("two");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
   "switching to another backend leaves its variables alone and cleans up the old one",
   (stack) =>
     Effect.gen(function* () {

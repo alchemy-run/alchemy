@@ -14,9 +14,6 @@
   },
   "references": [
     {
-      "path": "../../submodules/distilled/packages/convex/tsconfig.json"
-    },
-    {
       "path": "../../submodules/distilled/packages/core/tsconfig.json"
     },
     {

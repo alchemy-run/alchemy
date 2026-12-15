@@ -47,7 +47,7 @@ export const directoryEntries = Effect.fn(function* (directory: string, isRoot: 
       path: directory,
       message: 'The "use node" directive is not supported in components.',
     });
-  const names = new Set<string>();
+  const names = new Set(entries.map((entry) => entry.module));
   for (const environment of ["isolate", "node"] as const) {
     for (const file of found[environment]) {
       const name = path
@@ -61,7 +61,7 @@ export const directoryEntries = Effect.fn(function* (directory: string, isRoot: 
           message: `Multiple files provide the module ${name}.`,
         });
       names.add(name);
-      entries.push({ module: name, file, node: environment === "node" });
+      entries.push({ file, node: environment === "node" });
     }
   }
   return entries;

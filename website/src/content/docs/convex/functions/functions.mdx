@@ -168,6 +168,8 @@ Alchemy resolves the npm component from the file named by `main`. Install it in 
 - No typecheck.
 - No WorkOS AuthKit setup: `authKit` in `convex.json` gets a warning, and you set the variables of AuthKit by other means.
 - A key of `convex.json` that the push doesn't know stops the deploy with `InvalidConvexProject`, where `convex deploy` warns and goes on.
+- Only `schema.ts` and `schema.js` define the schema. If two files would produce the same module, such as `schema.ts` and `schema.tsx`, Alchemy stops before pushing.
+- A nested folder with either `convex.config.ts` or `convex.config.js` belongs to a component. Alchemy keeps its functions out of the parent app. Convex CLI 1.51.2 can also expose a JavaScript component’s functions on the parent.
 - All modules go in one plain JSON request.
 
 Install `convex@^1.51.2` in your app. The provider checks the folder’s installed Convex version for conventional projects and its Convex peer for generated entries.
@@ -178,11 +180,13 @@ On Convex Cloud, each push gets its own deploy key, limited to pushing and envir
 
 ## When it pushes
 
-For explicit declarations, Alchemy compares the built request, including imported code, configuration and external package versions. Ordinary deployments reuse the planned build. A push strategy rebuilds at each push because it can generate files between pushes.
+By default, folder projects and explicit declarations compare the built request. This includes bundled imports outside `rootDir`, even when `convex.json` points to a sibling directory. Changing an unrelated file leaves the request unchanged. Ordinary deployments reuse the planned build.
 
 Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
 
-Folder projects watch non-ignored files under `rootDir` and the nearest lockfile by default. Use `memo.include` for additional directories, including a functions directory outside `rootDir`.
+A push strategy can generate files between pushes, so each push rebuilds. With a strategy, explicit declarations track the final request. A folder instead watches non-ignored files under `rootDir`, the configured functions directory and the nearest lockfile.
+
+In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
 ```typescript
 yield* Convex.Functions("Functions", {

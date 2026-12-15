@@ -12,6 +12,10 @@ export interface NodeDependency {
   readonly version: string;
 }
 
+// esbuild resolves external imports concurrently.
+export const byPackageName = (a: NodeDependency, b: NodeDependency) =>
+  a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+
 const Versions = Schema.optional(Schema.Record(Schema.String, Schema.String));
 
 const AppPackageJson = Schema.fromJsonString(

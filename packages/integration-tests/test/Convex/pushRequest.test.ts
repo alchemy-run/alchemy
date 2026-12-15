@@ -103,6 +103,28 @@ layer(PlatformServices)("convex push request", (it) => {
   );
 
   it.effect(
+    "only schema.ts and schema.js define a schema and no other module can shadow it",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const appDir = yield* scratchApp("push-request-schema");
+        const schema = path.join(appDir, "convex/schema.ts");
+        yield* fs.writeFileString(schema + "x", "export const value = 1;");
+        const error = yield* buildPushRequest({ appDir }).pipe(Effect.flip);
+        expect(error._tag).toBe("InvalidConvexProject");
+        expect(error.message).toContain("schema");
+
+        yield* fs.remove(schema + "x");
+        yield* fs.rename(schema, path.join(appDir, "convex/schema.mts"));
+        const { request, text } = yield* build(appDir);
+        expect(request.appDefinition.schema).toBeNull();
+        expect(firstDifference(text, yield* requestFromCli(appDir))).toBeUndefined();
+      }),
+    local,
+  );
+
+  it.effect(
     "local dependencies stay in the bundle even when all registry packages are external",
     () =>
       Effect.gen(function* () {

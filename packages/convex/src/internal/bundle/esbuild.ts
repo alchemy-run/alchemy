@@ -19,7 +19,12 @@ import {
 
 export type Entry =
   | GlueModule
-  | { readonly module: string; readonly node: boolean; readonly file: string };
+  | {
+      readonly file: string;
+      readonly node: boolean;
+      /** Only the special files selected during discovery have a role. esbuild names ordinary files. */
+      readonly module?: string;
+    };
 
 interface Options {
   readonly rootDir: string;

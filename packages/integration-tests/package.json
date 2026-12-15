@@ -61,7 +61,7 @@
     "@distilled.cloud/azure": "workspace:*",
     "@distilled.cloud/boat-dev": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",
-    "@distilled.cloud/convex": "workspace:*",
+    "@distilled.cloud/convex": "catalog:",
     "@distilled.cloud/core": "workspace:*",
     "@distilled.cloud/daytona": "workspace:*",
     "@distilled.cloud/digitalocean": "workspace:*",

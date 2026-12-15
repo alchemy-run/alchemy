@@ -16,6 +16,7 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { yieldDeclared } from "alchemy/Util/effect";
+import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import type { AuthConfig } from "convex/server";
@@ -29,7 +30,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
-import type * as Path from "effect/Path";
+import * as Path from "effect/Path";
 import * as Record from "effect/Record";
 import * as Redacted from "effect/Redacted";
 import type * as Scope from "effect/Scope";
@@ -39,6 +40,8 @@ import type { CronJob } from "./CronJob.ts";
 import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
+import { byPackageName } from "./internal/bundle/externalPackages.ts";
+import { readProjectConfig } from "./internal/bundle/projectConfig.ts";
 import { buildPushRequest, type PushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
@@ -131,9 +134,9 @@ type PushOptions = {
    */
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
-   * Use false to always push. Folder projects watch non-ignored files and the
-   * nearest lockfile by default. Use memo.include for imports outside the folder.
-   * Explicit declarations track the built request and accept only a boolean.
+   * Use false to always push. By default Alchemy compares the built request.
+   * Folder projects can opt into file patterns. A folder with a push strategy
+   * watches files because the strategy can generate code before the build.
    * @default true
    */
   memo?: MemoOptions | boolean;
@@ -379,8 +382,8 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * key is kept in state. A self-hosted backend uses its admin key.
  *
  * ### Deciding When to Push
- * A change to the target or a variable triggers a push. A folder watches files.
- * For explicit declarations Alchemy compares the built request, including imports.
+ * A change to the target or a variable triggers a push. Alchemy compares the
+ * built request, including imports, unless a folder uses file patterns or a push strategy.
  *
  * **Example:** Watch only some files
  * ```typescript
@@ -766,12 +769,18 @@ const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).ur
 // An ordinary deployment sends the exact request compared in diff. A strategy
 // can generate new code between pushes, so each push builds from scratch.
 const requestFor = (props: ProviderProps, strategy: PushStrategy | undefined) => {
-  if (!props.app) return buildPushRequest({ appDir: props.rootDir });
-  const request = buildPushRequest({ spec: props.app });
+  const request = props.app
+    ? buildPushRequest({ spec: props.app })
+    : buildPushRequest({ appDir: props.rootDir });
   return strategy ? request : request.pipe(Artifacts.cached("convex-request"));
 };
 
-/** Capture inputs before the strategy runs. Include the final request for explicit apps. */
+// A folder strategy can create files that don't exist at plan time. Explicit
+// file patterns also opt into watching files instead of comparing bundles.
+const tracksRequest = (props: ProviderProps, strategy: PushStrategy | undefined) =>
+  props.app !== undefined || (!strategy && typeof props.memo !== "object");
+
+/** Capture file inputs before a strategy runs, and hash the request actually sent. */
 const contentHash = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
@@ -780,13 +789,20 @@ const contentHash = Effect.fn(function* (
 ) {
   const inputKey =
     strategy && props.memo !== false ? yield* strategy.inputKey(strategyTarget(props)) : undefined;
-  const files =
-    props.app || props.memo === false
-      ? undefined
-      : yield* hashDirectory({
-          cwd: props.rootDir,
-          memo: typeof props.memo === "object" ? props.memo : {},
-        });
+  let files: string | undefined;
+  if (!props.app && props.memo !== false && !tracksRequest(props, strategy)) {
+    const cwd = props.rootDir;
+    const memo = typeof props.memo === "object" ? props.memo : {};
+    files = yield* hashDirectory({ cwd, memo });
+    if (!memo.include && !memo.exclude) {
+      const path = yield* Path.Path;
+      const root = path.resolve(initialCwd, cwd);
+      const { functions } = yield* readProjectConfig(root);
+      if (!isPathWithin(root, functions, root)) {
+        files += yield* hashDirectory({ cwd: path.resolve(root, functions), memo });
+      }
+    }
+  }
   const { version } = yield* Effect.promise(() => import("esbuild"));
   return (app?: PushRequest) =>
     createHash("sha256")
@@ -798,7 +814,10 @@ const contentHash = Effect.fn(function* (
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(desired, Redacted.value(salt)),
-          app,
+          app:
+            app && !props.app
+              ? { ...app, nodeDependencies: app.nodeDependencies.toSorted(byPackageName) }
+              : app,
           esbuild: version,
         }),
       )
@@ -899,7 +918,7 @@ export const FunctionsProvider = () =>
           const hash = yield* contentHash(news, desired, output.salt, strategy).pipe(
             Effect.provide(services),
           );
-          const request = news.app
+          const request = tracksRequest(news, strategy)
             ? yield* requestFor(news, strategy).pipe(Effect.provide(services))
             : undefined;
           return { action: hash(request) === output.hash ? "noop" : "update" } as const;
@@ -1004,7 +1023,7 @@ export const FunctionsProvider = () =>
             // Finish the build before creating a key or writing variables.
             const request = yield* requestFor(news, strategy).pipe(Effect.provide(services));
             yield* send(first, request);
-            if (news.app) deployed = request;
+            if (tracksRequest(news, strategy)) deployed = request;
           });
 
           if (strategy) {
