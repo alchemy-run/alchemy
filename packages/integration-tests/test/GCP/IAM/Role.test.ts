@@ -109,7 +109,12 @@ test.provider(
       expect(restored.title).toEqual("Alchemy test reader restored");
       expect(restored.permissions).toEqual(["storage.buckets.get"]);
 
+      // A role already deleted out of band (or by an earlier destroy whose
+      // state write failed) still destroys cleanly.
+      yield* iam.deleteProjectsRoles({ name: restored.name });
       yield* stack.destroy();
+      const gone = yield* iam.getProjectsRoles({ name: restored.name });
+      expect(gone.deleted).toBe(true);
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:iam", "live"], timeout: 180_000 },
 );

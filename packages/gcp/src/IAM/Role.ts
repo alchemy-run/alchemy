@@ -344,6 +344,10 @@ export const RoleProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
+      // Deleting an already soft-deleted role fails with FAILED_PRECONDITION,
+      // so observe first to keep delete idempotent.
+      const existing = yield* getByName(output.name);
+      if (existing === undefined || existing.deleted === true) return;
       yield* iam
         .deleteProjectsRoles({ name: output.name })
         .pipe(Effect.catchTag("NotFound", () => Effect.void));
