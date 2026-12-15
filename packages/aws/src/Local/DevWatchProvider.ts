@@ -51,7 +51,19 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { flociServices } from "./FlociServices.ts";
-import { withProviderContext } from "./ProviderContext.ts";
+import { recreateMissing, withProviderContext } from "./ProviderContext.ts";
+
+/**
+ * `alchemy dev` imports the stack under a new `alchemy-import-namespace`
+ * query on every reload, which ends up in `main: import.meta.url`.
+ */
+const withoutImportNamespace = <P>(props: P): P => {
+  const main = (props as { main?: unknown } | undefined)?.main;
+  if (typeof main !== "string" || !main.startsWith("file:")) return props;
+  const url = new URL(main);
+  url.searchParams.delete("alchemy-import-namespace");
+  return { ...props, main: url.href };
+};
 
 /**
  * `alchemy dev` imports the stack under a new `alchemy-import-namespace`
@@ -302,7 +314,9 @@ export const makeDevWatchProvider = <
         scope,
       ).pipe(Effect.orDie);
       const live = liveCtx.mapUnsafe.get(cls.Type) as ProviderService<R>;
-      const wrapped = withProviderContext(live, services);
+      // A resource the emulator lost (a restarted container) reconciles as
+      // a create (#2724).
+      const wrapped = recreateMissing(withProviderContext(live, services));
 
       // Sidecar-process watch registry, keyed by logical id. `instanceId`
       // guards a create-first replacement's old-generation delete against
