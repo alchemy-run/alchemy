@@ -1078,6 +1078,7 @@ const SECTIONS: Section[] = [
         "git/tutorial/part-6",
         "git/clone-and-push",
         "git/repositories",
+        "git/garbage-collection",
         "git/pull-requests",
         "git/github-api",
         "git/blocks/index",
