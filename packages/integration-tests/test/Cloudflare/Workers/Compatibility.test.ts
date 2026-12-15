@@ -73,7 +73,7 @@ describe(
     });
 
     // workerd turns the new module registry on by date from 2026-11-17, and
-    // refuses a flag that is already a default.
+    // warns about a flag that is already a default.
     test("leaves the new module registry to the date from 2026-11-17", () => {
       for (const isExternal of [false, true]) {
         const { date, flags } = getCompatibility({ isExternal } as WorkerProps);

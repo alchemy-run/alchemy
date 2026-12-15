@@ -26,7 +26,7 @@ start.
 miniflare's `DEFAULT_COMPAT_DATE` does. Raise them together.
 `withDefaultFlags` still adds `new_module_registry` for Workers that set a date
 of their own before 2026-11-17. From that date workerd turns it on by default
-and refuses the flag, as it refuses any flag that is already a default.
+and warns about the flag, as it does for any flag that is already a default.
 
 **Upstream changes left out on purpose:**
 
