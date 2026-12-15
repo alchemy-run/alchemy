@@ -2339,14 +2339,10 @@ export const ingestPackFrom = (
         const startSpeculation = (start: number) =>
           Effect.gen(function* () {
             const head = bytesFrom(start, Math.min(start + 32, availableEnd()));
-            let typeSize:
-              | { readonly type: number; readonly size: number; readonly next: number }
-              | undefined;
-            try {
-              typeSize = decodeTypeSize(head, 0);
-            } catch {
-              typeSize = undefined;
-            }
+            // A header cut by the edge of what has arrived decodes later.
+            const typeSize = yield* Effect.try(() => decodeTypeSize(head, 0)).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
             // The settled boundary is a true entry start: an oversized
             // object is refused here, before its bytes are read.
             if (typeSize !== undefined && typeSize.size > MAX_OBJECT_SIZE) {

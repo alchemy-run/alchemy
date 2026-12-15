@@ -498,8 +498,8 @@ describe("bounded-memory push ingest (DESIGN §22.16)", { tags: ["unit", "local"
       ),
     );
     expect(a.out.rows.map((r) => r.oid)).toEqual(a.expected);
-    expect(a.out.result.phases.unresolved).toBeGreaterThan(0);
-    expect(a.out.result.phases.rangeReads).toBeGreaterThan(0);
+    expect(a.out.result.phases?.unresolved).toBeGreaterThan(0);
+    expect(a.out.result.phases?.rangeReads).toBeGreaterThan(0);
     expect(blobs.gets.some((g) => g.key === "R/incoming/X.pack" && g.offset !== undefined)).toBe(
       true,
     );
