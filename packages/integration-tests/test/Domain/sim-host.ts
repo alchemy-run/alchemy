@@ -173,44 +173,62 @@ export const simHost = (
       const scope = Scope.makeUnsafe();
       scopes.set(id, scope);
       const services = Effect.gen(function* () {
-        let timer: { readonly at: number; readonly fiber: Fiber.Fiber<void> } | undefined;
+        let timer: { readonly at: number; fiber?: Fiber.Fiber<void>; fired?: true } | undefined;
+        // A host's own storage is set inside its transaction: the alarm is an
+        // event of its own, as a host delivers it, and inherits none of that.
+        const spawn = (effect: Effect.Effect<void>) =>
+          options.storage === undefined
+            ? Effect.forkIn(effect, scope)
+            : Effect.tap(
+                // Started after `timer` is set below: a fiber run here starts at once.
+                Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, effect))),
+                (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
+              );
         const set = (at: number) =>
           Effect.gen(function* () {
             const previous = timer;
+            const mine: { readonly at: number; fiber?: Fiber.Fiber<void>; fired?: true } = { at };
+            timer = mine;
+            saved.alarm = at;
+            // Replacing an alarm cancels only a pending timer, never an alarm handler
+            // that has already started running (which would drop a concurrent wakeup
+            // that coalesced into `callbacks.fire` via `again = true`).
+            if (previous?.fiber !== undefined && !previous.fired) {
+              yield* Fiber.interrupt(previous.fiber);
+            }
+            if (timer !== mine) return;
             // Due at `at` on the instance's clock, also when a test moves that clock on.
             const due: Effect.Effect<void> = Effect.gen(function* () {
               const now = yield* Clock.currentTimeMillis;
               if (now < at) yield* Effect.andThen(Effect.sleep(Math.min(at - now, 50)), due);
             });
-            const fiber = yield* due.pipe(
-              Effect.andThen(
-                Effect.suspend(() => {
-                  timer = undefined;
-                  // Like Cloudflare's, the alarm stays until its handler returns: an object
-                  // evicted while it runs gets it again.
-                  return asCall(callbacks.fire).pipe(
-                    Effect.tap(() =>
-                      Effect.sync(() => {
-                        if (saved.alarm === at) saved.alarm = undefined;
-                      }),
-                    ),
-                  );
+            // Like Cloudflare's, the alarm stays until its handler returns: an object
+            // evicted while it runs gets it again.
+            const fire = asCall(callbacks.fire).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (saved.alarm === at) saved.alarm = undefined;
                 }),
               ),
-              // A host's own storage is set inside its transaction: the alarm is an
-              // event of its own, as a host delivers it, and inherits none of that.
-              options.storage === undefined
-                ? Effect.forkIn(scope)
-                : (alarm) =>
-                    Effect.tap(
-                      // Started after `timer` is set below: a fiber run here starts at once.
-                      Effect.sync(() => Effect.runFork(Effect.andThen(Effect.yieldNow, alarm))),
-                      (forked) => Scope.addFinalizer(scope, Fiber.interrupt(forked)),
-                    ),
             );
-            timer = { at, fiber };
-            saved.alarm = at;
-            if (previous) yield* Fiber.interrupt(previous.fiber);
+            const fiber = yield* spawn(
+              due.pipe(
+                Effect.andThen(
+                  Effect.uninterruptibleMask((restore) =>
+                    Effect.suspend(() => {
+                      if (timer !== mine) return Effect.void;
+                      mine.fired = true;
+                      timer = undefined;
+                      // Run the handler in its own scoped fiber so replacing a later alarm
+                      // cannot interrupt it, while `evict` (closing `scope`) still does.
+                      return Effect.asVoid(spawn(restore(fire)));
+                    }),
+                  ),
+                ),
+              ),
+            );
+            if (timer === mine) mine.fiber = fiber;
+            else if (!mine.fired) yield* Fiber.interrupt(fiber);
           });
         const callbacks = storageCallbacks(storage, {
           get: Effect.sync(() => timer?.at ?? null),

@@ -196,7 +196,18 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
     firing = true;
     const loop: Effect.Effect<void> = Effect.suspend(() => {
       again = false;
-      return pass.pipe(Effect.andThen(Effect.suspend(() => (again ? loop : Effect.void))));
+      return pass.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            if (again) return loop;
+            // Clear `firing` in the same synchronous turn as checking `again`, so a
+            // concurrent `fire` cannot observe `firing === true`, set `again = true`,
+            // and return right before `ensuring` clears `firing`.
+            firing = false;
+            return Effect.void;
+          }),
+        ),
+      );
     });
     return loop.pipe(
       Effect.ensuring(
