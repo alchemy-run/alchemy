@@ -8,11 +8,11 @@ import path from "pathe";
 import { writeFileAtomic } from "../Util/AtomicFile.ts";
 import { profileCommandHint } from "../Util/interactive.ts";
 import { AuthError } from "./AuthProvider.ts";
-import { profileCredentialsDirPath } from "./Paths.ts";
+import { profileCredentialsDirPath, rootDir } from "./Paths.ts";
 import { validateProfileName } from "./Profile.ts";
 
-export const credentialsFilePath = (profile: string, provider: string) =>
-  path.join(profileCredentialsDirPath(profile), `${provider}.json`);
+export const credentialsFilePath = (root: string, profile: string, provider: string) =>
+  path.join(profileCredentialsDirPath(root, profile), `${provider}.json`);
 
 /**
  * Service exposing per-profile credential file helpers. All methods have
@@ -43,11 +43,11 @@ export interface CredentialsStoreService {
    */
   readonly deleteProfile: (profile: string) => Effect.Effect<void, AuthError>;
   /**
-   * The same store rooted at `dirFor(profile)` instead of
+   * The same store rooted at `dirFor(root, profile)` instead of
    * `~/.alchemy/credentials/{profile}` — for caches kept beside a profile
-   * rather than with its credentials.
+   * rather than with its credentials. `root` is alchemy's home directory.
    */
-  readonly scoped: (dirFor: (profile: string) => string) => CredentialsStoreService;
+  readonly scoped: (dirFor: (root: string, profile: string) => string) => CredentialsStoreService;
 }
 
 export class CredentialsStore extends Context.Service<CredentialsStore, CredentialsStoreService>()(
@@ -58,6 +58,7 @@ export const CredentialsStoreLive = Layer.effect(
   CredentialsStore,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const root = yield* rootDir;
 
     const make = (dirFor: (profile: string) => string): CredentialsStoreService => {
       const validateCredentialPath = validateCredentialPathIn(dirFor);
@@ -165,11 +166,11 @@ export const CredentialsStoreLive = Layer.effect(
         write,
         delete: remove_,
         deleteProfile,
-        scoped: make,
+        scoped: (scopedDirFor) => make((profile) => scopedDirFor(root, profile)),
       } satisfies CredentialsStoreService;
     };
 
-    return make(profileCredentialsDirPath);
+    return make((profile) => profileCredentialsDirPath(root, profile));
   }),
 );
 

@@ -14,6 +14,7 @@ import { dotAlchemyDirectory } from "../AlchemyContext.ts";
 import { encodeFqn } from "../FQN.ts";
 import { ResourceContext } from "../ResourceContext.ts";
 import { StackContext } from "../StackContext.ts";
+import { optionalEnv } from "../Util/Env.ts";
 import { LogAnnotation } from "../Util/LogAnnotation.ts";
 import { sha256, sha256Object } from "../Util/sha256.ts";
 import { bundleAnalyzerPlugin, type BundleAnalyzerPluginOptions } from "./BundleAnalyzerPlugin.ts";
@@ -351,11 +352,18 @@ const resolveOutputOptions = (outputOptions?: rolldown.OutputOptions) =>
  * dev session starting one watcher per function) peaks at gigabytes of RSS.
  * Override with `ALCHEMY_BUNDLE_CONCURRENCY`.
  */
-const bundleConcurrency = (() => {
-  const configured = Number(process.env.ALCHEMY_BUNDLE_CONCURRENCY);
-  return Number.isInteger(configured) && configured > 0 ? configured : 4;
-})();
-const buildPermits = Semaphore.makeUnsafe(bundleConcurrency);
+let permits: Semaphore.Semaphore | undefined;
+const buildPermits: Effect.Effect<Semaphore.Semaphore> = Effect.suspend(() =>
+  permits !== undefined
+    ? Effect.succeed(permits)
+    : Effect.map(optionalEnv("ALCHEMY_BUNDLE_CONCURRENCY"), (value) => {
+        const configured = Number(value);
+        permits ??= Semaphore.makeUnsafe(
+          Number.isInteger(configured) && configured > 0 ? configured : 4,
+        );
+        return permits;
+      }),
+);
 
 /**
  * Rolldown's own logs (warnings such as `UNRESOLVED_IMPORT`, plugin timings)
@@ -422,7 +430,7 @@ export const build = (
           return result.output;
         },
         catch: bundleErrorFromUnknown,
-      }).pipe(buildPermits.withPermits(1)),
+      }).pipe((build) => Effect.flatMap(buildPermits, (permits) => permits.withPermits(1)(build))),
     ),
     Effect.flatMap(Effect.forEach(bundleFileFromOutputChunk)),
     Effect.flatMap(bundleOutputFromFiles),
@@ -540,13 +548,14 @@ const watchResolved =
       return Effect.acquireRelease(
         Effect.gen(function* () {
           // Hold a build permit until the watcher's initial build settles.
-          yield* buildPermits.take(1);
+          const permits = yield* buildPermits;
+          yield* permits.take(1);
           const context = yield* Effect.context();
           let initialBuildSettled = false;
           const settleInitialBuild = () => {
             if (initialBuildSettled) return;
             initialBuildSettled = true;
-            Effect.runForkWith(context)(buildPermits.release(1));
+            Effect.runForkWith(context)(permits.release(1));
           };
           const watcher = yield* Effect.promise(() => createWatcher(settleInitialBuild)).pipe(
             Effect.onError(() => Effect.sync(settleInitialBuild)),

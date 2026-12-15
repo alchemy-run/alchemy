@@ -17,6 +17,7 @@ import { nodeLoaderArgs } from "../../Util/Node.ts";
 import { PARENT_PID_ENV, timedShutdownStep } from "../../Util/Shutdown.ts";
 import { traceParentEnv } from "../../Util/TraceParent.ts";
 import { DEV_RELOAD_EXIT_CODE, DevOptions } from "../DevOptions.ts";
+import { optionalEnv } from "../../Util/Env.ts";
 import { consoleSettingsEnv, currentConsoleSettings, RunLog } from "../GlobalLog.ts";
 import { suppressInterruptMessages } from "./errors.ts";
 import {
@@ -77,7 +78,7 @@ export const devCommand = Command.make(
         ),
       );
       for (const [key, value] of Object.entries(env)) {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports provider dev env onto this process for spawned sidecars, not config reading
+        // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- bootstrap: exports the providers' dev environment for the sidecars this process spawns
         process.env[key] ??= value;
       }
       const spawner = yield* RpcSpawner.RpcSpawner;
@@ -112,8 +113,10 @@ export const devCommand = Command.make(
       const consoleSettings = yield* currentConsoleSettings;
       // The child's records and spans join this command's trace.
       const traceEnv = yield* traceParentEnv;
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- forwards this process's env (mutated above) to the exec child, not config reading
-      const extraCaCerts = process.env.NODE_EXTRA_CA_CERTS;
+      // The shell's value wins over a provider's, as when it was exported above.
+      const extraCaCerts =
+        (yield* optionalEnv("NODE_EXTRA_CA_CERTS")) ??
+        (env as Record<string, string | undefined>).NODE_EXTRA_CA_CERTS;
       const runChild = ChildProcess.make(command[0], command.slice(1), {
         stdin: "inherit",
         stdout: "inherit",

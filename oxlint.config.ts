@@ -107,6 +107,7 @@ export default defineConfig({
     "effecttsgo/prefer-typed-schema-decoder": "error",
     "effecttsgo/prefer-unsafe-constructor": "error",
     "effecttsgo/process-env-in-effect": "error",
+    "node/no-process-env": "error",
     "effecttsgo/promise-in-effect-success": "error",
     "effecttsgo/provide-layer-succeed-to-provide-service": "error",
     "effecttsgo/race-first-with-sleep-to-timeout": "error",

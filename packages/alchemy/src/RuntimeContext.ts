@@ -1,3 +1,4 @@
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -30,9 +31,10 @@ export interface BaseRuntimeContext {
    * Serve even when the impl shape has no `fetch` handler and no RPC
    * methods. Set by runtimes whose served handler carries routes of its
    * own — e.g. a runtime that routes Durable Object calls itself, so a
-   * worker that only hosts Durable Objects still serves.
+   * worker that only hosts Durable Objects still serves. An Effect when the
+   * answer comes from configuration the runtime reads as it starts.
    */
-  alwaysServe?: boolean;
+  alwaysServe?: boolean | Effect.Effect<boolean>;
   shape?: () => Record<string, unknown>;
   /** additional services to provide to the plan  */
   planServices?: Layer.Layer<any>;
@@ -225,6 +227,35 @@ export const unpackEnvValue = <T>(raw: string | undefined): T | undefined => {
     return raw as unknown as T; // assume it's just a string
   }
 };
+
+/**
+ * The process environment as a `ConfigProvider`, read when it is first loaded.
+ * Build one per read so a variable a bootstrap set a moment ago (a secret
+ * loader filling the environment) is seen.
+ */
+export const processEnvProvider = (): ConfigProvider.ConfigProvider =>
+  ConfigProvider.fromEnv({ preserveEmptyStrings: true });
+
+/**
+ * Read a value Alchemy bound with {@link packEnvValue} from the process
+ * environment, typed as it was bound: a `Redacted` comes back `Redacted`, a
+ * number or record as itself. `undefined` when the variable is unset.
+ *
+ * It reads the raw environment through {@link processEnvProvider}, not the
+ * ambient provider: the runtime's provider has already unwrapped the
+ * `Redacted` marker by the time `Config` sees a value. A platform whose
+ * environment can only be read by name passes its own raw `provider`.
+ */
+export const readEnvValue = <T>(
+  key: string,
+  provider: ConfigProvider.ConfigProvider = processEnvProvider(),
+): Effect.Effect<T | undefined> =>
+  provider
+    .load([key])
+    .pipe(
+      Effect.map((node) => unpackEnvValue<T>(node?.value)),
+      Effect.orElseSucceed(() => undefined),
+    );
 
 /**
  * If `raw` is a `{"_tag":"Redacted","value":...}` marker, return its value as

@@ -31,7 +31,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource, type ResourceBinding } from "alchemy/Resource";
 import type { ProcessServices } from "alchemy/Runtime/Process";
 import type { ProcessContext } from "alchemy/Runtime/ServerHost";
-import { RuntimeContext, packEnvValueKeepRedacted, unpackEnvValue } from "alchemy/RuntimeContext";
+import { RuntimeContext, packEnvValueKeepRedacted, readEnvValue } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { logChildLine } from "alchemy/Util/LogRecord";
 import { sha256Object } from "alchemy/Util/sha256";
@@ -901,10 +901,7 @@ export const Compute: Platform<
           return key;
         }),
       get: <T>(key: string) =>
-        // Read the raw process env: the runtime ConfigProvider unwraps bound
-        // markers before `unpackEnvValue` could see them.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- runtime RuntimeContext.get must read the raw process.env, Config would unwrap packed values
-        Effect.sync(() => unpackEnvValue<T>(process.env[key])),
+        readEnvValue<T>(key),
       run,
       serve,
       exports: Effect.sync(() => ({

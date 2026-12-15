@@ -11,6 +11,7 @@ import { Stack } from "alchemy/Stack";
 import { unwrapRedacted } from "alchemy/Util";
 import { nodeLoaderArgs } from "alchemy/Util/Node";
 import { moduleExtension } from "alchemy/Util/Node";
+import { optionalEnv } from "alchemy/Util/Env";
 import { pipedColorEnv } from "alchemy/Util/Terminal";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -94,10 +95,7 @@ export const startViteChild = (
     const stack = yield* Effect.serviceOption(Stack);
     const base = yield* fromProcessEnv.pipe(
       Effect.catchTag("ConfigError", (): Effect.Effect<RpcServerEnvironment> =>
-        Effect.succeed({
-          profile: process.env.ALCHEMY_PROFILE,
-          envFile: undefined,
-        }),
+        Effect.map(optionalEnv("ALCHEMY_PROFILE"), (profile) => ({ profile, envFile: undefined })),
       ),
       Effect.orDie,
     );
@@ -121,15 +119,14 @@ export const startViteChild = (
       childEnvironment.alchemyContext?.dotAlchemy ?? (yield* dotAlchemyDirectory),
     );
     const childEnv: Record<string, string | undefined> = {
-      ...process.env,
       ALCHEMY_DIR: dotAlchemy,
       [RPC_SERVER_ENVIRONMENT_KEY]: JSON.stringify(childEnvironment),
-    };
     // The parent CLI process sets NODE_ENV for its own React/renderer
     // needs; that hack must not leak into the user's dev server (Vite
     // derives its default mode from NODE_ENV, so an inherited value would
     // silently override the project's own mode).
-    delete childEnv.NODE_ENV;
+      NODE_ENV: undefined,
+    };
     const child = yield* spawner.spawn(
       ChildProcess.make(
         nodeExecPath ?? process.execPath,
@@ -140,7 +137,7 @@ export const startViteChild = (
           stdout: "pipe",
           stderr: "pipe",
           env: childEnv,
-          extendEnv: false,
+          extendEnv: true,
           // SIGTERM lets the child close its runtime, whose finalizer removes
           // the Docker containers its Workers started (`ctx.container`);
           // SIGKILL would leave them running.
@@ -251,7 +248,7 @@ export const runViteBuildChild = (
             // NODE_ENV=test) would otherwise bake `import.meta.env.DEV`
             // into the server bundle (e.g. SolidStart then ships its
             // dev-only manifest and every SSR request 500s).
-            env: { ...pipedColorEnv(), NODE_ENV: "production" },
+            env: { ...(yield* pipedColorEnv), NODE_ENV: "production" },
             killSignal: "SIGKILL",
           },
         ),

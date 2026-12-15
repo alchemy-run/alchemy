@@ -42,7 +42,7 @@ import {
   framedRequestBody,
   isRpcDefect,
 } from "./Rpc.ts";
-import { RuntimeContext, unpackEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
+import { RuntimeContext, readEnvValue, type BaseRuntimeContext } from "./RuntimeContext.ts";
 import { Self } from "./Self.ts";
 import { wrapClientInvocations } from "./Util/ClientInvocations.ts";
 
@@ -316,8 +316,7 @@ export const make = <R>(
       // platform's environment (a Worker's bindings, …). Here the values are
       // the gateway's, which its entry put in the process environment.
       sandbox.get = <T>(key: string) =>
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- bound values are read raw, never through Config (see unpackEnvValue)
-        Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T);
+        readEnvValue<T>(key) as Effect.Effect<T>;
       yield* install({
         in: "gateway",
         self: { Type: options.type, LogicalId: gatewayId(sandbox.id) },

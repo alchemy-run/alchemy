@@ -193,7 +193,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
           [LOG_FORMAT_ENV]: "json",
           // Tools further down (vite, workerd) still style their own output;
           // records keep that text as written.
-          ...pipedColorEnv(),
+          ...(yield* pipedColorEnv),
         },
         // With variables to withhold, the full environment is built above.
         extendEnv: omitEnv.length === 0,
@@ -380,6 +380,7 @@ export const make = Effect.fn(function* ({ profile, envFile, omitEnv = [] }: Rpc
 const inheritedEnv = (omitEnv: ReadonlyArray<string>) =>
   Effect.sync(() =>
     Object.fromEntries(
+      // oxlint-disable-next-line node/no-process-env -- withholding variables by prefix means listing the whole environment, which Config can't do
       Object.entries(process.env).filter(
         ([key]) => !omitEnv.some((prefix) => key.startsWith(prefix)),
       ),
