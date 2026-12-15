@@ -1,4 +1,4 @@
-import { layerObjectHost } from "@alchemy.run/dbos";
+import * as Dbos from "@alchemy.run/dbos";
 import * as Docker from "@alchemy.run/docker";
 import { describe, expect, it, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -7,7 +7,8 @@ import { DBOS } from "@dbos-inc/dbos-sdk";
 import { PgClient } from "@effect/sql-pg";
 import { makeCallback } from "alchemy/Callback";
 import { Stack } from "alchemy/Stack";
-import { type Namespace, ObjectHost, ObjectState } from "alchemy/Workers/ObjectHost";
+import { type Namespace, ObjectHost } from "alchemy/Workers/ObjectHost";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,28 +16,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { SqlClient } from "effect/sql/SqlClient";
 
-it.effect(
-  "can plan the same host twice without registering DBOS workflows",
-  () =>
-    Effect.gen(function* () {
-      const plan = ObjectHost.use((host) => host.declare("Counter", Effect.succeed({}))).pipe(
-        Effect.provide(layerObjectHost("Plan")),
-        Effect.provideService(Stack, {
-          name: "App",
-          stage: "test",
-          bindings: {},
-          resources: {},
-          actions: {},
-        }),
-      );
-      yield* plan;
-      yield* plan;
-    }),
-  { tags: ["provider:dbos", "unit"] },
-);
-
 const counter = Effect.gen(function* () {
-  const { storage, waitUntil, exclusive } = yield* ObjectState;
+  const { storage, waitUntil, exclusive } = yield* Dbos.DurableObjectState;
   const read = storage.get<number>("count").pipe(Effect.map((n) => n ?? 0));
   const add = Effect.fn(function* (n: number) {
     const next = (yield* read) + n;
@@ -52,6 +33,7 @@ const counter = Effect.gen(function* () {
     }),
     add,
     read: () => exclusive(exclusive(read)),
+    fail: () => Effect.fail(new Error("counter failed")),
     delayedAdd: (by: number) => Effect.sleep("10 millis").pipe(Effect.andThen(add(by))),
     background: () => waitUntil(Effect.asVoid(add(1))),
     scheduleAndWait: () =>
@@ -108,9 +90,48 @@ const counter = Effect.gen(function* () {
   };
 });
 
-class Counters extends Context.Service<Counters, { first: Namespace; second: Namespace }>()(
-  "Counters",
-) {}
+class Counter extends Dbos.DurableObject<Counter>()("Counter", counter) {}
+
+const plan = Dbos.layerObjectHost("Plan").pipe(
+  Layer.provide(
+    Layer.succeed(Stack, {
+      name: "App",
+      stage: "test",
+      bindings: {},
+      resources: {},
+      actions: {},
+    }),
+  ),
+);
+
+it.effect(
+  "can plan the same host twice without registering DBOS workflows",
+  () =>
+    Effect.gen(function* () {
+      yield* Counter.pipe(Effect.provide(plan));
+      yield* Counter.pipe(Effect.provide(plan));
+    }),
+  { tags: ["provider:dbos", "unit"] },
+);
+
+it.effect(
+  "allows multiple consumers of a class but rejects a conflicting definition",
+  () =>
+    Effect.gen(function* () {
+      class Conflict extends Dbos.DurableObject<Conflict>()("Counter", Effect.succeed({})) {}
+      yield* Effect.all([Counter, Counter], { concurrency: 2 });
+      const exit = yield* Effect.exit(Conflict);
+      expect(exit._tag).toBe("Failure");
+      if (exit._tag === "Failure")
+        expect(Cause.pretty(exit.cause)).toContain("Duplicate object class 'Counter'");
+    }).pipe(Effect.provide(plan)),
+  { tags: ["provider:dbos", "unit"] },
+);
+
+class Counters extends Context.Service<
+  Counters,
+  { first: Dbos.DurableObjectNamespace<Counter>; second: Namespace }
+>()("Counters") {}
 
 const fresh = Effect.sync(() => crypto.randomUUID());
 const options = { providers: Docker.providers() };
@@ -135,12 +156,12 @@ const live = Layer.effect(
   Counters,
   Effect.gen(function* () {
     const host = yield* ObjectHost;
-    const first = yield* host.declare("First", counter);
+    const first = yield* Counter;
     const second: Namespace = yield* host.declare(
       "Second",
       Effect.map(counter, (methods) => ({
         ...methods,
-        forward: (key: string) => first.getByName(key).add!(2),
+        forward: (key: string) => first.getByName(key).add(2),
         recursive: (key: string) =>
           Effect.exit(second.getByName(key).read!()).pipe(Effect.map((exit) => exit._tag)),
       })),
@@ -150,7 +171,7 @@ const live = Layer.effect(
     );
     return { first, second };
   }),
-).pipe(Layer.provide(layerObjectHost("Counters")));
+).pipe(Layer.provide(Dbos.layerObjectHost("Counters")));
 
 // DBOS owns the process-wide registry. The restart test needs the worker to itself.
 describe.sequential(
@@ -185,15 +206,28 @@ describe.sequential(
           Effect.gen(function* () {
             const { first, second } = yield* Counters;
             const key = `a/${yield* fresh}`;
-            const results = yield* Effect.all(
-              Array.from({ length: 8 }, () => first.getByName(key).add!(1)),
+            const results: number[] = yield* Effect.all(
+              Array.from({ length: 8 }, () => first.getByName(key).add(1)),
               { concurrency: "unbounded" },
             );
             expect(results.sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-            expect(yield* first.getByName(key + "/b").read!()).toBe(0);
+            expect(yield* first.getByName(key + "/b").read()).toBe(0);
             expect(yield* second.getByName(key).read!()).toBe(0);
           }),
         30_000,
+      );
+
+      it.effect(
+        "reports a failed workflow to the caller and keeps the partition available",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            const error = yield* Effect.flip(stub.fail());
+            expect(Cause.isUnknownError(error)).toBe(true);
+            expect(yield* stub.add(1)).toBe(1);
+          }),
+        10_000,
       );
 
       it.effect(
@@ -204,7 +238,7 @@ describe.sequential(
             const key = yield* fresh;
             const stub = second.getByName(key);
             expect(yield* stub.forward!(key)).toBe(2);
-            expect(yield* first.getByName(key).read!()).toBe(2);
+            expect(yield* first.getByName(key).read()).toBe(2);
             expect(yield* stub.recursive!(key)).toBe("Failure");
           }),
         10_000,
@@ -216,8 +250,8 @@ describe.sequential(
           Effect.gen(function* () {
             const { first } = yield* Counters;
             const stub = first.getByName(yield* fresh);
-            yield* stub.save!();
-            expect(yield* stub.load!()).toEqual([null, "42", true]);
+            yield* stub.save();
+            expect(yield* stub.load()).toEqual([null, "42", true]);
           }),
         10_000,
       );
@@ -231,12 +265,12 @@ describe.sequential(
             const stub = first.getByName(key);
             const id = yield* fresh;
             const add = Effect.promise(() =>
-              DBOS.withNextWorkflowID(id, () => Effect.runPromise(stub.delayedAdd!(2))),
+              DBOS.withNextWorkflowID(id, () => Effect.runPromise(stub.delayedAdd(2))),
             );
             expect(yield* add).toBe(2);
-            yield* stub.background!();
+            yield* stub.background();
             expect(yield* add).toBe(2);
-            expect(yield* stub.read!()).toBe(3);
+            expect(yield* stub.read()).toBe(3);
             const steps = yield* Effect.promise(() => DBOS.listWorkflowSteps(id));
             expect(steps?.map((step) => step.name)).toEqual([
               "DBOS.sleep",
@@ -246,7 +280,7 @@ describe.sequential(
             const status = yield* Effect.promise(() => DBOS.getWorkflowStatus(id));
             expect(status).toMatchObject({
               objectName: "Counters",
-              objectID: `First/${key}`,
+              objectID: `Counter/${key}`,
               status: "SUCCESS",
             });
           }),
@@ -259,15 +293,15 @@ describe.sequential(
           Effect.gen(function* () {
             const { first } = yield* Counters;
             const stub = first.getByName(yield* fresh);
-            expect(yield* stub.edit!()).toEqual({
+            expect(yield* stub.edit()).toEqual({
               deleted: 1,
               page: [
                 ["a/4", 4],
                 ["a/3", 3],
               ],
             });
-            yield* stub.rollback!();
-            expect(yield* stub.entries!()).toEqual([
+            yield* stub.rollback();
+            expect(yield* stub.entries()).toEqual([
               ["a/1", 1],
               ["a/3", 3],
               ["a/4", 4],
@@ -285,11 +319,11 @@ describe.sequential(
             const stub = first.getByName(yield* fresh);
             const call = yield* Effect.exit(
               Effect.tryPromise(() =>
-                DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.scheduleAndWait!())),
+                DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.scheduleAndWait())),
               ),
             );
             expect(call._tag).toBe("Failure");
-            const count = yield* stub.read!().pipe(
+            const count = yield* stub.read().pipe(
               Effect.repeat({
                 while: (n) => n === 0,
                 schedule: Schedule.spaced("200 millis"),
@@ -307,13 +341,13 @@ describe.sequential(
           Effect.gen(function* () {
             const { first } = yield* Counters;
             const stub = first.getByName(yield* fresh);
-            yield* stub.add!(4);
+            yield* stub.add(4);
             yield* Effect.promise(() =>
-              DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.schedule!())),
+              DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.schedule())),
             );
             yield* Effect.promise(() => DBOS.shutdown());
             yield* launch;
-            const count = yield* stub.read!().pipe(
+            const count = yield* stub.read().pipe(
               Effect.repeat({
                 while: (n) => n === 4,
                 schedule: Schedule.spaced("200 millis"),

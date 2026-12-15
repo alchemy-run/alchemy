@@ -3,4 +3,5 @@
  *
  * @module
  */
+export * from "./DurableObject.ts";
 export * from "./ObjectHost.ts";

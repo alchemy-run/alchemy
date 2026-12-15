@@ -195,7 +195,10 @@ export const layerObjectHost = (name: string): Layer.Layer<ObjectHost> =>
         declare: (cls, impl) =>
           Effect.sync(() => {
             const key = encodeURIComponent(cls);
-            if (classes.has(key)) throw new Error(`Duplicate object class '${cls}'`);
+            // Several consumers can yield the same Durable Object class.
+            const previous = classes.get(key);
+            if (previous !== undefined && previous !== impl)
+              throw new Error(`Duplicate object class '${cls}'`);
             classes.set(key, impl);
             return namespace(key);
           }),
