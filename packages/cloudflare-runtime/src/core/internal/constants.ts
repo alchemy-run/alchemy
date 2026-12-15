@@ -10,7 +10,7 @@ export const DEFAULT_COMPATIBILITY_DATE = "2026-11-17";
 
 export const NODEJS_COMPAT_DEFAULT_ON = "2026-08-04";
 
-/** workerd turns the new module registry on by default from this date, and refuses the flag from then on. */
+/** workerd turns the new module registry on by default from this date, and warns when the flag is set from then on. */
 export const NEW_MODULE_REGISTRY_DEFAULT_ON = "2026-11-17";
 
 /** Apply language and runtime defaults while preserving explicit opt-outs. */

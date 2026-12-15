@@ -173,7 +173,7 @@ export const GlobalsLive = Layer.effect(
               order: -2,
               worker: {
                 compatibilityDate: DEFAULT_COMPATIBILITY_DATE,
-                // enable_request_signal is the default from DEFAULT_COMPATIBILITY_DATE on, and workerd refuses it.
+                // DEFAULT_COMPATIBILITY_DATE already enables enable_request_signal; workerd warns on a redundant flag.
                 compatibilityFlags: ["experimental", "service_binding_extra_handlers"],
                 modules,
                 bindings: [
