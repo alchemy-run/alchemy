@@ -1,4 +1,3 @@
-import { sha256Object } from "alchemy/Util/sha256";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -1023,6 +1022,8 @@ const build = <A, E, R>(
         aggregateStores.get(aggregate.aggregateName)!,
         random,
         settle,
+        modelName,
+        vault,
         { views: viewStores, projections: projectionStores },
       );
       hosts = Context.add(hosts, aggregate, client);
@@ -1471,6 +1472,8 @@ const aggregateClient = (
   store: AggregateStore,
   random: SecureRandom.SecureRandom["Service"],
   settle: Settle,
+  modelName: string,
+  vault: Option.Option<Vault.Vault["Service"]>,
   consumers: Consumers,
 ): Aggregate.ClientImpl => {
   /** What a send carries besides the command: its id, context, flow and trace. */
@@ -1531,10 +1534,17 @@ const aggregateClient = (
           const { id, meta } = yield* metaFor(target, command, options, false);
           const unsealed = yield* kernel.encodeCommand(aggregate, command);
           // A caller that names the id gets its input checked. Fingerprint
-          // before sealing (a fresh IV per send), counting sealed values by subject.
+          // before sealing replaces plain boxes with randomized ciphertext.
           const fingerprint =
             options?.commandId !== undefined
-              ? yield* sha256Object(Vault.withoutSealed(unsealed) as object)
+              ? yield* Effect.orDie(
+                  Vault.commandFingerprint(unsealed, vault, [
+                    modelName,
+                    aggregate.aggregateName,
+                    id,
+                    meta.commandId,
+                  ]),
+                )
               : undefined;
           const encoded = yield* settle(unsealed);
           const result = yield* store.send(

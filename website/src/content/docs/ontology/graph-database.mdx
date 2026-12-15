@@ -1,0 +1,69 @@
+---
+title: Graph database
+description: Keep an ontology's facts as a property graph in any database that speaks openCypher. Individuals are nodes labelled with their classes, and properties are edges and node properties.
+---
+
+import DAG from "../../../components/DAG.astro";
+
+A graph database keeps things as nodes and what relates them as edges, and answers questions by following edges. `PropertyGraph.Store` keeps an ontology's facts as a property graph, in any database that speaks openCypher.
+
+## Know how the ontology is laid out
+
+An individual is a node, labelled with each class it is stated or declared to be of. A property between individuals is an edge named after it. A data value is a node property, or, when the property may have several, an edge to a node holding the value.
+
+<DAG
+  nodes={[
+    { id: "a1", label: "a-1", type: ":Account  Balance: -20", layer: 0 },
+    { id: "a2", label: "a-2", type: ":Account  Balance: 75", layer: 0 },
+    { id: "sam", label: "sam", type: ":Customer", layer: 1 },
+  ]}
+  edges={[
+    { from: "a1", to: "sam", label: "HeldBy" },
+    { from: "a2", to: "sam", label: "HeldBy" },
+  ]}
+  caption="HeldBy is an edge. Balance is functional, so it is a property of the account's node."
+/>
+
+## Provide the store
+
+The store needs a `PropertyGraph.Database`: what runs an openCypher query and gives back its rows.
+
+```typescript title="src/BankStore.ts"
+import * as PropertyGraph from "@alchemy.run/ontology/PropertyGraph";
+
+export const BankStore = PropertyGraph.Store(BankOntology);
+```
+
+## Pick a graph database
+
+Each has a `PropertyGraph.Database`, and a page of its own:
+
+- [Amazon Neptune](/ontology/neptune), as a Neptune Analytics graph or a database cluster.
+- [Neo4j](/ontology/neo4j), a server you run or Neo4j Aura, over HTTP.
+- [Memgraph](/ontology/memgraph), or any other server that speaks Bolt.
+
+## Traverse it without the ontology
+
+The graph is plain. Anything that speaks openCypher follows it:
+
+```cypher
+MATCH (a:Account)-[:HeldBy]->(c:Customer {id: 'sam'})
+WHERE a.Balance < 0
+RETURN a.id
+```
+
+## Connect another database
+
+A `PropertyGraph.Database` is one function. Give the store any database that speaks openCypher:
+
+```typescript title="src/MyGraph.ts"
+export const MyGraph = Layer.succeed(PropertyGraph.Database, {
+  query: (query, parameters) => run(query, parameters),
+});
+```
+
+`run` sends the query and returns each row as an object of what its `RETURN` names, failing with `StoreError`.
+
+## Know what each read costs
+
+The store's own reads load the facts and answer as `Ontology.MemoryStore` does. Every expression has an answer, and each read scans the graph. For a large graph, ask it in openCypher directly.
