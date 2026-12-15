@@ -1,0 +1,54 @@
+---
+title: Amazon Redshift
+description: Keep an ontology's facts in Amazon Redshift, on a Serverless workgroup or a provisioned cluster, over the Redshift Data API.
+---
+
+Amazon Redshift is AWS's data warehouse, run as a Serverless workgroup or a provisioned cluster. An ontology is kept in it as in any [data warehouse](/ontology/data-warehouse), and reached over the Redshift Data API, which needs no driver and no network route.
+
+## Keep the facts in a Serverless workgroup
+
+`OntologyAWS.Redshift` is the engine on Redshift, over the Redshift Data API. Give it a Serverless workgroup:
+
+```typescript title="src/BankStore.ts"
+import * as OntologyAWS from "@alchemy.run/ontology/AWS";
+
+const namespace = yield* AWS.RedshiftServerless.Namespace("BankNamespace", {
+  dbName: "dev",
+  manageAdminPassword: true,
+});
+const workgroup = yield* AWS.RedshiftServerless.Workgroup("BankWorkgroup", {
+  namespaceName: namespace.namespaceName,
+  baseCapacity: 8,
+});
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Redshift(workgroup)),
+  Layer.provide(AWS.RedshiftData.StatementsHttp),
+);
+```
+
+The store makes the table and the views on first use. A serverless workgroup bills for the seconds its statements run, in units of its base capacity, and nothing while idle.
+
+## Keep the facts in a provisioned cluster
+
+A provisioned cluster takes the same engine. The Function signs in as its own IAM identity, so there is no password to keep:
+
+```typescript title="src/BankStore.ts"
+const cluster = yield* AWS.Redshift.Cluster("BankCluster", {
+  nodeType: "ra3.large",
+  manageMasterPassword: true,
+});
+
+export const BankStore = Lake.EngineStore(BankOntology).pipe(
+  Layer.provide(OntologyAWS.Redshift(cluster)),
+  Layer.provide(AWS.RedshiftData.StatementsHttp),
+);
+```
+
+A cluster bills by the hour for as long as it stands.
+
+## Know what Redshift cannot answer
+
+Redshift takes a recursive query only at the top of a statement. An ontology with a [transitive property](/ontology/property#say-how-its-pairs-behave) is refused when its store is built, with a `NotCompilable` that names the property.
+
+Redshift refuses one more kind of read: a restriction over a property [derived from a chain](/ontology/property#derive-it-from-a-chain). The read fails with Redshift's own error, and nothing is answered approximately.

@@ -47,13 +47,12 @@ class ScopedHost extends Cloudflare.Worker<ScopedHost>()("ScopedHost", {
 }) {}
 
 export const _bound = Effect.gen(function* () {
-  // Bound from another Worker, the binding is a function of the props too.
-  const scoped = yield* Scoped.from(ScopedHost);
-  const tenant: Effect.Effect<string> = scoped({ tenant: "acme" }).tenant();
+  const scoped = yield* Scoped.from(ScopedHost, { name: "ACME", props: { tenant: "acme" } });
+  const tenant: Effect.Effect<string> = scoped.tenant();
   // @ts-expect-error there is no client to call without props.
-  scoped.tenant();
+  Scoped.from(ScopedHost);
   // @ts-expect-error props are checked against the declaration.
-  scoped({ tenant: 1 });
+  Scoped.from(ScopedHost, { name: "ACME", props: { tenant: 1 } });
   return tenant;
 });
 

@@ -255,6 +255,70 @@ export class ObjectStats extends Schema.Class<ObjectStats>("ObjectStats")({
   bytes: Schema.Number,
 }) {}
 
+/** What a garbage-collection run did (DESIGN §22.22). */
+export const GcStats = Schema.Struct({
+  /** Objects marked reachable. */
+  marked: Schema.Number,
+  /** Unreachable objects the mark found. */
+  unreachable: Schema.Number,
+  /** Unreachable objects kept because they have not been unreachable for the grace period. */
+  deferred: Schema.Number,
+  /** Objects deleted. */
+  deletedObjects: Schema.Number,
+  /** Compressed bytes of the deleted objects. */
+  deletedBytes: Schema.Number,
+  /** Of which in SQLite rows. */
+  deletedRowBytes: Schema.Number,
+  /** Packs rewritten without their dead entries. */
+  packsRewritten: Schema.Number,
+  /** R2 bytes freed (deleted after a delay, and only while the repo has no forks). */
+  r2BytesFreed: Schema.Number,
+  /** Unreferenced R2 blobs found (left by crashes or aborted pushes). */
+  orphanBlobs: Schema.Number,
+  /** SQLite database size in bytes at the start of the run. */
+  databaseBytesBefore: Schema.Number,
+  /** SQLite database size in bytes at the end of the run. */
+  databaseBytesAfter: Schema.Number,
+});
+
+/** Where a repo's garbage collection stands. */
+export const GcStatus = Schema.Struct({
+  /** The active run, or null when the repository is idle. */
+  running: Schema.NullOr(
+    Schema.Struct({
+      runId: Schema.String,
+      reason: Schema.String,
+      phase: Schema.String,
+      startedAt: Schema.Number,
+      graceMs: Schema.Number,
+      stats: GcStats,
+    }),
+  ),
+  /** The most recently completed run, if any. */
+  last: Schema.NullOr(
+    Schema.Struct({
+      runId: Schema.String,
+      reason: Schema.String,
+      startedAt: Schema.Number,
+      finishedAt: Schema.Number,
+      graceMs: Schema.Number,
+      stats: GcStats,
+      /** When a run could delete what this one kept back (null: nothing kept). */
+      nextAt: Schema.NullOr(Schema.Number),
+    }),
+  ),
+  /** A host-requested run waiting for the alarm to start it. */
+  next: Schema.NullOr(
+    Schema.Struct({ at: Schema.Number, graceMs: Schema.Number, reason: Schema.String }),
+  ),
+  /** R2 bytes freed but not deleted yet. */
+  pendingDelete: Schema.Struct({ keys: Schema.Number, bytes: Schema.Number }),
+  /** The last deletion of queued R2 bytes. */
+  lastFlush: Schema.NullOr(
+    Schema.Struct({ at: Schema.Number, keys: Schema.Number, bytes: Schema.Number }),
+  ),
+});
+
 /**
  * Server-side timing of the most recent push (DESIGN.md §19 phase 0).
  *
