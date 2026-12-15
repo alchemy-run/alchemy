@@ -13512,11 +13512,11 @@ importers:
         specifier: workspace:*
         version: link:../alchemy
       effect:
-        specifier: 4.1.4
-        version: 4.1.4
+        specifier: 4.2.0
+        version: 4.2.0
       typescript:
         specifier: 'catalog:'
-        version: 7.1.0-dev.20261105.1
+        version: 7.1.0-beta
 
   packages/railway:
     dependencies:
