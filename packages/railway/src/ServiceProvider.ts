@@ -33,6 +33,7 @@ import {
   plainEnvValue,
   toEnvRecord,
 } from "./hosted.ts";
+import { serviceLogs, serviceTail } from "./internal/Logs.ts";
 import {
   hashRailwayLocalContext,
   prepareRailwayLocalContext,
@@ -1594,6 +1595,9 @@ export const ServiceProvider = () =>
               : getById(serviceId).pipe(Effect.map((service) => service === undefined)),
           );
         }),
+
+        logs: ({ output, options }) => serviceLogs(output, options),
+        tail: ({ output }) => serviceTail(output),
       });
     }),
   );
