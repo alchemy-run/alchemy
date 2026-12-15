@@ -320,7 +320,6 @@ const describeError = (error: unknown): string => {
 };
 const describeCause = (cause: Cause.Cause<unknown>): string => describeError(Cause.squash(cause));
 
-/** How long crashed push staging survives before the GC alarm reaps it. */
 /** The config keys {@link RepoMetaData} is built from. */
 const META_CONFIG_KEYS = [
   "repo_id",
@@ -335,6 +334,8 @@ const META_CONFIG_KEYS = [
   "created_at",
   "last_push",
 ];
+
+/** How long crashed push staging survives before the GC alarm reaps it. */
 export const STAGING_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Minimum gap between head-snapshot writes: R2 allows ~1 write/s per key (DESIGN §22.17). */
@@ -3835,8 +3836,6 @@ export const GitRepoLive = GitRepo.make(
           const shallowRoots = JSON.parse(
             (yield* getConfig("shallow_roots")) ?? "[]",
           ) as ReadonlyArray<string>;
-
-
           const closureResult = yield* Effect.result(
             computeClosure({ sql, objects })({
               wants: req.wants,
