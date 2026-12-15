@@ -11,6 +11,12 @@ export {
   DEFAULT_API_BASE_URL,
 } from "@distilled.cloud/axiom/Credentials";
 
+declare module "@distilled.cloud/axiom/Credentials" {
+  interface Credentials {
+    readonly kind: "Credentials";
+  }
+}
+
 /**
  * Build a `Credentials` layer that resolves Axiom credentials via the Alchemy
  * AuthProvider using the configured profile (defaults to "default", overridable
