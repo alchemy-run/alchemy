@@ -311,10 +311,16 @@ export const pushPermitsFor = (contentLength: number | undefined): number => {
  */
 const describeError = (error: unknown): string => {
   if (typeof error === "object" && error !== null) {
-    const tagged = error as { readonly _tag?: unknown; readonly reason?: unknown; readonly message?: unknown };
+    const tagged = error as {
+      readonly _tag?: unknown;
+      readonly reason?: unknown;
+      readonly message?: unknown;
+    };
     const tag = typeof tagged._tag === "string" ? tagged._tag : "Error";
-    if (typeof tagged.reason === "string" && tagged.reason !== "") return `${tag}: ${tagged.reason}`;
-    if (typeof tagged.message === "string" && tagged.message !== "") return `${tag}: ${tagged.message}`;
+    if (typeof tagged.reason === "string" && tagged.reason !== "")
+      return `${tag}: ${tagged.reason}`;
+    if (typeof tagged.message === "string" && tagged.message !== "")
+      return `${tag}: ${tagged.message}`;
   }
   return String(error);
 };
@@ -3429,7 +3435,7 @@ export const GitRepoLive = GitRepo.make(
             // Any committed ref movement changes what an anonymous reader
             // can see — republish the head snapshot (DESIGN.md §21).
             Effect.tap((results) =>
-              results.some((result) => result.ok) ? requestHeadSnapshot : Effect.void,
+              results.some((result) => result.ok) ? writeHeadSnapshot : Effect.void,
             ),
           );
 
@@ -4320,11 +4326,11 @@ export const GitRepoLive = GitRepo.make(
        * meanwhile share one follow-up write that reads the refs after all
        * of their commits.
        *
-       * {@link requestHeadSnapshot} does not wait: a push answers as soon as
-       * its refs are committed, and the DO-less advertisement can trail the
-       * DO by up to about one spacing interval. {@link writeHeadSnapshot}
-       * waits for a write that started after the call (create, metadata
-       * changes, bundle cuts).
+       * {@link writeHeadSnapshot} waits for a write that started after the
+       * call, so a push answers only once the DO-less advertisement shows
+       * its refs: a client that pushes and then fetches or clones (through
+       * the snapshot) sees what it pushed. Under load a push waits up to
+       * about one spacing interval for its shared write.
        */
       let snapshotQueued: Deferred.Deferred<void> | undefined;
       let snapshotRunning = false;
@@ -4346,30 +4352,30 @@ export const GitRepoLive = GitRepo.make(
           }),
         ),
       );
-      const enqueueHeadSnapshot: Effect.Effect<Deferred.Deferred<void>, never, RuntimeContext> =
-        Effect.gen(function* () {
-          if (snapshotQueued === undefined) snapshotQueued = yield* Deferred.make<void>();
-          const mine = snapshotQueued;
-          if (!snapshotRunning) {
-            snapshotRunning = true;
-            yield* Effect.forkDetach(drainSnapshots);
-          }
-          return mine;
-        });
-      const requestHeadSnapshot: Effect.Effect<void, never, RuntimeContext> = Effect.asVoid(
-        enqueueHeadSnapshot,
-      );
-      const writeHeadSnapshot: Effect.Effect<void, never, RuntimeContext> = enqueueHeadSnapshot.pipe(
-        Effect.flatMap(Deferred.await),
-      );
+      const enqueueHeadSnapshot: Effect.Effect<
+        Deferred.Deferred<void>,
+        never,
+        RuntimeContext
+      > = Effect.gen(function* () {
+        if (snapshotQueued === undefined) snapshotQueued = yield* Deferred.make<void>();
+        const mine = snapshotQueued;
+        if (!snapshotRunning) {
+          snapshotRunning = true;
+          yield* Effect.forkDetach(drainSnapshots);
+        }
+        return mine;
+      });
+      const writeHeadSnapshot: Effect.Effect<void, never, RuntimeContext> =
+        enqueueHeadSnapshot.pipe(Effect.flatMap(Deferred.await));
 
       /** Superseded bundles awaiting deletion (DESIGN §22.17). */
       const readPendingBundleDeletes = getConfig("bundles_pending_delete").pipe(
         Effect.map(
           (raw) =>
-            (raw === undefined || raw === ""
-              ? []
-              : JSON.parse(raw)) as Array<{ keys: Array<string>; at: number }>,
+            (raw === undefined || raw === "" ? [] : JSON.parse(raw)) as Array<{
+              keys: Array<string>;
+              at: number;
+            }>,
         ),
       );
       /** Deletes superseded bundles once their grace period has passed. */
@@ -4410,7 +4416,10 @@ export const GitRepoLive = GitRepo.make(
             }
           }
           const now = Date.now();
-          if (cutAt > 0 && lag < Math.max(BUNDLE_MIN_NEW_OBJECTS, count * BUNDLE_MIN_NEW_FRACTION)) {
+          if (
+            cutAt > 0 &&
+            lag < Math.max(BUNDLE_MIN_NEW_OBJECTS, count * BUNDLE_MIN_NEW_FRACTION)
+          ) {
             return;
           }
           const due =

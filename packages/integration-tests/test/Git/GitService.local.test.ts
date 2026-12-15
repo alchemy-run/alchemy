@@ -1041,23 +1041,30 @@ test(
     yield* mustGit(work, "push", "origin", "main");
     const head = (yield* mustGit(work, "rev-parse", "HEAD")).stdout;
 
-    yield* Effect.sleep("4 seconds");
-
     // Hand-built v0 upload-pack request: one `want`, flush, `done` — the
     // shape a fresh clone sends. No capabilities, so the response is
     // `NAK` followed by the raw pack.
     const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, "0")}${line}`;
     const body = `${pkt(`want ${head}\n`)}0000${pkt("done\n")}`;
     const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
-        HttpClientRequest.setHeaders({
-          authorization: `Bearer ${repo.token}`,
-          "content-type": "application/x-git-upload-pack-request",
+    // The first bundle is cut a few seconds after the first push; ask until it covers HEAD.
+    const response = yield* client
+      .execute(
+        HttpClientRequest.post(`${url}/acme/bundle-wire.git/git-upload-pack`).pipe(
+          HttpClientRequest.setHeaders({
+            authorization: `Bearer ${repo.token}`,
+            "content-type": "application/x-git-upload-pack-request",
+          }),
+          HttpClientRequest.bodyText(body),
+        ),
+      )
+      .pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("500 millis"),
+          until: (r) => r.headers["x-git-bundle"] !== undefined,
+          times: 40,
         }),
-        HttpClientRequest.bodyText(body),
-      ),
-    );
+      );
     expect(response.status).toBe(200);
     // The header is only set on the bundle path (DESIGN.md §12.2).
     expect(response.headers["x-git-bundle"]).toBeDefined();

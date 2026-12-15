@@ -2130,8 +2130,10 @@ Fixes: the wire path reads repository metadata from the config row only
 (`readMeta`; `getRepoMeta` keeps the aggregate for the REST detail) and
 only the keys it uses; the compaction trigger has a partial index
 (`idx_objects_loose_blobs`); head-snapshot writes are single-flight and
-at most one per `HEAD_SNAPSHOT_SPACING_MS` (a push does not wait for
-one, so the DO-less advertisement can trail the DO by about a second);
+at most one per `HEAD_SNAPSHOT_SPACING_MS`; a push waits for the shared
+write that starts after its commit (up to about a second under load), so a
+client that pushes and then fetches through the DO-less advertisement sees
+its own refs;
 the bundle is re-cut by policy (`BUNDLE_MIN_NEW_OBJECTS` /
 `BUNDLE_MIN_NEW_FRACTION` new objects, no sooner than
 `BUNDLE_MIN_INTERVAL_MS` after the last cut, `BUNDLE_SETTLE_MS` after the
