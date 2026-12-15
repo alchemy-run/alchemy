@@ -486,6 +486,11 @@ const makeAging = (retention: Retention | false): Aging => {
    * the kinds whose scan read as done (never undone), and, per kind, a time
    * before which nothing can expire. Every row is stamped when it's written,
    * so a row written later expires later than the oldest one listed.
+   *
+   * Keyed by the object's storage, which an instance has one of for its
+   * life: this is built once for a class of objects, so the map keeps each
+   * instance's hints apart, and drops them with the instance. They are
+   * hints only, of what a read saw: an instance that dies reads again.
    */
   const hints = new WeakMap<
     object,
@@ -1362,9 +1367,11 @@ const REGISTER_AFTER_MS = 1;
  * reached when a consumer is added later.
  */
 /**
- * Objects whose storage read as listed in the directory. Listing is never
- * undone, so a read that found it needn't be repeated; only a read is
- * remembered, never a write, which a transaction can roll back.
+ * Objects whose storage read as listed in the directory, to spare reading
+ * `registered` on every commit. Listing is never undone, so a read that
+ * found it needn't be repeated; only a read is remembered, never a write,
+ * which a transaction can roll back. Keyed by the object's storage, so it
+ * is one instance's, and dropped with it: the next instance reads again.
  */
 const seenRegistered = new WeakSet<object>();
 const isRegistered = Effect.gen(function* () {
@@ -3301,6 +3308,8 @@ const projectionObject = Effect.fn(function* (
   random: Random,
 ) {
   const state = yield* ObjectState;
+  // This instance's own, in memory: its inputs and what it has handled are
+  // rows in storage, and an instance that dies is sent or re-reads them.
   /** Whether inputs handled by 2.0.0-beta.87 and earlier are pruned: read once true. */
   let pruned = false;
   /** Set by a drain that found another holding the key: that one looks again. */
@@ -4051,7 +4060,11 @@ const keyObject: ObjectImpl = Effect.succeed({
     ),
 });
 
-/** Every runtime's claims, by host name; a process outside any runtime has one of its own. */
+/**
+ * Every runtime's claims, by host name; a process outside any runtime has
+ * one of its own. Keyed by the runtime, so a runtime that is replaced (a
+ * redeploy, a reload in dev) takes its claims with it.
+ */
 const runtimeClaims = new WeakMap<object, Map<string, object>>();
 const noRuntime = {};
 
@@ -4074,7 +4087,10 @@ export const runtimeClaim = (name: string): Effect.Effect<object> =>
     return claim;
   });
 
-/** The models each host hosts, by name. */
+/**
+ * The models each host hosts, by name: two models with one name on one host
+ * fail. Keyed by the host's claim ({@link runtimeClaim}), and dropped with it.
+ */
 const claims = new WeakMap<object, ReturnType<typeof hostedModels>>();
 const claimsOf = (key: object) => {
   let claim = claims.get(key);

@@ -141,6 +141,8 @@ export const instanceWorkLeases: WorkLeases["Service"] = {
  * instance writes (a Durable Object), where calls and the alarm may each
  * start one. A lease another run holds ends after `ms`, so a run that hangs
  * doesn't hold it for good; one whose instance dies leaves nothing behind.
+ * The lease guards no data: what a run writes is in storage, and a run cut
+ * off is started again by its job or the alarm.
  */
 export const exclusiveWorkLeases = (ms: number): WorkLeases["Service"] => ({
   lease: () => {

@@ -99,7 +99,12 @@ export const storageCallbacks = (storage: CallbackStorage, alarm: Alarm) => {
 
   /** Handlers woken by a {@link Wake}, by name. */
   const wakes = new Map<string, Effect.Effect<void>>();
-  /** A wake was asked for since the wakes last started. */
+  /**
+   * A wake was asked for since the wakes last started, so the pass that is
+   * running sets the alarm again when it ends. Only a running pass reads it:
+   * the wake itself is remembered by the alarm it set, which commits with
+   * the transaction that asked for it.
+   */
   let woken = false;
   const makeWake: WakeFactory | undefined = alarm.transactional
     ? (name, handler) =>

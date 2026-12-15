@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import type { RuntimeContext } from "../../RuntimeContext.ts";
 import {
   ensureAlarmTables,
-  mayHaveLegacyEvents,
+  legacyEventWritten,
   reconcileDurableObjectAlarm,
 } from "./DurableObjectAlarmStorage.ts";
 import type { WorkerdDurableObjectState } from "./DurableObjectState.ts";
@@ -78,7 +78,7 @@ export const makeScheduledEvents = <I>(State: Context.Key<I, WorkerdDurableObjec
     yield* ensureTable;
     const ctx = yield* State;
     // An alarm that saw no events looks again.
-    mayHaveLegacyEvents(ctx.raw.storage as unknown as cf.DurableObjectStorage);
+    legacyEventWritten(ctx.raw.storage as unknown as cf.DurableObjectStorage);
 
     yield* ctx.storage.sql
       .exec(

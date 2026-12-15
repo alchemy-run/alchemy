@@ -422,6 +422,18 @@ export class AlarmObject extends Cloudflare.DurableObject<AlarmObject>()(
           const result: BatchResult = { snapshot: yield* snapshot() };
           return result;
         }),
+        /**
+         * What an instance that died right after a wake leaves its successor:
+         * the work, and the alarm due now, with nothing in memory. Scheduling
+         * a job then re-arms, which mustn't put the wake off.
+         */
+        wakeLeftByEarlierInstance: Effect.fn(function* () {
+          yield* storage.put("wake-pending", "earlier");
+          yield* storage.setAlarm(yield* Effect.sync(() => Date.now()));
+          yield* onArchive.schedule("later", { after: "1 minute", payload: { value: "later" } });
+          const result: BatchResult = { snapshot: yield* snapshot() };
+          return result;
+        }),
         scheduleAfterDeleteAll: Effect.fn(function* () {
           for (const id of ["before-reset-1", "before-reset-2"]) {
             yield* onArchive.schedule(id, { after: "1 minute", payload: { value: id } });

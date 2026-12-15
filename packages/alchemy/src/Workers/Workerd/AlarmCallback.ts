@@ -23,11 +23,17 @@ import {
 } from "../../Callback.ts";
 import { RuntimeContext } from "../../RuntimeContext.ts";
 import {
+  earliestJob,
   ensureAlarmTables,
-  pendingWakes,
+  WAKE_AHEAD_MS,
+  hasNoLegacyEvents,
+  instanceStarting,
   reconcileDurableObjectAlarm,
-  jobsDueAt,
-  withoutLegacyEvents,
+  sawNoLegacyEvents,
+  wakeAsked,
+  wakeOwed,
+  wakesRunning,
+  withoutWakes,
 } from "./DurableObjectAlarmStorage.ts";
 import {
   fromDurableObjectState,
@@ -170,7 +176,13 @@ const reportParking = (pass: AlarmPass) =>
       }
     }
   });
-// Keyed by the native state's identity, whichever declaration types it.
+/**
+ * Each instance's registered callbacks and wakes, by its native state: the
+ * factories and the alarm dispatch are handed the state, not each other.
+ * Handlers are closures, so they are registered again by every instance and
+ * live only in memory; the jobs they run are rows in storage. Keyed by the
+ * state's identity, whichever declaration types it.
+ */
 const registries = new WeakMap<object, CallbackRegistry>();
 
 /**
@@ -186,8 +198,10 @@ export const outsideAlarmPass = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 export const initializeAlarmCallbacks = (state: cf.DurableObjectState) => {
   const registry: CallbackRegistry = { callbacks: new Map(), wakes: new Map(), open: true };
   registries.set(state, registry);
+  instanceStarting(state.storage);
   return () => {
     registry.open = false;
+    if (registry.wakes.size === 0) withoutWakes(state.storage);
   };
 };
 
@@ -258,9 +272,8 @@ export const makeDurableObjectWakeFactory =
       );
       const storage = raw.storage;
       const wake: Wake["wake"] = Effect.gen(function* () {
-        pendingWakes.add(storage);
-        // A new timestamp: the alarm being acknowledged may hold this one.
-        const at = (yield* Clock.currentTimeMillis) + 1;
+        wakeAsked(storage);
+        const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
         yield* Effect.tryPromise({
           try: () => storage.setAlarm(at),
           catch: (cause) =>
@@ -504,10 +517,10 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     const registry = registries.get(state);
     if (!registry) return;
     const raw = state.storage;
-    // Wakes first: each finds its own work. One woken while they run is
-    // pending again, and the alarm is re-armed for it below.
+    // Wakes first: each finds its own work. One asked for while they run is
+    // owed again, and the alarm is re-armed for it below.
     if (registry.wakes.size > 0) {
-      pendingWakes.delete(raw);
+      wakesRunning(raw);
       for (const handler of registry.wakes.values()) {
         const exit = yield* Effect.exit(handler);
         if (Exit.isFailure(exit)) {
@@ -515,16 +528,6 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
           yield* Effect.logError("Durable Object wake failed", exit.cause);
         }
       }
-    }
-    // No job due yet, as the last pass found and nothing has written one
-    // since: arm for the earliest, or for a wake requested while the wakes
-    // ran. The alarm that ran this pass is cleared once it returns.
-    const knownDue = jobsDueAt.get(raw);
-    const passNow = yield* Clock.currentTimeMillis;
-    if (knownDue !== undefined && (knownDue === null || knownDue > passNow)) {
-      const at = pendingWakes.has(raw) ? passNow + 1 : knownDue;
-      if (at !== null) yield* Effect.promise(() => raw.setAlarm(at));
-      return;
     }
     if (registry.callbacks.size === 0) {
       const hasJobs = yield* Effect.sync(
@@ -537,8 +540,8 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
       );
       if (!hasJobs) {
         // No jobs to re-arm for: only a wake requested while the wakes ran.
-        if (pendingWakes.has(raw)) {
-          const at = (yield* Clock.currentTimeMillis) + 1;
+        if (wakeOwed(raw)) {
+          const at = (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS;
           yield* Effect.promise(() => raw.setAlarm(at));
         }
         return;
@@ -546,11 +549,11 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
     }
     const storage = fromDurableObjectStorage(raw);
     yield* ensureAlarmTables(raw);
-    if (!hasLegacyHandler && !withoutLegacyEvents.has(raw)) {
+    if (!hasLegacyHandler && !hasNoLegacyEvents(raw)) {
       const legacy = yield* Effect.sync(() =>
         raw.sql.exec("SELECT id FROM alchemy_scheduled_events LIMIT 1").toArray(),
       );
-      if (legacy.length === 0) withoutLegacyEvents.add(raw);
+      if (legacy.length === 0) sawNoLegacyEvents(raw);
       if (legacy.length > 0) {
         return yield* new CallbackError({
           callback: "scheduleEvent",
@@ -568,6 +571,18 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
         )
         .toArray(),
     );
+    // A pass of wakes alone: no job ran, so nothing was written to re-arm
+    // inside a transaction for. Arm for a wake asked for while they ran, or
+    // the earliest job stored; with neither, the alarm that ran this pass is
+    // cleared once it returns.
+    if (due.length === 0) {
+      const next = wakeOwed(raw) ? now : yield* Effect.sync(() => earliestJob(raw));
+      if (next !== null) {
+        const at = Math.max(next, (yield* Clock.currentTimeMillis) + WAKE_AHEAD_MS);
+        yield* Effect.promise(() => raw.setAlarm(at));
+      }
+      return;
+    }
     // Whether the last job's own transaction re-armed the alarm: the pass then
     // ends without another.
     let rearmed = false;
@@ -739,9 +754,5 @@ export const dispatchAlarmCallbacks = (state: cf.DurableObjectState, hasLegacyHa
       }
       yield* reportParking(pass);
     }
-    if (!rearmed) {
-      const scheduled = yield* storage.transaction(reconcileDurableObjectAlarm(raw));
-      // Committed: a pass of wakes alone before then needn't look for jobs.
-      jobsDueAt.set(raw, scheduled);
-    }
+    if (!rearmed) yield* storage.transaction(reconcileDurableObjectAlarm(raw));
   });

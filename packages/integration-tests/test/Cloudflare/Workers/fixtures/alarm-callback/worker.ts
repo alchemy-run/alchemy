@@ -74,6 +74,8 @@ export default class AlarmCallbackWorker extends Cloudflare.Worker<AlarmCallback
             return yield* HttpServerResponse.json(yield* object.cancelRecurring());
           case "wake-before-later-jobs":
             return yield* HttpServerResponse.json(yield* object.wakeBeforeLaterJobs());
+          case "wake-left-by-earlier-instance":
+            return yield* HttpServerResponse.json(yield* object.wakeLeftByEarlierInstance());
           case "schedule-after-delete-all":
             return yield* HttpServerResponse.json(yield* object.scheduleAfterDeleteAll());
           case "cancel-bookkeeping":
