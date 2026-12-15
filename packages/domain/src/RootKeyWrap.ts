@@ -1,6 +1,6 @@
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import type * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { KeyWrap, rootKeyWrap } from "./KeyWrap.ts";
 
@@ -25,7 +25,6 @@ import { KeyWrap, rootKeyWrap } from "./KeyWrap.ts";
 export const RootKeyWrap = (
   root: Redacted.Redacted<string> | Config.Config<Redacted.Redacted<string>>,
 ): Layer.Layer<KeyWrap> =>
-  Layer.succeed(
-    KeyWrap,
+  KeyWrap.layer(
     rootKeyWrap(Redacted.isRedacted(root) ? Effect.succeed(root) : root.pipe(Effect.orDie)),
   );
