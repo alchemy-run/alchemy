@@ -4,7 +4,6 @@ import { describe, expect, it, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Core from "@alchemy.run/test/Core";
 import { DBOS } from "@dbos-inc/dbos-sdk";
-import { PgClient } from "@effect/sql-pg";
 import { makeCallback } from "alchemy/Callback";
 import { Stack } from "alchemy/Stack";
 import { type Namespace, ObjectHost } from "alchemy/Workers/ObjectHost";
@@ -14,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import { SqlClient } from "effect/sql/SqlClient";
+import { postgres } from "./fixtures/host.ts";
 
 const counter = Effect.gen(function* () {
   const { storage, waitUntil, exclusive } = yield* Dbos.DurableObjectState;
@@ -25,7 +24,26 @@ const counter = Effect.gen(function* () {
     return next;
   });
   const later = yield* makeCallback("add", add);
+  const interrupted = yield* makeCallback("retry", () =>
+    Effect.gen(function* () {
+      if ((yield* add(1)) === 1) return yield* Effect.interrupt;
+    }),
+  );
   return {
+    scheduleWithData: () =>
+      storage.transaction(
+        Effect.gen(function* () {
+          yield* storage.put("cb:add:job", "user data");
+          yield* later.schedule("job", { after: 0, payload: 1 });
+          return [...(yield* storage.list())];
+        }),
+      ),
+    scheduleInterrupted: () => interrupted.schedule("job", { after: 0, payload: null }),
+    scheduleRetired: Effect.fn(function* () {
+      // Register only for the scheduling call. The next activation has no handler.
+      const retired = yield* makeCallback("retired", () => Effect.void);
+      yield* retired.schedule("job", { after: 0, payload: null });
+    }),
     save: () => storage.put({ "": null, "a\0b": new Map([["entry", 42n]]), ["__proto__"]: true }),
     load: Effect.fn(function* () {
       const value = yield* storage.get<Map<string, bigint>>("a\0b");
@@ -137,7 +155,7 @@ const fresh = Effect.sync(() => crypto.randomUUID());
 const options = { providers: Docker.providers() };
 const { beforeAll, afterAll } = Test.make(options);
 const stack = Core.scratchStack(options, "DBOSObjectHost", import.meta.url);
-let url = "";
+let url: Redacted.Redacted<string>;
 
 const launch = Effect.gen(function* () {
   const applicationVersion = yield* fresh;
@@ -145,7 +163,7 @@ const launch = Effect.gen(function* () {
     DBOS.setConfig({
       name: "alchemy-test",
       applicationVersion,
-      systemDatabaseUrl: url,
+      systemDatabaseUrl: Redacted.value(url),
       logLevel: "error",
     }),
   );
@@ -180,20 +198,7 @@ describe.sequential(
   () => {
     beforeAll(
       Effect.gen(function* () {
-        if (!process.env.NO_DESTROY) yield* stack.destroy();
-        const db = yield* stack.deploy(
-          Docker.Container("Postgres", {
-            image: "postgres:17-alpine",
-            environment: { POSTGRES_PASSWORD: "dbos" },
-            ports: [{ external: 0, internal: 5432, hostIp: "127.0.0.1" }],
-            start: true,
-          }),
-        );
-        url = `postgres://postgres:dbos@127.0.0.1:${db.ports["5432/tcp"]}/postgres`;
-        yield* Effect.flatMap(SqlClient, (sql) => sql`SELECT 1`).pipe(
-          Effect.provide(PgClient.layer({ url: Redacted.make(url), maxConnections: 1 })),
-          Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
-        );
+        url = yield* postgres(stack);
       }),
       { timeout: 180_000 },
     );
@@ -215,6 +220,82 @@ describe.sequential(
             expect(yield* second.getByName(key).read!()).toBe(0);
           }),
         30_000,
+      );
+
+      it.effect(
+        "keeps object names with NUL distinct from their escaped spelling",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const key = yield* fresh;
+            expect(yield* first.getByName(key + "\0").add(1)).toBe(1);
+            expect(yield* first.getByName(key + "\\u0000").read()).toBe(0);
+          }),
+        10_000,
+      );
+
+      it.effect(
+        "isolates callback jobs from user data in the same transaction",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            expect(yield* stub.scheduleWithData()).toEqual([["cb:add:job", "user data"]]);
+            const count = yield* stub.read().pipe(
+              Effect.repeat({
+                while: (n) => n === 0,
+                schedule: Schedule.spaced("100 millis"),
+                times: 30,
+              }),
+            );
+            expect(count).toBe(1);
+            expect(yield* stub.entries()).toEqual([
+              ["cb:add:job", "user data"],
+              ["count", 1],
+            ]);
+          }),
+        10_000,
+      );
+
+      it.effect(
+        "redelivers a callback interrupted on its first attempt",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            yield* stub.scheduleInterrupted();
+            const attempts = yield* stub.read().pipe(
+              Effect.repeat({
+                while: (n) => n < 2,
+                schedule: Schedule.spaced("100 millis"),
+                times: 30,
+              }),
+            );
+            expect(attempts).toBe(2);
+          }),
+        10_000,
+      );
+
+      it.effect(
+        "stops waking for a job the current code has no handler for",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const key = yield* fresh;
+            yield* first.getByName(key).scheduleRetired();
+            const runs = yield* Effect.promise(() =>
+              DBOS.listWorkflows({ objectID: `Counter/${key}` }),
+            ).pipe(
+              Effect.repeat({
+                while: (rows) => rows.filter((row) => row.status === "SUCCESS").length < 2,
+                schedule: Schedule.spaced("100 millis"),
+                times: 30,
+              }),
+            );
+            // Just the scheduling call and its wake, with no replacement enqueued.
+            expect(runs.map((row) => row.status)).toEqual(["SUCCESS", "SUCCESS"]);
+          }),
+        10_000,
       );
 
       it.effect(

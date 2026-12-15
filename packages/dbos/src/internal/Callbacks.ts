@@ -46,17 +46,27 @@ export const makeCallbacks = Effect.fn(function* (
     yield* Effect.promise(() => state.set("alarm", at));
   }, lock.withPermits(1));
 
+  // Each workflow gets its own callbacks. A normal schedule already knows
+  // which handler to wake and needn't scan the object's other jobs.
+  let firing = false;
   const jobs = storageCallbacks(storage, {
     // Concurrent schedules must compare and replace the alarm under one lock.
     get: Effect.succeed(null),
-    set: arm,
+    set: (at) => (firing ? rearm : arm(at)),
   });
+  // A new version may no longer register every stored handler. Only wake
+  // for jobs this instance can run, even if an older job is already due.
+  const rearm: Effect.Effect<void> = Effect.flatMap(jobs.next, (at) =>
+    at === undefined ? Effect.void : arm(at),
+  );
 
   const fire = Effect.fn(function* ({ at }: Wake) {
     // DBOS may still deliver a wake we superseded with an earlier one.
     if ((yield* alarm) !== at) return;
     yield* Effect.promise(() => state.clear("alarm"));
-    yield* jobs.fire;
+    firing = true;
+    // An interrupted delivery is still due. The current wake has been consumed.
+    yield* jobs.fire.pipe(Effect.onInterrupt(() => rearm));
   });
   return { layer: jobs.callbacks, fire };
 });

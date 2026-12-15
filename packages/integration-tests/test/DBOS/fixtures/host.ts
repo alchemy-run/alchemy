@@ -1,0 +1,86 @@
+import * as Docker from "@alchemy.run/docker";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Core from "@alchemy.run/test/Core";
+import { PgClient } from "@effect/sql-pg";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
+import { SqlClient } from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+
+export const postgres = Effect.fn(function* (stack: Core.ScratchStack) {
+  if (!process.env.NO_DESTROY) yield* stack.destroy();
+  const db = yield* stack.deploy(
+    Docker.Container("Postgres", {
+      image: "postgres:17-alpine",
+      environment: { POSTGRES_PASSWORD: "dbos" },
+      ports: [{ external: 0, internal: 5432, hostIp: "127.0.0.1" }],
+      start: true,
+    }),
+  );
+  const url = Redacted.make(`postgres://postgres:dbos@127.0.0.1:${db.ports["5432/tcp"]}/postgres`);
+  yield* Effect.flatMap(SqlClient, (sql) => sql`SELECT 1`).pipe(
+    Effect.provide(PgClient.layer({ url, maxConnections: 1 })),
+    Effect.retry({ schedule: Schedule.spaced("1 second"), times: 30 }),
+  );
+  return url;
+});
+
+interface Host {
+  readonly test: Test.TestApi["test"];
+  readonly url: Effect.Effect<string>;
+  readonly deploy: (
+    version: 0 | 1,
+  ) => Effect.Effect<void, unknown, ChildProcessSpawner | Path.Path | Scope.Scope>;
+}
+
+/**
+ * DBOS registers workflows process-wide. Give each suite a fresh process
+ * and keep its Postgres database across versions of the application.
+ */
+export const makeHost = (name: string, file: string, fixture: string): Host => {
+  const options = { providers: Docker.providers() };
+  const { test, beforeAll, afterAll } = Test.make(options);
+  const stack = Core.scratchStack(options, name, file);
+
+  const database = beforeAll(postgres(stack), { timeout: 180_000 });
+  let server: Scope.Closeable | undefined;
+  let url = "";
+
+  const stop = Effect.suspend(() => (server ? Scope.close(server, Exit.void) : Effect.void));
+  const deploy = Effect.fn(function* (version: 0 | 1) {
+    yield* stop;
+    const path = yield* Path.Path;
+    const connection = yield* database;
+    server = yield* Scope.fork(yield* Effect.scope);
+    const child = yield* ChildProcess.make("bun", [path.join(import.meta.dirname, fixture)], {
+      env: { DATABASE_URL: connection, APP_VERSION: String(version) },
+      extendEnv: true,
+      stderr: "inherit",
+      forceKillAfter: "10 seconds",
+    }).pipe(Scope.provide(server));
+    const address = yield* child.stdout.pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.tap((line) => Effect.log(line)),
+      Stream.filter((line) => line.startsWith("http://127.0.0.1:")),
+      Stream.runHead,
+      Effect.timeout("60 seconds"),
+    );
+    if (Option.isNone(address))
+      return yield* Effect.fail(new Error(`${fixture} exited before serving`));
+    url = address.value;
+  });
+
+  beforeAll(deploy(0));
+  afterAll(stop);
+  afterAll.skipIf(!!process.env.NO_DESTROY)(stack.destroy(), { timeout: 120_000 });
+
+  return { test, url: Effect.sync(() => url), deploy };
+};

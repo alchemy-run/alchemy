@@ -67,8 +67,8 @@ const runObject = Effect.fn(function* (
   event: Call | Wake,
   queueName: string,
 ) {
-  const storage = yield* makeStorage(object.state);
-  const callbacks = yield* makeCallbacks(object, queueName, storage);
+  const { storage, jobs } = yield* makeStorage(object.state);
+  const callbacks = yield* makeCallbacks(object, queueName, jobs);
   const background = yield* FiberSet.make<void, never>();
   const run = Effect.gen(function* () {
     const methods = yield* impl;
@@ -108,7 +108,8 @@ const stub = <E>(
  * Each call is a workflow. DBOS runs one workflow at a time per object,
  * including its callbacks. A call builds a fresh instance, so keep anything
  * that must survive a call in `ObjectState.storage`. Put external effects
- * in DBOS steps so replay won't repeat them.
+ * in DBOS steps so replay won't repeat them. An AI harness must persist
+ * session history across calls.
  *
  * **Example:** A process with one DBOS object per session
  * ```typescript
@@ -169,7 +170,8 @@ export const layerObjectHost = (name: string): Layer.Layer<ObjectHost> =>
 
       const namespace = (cls: string): Namespace => ({
         getByName: (key) => {
-          const id = objectName(cls, key);
+          // Postgres text cannot contain NUL. Escape backslashes too so names stay distinct.
+          const id = objectName(cls, JSON.stringify(key).slice(1, -1));
           const address = addressOf(id);
           return stub(
             Effect.fn(function* (method, args) {
