@@ -1,7 +1,7 @@
 import * as Retry from "@distilled.cloud/convex/Retry";
 import * as Push from "@distilled.cloud/convex/unstable/functions";
 import * as ResponseValidation from "@distilled.cloud/core/response-validation";
-import { redactText } from "alchemy/Util/Redaction";
+import { collectRedactedSecrets, redactText } from "alchemy/Util/Redaction";
 import * as Cause from "effect/Cause";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
 import type { PushRequest } from "./bundle/pushRequest.ts";
+import { ConcurrentPush, type EnvSyncPlan, readEnv, restoreEnv, writeEnv } from "./env.ts";
 import { createPolicy } from "./retry.ts";
 import { checkSchema, hasValidIndexes } from "./schemaChecks.ts";
 
@@ -35,11 +36,6 @@ export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFa
   readonly tableName: string | undefined;
   /** The component of the schema. Empty for the app. */
   readonly componentPath: string;
-}> {}
-
-/** Another writer changed the deployment. During cleanup the new code is already live. */
-export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
-  readonly message: string;
 }> {}
 
 /** The commit was sent and no clear answer came back, so the new code may be live. */
@@ -95,25 +91,24 @@ export const pushBody = (
   forCodegen: request.forCodegen,
 });
 
-/**
- * Sends a prepared push request. `undo` runs when
- * the push fails and the deployment still runs the earlier code. It does not
- * run after a race or an uncertain commit. Either can leave another version live.
- */
-export const pushCode = <R>(input: {
+/** Write variables and push code under the same rollback rules. */
+export const pushCode = (input: {
   readonly request: PushRequest;
   readonly target: PushTarget;
-  /** More values to keep out of the error text, such as secret variables. */
-  readonly secrets: ReadonlyArray<string>;
+  readonly observed: Readonly<Record<string, string | undefined>>;
+  readonly desired: Readonly<Record<string, string>>;
+  readonly plan: EnvSyncPlan;
   readonly skipLargeIndexesCheck: boolean;
   readonly allowUnstagingSchema: boolean;
-  readonly undo: Effect.Effect<void, never, R>;
 }) => {
   const { url, token: adminKey } = input.target;
+  const { observed, desired, plan } = input;
   const key = Redacted.value(adminKey);
-  const secrets = [key, key.slice(key.indexOf("|") + 1), ...input.secrets].filter(
-    (secret) => secret.length > 0,
-  );
+  const secrets = [
+    key,
+    key.slice(key.indexOf("|") + 1),
+    ...collectRedactedSecrets(Redacted.make([observed, desired])),
+  ].filter((secret) => secret.length > 0);
   const redact = (text: string) => redactText(text, secrets, "[REDACTED]");
   // The answer of startPush holds every variable of the deployment, so an
   // error keeps only the tag and the message of what failed.
@@ -137,8 +132,18 @@ export const pushCode = <R>(input: {
   // The key travels in each body, so the credentials hold only the address.
   const onTarget = Effect.provide(fromDeployment({ url }));
 
-  // Nothing here is committed: startPush saves the schemas as pending.
+  const onEnv = Effect.provide(fromDeployment(input.target));
+  const undo = onEnv(restoreEnv(plan.restore, desired)).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning(
+        `Could not confirm environment rollback on ${url} (${error._tag}). Check the variables before retrying.`,
+      ),
+    ),
+  );
+
+  // No code is committed yet. Even a failed write may have reached Convex.
   const prepare = Effect.gen(function* () {
+    if (plan.before.length) yield* onEnv(writeEnv(plan.before));
     const body = pushBody(adminKey, input.request);
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       const evaluation = yield* Push.evaluateSchema(body).pipe(
@@ -163,9 +168,28 @@ export const pushCode = <R>(input: {
       onTarget,
       Effect.mapError(failed("startPush")),
     );
+    // startPush returns opaque version strings. Read the actual values once
+    // here. Convex checks for later changes when finishPush commits.
+    if (Object.keys(desired).length || plan.after.length) {
+      const live = yield* onEnv(readEnv());
+      if (
+        Object.entries(desired).some(([name, value]) => live[name] !== value) ||
+        plan.after.some(({ name }) => live[name] !== observed[name])
+      )
+        return yield* concurrent("environment variables changed before startPush");
+    }
     const wait = Push.waitForSchema({ adminKey, schemaChange: started.schemaChange }).pipe(
       onTarget,
       Effect.mapError(failed("waitForSchema")),
+      // Distilled passes this response through as an unvalidated JSON value.
+      Effect.filterOrFail(
+        (result) => typeof result?.type === "string",
+        () =>
+          failed("waitForSchema")({
+            _tag: "UnexpectedSchemaStatus",
+            message: "Convex returned no schema status.",
+          }),
+      ),
     );
     // Bound the entire validation, including slow or stalled long polls.
     // Leave time to undo environment writes before the two-hour key expires.
@@ -226,7 +250,7 @@ export const pushCode = <R>(input: {
                 ),
               }),
       ),
-      Effect.tapError((error) => (error._tag === "CodePushFailed" ? input.undo : Effect.void)),
+      Effect.tapError((error) => (error._tag === "CodePushFailed" ? undo : Effect.void)),
     );
 
   // The commit is not interrupted, so its outcome always decides the undo.
@@ -239,7 +263,7 @@ export const pushCode = <R>(input: {
           (reason) => Cause.isFailReason(reason) && reason.error instanceof ConcurrentPush,
         )
           ? Effect.void
-          : input.undo,
+          : undo,
       ),
       Effect.flatMap(commit),
       Effect.asVoid,

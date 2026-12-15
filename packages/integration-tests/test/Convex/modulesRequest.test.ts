@@ -13,9 +13,11 @@ import { expect, layer } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as Output from "alchemy/Output";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
@@ -125,6 +127,27 @@ test.provider(
         Whole: { props: { ...resolved, app: { auth } } },
         Nested: { props: { app: { auth } } },
       });
+    }),
+  local,
+);
+
+test.provider(
+  "a push strategy requires a project folder, even for untyped callers",
+  (stack) =>
+    Effect.gen(function* () {
+      const strategy = Convex.withPushStrategy({
+        inputKey: () => Effect.succeed("build"),
+        run: (push) => push,
+      });
+      yield* stack.plan(
+        Convex.Functions("Folder", Effect.succeed({ backend, rootDir: "." })).pipe(strategy),
+      );
+      const direct = Convex.Functions("Direct", { backend, functions: messageFunctions });
+      // @ts-expect-error explicit declarations cannot use a custom push strategy
+      const exit = yield* stack.plan(direct.pipe(strategy)).pipe(Effect.exit);
+      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
+        "requires a Convex project folder",
+      );
     }),
   local,
 );

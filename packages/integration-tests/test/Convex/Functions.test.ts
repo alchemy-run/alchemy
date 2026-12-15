@@ -100,7 +100,7 @@ test.provider(
 );
 
 test.provider(
-  "deleting a variable the auth config reads fails with its typed tag",
+  "a refused removal is retried after the auth config stops reading the variable",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -114,11 +114,18 @@ test.provider(
       );
       yield* stack.deploy(app(name, rootDir, { AUTH_DOMAIN: "https://accounts.google.com" }));
 
-      const refused = yield* stack.deploy(app(name, rootDir)).pipe(Effect.result);
-      expect(Result.isFailure(refused)).toBe(true);
-      if (Result.isFailure(refused)) {
-        expect(refused.failure).toMatchObject({ _tag: "AuthConfigMissingEnvironmentVariable" });
-      }
+      const deploy = app(name, rootDir);
+      const { deployment } = yield* stack.deploy(deploy);
+      expect((yield* variables(deployment.url)).AUTH_DOMAIN).toBe("https://accounts.google.com");
+      expect(pushAction(yield* stack.plan(deploy))).toBe("update");
+
+      yield* fs.writeFileString(
+        path.join(rootDir, "convex/auth.config.ts"),
+        "export default { providers: [] };\n",
+      );
+      yield* stack.deploy(deploy);
+      expect(yield* variables(deployment.url)).not.toHaveProperty("AUTH_DOMAIN");
+      expect(pushAction(yield* stack.plan(deploy))).toBe("noop");
       yield* stack.destroy();
     }),
   options,

@@ -18,7 +18,6 @@ import { isPlainData, unwrapRedacted } from "alchemy/Util/data";
 import { isEffectOf } from "alchemy/Util/effect";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
-import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import type { AuthConfig } from "convex/server";
 import { isArray } from "effect/Array";
 import * as Clock from "effect/Clock";
@@ -45,6 +44,8 @@ import { readProjectConfig } from "./internal/bundle/projectConfig.ts";
 import { buildPushRequest, type PushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
+  checkedRemovals,
+  ConcurrentPush,
   type EnvChange,
   envHash,
   planEnvSync,
@@ -59,7 +60,7 @@ import {
   describeModules,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
-import { ConcurrentPush, pushCode, type PushTarget } from "./internal/push.ts";
+import { pushCode, type PushTarget } from "./internal/push.ts";
 import { createOnce } from "./internal/retry.ts";
 import { runPush } from "./internal/runPush.ts";
 import type { Providers } from "./Providers.ts";
@@ -79,12 +80,8 @@ export {
   InvalidConvexProject,
   UnsupportedConvexVersion,
 } from "./internal/bundle/errors.ts";
-export {
-  CodePushFailed,
-  ConcurrentPush,
-  PushOutcomeUnknown,
-  SchemaValidationFailed,
-} from "./internal/push.ts";
+export { ConcurrentPush } from "./internal/env.ts";
+export { CodePushFailed, PushOutcomeUnknown, SchemaValidationFailed } from "./internal/push.ts";
 export {
   LargeIndexBackfill,
   LargeIndexDeletion,
@@ -115,7 +112,7 @@ export type FunctionsTarget =
       backend: {
         url: string;
         adminKey: Redacted.Redacted<string>;
-        /** Changes when the backend's data starts over; the push runs again then. */
+        /** Change this when the backend's data starts over to push again with fresh variable ownership. */
         dataRevision?: string;
       };
       deployment?: never;
@@ -178,6 +175,8 @@ export interface FunctionsAttributes {
 }
 
 interface FunctionsState extends FunctionsAttributes {
+  /** Null means no revision. Older state recorded only the URL origin. */
+  dataRevision?: string | null;
   /** Per-name checks survive deferred cleanup and destroy after an interrupted update. */
   envHashes?: Record<string, string>;
   /** The last successful declaration's mounts, null for a folder, absent in older state. */
@@ -192,10 +191,11 @@ export type Functions = Resource<
   Providers
 >;
 
-/** Control when Alchemy pushes this app during deployment. */
+type FolderFunctions = Functions & { Props: FunctionsProps };
+
+/** Control when Alchemy pushes a conventional Convex project. */
 export interface PushStrategy {
-  /** The target directory is the project folder for folder apps and the invocation directory for explicit declarations.
-   * Read-only. Return a stable key for extra inputs such as build settings. */
+  /** Read-only. Return a stable key for extra inputs such as build settings. */
   inputKey: (
     target: FunctionsTarget & { rootDir: string },
   ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
@@ -217,12 +217,20 @@ const Strategy = Symbol.for("@alchemy.run/convex/PushStrategy");
 const strategyOn = (resource: object): PushStrategy | undefined =>
   Object.getOwnPropertyDescriptor(resource, Strategy)?.value;
 
-/** Attach one push strategy to a Functions resource. */
+/** Attach one push strategy to a Functions resource with a project folder. */
 export const withPushStrategy =
   (strategy: PushStrategy) =>
-  <E, R>(resource: Effect.Effect<Functions, E, R>) =>
+  <E, R>(resource: Effect.Effect<FolderFunctions, E, R>) =>
     Effect.tap(resource, (fn) =>
       Effect.gen(function* () {
+        if (fn.Props.rootDir === undefined)
+          return yield* Effect.die(
+            new InvalidConvexProject({
+              path: fn.FQN,
+              message:
+                "A push strategy requires a Convex project folder (rootDir). Remove the strategy for explicit declarations.",
+            }),
+          );
         const existing = strategyOn(fn);
         if (existing === strategy) return;
         if (existing)
@@ -240,16 +248,21 @@ export const withPushStrategy =
 const strategyFor = Effect.fn(function* (
   fqn: string,
   bindings: ReadonlyArray<{ data: Functions["Binding"] }>,
+  { rootDir, deployment, backend }: ProviderProps,
 ) {
   if (!bindings.length) return undefined;
   const resource = (yield* Stack).resources[fqn];
   const strategy = resource && strategyOn(resource);
-  if (!strategy)
+  if (!strategy || rootDir === undefined)
     return yield* new InvalidConvexProject({
       path: fqn,
       message: "Missing push strategy for Convex.Functions.",
     });
-  return strategy;
+  // A strategy gets the project location and target, never the app's variables.
+  const target = deployment
+    ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
+    : { rootDir, backend };
+  return { strategy, target };
 });
 
 const FunctionsResource = Resource<Functions>("Convex.Functions");
@@ -257,6 +270,11 @@ const FunctionsResource = Resource<Functions>("Convex.Functions");
 // Keep the resource members and replace both call signatures. Only the provider
 // can accept the serialized app as input, including when an Effect supplies it.
 type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
+  (id: string, props: Folder): Effect.Effect<FolderFunctions, never, Providers>;
+  <R>(
+    id: string,
+    props: Effect.Effect<Folder, never, R>,
+  ): Effect.Effect<FolderFunctions, never, Providers | R>;
   <const Fns extends ReadonlyArray<ServedFunction>, R>(
     id: string,
     props: Effect.Effect<FunctionsDeclaration<Fns>, never, R>,
@@ -326,23 +344,24 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * });
  * ```
  *
- * Use `withPushStrategy` to prepare inputs and run effects after a successful commit.
+ * Only projects with `rootDir` support `withPushStrategy`. Use it to prepare inputs
+ * and run effects after a successful commit.
  * A change to `inputKey` triggers `run(push, target)`. Each push bundles
  * the current files. Once code goes live its variables must stay in place,
  * even if a later step fails. Retry the same revision with the same variables
  * so Alchemy can record which names it manages before you change or revert them.
  *
  * ### Failed Pushes
- * Convex makes the new code live in one last request. A failure before it,
- * such as `CodePushFailed`, `SchemaValidationFailed` when documents do not
- * match the new schema, leaves the earlier code running and puts the variables back.
- * On `ConcurrentPush`, another writer may have changed the variables.
- * Alchemy leaves them in place. Check them before deploying again.
+ * If the initial variable write loses its reply or schema validation fails,
+ * Alchemy restores only values that still match its attempted write.
+ * After starting a push, Alchemy checks the managed values again. On
+ * `ConcurrentPush` another writer may have changed them. Alchemy leaves
+ * them in place. Check them before deploying again.
+ * If the final commit gets no clear answer, the deploy fails with
+ * `PushOutcomeUnknown`. The new code may be live, so the variables stay
+ * as they are. Deploy again.
  * If the push succeeds but Convex refuses to remove a variable, the deploy
  * succeeds with a warning. Alchemy retries cleanup on the next deploy.
- * If that last request gets no clear answer, the deploy fails with
- * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
- * they are. Deploy again.
  *
  * ### Checks Before the Push
  * As `convex deploy` without a terminal, the deploy stops before the push
@@ -785,39 +804,35 @@ const fromFolder = (id: string, props: Folder) => {
     : constructed(id, [functions]).pipe(Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })));
 };
 
-// A push strategy needs the target and project location, never the app's variables.
-const strategyTarget = ({ rootDir = initialCwd, deployment, backend }: ProviderProps) =>
-  deployment
-    ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
-    : { rootDir, backend };
-
 const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
 
 // An ordinary deployment sends the exact request compared in diff. A strategy
 // can generate new code between pushes, so each push builds from scratch.
-const requestFor = (props: ProviderProps, strategy: PushStrategy | undefined) => {
+const requestFor = (props: ProviderProps) => {
   const request = props.app
     ? buildPushRequest({ spec: props.app })
     : buildPushRequest({ appDir: props.rootDir });
-  return strategy ? request : request.pipe(Artifacts.cached("convex-request"));
+  return request.pipe(Artifacts.cached("convex-request"));
 };
 
 // A folder strategy can create files that don't exist at plan time. Explicit
 // file patterns also opt into watching files instead of comparing bundles.
 const tracksRequest = (props: ProviderProps, strategy: PushStrategy | undefined) =>
-  props.app !== undefined || (!strategy && typeof props.memo !== "object");
+  !strategy && typeof props.memo !== "object";
 
 /** Capture file inputs before a strategy runs, and hash the request actually sent. */
 const contentHash = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
   salt: Redacted.Redacted<string>,
-  strategy: PushStrategy | undefined,
+  workflow: Effect.Success<ReturnType<typeof strategyFor>>,
 ) {
   const inputKey =
-    strategy && props.memo !== false ? yield* strategy.inputKey(strategyTarget(props)) : undefined;
+    workflow && props.memo !== false
+      ? yield* workflow.strategy.inputKey(workflow.target)
+      : undefined;
   let files: string | undefined;
-  if (!props.app && props.memo !== false && !tracksRequest(props, strategy)) {
+  if (!props.app && props.memo !== false && !tracksRequest(props, workflow?.strategy)) {
     const cwd = props.rootDir;
     const memo = typeof props.memo === "object" ? props.memo : {};
     files = yield* hashDirectory({ cwd, memo });
@@ -851,7 +866,20 @@ const contentHash = Effect.fn(function* (
       .digest("hex");
 });
 
-const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
+// A reverse proxy can serve independent backends under different path prefixes.
+const deploymentUrl = (url: string) => {
+  const target = URL.parse(url);
+  return target ? target.origin + target.pathname.replace(/\/+$/, "") : url;
+};
+
+// Reconcile receives the last successful props, even on retry. Use them to
+// recover the path and revision once when upgrading an origin-only record.
+const previousState = (saved: FunctionsState, olds: ProviderProps | undefined) => {
+  if (saved.dataRevision !== undefined || !olds?.backend) return saved;
+  const { url, dataRevision } = olds.backend;
+  if (URL.parse(url)?.origin !== saved.url) return saved;
+  return { ...saved, url: deploymentUrl(url), dataRevision: dataRevision ?? null };
+};
 
 const componentNames = (app: AppSpec | undefined) =>
   app ? (app.components ?? []).map((component) => component.name) : null;
@@ -873,29 +901,6 @@ const managedHashes = (output: FunctionsState, olds: ProviderProps | undefined) 
   Record.map(unwrapRedacted({ ...olds?.env, ...olds?.boundEnv }), (value, name) =>
     envHash({ [name]: value }, Redacted.value(output.salt)),
   );
-
-const checkedRemovals = Effect.fn(function* (
-  changes: ReadonlyArray<EnvChange>,
-  current: Record<string, string | undefined>,
-  expected: Record<string, string>,
-  salt: Redacted.Redacted<string>,
-  onDestroy?: (message: string) => Effect.Effect<void>,
-) {
-  const safe: EnvChange[] = [];
-  for (const change of changes) {
-    const { name } = change;
-    const value = current[name];
-    if (value === undefined) continue;
-    if (envHash({ [name]: value }, Redacted.value(salt)) !== expected[name]) {
-      const message = `Environment variable ${name} changed outside this deployment. Left it in place.`;
-      if (!onDestroy) return yield* new ConcurrentPush({ message });
-      yield* onDestroy(message);
-      continue;
-    }
-    safe.push(change);
-  }
-  return safe;
-});
 
 export const FunctionsProvider = () =>
   Provider.effect(
@@ -941,8 +946,15 @@ export const FunctionsProvider = () =>
           if (!output || !("rootDir" in news || "app" in news)) return;
           const target = news.deployment ?? news.backend;
           const url = target && "url" in target ? target.url : undefined;
-          if (typeof url === "string" && originOf(url) !== output.url)
+          const savedState = previousState(output, olds);
+          if (typeof url === "string" && deploymentUrl(url) !== savedState.url)
             return { action: "replace" } as const;
+
+          if (
+            isResolved(news.backend) &&
+            news.backend?.dataRevision !== (savedState.dataRevision ?? undefined)
+          )
+            return { action: "update" } as const;
 
           // Only the names matter here. Values and auth can still be Outputs.
           const { env, boundEnv, app } = news;
@@ -958,7 +970,7 @@ export const FunctionsProvider = () =>
             type: "Convex.EnvironmentVariable",
           }));
           // On retry, olds describes the failed attempt. Use it only for pre-upgrade state.
-          const { componentNames: saved }: FunctionsState = output;
+          const { componentNames: saved } = savedState;
           const previous = saved === undefined ? componentNames(olds?.app) : saved;
           if (Boolean(previous) !== Boolean(app)) {
             deletes.push({
@@ -978,12 +990,12 @@ export const FunctionsProvider = () =>
             return deletes.length ? update : undefined;
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           if (news.memo === false || deletes.length) return update;
-          const strategy = yield* strategyFor(fqn, newBindings);
-          const hash = yield* contentHash(news, desired, output.salt, strategy).pipe(
+          const workflow = yield* strategyFor(fqn, newBindings, news);
+          const hash = yield* contentHash(news, desired, output.salt, workflow).pipe(
             Effect.provide(services),
           );
-          const request = tracksRequest(news, strategy)
-            ? yield* requestFor(news, strategy).pipe(Effect.provide(services))
+          const request = tracksRequest(news, workflow?.strategy)
+            ? yield* requestFor(news).pipe(Effect.provide(services))
             : undefined;
           return { action: hash(request) === output.hash ? "noop" : "update" } as const;
         }),
@@ -994,16 +1006,19 @@ export const FunctionsProvider = () =>
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
-          const strategy = yield* strategyFor(fqn, bindings);
+          const workflow = yield* strategyFor(fqn, bindings, news);
           const desired = yield* resolveEnv(news.env, news.boundEnv);
           // Hashed before the push: a file that changes while the push runs
           // makes the next plan push again.
-          const hash = yield* contentHash(news, desired, salt, strategy).pipe(
+          const hash = yield* contentHash(news, desired, salt, workflow).pipe(
             Effect.provide(services),
           );
 
-          const url = originOf(urlOf(news));
-          const previous: FunctionsState | undefined = output?.url === url ? output : undefined;
+          const url = deploymentUrl(urlOf(news));
+          const dataRevision = news.backend?.dataRevision ?? null;
+          const saved = output && previousState(output, olds);
+          const previous =
+            saved?.url === url && (saved.dataRevision ?? null) === dataRevision ? saved : undefined;
           const managed = previous?.envNames ?? [];
           let after: ReadonlyArray<EnvChange> = [];
           const expected = previous ? managedHashes(previous, olds) : {};
@@ -1041,7 +1056,6 @@ export const FunctionsProvider = () =>
             withTarget(news, (target) =>
               Effect.gen(function* () {
                 const on = Effect.provide(fromDeployment(target));
-                const write = (changes: ReadonlyArray<EnvChange>) => on(writeEnv(changes));
 
                 // Observe the deployment, never `output`: someone may have changed a value.
                 const observed = yield* on(readEnv());
@@ -1071,57 +1085,41 @@ export const FunctionsProvider = () =>
 
                 if (first && plan.before.length > 0) {
                   yield* session.note(`Setting ${plan.before.length} environment variables...`);
-                  yield* write(plan.before);
                 }
                 yield* session.note("Pushing functions...");
                 yield* pushCode({
                   request,
                   target,
-                  secrets: collectRedactedSecrets(Redacted.make([observed, desired])),
+                  observed,
+                  desired,
+                  plan,
                   skipLargeIndexesCheck: news.skipLargeIndexesCheck === true,
                   allowUnstagingSchema: news.allowUnstagingSchema === true,
-                  // Keep the deployment in step with state: the push error is
-                  // the one to report, so a failed undo is only logged.
-                  undo:
-                    !first || plan.restore.length === 0
-                      ? Effect.void
-                      : on(readEnv()).pipe(
-                          Effect.flatMap((current) => {
-                            // Convex has no compare-and-swap. Never restore a value
-                            // that another writer has already changed or deleted.
-                            const safe = plan.restore.filter(
-                              ({ name }) => current[name] === desired[name],
-                            );
-                            return safe.length === 0 ? Effect.void : write(safe);
-                          }),
-                          Effect.catch((error) =>
-                            Effect.logWarning(
-                              `Could not put the environment variables of ${target.url} back after the failed push (${error._tag}). Deploy again.`,
-                            ),
-                          ),
-                        ),
                 });
-                if (!strategy && after.length) yield* cleanup(remove(target));
+                if (!workflow && after.length) yield* cleanup(remove(target));
               }),
             );
 
           let deployed: PushRequest | undefined;
-          const commit = Effect.fn(function* (first: boolean) {
-            // Finish the build before creating a key or writing variables.
-            const request = yield* requestFor(news, strategy).pipe(Effect.provide(services));
-            yield* send(first, request);
-            if (tracksRequest(news, strategy)) deployed = request;
-          });
-
-          if (strategy) {
-            yield* runPush(fqn, commit, (push) => strategy.run(push, strategyTarget(news))).pipe(
-              Effect.scoped,
-            );
+          if (workflow) {
+            const { strategy, target } = workflow;
+            const commit = Effect.fn(function* (first: boolean) {
+              const request = yield* buildPushRequest({ appDir: target.rootDir }).pipe(
+                Effect.provide(services),
+              );
+              yield* send(first, request);
+            });
+            yield* runPush(fqn, commit, (push) => strategy.run(push, target)).pipe(Effect.scoped);
             // Intermediate code can still need these names. Wait for the entire strategy.
             if (after.length) yield* cleanup(withTarget(news, remove));
-          } else yield* commit(true);
+          } else {
+            const request = yield* requestFor(news).pipe(Effect.provide(services));
+            yield* send(true, request);
+            if (typeof news.memo !== "object") deployed = request;
+          }
 
           return {
+            dataRevision,
             url,
             envNames: Object.keys(envHashes).toSorted(),
             envHashes,
@@ -1133,6 +1131,13 @@ export const FunctionsProvider = () =>
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),
         delete: Effect.fn(function* ({ olds, output, session }) {
+          // A failed retarget can leave the attempted props alongside the prior output.
+          const saved: FunctionsState = output;
+          if (
+            deploymentUrl(urlOf(olds)) !== saved.url ||
+            (olds.backend?.dataRevision ?? null) !== (saved.dataRevision ?? null)
+          )
+            return;
           const changes = output.envNames.map((name) => ({ name, value: null }));
           if (changes.length === 0) return;
           const update = Effect.gen(function* () {

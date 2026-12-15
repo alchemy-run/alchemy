@@ -1,10 +1,9 @@
 // Use a disposable backend. A push replaces the app and starts a job every second.
-// Set the four variables below and run `pnpm exec alchemy deploy --stage local` here.
+// Set the three variables below and run `pnpm exec alchemy deploy --stage local` here.
 import * as Convex from "@alchemy.run/convex";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import { Audit } from "./src/audit/component.ts";
 import { recent, record } from "./src/audited.ts";
 import { AppCrons } from "./src/crons.ts";
@@ -20,7 +19,6 @@ export default Alchemy.Stack(
   "Messages",
   { providers: Convex.providers(), state: Alchemy.localState() },
   Effect.gen(function* () {
-    const site = yield* Config.String("CONVEX_SITE_URL");
     const backend = {
       url: yield* Config.String("CONVEX_URL"),
       adminKey: yield* Config.Redacted("CONVEX_ADMIN_KEY"),
@@ -37,17 +35,7 @@ export default Alchemy.Stack(
       },
       node: { externalPackages: ["camelcase"] },
       bundler: { includeSourcesContent: true },
-    }).pipe(
-      // Optional. Check that a request reaches the query through the new HTTP route.
-      Convex.withPushStrategy({
-        inputKey: () => Effect.succeed(site),
-        run: Effect.fn(function* (push) {
-          yield* push;
-          const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-          yield* client.get(`${site}/channels/general/messages`).pipe(Effect.orDie);
-        }),
-      }),
-    );
-    return { site };
+    });
+    return { url: backend.url };
   }),
 );

@@ -162,6 +162,9 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
         Effect.provide(FetchHttpClient.layer),
       );
     const state: {
+      nextBackend?: Backend;
+      loseWriteReply?: boolean;
+      nullWait?: boolean;
       startBody?: string;
       commitAnswer?: () => Response;
       changeVariableBeforeStart?: boolean;
@@ -175,6 +178,9 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
           hostname: "127.0.0.1",
           fetch: async (request) => {
             const { pathname, search } = new URL(request.url);
+            const destination = pathname.startsWith("/instance-1/")
+              ? backend
+              : (state.nextBackend ?? backend);
             const route =
               state.refuseSchemaEvaluation && pathname === EVALUATE_SCHEMA
                 ? "/api/deploy2/missing"
@@ -191,12 +197,23 @@ const lossyProxy = (backend: Backend, beforeWait?: () => Promise<unknown>) =>
               (state.changeVariableBeforeCommit && pathname === FINISH_PUSH)
             )
               await Effect.runPromise(editMode);
-            const answer = await fetch(`${backend.url}${route}${search}`, {
+            const path = route.replace(/^\/instance-\d+\//, "/");
+            const answer = await fetch(`${destination.url}${path}${search}`, {
               method: request.method,
               headers,
               body: request.method === "GET" ? undefined : await request.arrayBuffer(),
             });
             const body = await answer.arrayBuffer();
+            if (state.nullWait && path === "/api/deploy2/wait_for_schema")
+              return Response.json(null);
+            if (
+              state.loseWriteReply &&
+              path === "/api/v1/update_environment_variables" &&
+              answer.ok
+            ) {
+              state.loseWriteReply = false;
+              return Response.json({ code: "BadGateway", message: "lost reply" }, { status: 502 });
+            }
             return state.commitAnswer && pathname === FINISH_PUSH && answer.ok
               ? state.commitAnswer()
               : new Response(body, {
@@ -991,6 +1008,126 @@ test.provider(
       const left = yield* variables(first);
       expect(left).not.toHaveProperty("SHARED");
       expect(left).not.toHaveProperty("ONLY_A");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a variable edit immediately before startPush prevents a false success",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("review-before-start");
+      yield* startBackend(stack, "review-start", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (MODE: string) =>
+        app("review-start", backend, { rootDir, url: proxy.url, env: { MODE } });
+      yield* stack.deploy(program("one"));
+      proxy.state.changeVariableBeforeStart = true;
+      const failed = yield* stack.deploy(program("two")).pipe(Effect.flip);
+      expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+      expect((yield* variables(backend)).MODE).toBe("theirs");
+      expect((yield* stack.plan(program("two"))).resources.Functions?.action).toBe("update");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+for (const change of ["path", "dataRevision"] as const) {
+  test.provider(
+    `a different backend selected by ${change} has its own variable ownership`,
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+        const a = yield* makeBackend;
+        const b = yield* makeBackend;
+        const rootDir = yield* scratchApp("review-ownership-" + change);
+        const containers = Effect.gen(function* () {
+          yield* app("review-first-" + change, a);
+          yield* app("review-second-" + change, b);
+        });
+        yield* stack.deploy(containers);
+        yield* ready(a);
+        yield* ready(b);
+        // Both local instances accept the fixture key. The proxy selects the live instance.
+        const proxy = yield* lossyProxy(a);
+        const program = (revision: string) =>
+          Effect.gen(function* () {
+            yield* containers;
+            yield* Convex.Functions("Functions", {
+              rootDir,
+              backend: {
+                url: change === "path" ? proxy.url + "/instance-" + revision : proxy.url,
+                dataRevision: change === "dataRevision" ? revision : undefined,
+                adminKey: a.adminKey,
+              },
+              env: { MODE: "mine", SHARED: "same" },
+            }).pipe(adopt(false));
+          });
+        yield* stack.deploy(program("1"));
+        yield* deployments
+          .updateEnvironmentVariables({
+            changes: [
+              { name: "MODE", value: "theirs" },
+              { name: "SHARED", value: "same" },
+            ],
+          })
+          .pipe(Effect.provide(fromDeployment({ url: b.url, token: b.adminKey })));
+        proxy.state.nextBackend = b;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const failed = yield* stack.deploy(program("2")).pipe(Effect.flip);
+          expect(failed).toMatchObject({ _tag: "VariablesOwnedBySomeoneElse", names: ["MODE"] });
+        }
+        yield* stack.deploy(containers);
+        expect(yield* variables(b)).toMatchObject({ MODE: "theirs", SHARED: "same" });
+        yield* stack.destroy();
+      }),
+    options,
+  );
+}
+
+test.provider(
+  "an ambiguous env write before any push restores the previous value when it still matches",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("review-env-write");
+      yield* startBackend(stack, "review-write", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (MODE: string) =>
+        app("review-write", backend, { rootDir, url: proxy.url, env: { MODE } });
+      yield* stack.deploy(program("one"));
+      proxy.state.startBody = undefined;
+      proxy.state.loseWriteReply = true;
+      const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
+      const mode = (yield* variables(backend)).MODE;
+      yield* stack.destroy();
+      expect(failure._tag).toBe("BadGateway");
+      expect(proxy.state.startBody).toBeUndefined();
+      expect(mode).toBe("one");
+    }),
+  options,
+);
+
+test.provider(
+  "a null schema poll response fails with CodePushFailed and restores variables",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("review-wait");
+      yield* startBackend(stack, "review-wait", backend);
+      const proxy = yield* lossyProxy(backend);
+      const program = (MODE: string) =>
+        app("review-wait", backend, { rootDir, url: proxy.url, env: { MODE } });
+      yield* stack.deploy(program("one"));
+      proxy.state.nullWait = true;
+      const failure = yield* stack.deploy(program("two")).pipe(Effect.flip);
+      expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "waitForSchema" });
+      expect((yield* variables(backend)).MODE).toBe("one");
       yield* stack.destroy();
     }),
   options,

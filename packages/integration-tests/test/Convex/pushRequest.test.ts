@@ -1,5 +1,6 @@
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
+import { planEnvSync } from "@alchemy.run/convex/internal/env";
 import { pushCode } from "@alchemy.run/convex/internal/push";
 import provider from "@alchemy.run/convex/package.json" with { type: "json" };
 import { expect, layer } from "@alchemy.run/test";
@@ -53,7 +54,13 @@ layer(PlatformServices)("convex push request", (it) => {
           const client = HttpClient.make((req, url) =>
             Effect.sync(() => {
               calls.push(url.pathname);
-              return HttpResponse.fromWeb(req, Response.json(body));
+              const response =
+                url.pathname === "/api/v1/list_environment_variables"
+                  ? { environmentVariables: { MODE: "new" } }
+                  : url.pathname === "/api/v1/update_environment_variables"
+                    ? {}
+                    : body;
+              return HttpResponse.fromWeb(req, Response.json(response));
             }),
           );
           const failure = yield* pushCode({
@@ -61,13 +68,17 @@ layer(PlatformServices)("convex push request", (it) => {
             target: { url: "http://localhost:3210", token: Redacted.make(ADMIN_KEY) },
             skipLargeIndexesCheck: false,
             allowUnstagingSchema: false,
-            secrets: [],
-            undo: Effect.sync(() => {
-              calls.push("undo");
-            }),
+            observed: { MODE: "old" },
+            desired: { MODE: "new" },
+            plan: planEnvSync({ MODE: "old" }, { MODE: "new" }, ["MODE"]),
           }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
           expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
-          expect(calls).toEqual(["/api/deploy2/evaluate_schema", "undo"]);
+          expect(calls).toEqual([
+            "/api/v1/update_environment_variables",
+            "/api/deploy2/evaluate_schema",
+            "/api/v1/list_environment_variables",
+            "/api/v1/update_environment_variables",
+          ]);
         }
       }),
     unit,

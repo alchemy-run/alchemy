@@ -186,7 +186,9 @@ By default, folder projects and explicit declarations compare the built request.
 
 Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
 
-A push strategy can generate files between pushes, so each push rebuilds. With a strategy, explicit declarations track the final request. A folder instead watches non-ignored files under `rootDir`, the configured functions directory and the nearest lockfile.
+Only folder projects support `withPushStrategy`. A strategy can generate files that the backend imports, so Alchemy waits until the strategy calls `push` to build the code. Each push builds again. By default Alchemy watches non-ignored files under `rootDir`, the configured functions directory, the nearest lockfile and the strategy’s `inputKey`.
+
+With an explicit list of functions, every imported file must exist when Alchemy plans the deployment. Generate those files before running Alchemy.
 
 In a folder project, passing a `memo` object selects file tracking. Include every directory that can affect the build, including shared packages outside the project. Set `lockfile: true` to watch the nearest lockfile when using explicit patterns.
 
@@ -202,12 +204,16 @@ yield* Convex.Functions("Functions", {
 
 The push goes to the URL of the `deployment` or `backend` you pass, and nowhere else. No `convex` command runs, so a `CONVEX_*` variable, a Convex login or a `.env.local` on your machine can't redirect it.
 
+For a self-hosted backend, the URL path is part of its identity. If you reset the backend at the same address, change `backend.dataRevision`. Alchemy treats it as a fresh backend. Existing variables with different values need [explicit adoption](/convex/functions/environment-variables) again.
+
 ## Handle a failed push
 
-Convex makes the new code live in one last request. If a build or validation fails, Alchemy checks the variables again. It restores only values that still match what it wrote. Convex checks and writes variables in separate requests, so run one deployment at a time per target.
+Alchemy writes the variables that the new code needs, starts the push and checks the managed values again before Convex commits the code. If another writer changed a value, Alchemy stops with `ConcurrentPush`. Convex reads and writes variables in separate requests, so run one deployment at a time per target.
+
+If validation fails or the initial variable write loses its reply, Alchemy reads the variables again. It restores only values that still match the attempted write.
 
 - `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
-- `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.
+- `CodePushFailed`: Convex refused the push or returned an invalid response. For example, a missing schema status fails at `waitForSchema`. Alchemy removes the key and secret variables from the error.
 - `SchemaValidationFailed`: existing documents don't match the new schema. The error names the table.
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 

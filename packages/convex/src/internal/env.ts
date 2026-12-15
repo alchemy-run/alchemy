@@ -1,11 +1,18 @@
 import { createHmac } from "node:crypto";
 import * as deployment from "@distilled.cloud/convex/deployment";
+import * as Retry from "@distilled.cloud/convex/Retry";
 import * as ResponseValidation from "@distilled.cloud/core/response-validation";
 import { unwrapRedacted } from "alchemy/Util/data";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import type * as Redacted from "effect/Redacted";
+import * as Redacted from "effect/Redacted";
 import { InvalidConvexProject } from "./bundle/errors.ts";
+import { createPolicy } from "./retry.ts";
+
+/** Another writer changed the deployment. During cleanup the new code is already live. */
+export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
+  readonly message: string;
+}> {}
 
 type Env = Record<string, string | Redacted.Redacted<string>>;
 
@@ -73,7 +80,43 @@ export const readEnv = () =>
 export const writeEnv = (changes: ReadonlyArray<EnvChange>) =>
   deployment
     .updateEnvironmentVariables({ changes: [...changes] })
-    .pipe(Effect.mapError(envError("update")));
+    // A retry after a lost reply could overwrite a newer edit. Only retry throttling.
+    .pipe(Retry.policy(createPolicy), Effect.mapError(envError("update")));
+
+export const checkedRemovals = Effect.fn(function* (
+  changes: ReadonlyArray<EnvChange>,
+  current: Record<string, string | undefined>,
+  expected: Record<string, string>,
+  salt: Redacted.Redacted<string>,
+  onDestroy?: (message: string) => Effect.Effect<void>,
+) {
+  const safe: EnvChange[] = [];
+  for (const change of changes) {
+    const { name } = change;
+    const value = current[name];
+    if (value === undefined) continue;
+    if (envHash({ [name]: value }, Redacted.value(salt)) !== expected[name]) {
+      const message = `Environment variable ${name} changed outside this deployment. Left it in place.`;
+      if (!onDestroy) return yield* new ConcurrentPush({ message });
+      yield* onDestroy(message);
+      continue;
+    }
+    safe.push(change);
+  }
+  return safe;
+});
+
+// Restore only entries that still hold our attempted value. A lost write
+// response does not tell us which entries, if any, Convex changed.
+export const restoreEnv = Effect.fn(function* (
+  changes: ReadonlyArray<EnvChange>,
+  desired: Readonly<Record<string, string>>,
+) {
+  if (!changes.length) return;
+  const current = yield* readEnv();
+  const safe = changes.filter(({ name }) => current[name] === desired[name]);
+  if (safe.length) yield* writeEnv(safe);
+});
 
 /** Only names managed by this resource can be removed. */
 export const removedEnvNames = (

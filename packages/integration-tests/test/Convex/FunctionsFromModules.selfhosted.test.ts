@@ -99,7 +99,6 @@ const app = (
   suffix: string,
   backend: Backend,
   push?: Push | ((containerId: Output.Output<string>) => Push),
-  strategy?: Convex.PushStrategy,
 ) =>
   Effect.gen(function* () {
     const container = yield* Docker.Container(`Backend-${suffix}`, {
@@ -118,11 +117,10 @@ const app = (
       start: true,
     });
     if (push !== undefined) {
-      const resource = Convex.Functions(`Functions-${suffix}`, {
+      yield* Convex.Functions(`Functions-${suffix}`, {
         backend: { url: Output.map(container.id, () => backend.url), adminKey: backend.adminKey },
         ...(typeof push === "function" ? push(container.id) : push),
       });
-      yield* strategy ? resource.pipe(Convex.withPushStrategy(strategy)) : resource;
     }
   });
 
@@ -209,7 +207,7 @@ test.provider(
 );
 
 test.provider(
-  "planning follows imported code and a strategy pushes each revision of it",
+  "planning follows imports of explicitly declared functions",
   (stack) =>
     Effect.gen(function* () {
       yield* stack.destroy();
@@ -244,38 +242,18 @@ test.provider(
         Effect.tryPromise(() => new ConvexHttpClient(backend.url).query(anyApi.info!.read!));
       yield* stack.deploy(app("imports", backend));
       yield* ready(backend);
-      const program = (strategy?: Convex.PushStrategy) =>
-        app("imports", backend, { functions: [read] }, strategy);
-      const action = (strategy?: Convex.PushStrategy) =>
-        stack
-          .plan(program(strategy))
-          .pipe(
-            Effect.map(
-              (plan) =>
-                Object.values(plan.resources).find(
-                  (entry) => entry.resource.Type === "Convex.Functions",
-                )?.action,
-            ),
-          );
-      yield* stack.deploy(program());
+      const program = app("imports", backend, { functions: [read] });
+      const action = () =>
+        stack.plan(program).pipe(Effect.map((plan) => plan.resources["Functions-imports"]?.action));
+      yield* stack.deploy(program);
       expect(yield* query()).toBe("one");
       yield* fs.writeFileString(dir + "/app/README.md", "unrelated");
       expect(yield* action()).toBe("noop");
       yield* write("two");
       expect(yield* action()).toBe("update");
-      yield* stack.deploy(program());
+      yield* stack.deploy(program);
       expect(yield* query()).toBe("two");
-      const strategy: Convex.PushStrategy = {
-        inputKey: () => Effect.succeed("install"),
-        run: Effect.fn(function* (push) {
-          yield* push;
-          yield* write("three");
-          yield* push;
-        }),
-      };
-      yield* stack.deploy(program(strategy));
-      expect(yield* query()).toBe("three");
-      expect(yield* action(strategy)).toBe("noop");
+      expect(yield* action()).toBe("noop");
       yield* stack.destroy();
     }),
   options,
@@ -914,16 +892,13 @@ test.provider(
         expect(mounted).toContain(`"${name}"`);
       }
       // A failed attempt stores the requested mounts, but the old ones are still live.
-      const removal = app(
-        "mixed-components",
-        backend,
-        { functions: hitFunctions, components: [Counter] },
-        { inputKey: () => Effect.succeed("remove"), run: () => Effect.die("stopped before push") },
-      );
-      const failed = yield* stack.deploy(removal).pipe(Effect.exit);
-      expect(Exit.isFailure(failed) ? Cause.pretty(failed.cause) : "").toContain(
-        "stopped before push",
-      );
+      const removal = app("mixed-components", backend, {
+        functions: hitFunctions,
+        components: [Counter],
+        env: { "INVALID NAME": "rejected" },
+      });
+      const failed = yield* stack.deploy(removal).pipe(Effect.flip);
+      expect(failed._tag).toBe("EnvironmentVariableNameInvalid");
       expect((yield* calls.recent).map((entry) => entry.action)).toEqual(["mixed"]);
       const plan = yield* stack.plan(removal);
       expect(
