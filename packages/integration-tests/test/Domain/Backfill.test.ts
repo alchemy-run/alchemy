@@ -534,3 +534,30 @@ describe("Domain backfill (simulated)", { tags: ["unit", "local"] }, () => {
     seeds: 60,
   });
 });
+
+describe("a key's intake", { tags: ["unit"] }, () => {
+  const at = (source: string, seq: number, prev?: number) =>
+    ({
+      target: { kind: "projection", name: "P" },
+      key: "k",
+      source,
+      seq,
+      ...(prev === undefined ? {} : { prev }),
+    }) as Parameters<typeof Backfill.firstGap>[1][number];
+
+  it("takes repeats as repeats, rows without `prev` by seq, and refuses the first row past a gap", () => {
+    // A repeat, then the next row, then one with no `prev`: nothing refused.
+    expect(Backfill.firstGap({ a: 2 }, [at("a", 2, 1), at("a", 3, 2), at("a", 5)], 0)).toBe(
+      undefined,
+    );
+    // Rows taken in order move the cursor: the third follows the second.
+    expect(Backfill.firstGap({}, [at("a", 1), at("a", 2, 1), at("a", 3, 2)], 0)).toBe(undefined);
+    // It follows 2, and the key has 1: refused, with what the key has.
+    expect(Backfill.firstGap({ a: 1, b: 9 }, [at("b", 10, 9), at("a", 3, 2)], 0)).toEqual({
+      delivery: at("a", 3, 2),
+      cursor: 1,
+    });
+    // Another generation's rows are left out.
+    expect(Backfill.firstGap({}, [at("a", 3, 2)], 1)).toBe(undefined);
+  });
+});

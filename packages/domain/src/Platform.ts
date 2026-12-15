@@ -90,6 +90,12 @@ export interface Delivery {
   readonly source: string;
   /** The event's sequence number in its source stream. */
   readonly seq: number;
+  /**
+   * The seq its source sent this key before it, when the source knows: a key
+   * that hasn't had that one refuses the delivery, and it is sent again.
+   * Absent, the key takes it by `seq`.
+   */
+  readonly prev?: number;
   /** The aggregate or view that produced the event. */
   readonly origin: string;
   readonly tag: string;

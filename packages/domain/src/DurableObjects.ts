@@ -1677,7 +1677,8 @@ const aggregateObject = Effect.fn(function* (
       result.deliveries,
     );
     yield* state.storage.put("routed", live.routed);
-    yield* outbox.stage(live.send);
+    // Each delivery to a key says the seq this instance sent the key before it.
+    yield* outbox.stage(yield* sourceFor(id).stamp(live.send));
     // Listed in the directory after the call returns, not before it commits, and
     // after the outbox drain staged here: due later, it runs after it.
     yield* listAfterCommit(runtime.jobs, id);
@@ -2544,6 +2545,7 @@ const aggregateObject = Effect.fn(function* (
         ),
       ),
     bfCursor: (id: string, target: string) => reportDefects(sourceFor(id).cursor(target)),
+    bfFloors: (id: string, target: string) => reportDefects(sourceFor(id).floors(target)),
     bfRead: (id: string, target: string, key: string, after: number, limit: number) =>
       reportDefects(sourceFor(id).read(target, key, after, limit)),
     bfHandoff: (id: string, target: string, key: string, through: number) =>
@@ -2655,6 +2657,10 @@ const viewObject = Effect.fn(function* (
         const { rows } = yield* kit.recall(key, recall, deliveries);
         deliveries = rows.map((row) => viewInputOf(row).delivery);
       }
+      // One that follows an event the key hasn't had from its source: refused, and
+      // its sender delivers it again.
+      const gap = Backfill.firstGap(before.checkpoints, deliveries, kit.generation);
+      if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
       const result = yield* kit.apply(key, before, deliveries);
       if (recalls.length > 0) {
         const kept = keptRecalls(recalls, result.snapshot.checkpoints);
@@ -2687,7 +2693,7 @@ const viewObject = Effect.fn(function* (
         result.downstream,
       );
       yield* state.storage.put("routed", live.routed);
-      yield* outbox.stage(live.send);
+      yield* outbox.stage(yield* sourceFor(key).stamp(live.send));
       after.push(
         broadcast(
           Effect.fn(function* ({ key, subscription }) {
@@ -2825,7 +2831,7 @@ const viewObject = Effect.fn(function* (
       n: stamped.last,
       recalls,
     } satisfies ViewRevisions);
-    yield* outbox.stage([...stamped.deliveries, ...live.send]);
+    yield* outbox.stage([...stamped.deliveries, ...(yield* sourceFor(key).stamp(live.send))]);
     yield* note(stamped.sent);
     after.push(broadcast(({ key, subscription }) => kit.push(key, subscription, snapshot, [])));
   });
@@ -2887,6 +2893,14 @@ const viewObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(apply(key, deliveries))),
+      gap: (delivery) =>
+        runtime.provide(
+          Effect.map(
+            read,
+            (snapshot) =>
+              Backfill.firstGap(snapshot.checkpoints, [delivery], kit.generation) !== undefined,
+          ),
+        ),
       after: runtime.provide(flushAfter),
     }));
   // An object of this class named for a source instance scans it (see `scannerName`).
@@ -3002,6 +3016,8 @@ const viewObject = Effect.fn(function* (
       ),
     bfCursor: (key: string, target: string) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).cursor(target))),
+    bfFloors: (key: string, target: string) =>
+      reportDefects(Effect.andThen(filled(key), sourceFor(key).floors(target))),
     bfRead: (key: string, target: string, reader: string, after: number, limit: number) =>
       reportDefects(Effect.andThen(filled(key), sourceFor(key).read(target, reader, after, limit))),
     bfHandoff: (key: string, target: string, consumerKey: string, through: number) =>
@@ -3442,7 +3458,12 @@ const projectionObject = Effect.fn(function* (
     }
     yield* reset;
     let meta = yield* upgrade(yield* readMeta);
-    if ((yield* cursor(INTAKE, delivery.source)) >= delivery.seq) return false;
+    const had = yield* cursor(INTAKE, delivery.source);
+    if (had >= delivery.seq) return false;
+    // One that follows an event the key hasn't had from its source: refused, and
+    // its sender delivers it again.
+    const gap = Backfill.firstGap({ [delivery.source]: had }, [delivery], kit.generation);
+    if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
     meta = { ...meta, key };
     /** Write `meta` with the source's intake row in one put. */
     const save = (next: ProjectionMeta) =>
@@ -3500,6 +3521,8 @@ const projectionObject = Effect.fn(function* (
       for (; index < deliveries.length && ordinary(deliveries[index]!); index += 1) {
         const delivery = deliveries[index]!;
         const accepted = cursors.get(delivery.source) ?? (yield* cursor(INTAKE, delivery.source));
+        const gap = Backfill.firstGap({ [delivery.source]: accepted }, [delivery], kit.generation);
+        if (gap !== undefined) return yield* Effect.die(Backfill.intakeGap(kit.name, gap));
         cursors.set(delivery.source, Math.max(accepted, delivery.seq));
         if (accepted >= delivery.seq) continue;
         const position = meta.accepted + 1;
@@ -3565,6 +3588,15 @@ const projectionObject = Effect.fn(function* (
       sources: () => planOf(target)?.sources ?? [],
       history: (ref, rows) => kit.history(target, ref.source, ref.id, rows),
       apply: (deliveries) => runtime.provide(Effect.orDie(intakeAll(key, deliveries))),
+      gap: (delivery) =>
+        runtime.provide(
+          Effect.map(
+            cursor(INTAKE, delivery.source),
+            (had) =>
+              Backfill.firstGap({ [delivery.source]: had }, [delivery], kit.generation) !==
+              undefined,
+          ),
+        ),
       after: runtime.provide(Effect.flatMap(Clock.currentTimeMillis, handOn)),
     }));
   // Listed before the backfill writes its first entry, or by its job after a live one.
@@ -3981,6 +4013,14 @@ export const makePlatform = <R>(
               return namespace
                 ? callOnce<number>(sourceObject(namespace, ref).bfCursor(ref.id, target))
                 : Effect.succeed(0);
+            },
+            floors: (ref, target) => {
+              const namespace = sourceNamespace(ref);
+              return namespace
+                ? callOnce<Readonly<Record<string, number>>>(
+                    sourceObject(namespace, ref).bfFloors(ref.id, target),
+                  )
+                : Effect.succeed({});
             },
             log: (ref, after, limit) => {
               const namespace = sourceNamespace(ref);
