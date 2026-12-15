@@ -39,7 +39,6 @@ import { LambdaLiveTailError, type FunctionBuildOptions } from "./Function.ts";
 import { makeFunctionBundler } from "./FunctionBundle.ts";
 import type { NetworkConnectorProps } from "./NetworkConnector.ts";
 import { createConnector, getConnector, syncConnector } from "./NetworkConnectorLifecycle.ts";
-import { toWebFunctionZipProps, webFunctionBundleOptions } from "./WebFunctionBundle.ts";
 import {
   deleteSecretEnv,
   parameterArn,
@@ -49,6 +48,7 @@ import {
   syncSecretEnv,
   webSecretEnvParameterName,
 } from "./SecretEnv.ts";
+import { toWebFunctionZipProps, webFunctionBundleOptions } from "./WebFunctionBundle.ts";
 import {
   connectorOfRevision,
   deleteConnectorAndRole,
