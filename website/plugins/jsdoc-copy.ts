@@ -112,6 +112,7 @@ export const jsdocCopyHandler = (): CopyEditHandler => {
     new Promise<void>((resolve, reject) => {
       const child = spawn("node", [generator], {
         cwd: repoRoot,
+        // oxlint-disable-next-line node/no-process-env -- the website's Astro build, outside Effect
         env: { ...process.env, API_REFERENCE_COPY_MARKERS: "1" },
         stdio: ["ignore", "ignore", "pipe"],
       });

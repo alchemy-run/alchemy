@@ -21,6 +21,7 @@ export class Internet extends Context.Service<Internet, Config.Service>()(
  * of the whole sidecar being stuck with an empty store for its lifetime.
  */
 const extraTrustedCertificates = (): string[] => {
+  // oxlint-disable-next-line node/no-process-env -- a synchronous getter workerd's config reads; it must see a CA path set after startup
   const bundlePath = process.env.NODE_EXTRA_CA_CERTS;
   if (bundlePath === undefined) return [];
   let pem: string;

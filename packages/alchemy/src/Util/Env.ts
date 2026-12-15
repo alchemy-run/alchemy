@@ -1,6 +1,8 @@
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { MinimumLogLevel } from "effect/References";
 
 /**
  * An environment setting read through `Config`, so a provided
@@ -17,3 +19,12 @@ export const optionalEnv = (key: string): Effect.Effect<string | undefined> =>
 /** `true` when the setting is set to anything but an empty string. */
 export const envFlag = (key: string): Effect.Effect<boolean> =>
   Effect.map(optionalEnv(key), (value) => value !== undefined);
+
+/**
+ * `MinimumLogLevel` for a deployed runtime: `Debug` when `DEBUG` is set,
+ * `Info` otherwise.
+ */
+export const DebugLogLevel = Layer.effect(
+  MinimumLogLevel,
+  Effect.map(envFlag("DEBUG"), (debug) => (debug ? "Debug" : "Info")),
+);

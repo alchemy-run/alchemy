@@ -7,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 // Git hooks export repository-specific variables. Do not pass those through to
 // commands operating on distilled or a different Alchemy worktree.
+// oxlint-disable-next-line node/no-process-env -- a git hook script, outside Effect
 const env = { ...process.env };
 for (const name of (await run("git", ["rev-parse", "--local-env-vars"], {})).stdout
   .trim()

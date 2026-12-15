@@ -77,7 +77,7 @@ const deterministic = new EffectScheduler.MixedScheduler("sync");
  * its own.
  */
 const deploymentEnvironment = ConfigProvider.make((path) => {
-  // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- the ConfigProvider over Convex's environment, which can only be read by name
+  // oxlint-disable-next-line node/no-process-env -- the ConfigProvider over Convex's environment, which can only be read by name
   const value = process.env[path.map(String).join("_")];
   return Effect.succeed(
     value === undefined || value === "" ? undefined : ConfigProvider.makeValue(value),
@@ -94,7 +94,9 @@ const deploymentVariables = ConfigProvider.make((path) =>
     .load(path)
     .pipe(
       Effect.map((node) =>
-        node?.value === undefined ? node : ConfigProvider.makeValue(unwrapRedactedMarker(node.value)),
+        node?.value === undefined
+          ? node
+          : ConfigProvider.makeValue(unwrapRedactedMarker(node.value)),
       ),
     ),
 );

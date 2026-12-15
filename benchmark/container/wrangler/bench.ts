@@ -16,13 +16,19 @@
  * devDependencies (catalog), so no separate install is needed.
  */
 
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const WORKER_URL = (process.env.WORKER_URL ?? process.argv[2] ?? "").replace(/\/$/, "");
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const N = Number(process.env.BENCH_N ?? 2);
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const CONCURRENCY = Number(process.env.BENCH_CONCURRENCY ?? N);
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const REQUEST_TIMEOUT_MS = Number(process.env.BENCH_REQUEST_TIMEOUT_MS ?? 240_000);
 // When set, benchmark how fast native surfaces a fatal crash (the baseline
 // Alchemy's fail-fast behaviour is compared against) instead of cold start.
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const CRASH = process.env.BENCH_CRASH === "1";
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 const CRASH_N = Number(process.env.BENCH_CRASH_N ?? 10);
 
 if (!WORKER_URL) {

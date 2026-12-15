@@ -34,6 +34,7 @@ export default defineConfig({
         test: {
           name: "core",
           include: ["test/**/*.test.ts"],
+          // oxlint-disable-next-line node/no-process-env -- vitest config, outside Effect
           exclude: process.env.ALCHEMY_TEST_EXCLUDE_LINUX_CONTAINERS
             ? [...configDefaults.exclude, ...linuxContainerSuites]
             : configDefaults.exclude,
@@ -41,6 +42,7 @@ export default defineConfig({
           pool: "forks",
           testTimeout: 30_000,
           hookTimeout: 30_000,
+          // oxlint-disable-next-line node/no-process-env -- vitest config, outside Effect
           retry: process.env.CI ? 2 : 0,
         },
       },

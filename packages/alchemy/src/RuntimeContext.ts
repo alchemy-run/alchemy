@@ -250,12 +250,10 @@ export const readEnvValue = <T>(
   key: string,
   provider: ConfigProvider.ConfigProvider = processEnvProvider(),
 ): Effect.Effect<T | undefined> =>
-  provider
-    .load([key])
-    .pipe(
-      Effect.map((node) => unpackEnvValue<T>(node?.value)),
-      Effect.orElseSucceed(() => undefined),
-    );
+  provider.load([key]).pipe(
+    Effect.map((node) => unpackEnvValue<T>(node?.value)),
+    Effect.orElseSucceed(() => undefined),
+  );
 
 /**
  * If `raw` is a `{"_tag":"Redacted","value":...}` marker, return its value as
@@ -295,3 +293,18 @@ export class RuntimeContext extends Context.Service<RuntimeContext, BaseRuntimeC
 export const CurrentRuntimeContext = Effect.serviceOption(RuntimeContext).pipe(
   Effect.map(Option.getOrUndefined),
 );
+
+/**
+ * Read a variable from the process environment as the string it is, without
+ * unpacking it. For facts about the running process (a Lambda's function
+ * name), read outside the ambient `Config` so a deploy never records them as
+ * values to bind. `undefined` when unset or empty.
+ */
+export const readEnvString = (
+  key: string,
+  provider: ConfigProvider.ConfigProvider = processEnvProvider(),
+): Effect.Effect<string | undefined> =>
+  provider.load([key]).pipe(
+    Effect.map((node) => node?.value || undefined),
+    Effect.orElseSucceed(() => undefined),
+  );

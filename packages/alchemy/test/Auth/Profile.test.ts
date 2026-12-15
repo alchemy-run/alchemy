@@ -36,6 +36,7 @@ import {
   reloadProviderConfig,
   SuppressMissingProviderConfig,
   validateProfileName,
+  rootDir,
 } from "@/Auth/Profile.ts";
 import { resolveProfileName, resolveProviderConfig } from "@/Auth/Resolve.ts";
 import * as Interaction from "@/Interaction.ts";
@@ -202,7 +203,8 @@ const withTempHome = <A, E, R>(
           else process.env.ALCHEMY_HOME = previous;
         }),
     );
-    return yield* effect.pipe(Effect.provide(makeTestLayer(config)));
+    // The store reads `ALCHEMY_HOME` through the ConfigProvider this provides.
+    return yield* effect.pipe(Effect.provide(makeTestLayer({ ALCHEMY_HOME: dir, ...config })));
   }).pipe(
     Effect.scoped,
     Effect.provide(NodeServices.layer),
@@ -256,6 +258,7 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const profile = yield* ProfileStore;
         const fs = yield* FileSystem.FileSystem;
         // Never written to disk, yet the reader still presents `default`
@@ -263,7 +266,7 @@ it.live(
         const manifest = yield* profile.readManifest;
         expect(Object.keys(manifest.profiles)).toEqual(["default"]);
         expect(manifest.profiles.default!.id).toBe("default");
-        expect(yield* fs.exists(profileDirPath("default"))).toBe(true);
+        expect(yield* fs.exists(profileDirPath(root, "default"))).toBe(true);
         expect(yield* profile.ensureProfile("default")).toEqual({ id: "default", providers: {} });
         // With no explicit selection every command lands on `default`.
         const selection = yield* profile.current;
@@ -278,6 +281,7 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
         // Creating a profile only creates its directory. The built-in
@@ -298,8 +302,8 @@ it.live(
         const shadowError = yield* profile.renameProfile("work", "default").pipe(Effect.flip);
         expect((shadowError as ProfileError).message).toContain("already exists");
 
-        expect(yield* fs.exists(profileDirPath("work"))).toBe(true);
-        expect(yield* fs.exists(configFilePath())).toBe(false);
+        expect(yield* fs.exists(profileDirPath(root, "work"))).toBe(true);
+        expect(yield* fs.exists(configFilePath(root))).toBe(false);
       }),
     ),
   { tags: ["unit", "local"], exclusive: true },
@@ -310,11 +314,12 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
-        yield* fs.makeDirectory(path.dirname(configFilePath()), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configFilePath(root)), { recursive: true });
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({
             version: 0,
             futureField: { anything: true },
@@ -328,7 +333,7 @@ it.live(
         expect(manifest.profiles.default!.id).toBe("default");
 
         const providerFile = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath("legacy", "Cloudflare")),
+          yield* fs.readFileString(profileProviderFilePath(root, "legacy", "Cloudflare")),
         );
         expect(providerFile).toEqual({
           format: PROFILE_FORMAT,
@@ -336,9 +341,9 @@ it.live(
           metadata: {},
           values: { method: "oauth" },
         });
-        expect(yield* fs.exists(configFilePath())).toBe(false);
+        expect(yield* fs.exists(configFilePath(root))).toBe(false);
         expect(
-          (yield* fs.readDirectory(path.dirname(configFilePath()))).filter((entry) =>
+          (yield* fs.readDirectory(path.dirname(configFilePath(root)))).filter((entry) =>
             entry.startsWith(".profiles-v0-"),
           ),
         ).toHaveLength(1);
@@ -352,9 +357,10 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
-        const sidecars = profileCredentialsDirPath("legacy");
+        const sidecars = profileCredentialsDirPath(root, "legacy");
         yield* fs.makeDirectory(sidecars, { recursive: true });
         const sidecar = (name: string, contents: unknown) =>
           fs.writeFileString(
@@ -374,7 +380,7 @@ it.live(
         yield* sidecar("railway-oauth", { accessToken: "rw" });
         yield* sidecar("hetzner-stored", "{not-json");
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({
             version: 0,
             profiles: {
@@ -404,7 +410,7 @@ it.live(
         // original stays in the v0 backup.
         expect(providers.Neon).toEqual({ method: "stored" });
         expect(providers.Hetzner).toEqual({ method: "stored" });
-        expect(yield* fs.exists(credentialsDirPath())).toBe(false);
+        expect(yield* fs.exists(credentialsDirPath(root))).toBe(false);
       }),
     ),
   { tags: ["unit", "local"], exclusive: true },
@@ -415,9 +421,10 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
-        const sidecars = profileCredentialsDirPath("legacy");
+        const sidecars = profileCredentialsDirPath(root, "legacy");
         yield* fs.makeDirectory(sidecars, { recursive: true });
         // The earliest Cloudflare sidecar name, missing its account.
         yield* fs.writeFileString(
@@ -425,7 +432,7 @@ it.live(
           JSON.stringify({ credentialType: "apiToken", apiToken: "cf" }),
         );
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({
             version: 0,
             profiles: { legacy: { Cloudflare: { method: "stored" } } },
@@ -444,11 +451,12 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
-        yield* fs.makeDirectory(path.dirname(configFilePath()), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configFilePath(root)), { recursive: true });
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({ version: 1, defaultProfile: "work", profiles: { work: {} } }),
         );
 
@@ -459,9 +467,9 @@ it.live(
         expect((yield* profile.current).name).toBe("default");
 
         yield* profile.createProfile("scratch");
-        expect(yield* fs.exists(profileDirPath("work"))).toBe(false);
-        expect(yield* fs.exists(profileDirPath("scratch"))).toBe(true);
-        expect(yield* fs.exists(configFilePath())).toBe(true);
+        expect(yield* fs.exists(profileDirPath(root, "work"))).toBe(false);
+        expect(yield* fs.exists(profileDirPath(root, "scratch"))).toBe(true);
+        expect(yield* fs.exists(configFilePath(root))).toBe(true);
       }),
     ),
   { tags: ["unit", "local"], exclusive: true },
@@ -472,11 +480,15 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profiles = yield* ProfileStore;
-        yield* fs.writeFileString(profileProviderFilePath("default", "Cloudflare"), "{not-json");
         yield* fs.writeFileString(
-          profileProviderFilePath("default", "Other"),
+          profileProviderFilePath(root, "default", "Cloudflare"),
+          "{not-json",
+        );
+        yield* fs.writeFileString(
+          profileProviderFilePath(root, "default", "Other"),
           JSON.stringify({
             format: PROFILE_FORMAT,
             provider: "Other",
@@ -488,7 +500,7 @@ it.live(
         const manifest = yield* profiles.readManifest;
         expect(manifest.profiles.default!.providers.Cloudflare).toBeUndefined();
         expect(manifest.profiles.default!.providers.Other).toEqual({ method: "stored" });
-        const files = yield* fs.readDirectory(profileDirPath("default"));
+        const files = yield* fs.readDirectory(profileDirPath(root, "default"));
         expect(files).toContain("other.json");
         expect(files.some((file) => file.startsWith("cloudflare.json.invalid-"))).toBe(true);
       }),
@@ -501,9 +513,10 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profiles = yield* ProfileStore;
-        const file = profileProviderFilePath("default", "Cloudflare");
+        const file = profileProviderFilePath(root, "default", "Cloudflare");
         yield* fs.writeFileString(file, "{not-json");
 
         yield* profiles.setProviderConfig("default", "Cloudflare", { method: "oauth" });
@@ -515,7 +528,7 @@ it.live(
           values: { method: "oauth" },
         });
         expect(
-          (yield* fs.readDirectory(profileDirPath("default"))).some((entry) =>
+          (yield* fs.readDirectory(profileDirPath(root, "default"))).some((entry) =>
             entry.startsWith("cloudflare.json.invalid-"),
           ),
         ).toBe(true);
@@ -529,12 +542,13 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
         const auth = yield* getAuthProvider<{ method: "stored" }, undefined>(FAKE_PROVIDER);
-        yield* fs.makeDirectory(path.dirname(configFilePath()), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configFilePath(root)), { recursive: true });
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({
             version: 0,
             profiles: { ci: { [FAKE_PROVIDER]: { method: "env" }, Other: { method: "stored" } } },
@@ -552,8 +566,8 @@ it.live(
         expect(error).toBeInstanceOf(AuthError);
         expect((error as AuthError).message).toContain("--add");
 
-        expect(yield* fs.exists(profileProviderFilePath("ci", FAKE_PROVIDER))).toBe(false);
-        expect(yield* fs.exists(profileProviderFilePath("ci", "Other"))).toBe(true);
+        expect(yield* fs.exists(profileProviderFilePath(root, "ci", FAKE_PROVIDER))).toBe(false);
+        expect(yield* fs.exists(profileProviderFilePath(root, "ci", "Other"))).toBe(true);
       }),
     ),
   { tags: ["unit", "local"], exclusive: true },
@@ -850,12 +864,13 @@ it.live(
   () =>
     withTempHome(
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const profile = yield* ProfileStore;
         const auth = yield* getAuthProvider<{ method: "stored" }, undefined>(FAKE_PROVIDER);
-        yield* fs.makeDirectory(path.dirname(configFilePath()), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(configFilePath(root)), { recursive: true });
         yield* fs.writeFileString(
-          configFilePath(),
+          configFilePath(root),
           JSON.stringify({
             version: 0,
             profiles: { ci: { [FAKE_PROVIDER]: { method: "bogus" } } },

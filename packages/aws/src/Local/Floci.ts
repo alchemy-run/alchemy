@@ -215,11 +215,8 @@ const syncCaBundle = (endpoint: string): Effect.Effect<void> =>
     // the caller set deliberately.
     // Reads and writes the real process env: children inherit it, while
     // Config may also resolve `.env` values that children never see.
-    // oxlint-disable-next-line effecttsgo/process-env-in-effect -- checks what child processes will inherit
-    if (process.env.NODE_EXTRA_CA_CERTS === undefined) {
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports the CA path to child processes; Config is read-only
-      process.env.NODE_EXTRA_CA_CERTS = FLOCI_CA_PATH;
-    }
+    // oxlint-disable-next-line node/no-process-env, effecttsgo/process-env-in-effect -- bootstrap: exports the CA path to child processes, unless one is set
+    process.env.NODE_EXTRA_CA_CERTS ??= FLOCI_CA_PATH;
   }).pipe(Effect.provide(FetchHttpClient.layer), Effect.ignore);
 
 export class FlociError extends Data.TaggedError("FlociError")<{

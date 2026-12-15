@@ -6,6 +6,7 @@ import {
   PROFILE_FORMAT,
   profileProviderFilePath,
   ProfileStore,
+  rootDir,
   ProfileStoreLive,
 } from "alchemy/Auth/Profile";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -18,12 +19,13 @@ import path from "pathe";
 
 const FIXTURE_HOME = path.join(import.meta.dirname, "fixtures/v0-home");
 
-const testLayer = () =>
+const testLayer = (home: string) =>
   ProfileStoreLive.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         AuthProvidersLive,
-        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+        // The store reads `ALCHEMY_HOME` through this provider.
+        ConfigProvider.layer(ConfigProvider.fromUnknown({ ALCHEMY_HOME: home })),
         NodeServices.layer,
         SecureRandom.layerWebCrypto,
       ),
@@ -59,7 +61,7 @@ const withFixtureHome = <A, E, R>(
           else process.env.ALCHEMY_HOME = previous;
         }),
     );
-    return yield* effect(dir).pipe(Effect.provide(testLayer()));
+    return yield* effect(dir).pipe(Effect.provide(testLayer(dir)));
   }).pipe(
     Effect.scoped,
     Effect.provide(NodeServices.layer),
@@ -71,6 +73,7 @@ it.live(
   () =>
     withFixtureHome(FIXTURE_HOME, (home) =>
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
         const store = yield* ProfileStore;
 
@@ -114,7 +117,9 @@ it.live(
         // Each provider is now its own document. Compatible provider values
         // survive. Cloudflare OAuth is deliberately emptied because its old
         // grant is obsolete; stored API key credentials remain compatible.
-        const aws = JSON.parse(yield* fs.readFileString(profileProviderFilePath("default", "AWS")));
+        const aws = JSON.parse(
+          yield* fs.readFileString(profileProviderFilePath(root, "default", "AWS")),
+        );
         expect(aws).toEqual({
           format: PROFILE_FORMAT,
           provider: "AWS",
@@ -122,11 +127,11 @@ it.live(
           values: { method: "sso", ssoProfile: "dev" },
         });
         const oauthCloudflare = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath("default", "Cloudflare")),
+          yield* fs.readFileString(profileProviderFilePath(root, "default", "Cloudflare")),
         );
         expect(oauthCloudflare.values).toEqual({ method: "oauth" });
         const storedCloudflare = JSON.parse(
-          yield* fs.readFileString(profileProviderFilePath("work", "Cloudflare")),
+          yield* fs.readFileString(profileProviderFilePath(root, "work", "Cloudflare")),
         );
         expect(storedCloudflare.values).toEqual(manifest.profiles.work?.providers.Cloudflare);
         expect((yield* fs.readDirectory(path.join(home, "profiles/default"))).sort()).toEqual([
@@ -134,7 +139,7 @@ it.live(
           "cloudflare.json",
           "github.json",
         ]);
-        expect(yield* fs.exists(profileProviderFilePath("default", "Neon"))).toBe(false);
+        expect(yield* fs.exists(profileProviderFilePath(root, "default", "Neon"))).toBe(false);
         expect(yield* fs.exists(path.join(home, "profiles.json"))).toBe(false);
 
         // The original manifest and every credential file are preserved in
@@ -190,8 +195,9 @@ it.live(
   () =>
     withFixtureHome(undefined, (home) =>
       Effect.gen(function* () {
+        const root = yield* rootDir;
         const fs = yield* FileSystem.FileSystem;
-        const providerFile = profileProviderFilePath("work", "Neon");
+        const providerFile = profileProviderFilePath(root, "work", "Neon");
         yield* fs.makeDirectory(path.dirname(providerFile), {
           recursive: true,
         });

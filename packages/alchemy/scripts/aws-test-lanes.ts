@@ -319,7 +319,6 @@ process.stderr.write(`AWS ${lane} lane: ${testFiles.length}/${tests.length} file
 
 const child = Bun.spawn(["bun", "alchemy-test", ...testFiles, ...args], {
   cwd: alchemyDir,
-  env: process.env,
   stdin: "inherit",
   stdout: "inherit",
   stderr: "inherit",

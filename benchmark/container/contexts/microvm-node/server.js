@@ -4,6 +4,7 @@
 // alchemy/Effect abstraction, not the work the server does.
 const http = require("node:http");
 
+// oxlint-disable-next-line node/no-process-env -- a benchmark's plain HTTP server, outside Effect
 const port = Number(process.env.PORT ?? 8080);
 
 http

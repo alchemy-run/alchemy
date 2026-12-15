@@ -143,6 +143,7 @@ function parseArgs(argv: string[]) {
 }
 
 const args = parseArgs(process.argv.slice(2));
+// oxlint-disable-next-line node/no-process-env -- a test runner script, outside Effect
 const PROFILE = (args.profile as string) ?? process.env.ALCHEMY_PROFILE;
 const STAGE = (args.stage as string) ?? "xver";
 const NO_INSTALL = args["no-install"] === true;
@@ -194,6 +195,7 @@ function run(
       // CI=true makes the state-store version check FAIL FAST (die) on a
       // mismatch instead of prompting `Yes/No` — which would hang forever on a
       // non-TTY subprocess. `--yes` only covers plan approval, not this prompt.
+      // oxlint-disable-next-line node/no-process-env -- a test runner script, outside Effect
       env: { ...process.env, ALCHEMY_PROFILE: PROFILE, CI: "true" },
       shell: process.platform === "win32", // resolve `bun`/.cmd on Windows
       // No stdin: any prompt that slips past CI=true reads EOF and cancels

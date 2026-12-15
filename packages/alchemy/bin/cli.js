@@ -16,6 +16,7 @@ const args = process.argv.slice(2);
 // jsx-dev-runtime is the production runtime, so Bun's startup JSX choice
 // (from the caller's tsconfig and NODE_ENV) cannot break the CLI. NODE_ENV
 // still names the mode for everything else.
+// oxlint-disable-next-line node/no-process-env -- bootstrap: the CLI launcher sets up the environment before any Effect runtime
 process.env.NODE_ENV = "production";
 
 /**
@@ -23,6 +24,7 @@ process.env.NODE_ENV = "production";
  * npm_execpath at bun. npm_config_user_agent only names the package-manager
  * role (e.g. nub reports `bun/<v>` for a bun project while running Node).
  */
+// oxlint-disable-next-line node/no-process-env -- bootstrap: the CLI launcher sets up the environment before any Effect runtime
 const launchedByBun = () => path.basename(process.env.npm_execpath ?? "").startsWith("bun");
 
 /**
@@ -53,10 +55,12 @@ async function runUnderBun() {
  * a child sharing this terminal.
  */
 function handOffToBun() {
+  // oxlint-disable-next-line node/no-process-env -- bootstrap: the CLI launcher sets up the environment before any Effect runtime
   const bun = /** @type {string} */ (process.env.npm_execpath);
   const bunArgs = [entry, ...args];
   try {
     if (canReplaceProcess()) {
+      // oxlint-disable-next-line node/no-process-env -- bootstrap: the CLI launcher sets up the environment before any Effect runtime
       process.execve(bun, [bun, ...bunArgs], process.env);
     } else {
       runAsChild(bun, bunArgs);
@@ -122,6 +126,7 @@ async function runUnderNode() {
   // Flags after a `--` separator belong to someone else.
   const separator = args.indexOf("--");
   if ((separator === -1 ? args : args.slice(0, separator)).includes("--fast-distilled")) {
+    // oxlint-disable-next-line node/no-process-env -- bootstrap: the CLI launcher sets up the environment before any Effect runtime
     process.env.ALCHEMY_FAST_DISTILLED = "1";
   }
   const isCheckout = !(binDir.includes("/node_modules/") || binDir.includes("\\node_modules\\"));

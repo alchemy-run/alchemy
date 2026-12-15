@@ -52,6 +52,7 @@ if (values.help) {
   process.exit(0);
 }
 
+// oxlint-disable-next-line node/no-process-env -- a maintenance script's top level, outside Effect
 const region = values.region ?? process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION;
 if (!region) {
   console.error("Missing --region. Set it explicitly or via AWS_REGION.");
@@ -60,6 +61,7 @@ if (!region) {
 }
 
 if (values.profile) {
+  // oxlint-disable-next-line node/no-process-env -- a maintenance script's top level, outside Effect
   process.env.AWS_PROFILE = values.profile;
 }
 

@@ -181,7 +181,8 @@ const withTempHome = <A, E, R>(
           else process.env.ALCHEMY_HOME = previous;
         }),
     );
-    return yield* effect.pipe(Effect.provide(makeTestLayer(config)));
+    // The store reads `ALCHEMY_HOME` through the ConfigProvider this provides.
+    return yield* effect.pipe(Effect.provide(makeTestLayer({ ALCHEMY_HOME: dir, ...config })));
   }).pipe(
     Effect.scoped,
     Effect.provide(NodeServices.layer),

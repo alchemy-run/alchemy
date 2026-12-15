@@ -19,6 +19,7 @@ import Orchestrator from "./src/orchestrator.ts";
  * Cloudflare alone; set `BENCH_MICROVM=1` (on an onboarded account) to also
  * deploy the two MicroVM images and the Lambda + Worker hosts that boot them.
  */
+// oxlint-disable-next-line node/no-process-env -- benchmark script's top level, outside Effect
 export const benchMicrovm = !!process.env.BENCH_MICROVM;
 
 /**

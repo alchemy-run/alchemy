@@ -8,6 +8,7 @@ import type { ExpressiveCodePlugin } from "@astrojs/starlight/expressive-code";
  * preview registry. Everywhere else they install `@latest` from npm. A full
  * commit sha is shortened — the registry resolves short shas too.
  */
+// oxlint-disable-next-line node/no-process-env -- the website's Astro build, outside Effect
 const tag = process.env.PREVIEW_PACKAGE_TAG?.replace(/^([0-9a-f]{7})[0-9a-f]{33}$/, "$1");
 
 export const installSpec = (name: string) =>

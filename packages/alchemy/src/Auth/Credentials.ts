@@ -58,9 +58,10 @@ export const CredentialsStoreLive = Layer.effect(
   CredentialsStore,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const root = yield* rootDir;
 
-    const make = (dirFor: (profile: string) => string): CredentialsStoreService => {
+    // `root` is read on every call, so a home set after the layer is built
+    // (a test's temp `ALCHEMY_HOME`) is the one used.
+    const make = (dirFor: (root: string, profile: string) => string): CredentialsStoreService => {
       const validateCredentialPath = validateCredentialPathIn(dirFor);
 
       const read = <A, E>(profile: string, provider: string, schema: Schema.Codec<A, E>) =>
@@ -150,7 +151,7 @@ export const CredentialsStoreLive = Layer.effect(
           yield* validateProfileName(profile).pipe(
             Effect.mapError((cause) => AuthError.make({ message: cause.message, cause })),
           );
-          yield* fs.remove(dirFor(profile), { recursive: true }).pipe(
+          yield* fs.remove(dirFor(yield* rootDir, profile), { recursive: true }).pipe(
             Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
             Effect.mapError((cause) =>
               AuthError.make({
@@ -166,18 +167,18 @@ export const CredentialsStoreLive = Layer.effect(
         write,
         delete: remove_,
         deleteProfile,
-        scoped: (scopedDirFor) => make((profile) => scopedDirFor(root, profile)),
+        scoped: make,
       } satisfies CredentialsStoreService;
     };
 
-    return make((profile) => profileCredentialsDirPath(root, profile));
+    return make(profileCredentialsDirPath);
   }),
 );
 
 const CREDENTIAL_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 const validateCredentialPathIn =
-  (dirFor: (profile: string) => string) => (profile: string, provider: string) =>
+  (dirFor: (root: string, profile: string) => string) => (profile: string, provider: string) =>
     Effect.gen(function* () {
       yield* validateProfileName(profile).pipe(
         Effect.mapError((cause) => AuthError.make({ message: cause.message, cause })),
@@ -187,7 +188,7 @@ const validateCredentialPathIn =
           message: `Invalid credential key '${provider}'.`,
         });
       }
-      return path.join(dirFor(profile), `${provider}.json`);
+      return path.join(dirFor(yield* rootDir, profile), `${provider}.json`);
     });
 
 export function displayRedacted(r: Redacted.Redacted<string>, visibleChars = 4): string {

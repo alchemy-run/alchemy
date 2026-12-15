@@ -8,6 +8,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import { optionalEnv } from "../internal/Env.ts";
 import { ConfigError, SystemError } from "../RuntimeError.shared.ts";
 import type { Config } from "./Config.ts";
 import { serializeConfig } from "./internal/config.serialize.ts";
@@ -157,12 +158,10 @@ const make = (
     compatibilityDate: workerd.compatibilityDate,
     serve: Effect.fn("Workerd.serve")(
       function* (serveConfig, args, options) {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- workerd knobs for this process, read from the real env
-        const config = withV8Flags(serveConfig, parseV8Flags(process.env[V8_FLAGS_ENV]));
+        const config = withV8Flags(serveConfig, parseV8Flags(yield* optionalEnv(V8_FLAGS_ENV)));
         // Debug facility: dump each serve's full workerd config as JSON.
         // `WORKERD_DUMP_CONFIG=<dir>` writes one timestamped file per serve.
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- workerd knobs for this process, read from the real env
-        const dumpDir = process.env.WORKERD_DUMP_CONFIG;
+        const dumpDir = yield* optionalEnv("WORKERD_DUMP_CONFIG");
         if (dumpDir) {
           const now = yield* Clock.currentTimeMillis;
           yield* Effect.promise(async () => {
@@ -203,8 +202,7 @@ const make = (
           { discard: true },
         );
         const handle = yield* spawn(
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- workerd knobs for this process, read from the real env
-          options?.bin || process.env[PATH_ENV] || workerd.bin,
+          options?.bin || (yield* optionalEnv(PATH_ENV)) || workerd.bin,
           [
             "serve",
             "--binary",
@@ -320,6 +318,7 @@ const makeStreamPump = (
 };
 
 const externalEnv = (extra: Record<string, string> | undefined) => {
+  // oxlint-disable-next-line node/no-process-env -- workerd gets this process's whole environment, which Config can't list
   const env = { ...process.env };
   delete env.NODE_ENV;
   return { ...env, ...extra };

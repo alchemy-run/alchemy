@@ -138,6 +138,7 @@ export function createOgCacheKey(fonts: Awaited<typeof brandFonts>, options: obj
 export const getStaticPaths: GetStaticPaths = async () => {
   // `DOCS_FAST=1` (the `docs:check` build target) skips OG image generation —
   // rendering PNGs is unnecessary for link checking.
+  // oxlint-disable-next-line node/no-process-env -- the website's Astro build, outside Effect
   if (process.env.DOCS_FAST) return [];
 
   const docs = await getCollection("docs");
