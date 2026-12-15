@@ -101,7 +101,11 @@ export interface HarnessOptions<
    * @default "pi"
    */
   readonly name?: string;
-  /** Every model a conversation may run on. The first is the default. */
+  /**
+   * Every model a conversation may run on. The first is the default.
+   * Pi replays signed reasoning and other provider metadata only to the
+   * model that produced it, identified by its registered name.
+   */
   readonly models: Models;
   /**
    * Every tool a conversation may be given. An MCP server gives every tool

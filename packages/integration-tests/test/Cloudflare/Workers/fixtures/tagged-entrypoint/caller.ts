@@ -13,7 +13,7 @@ import { Admin, GatewayHost } from "./host.ts";
  * GET /count           →  `Gateway.count()`, which calls a Durable Object
  * GET /whoami          →  `Admin.whoami()`
  * GET /echo?text=foo   →  `Echo.echo(text)`
- * GET /scoped?tenant=foo  →  `Scoped.tenant()`, called with `{ tenant }` as props
+ * GET /scoped          →  `Scoped.tenant()` with the binding's fixed tenant
  */
 export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
   "GatewayCaller",
@@ -22,7 +22,8 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
     const gateway = yield* Gateway.from(GatewayHost);
     const admin = yield* Admin.from(GatewayHost);
     const echo = yield* Echo.from(GatewayHost);
-    const scoped = yield* Scoped.from(GatewayHost);
+    const scoped = yield* Scoped.from(GatewayHost, { name: "ACME", props: { tenant: "acme" } });
+    const other = yield* Scoped.from(GatewayHost, { name: "OTHER", props: { tenant: "other" } });
 
     return {
       fetch: Effect.gen(function* () {
@@ -40,8 +41,7 @@ export default class GatewayCaller extends Cloudflare.Worker<GatewayCaller>()(
           return HttpServerResponse.text(yield* admin.whoami());
         }
         if (url.pathname === "/scoped") {
-          const tenant = url.searchParams.get("tenant") ?? "none";
-          return HttpServerResponse.text(yield* scoped({ tenant }).tenant());
+          return HttpServerResponse.text(`${yield* scoped.tenant()}:${yield* other.tenant()}`);
         }
         if (url.pathname === "/echo") {
           return HttpServerResponse.text(yield* echo.echo(url.searchParams.get("text") ?? ""));

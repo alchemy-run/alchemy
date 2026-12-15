@@ -132,6 +132,30 @@ const textOf = (message: Message) =>
     : message.content.map((part) => part.text ?? "").join("");
 
 test(
+  "Workers AI receives the redeclared tool but not the removed tool",
+  Effect.gen(function* () {
+    const path = `/replay-${crypto.randomUUID()}/invoice`;
+    yield* call(`${path}/create`, { tools: ["add", "save_note"], reviseTools: true });
+    const first = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready.",
+      requestId: "invoice-1",
+    });
+    expect(first.status).toBe("done");
+    expect(first.offered.map((tool: { name: string }) => tool.name).sort()).toEqual([
+      "add",
+      "save_note",
+    ]);
+    const result = yield* call(`${path}/prompt`, {
+      text: "Reply with just the word ready again.",
+      requestId: "invoice-2",
+    });
+    expect(result.status).toBe("done");
+    expect(result.offered).toEqual([{ name: "add", description: "Sum the two invoice amounts." }]);
+  }),
+  { tags, timeout: 120_000 },
+);
+
+test(
   "a named conversation runs a tagged tool through Workers AI and keeps its transcript",
   Effect.gen(function* () {
     const user = `user-${Date.now()}`;

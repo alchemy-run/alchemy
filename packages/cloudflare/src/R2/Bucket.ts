@@ -614,6 +614,24 @@ export type BucketLookup = {
  * });
  * ```
  *
+ * ### Detecting and Repairing Drift
+ *
+ * `alchemy drift` reads the live bucket configuration, including custom
+ * domains, the managed `r2.dev` domain, lifecycle rules and CORS. Bucket
+ * lock rules and Local Uploads are checked once declared; an undeclared
+ * setting remains unmanaged. Cloudflare-managed domain verification and TLS
+ * issuance status are informational, not desired configuration.
+ *
+ * A failed subresource read fails the drift check rather than treating
+ * inaccessible configuration as empty. Repair restores the last-deployed
+ * configuration, not the objects stored in the bucket.
+ *
+ * **Example:** Review drift before repairing the production stage
+ * ```sh
+ * alchemy drift --stage prod
+ * alchemy drift --stage prod --repair
+ * ```
+ *
  * ### Deleting a Bucket
  *
  * R2 refuses to delete a bucket that still has objects in it, and alchemy
@@ -1119,6 +1137,15 @@ export const ProviderLive = () =>
             }),
           ),
         );
+
+      const retryMissingBucket = <Value, Err extends { _tag: string }, Env>(
+        read: Effect.Effect<Value, Err, Env>,
+      ) =>
+        Effect.retry(read, {
+          while: (error) => error._tag === "NoSuchBucket",
+          schedule: r2BucketEndpointConsistencySchedule,
+          times: 5,
+        });
 
       const reconcileLifecycleRules = (
         bucketName: string,
@@ -1662,29 +1689,91 @@ export const ProviderLive = () =>
           const { accountId } = yield* yield* CloudflareEnvironment;
           const name = output?.bucketName ?? (yield* createBucketName(id, olds?.name));
           const acct = output?.accountId ?? accountId;
-          return yield* r2
+          const bucket = yield* r2
             .getBucket({
               accountId: acct,
               bucketName: name,
               jurisdiction: output?.jurisdiction ?? olds?.jurisdiction,
             })
-            .pipe(
-              Effect.map((bucket) => ({
-                bucketName: bucket.name!,
-                // Distilled widened generated string enums to open unions.
-                storageClass: (bucket.storageClass ?? "Standard") as Bucket.StorageClass,
-                jurisdiction: (bucket.jurisdiction ?? "default") as Bucket.Jurisdiction,
-                location: normalizeLocation(bucket.location),
-                accountId: acct,
-                domains: output?.domains ?? [],
-                lifecycleRules: output?.lifecycleRules ?? [],
-                cors: output?.cors ?? [],
-                locks: output?.locks,
-                localUploads: output?.localUploads,
-                publicDomain: output?.publicDomain,
-              })),
-              Effect.catchTag("NoSuchBucket", () => Effect.undefined),
-            );
+            .pipe(Effect.catchTag("NoSuchBucket", () => Effect.undefined));
+          if (!bucket) return undefined;
+          const attrs = {
+            bucketName: bucket.name ?? name,
+            storageClass: (bucket.storageClass ?? "Standard") as Bucket.StorageClass,
+            jurisdiction: (bucket.jurisdiction ??
+              output?.jurisdiction ??
+              olds?.jurisdiction ??
+              "default") as Bucket.Jurisdiction,
+            location: normalizeLocation(bucket.location),
+            accountId: acct,
+          };
+          if (!output) {
+            return {
+              ...attrs,
+              domains: [],
+              lifecycleRules: [],
+              cors: [],
+              locks: undefined,
+              localUploads: undefined,
+              publicDomain: undefined,
+            };
+          }
+          const scope = {
+            accountId: acct,
+            bucketName: attrs.bucketName,
+            jurisdiction: attrs.jurisdiction,
+          };
+          const previousDomains = new Map(output.domains?.map((domain) => [domain.domain, domain]));
+          const readCors = r2.getBucketCors(scope).pipe(
+            retryMissingBucket,
+            Effect.map(({ rules }) => (rules ?? []).map(toCorsRule)),
+            Effect.catchTag("NoCorsConfiguration", () => Effect.succeed([] as Bucket.CorsRule[])),
+          );
+          const configuration = yield* Effect.all(
+            {
+              domains: r2.listBucketDomainCustoms(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ domains }) =>
+                  domains
+                    .map(toCustomDomainAttributes)
+                    .map((domain) => {
+                      const previous = previousDomains.get(domain.domain);
+                      return previous ? { ...domain, status: previous.status } : domain;
+                    })
+                    .sort((left, right) => left.domain.localeCompare(right.domain)),
+                ),
+              ),
+              lifecycleRules: r2.getBucketLifecycle(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ rules }) => (rules ?? []).map(toLifecycleRule)),
+              ),
+              cors: readCors,
+              publicDomain: r2.listBucketDomainManageds(scope).pipe(
+                retryMissingBucket,
+                Effect.map(({ enabled, domain }) => (enabled ? domain : undefined)),
+              ),
+              locks:
+                olds?.locks === undefined && output.locks === undefined
+                  ? Effect.undefined
+                  : r2.getBucketLock(scope).pipe(
+                      retryMissingBucket,
+                      Effect.map(({ rules }) => sortLockRules((rules ?? []).map(toLockRule))),
+                    ),
+              localUploads:
+                olds?.localUploads === undefined && output.localUploads === undefined
+                  ? Effect.undefined
+                  : attrs.jurisdiction !== "default"
+                    ? Effect.succeed(false)
+                    : r2
+                        .getBucketLocalUploads({ accountId: acct, bucketName: attrs.bucketName })
+                        .pipe(
+                          retryMissingBucket,
+                          Effect.map(({ enabled }) => enabled),
+                        ),
+            },
+            { concurrency: 6 },
+          );
+          return { ...attrs, ...configuration };
         }),
       };
     }),

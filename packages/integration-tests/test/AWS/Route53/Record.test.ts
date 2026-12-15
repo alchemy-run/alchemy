@@ -458,14 +458,14 @@ test.provider(
           Effect.gen(function* () {
             const zone = yield* HostedZone("WildcardZone", { name: zoneName });
             const record = yield* Record("WildcardRecord", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: `*.${zoneName}`,
               type: "TXT",
               ttl: "60 seconds",
               records: [value],
             });
             const records = yield* Records("WildcardRecords", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               type: "TXT",
               names: [`*.set.${zoneName}`],
               ttl: "60 seconds",
@@ -482,7 +482,7 @@ test.provider(
       expect(updated.records.records).toEqual(['"v2"']);
 
       const live = yield* route53.listResourceRecordSets({
-        HostedZoneId: normalizeId(updated.zone.id),
+        HostedZoneId: normalizeId(updated.zone.hostedZoneId),
       });
       const txt = (live.ResourceRecordSets ?? [])
         .filter((set) => set.Type === "TXT")
@@ -497,7 +497,7 @@ test.provider(
 
       yield* stack.destroy();
       const zoneGone = yield* route53
-        .getHostedZone({ Id: normalizeId(updated.zone.id) })
+        .getHostedZone({ Id: normalizeId(updated.zone.hostedZoneId) })
         .pipe(Effect.flip);
       expect(zoneGone._tag).toBe("NoSuchHostedZone");
     }),
@@ -524,14 +524,14 @@ test.provider(
           Effect.gen(function* () {
             const zone = yield* HostedZone("SwapZone", { name: zoneName });
             yield* Record("SwapRecord1", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: first,
               type: "TXT",
               ttl: "60 seconds",
               records: ['"site"'],
             });
             yield* Record("SwapRecord2", {
-              hostedZoneId: zone.id,
+              hostedZoneId: zone.hostedZoneId,
               name: second,
               type: "TXT",
               ttl: "60 seconds",
@@ -545,7 +545,7 @@ test.provider(
       const zone = yield* deployRecords(apex, www);
 
       const live = yield* route53.listResourceRecordSets({
-        HostedZoneId: normalizeId(zone.id),
+        HostedZoneId: normalizeId(zone.hostedZoneId),
       });
       const names = (live.ResourceRecordSets ?? [])
         .filter((set) => set.Type === "TXT")
@@ -556,7 +556,9 @@ test.provider(
       // The zone has no `forceDestroy`, so destroy only succeeds when both
       // records were deleted.
       yield* stack.destroy();
-      const zoneGone = yield* route53.getHostedZone({ Id: normalizeId(zone.id) }).pipe(Effect.flip);
+      const zoneGone = yield* route53
+        .getHostedZone({ Id: normalizeId(zone.hostedZoneId) })
+        .pipe(Effect.flip);
       expect(zoneGone._tag).toBe("NoSuchHostedZone");
     }),
   { tags: ["provider:aws", "provider:aws:route53", "live"], timeout: 240_000 },
