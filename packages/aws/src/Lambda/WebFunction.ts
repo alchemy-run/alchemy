@@ -967,7 +967,10 @@ export const WebFunctionProvider = () =>
         );
 
       const waitForFunctionActive = Effect.fn(
-        function* (functionName: string, session: { note: (note: string) => Effect.Effect<void> }) {
+        function* (
+          functionName: string,
+          _session: { note: (note: string) => Effect.Effect<void> },
+        ) {
           const fn = yield* getFunction(functionName);
           if (fn?.state === "Active") return fn;
           if (fn?.state === "Failed") {
@@ -1000,7 +1003,7 @@ export const WebFunctionProvider = () =>
         function* (
           functionName: string,
           revisionId: string,
-          session: { note: (note: string) => Effect.Effect<void> },
+          _session: { note: (note: string) => Effect.Effect<void> },
         ) {
           const revision = yield* getRevision(functionName, revisionId);
           if (revision?.state === "Active") return revision;
