@@ -66,18 +66,6 @@ const withoutImportNamespace = <P>(props: P): P => {
 };
 
 /**
- * `alchemy dev` imports the stack under a new `alchemy-import-namespace`
- * query on every reload, which ends up in `main: import.meta.url`.
- */
-const withoutImportNamespace = <P>(props: P): P => {
-  const main = (props as { main?: unknown } | undefined)?.main;
-  if (typeof main !== "string" || !main.startsWith("file:")) return props;
-  const url = new URL(main);
-  url.searchParams.delete("alchemy-import-namespace");
-  return { ...props, main: url.href };
-};
-
-/**
  * The AWS provider group module ([Local.ts](./Local.ts)) — every
  * {@link makeDevWatchProvider} consumer passes this so all floci dev
  * providers are served from the same group by the dev sidecar.
