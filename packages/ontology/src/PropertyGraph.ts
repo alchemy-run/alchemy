@@ -244,7 +244,7 @@ export const Store = <Name extends string>(
         subjects: (property, value) =>
           Effect.map(facts, (evaluation) => evaluation.subjects(property, value)),
         violations: Effect.map(facts, (evaluation) => evaluation.violations()),
-      } satisfies OntologyStore);
+      } satisfies Omit<OntologyStore, "apply">);
     }),
   );
 

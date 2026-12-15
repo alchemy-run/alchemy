@@ -88,6 +88,49 @@ export interface Query {
   readonly problems: ReadonlyArray<string>;
 }
 
+/**
+ * The values of a statement that are sent beside its text, not in it. The
+ * text of a read is then the same whoever it is asked about, so a database
+ * that keeps the plans of the statements it has seen plans it once.
+ */
+export interface Slots {
+  readonly values: Array<{ readonly value: string; readonly type: ValueType }>;
+  /** The slot of a value already kept, by its literal. */
+  readonly known: Map<string, number>;
+}
+
+/** No values kept yet. */
+export const slots = (): Slots => ({ values: [], known: new Map() });
+
+// A character no statement is written with, around a slot's number.
+const mark = "\u0001";
+const marked = /\u0001(\d+)\u0001/g;
+
+/**
+ * A statement with a numbered parameter where each value was marked, and
+ * the values in the order of their numbers. Every value is sent as text and
+ * cast to its column's type, so none depends on how a driver writes it.
+ */
+export const bind = (
+  sql: string,
+  kept: Slots,
+  dialect: Dialect,
+): { readonly text: string; readonly params: ReadonlyArray<string> } => {
+  const params: Array<string> = [];
+  const numbers = new Map<number, number>();
+  const text = sql.replaceAll(marked, (_, digits: string) => {
+    const slot = Number(digits);
+    const { value, type } = kept.values[slot]!;
+    let number = numbers.get(slot);
+    if (number === undefined) {
+      params.push(value);
+      numbers.set(slot, (number = params.length));
+    }
+    return `CAST($${number} AS ${columnType(type, dialect)})`;
+  });
+  return { text, params };
+};
+
 /** A view of a class that is computed from an expression. */
 export interface View {
   readonly name: string;
@@ -123,14 +166,18 @@ export interface Compiled {
     | { readonly _tag: "Kind"; readonly table: string; readonly id: ValueType }
     | { readonly _tag: "Declared"; readonly table: string; readonly id: ValueType }
     | undefined;
-  /** A value as a literal of a column type. */
-  readonly literal: (value: unknown, type: ValueType) => Query;
+  /**
+   * A value as a literal of a column type. Given `slots`, here and in the
+   * queries below, a value is kept there and marked in the text: `bind`
+   * then writes the statement with a parameter for each.
+   */
+  readonly literal: (value: unknown, type: ValueType, slots?: Slots) => Query;
   /** The individuals of a class, as rows of one column, `id`. `undefined` when they cannot be listed. */
-  readonly members: (expression: ClassExpression) => Query | undefined;
+  readonly members: (expression: ClassExpression, slots?: Slots) => Query | undefined;
   /** Whether an individual is of a class, as one row of one column, `ok` (1 or 0). */
-  readonly has: (expression: ClassExpression, individual: unknown) => Query;
+  readonly has: (expression: ClassExpression, individual: unknown, slots?: Slots) => Query;
   /** A property's pairs, as rows of `subject` and `value`. */
-  readonly pairs: (property: PropertyExpression) => Query;
+  readonly pairs: (property: PropertyExpression, slots?: Slots) => Query;
   /** A condition on a SQL expression that holds when it is of the class. */
   readonly condition: (expression: ClassExpression, of: string) => Query;
   /** How the individuals of a class, a property's subjects and its values are kept. */
@@ -443,10 +490,36 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
   interface Context {
     readonly problems: Array<string>;
     next: number;
+    /** Where a value of the statement is kept, when it is not written into the text. */
+    readonly slots?: Slots | undefined;
   }
   const alias = (context: Context, prefix: string) => `${prefix}${context.next++}`;
 
   const literalOf = (context: Context, value: unknown, type: ValueType): string => {
+    const written = writtenOf(context, value, type);
+    const kept = context.slots;
+    // A value SQL cannot keep is a problem already, and is in no statement that runs.
+    if (kept === undefined || written === "NULL") return written;
+    const key = `${type}:${written}`;
+    let slot = kept.known.get(key);
+    if (slot === undefined) {
+      kept.values.push({
+        type,
+        value:
+          type === "json"
+            ? (JSON.stringify(value) ?? "null")
+            : typeof value === "string"
+              ? value
+              : typeof value === "boolean" || typeof value === "number" || typeof value === "bigint"
+                ? String(value)
+                : (JSON.stringify(value) ?? "null"),
+      });
+      kept.known.set(key, (slot = kept.values.length - 1));
+    }
+    return `${mark}${slot}${mark}`;
+  };
+
+  const writtenOf = (context: Context, value: unknown, type: ValueType): string => {
     const text = (s: string) => {
       if (s.includes("\u0000")) context.problems.push("a string with a NUL character");
       return `'${s.replaceAll("'", "''")}'`;
@@ -573,13 +646,14 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
   // MySQL's LENGTH counts bytes.
   const lengthOf = dialect === "mysql" ? "CHAR_LENGTH" : "LENGTH";
 
+  // A schema's own values are part of what a class means: they stay in the text.
   const dataCondition = (context: Context, schema: Schema.Top, of: string): string => {
     const range = dataRangeOf(schema);
     const type = typeOfSchema(schema);
     if (range.oneOf !== undefined) {
       return range.oneOf.length === 0
         ? never
-        : `${of} IN (${range.oneOf.map((one) => literalOf(context, one, type)).join(", ")})`;
+        : `${of} IN (${range.oneOf.map((one) => writtenOf(context, one, type)).join(", ")})`;
     }
     if (type === "json") {
       context.problems.push("a schema that is not a number, a string or a boolean");
@@ -587,7 +661,7 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     }
     for (const check of range.unstated) context.problems.push(`the check "${check}"`);
     const conditions = range.facets.map(({ facet, value }) => {
-      const v = literalOf(context, value, typeof value === "number" ? "decimal" : "string");
+      const v = writtenOf(context, value, typeof value === "number" ? "decimal" : "string");
       switch (facet) {
         case "minInclusive":
           return `${of} >= ${v}`;
@@ -644,6 +718,66 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
         .filter(([name]) => onOwnRow(ontology.properties.get(name)!, kind))
         .map(([, column]) => `${row}${quoted(column.name)} IS NOT NULL`),
     ].join(" OR ");
+
+  /** One end of a named property's pairs: what a SQL expression is known to be read from. */
+  interface End {
+    readonly property: NamedProperty;
+    readonly side: "subject" | "value";
+  }
+  /** The end of a named property that an end of a property expression is, where it is one. */
+  const endOf = (expression: PropertyExpression, side: "subject" | "value"): ReadonlyArray<End> => {
+    const other = side === "subject" ? "value" : "subject";
+    const [property, at] =
+      expression._tag === "Property"
+        ? [expression, side]
+        : expression._tag === "InverseOf" && expression.property._tag === "Property"
+          ? [expression.property, other]
+          : [undefined, side];
+    const listed = property === undefined ? undefined : ontology.properties.get(property.name);
+    return listed === undefined ? [] : [{ property: listed, side: at as "subject" | "value" }];
+  };
+  /**
+   * Whether what is read from one of these ends is of the class for that
+   * alone: a subject of a property is of its domain, and a value of its range,
+   * which is one of the ways `memberOf` finds an individual of either.
+   */
+  const followsFrom = (
+    ends: ReadonlyArray<End>,
+    expression: ClassExpression,
+    busy: ReadonlySet<string>,
+  ): boolean =>
+    expression._tag === "Class" &&
+    !busy.has(expression.name) &&
+    ends.some(({ property, side }) =>
+      isNamed(expression.name)(side === "subject" ? property.domain : property.range),
+    );
+  /** The ends every individual of an expression is read from, when it is listed by `listOf`. */
+  const endsOf = (expression: ClassExpression): ReadonlyArray<End> => {
+    switch (expression._tag) {
+      case "HasValue":
+      case "HasSelf":
+      case "SomeValuesFrom":
+        return endOf(expression.property, "subject");
+      case "MinCardinality":
+      case "ExactCardinality":
+        return expression.cardinality === 0 ? [] : endOf(expression.property, "subject");
+      case "IntersectionOf":
+        return expression.operands.flatMap(endsOf);
+      default:
+        return [];
+    }
+  };
+  /** A condition on a value of a property, or nothing where every value meets it. */
+  const ofFiller = (
+    context: Context,
+    property: PropertyExpression,
+    filler: ClassExpression | undefined,
+    of: string,
+    busy: ReadonlySet<string>,
+  ): string | undefined =>
+    filler === undefined || followsFrom(endOf(property, "value"), filler, busy)
+      ? undefined
+      : conditionOf(context, filler, of, busy);
 
   /** Whether the SQL expression `of` is of a named class. */
   const memberOf = (
@@ -716,19 +850,32 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
           : `${of} IN (${expression.individuals.map((one) => literalOf(context, one, type)).join(", ")})`;
       }
       case "SomeValuesFrom":
-        return exists(
-          context,
-          expression.property,
-          (row) =>
-            `${row}.subject = ${of} AND ${conditionOf(context, expression.filler, `${row}.value`, busy)}`,
-        );
-      case "AllValuesFrom":
-        return `NOT ${exists(
-          context,
-          expression.property,
-          (row) =>
-            `${row}.subject = ${of} AND NOT (${conditionOf(context, expression.filler, `${row}.value`, busy)})`,
-        )}`;
+        return exists(context, expression.property, (row) => {
+          const filler = ofFiller(
+            context,
+            expression.property,
+            expression.filler,
+            `${row}.value`,
+            busy,
+          );
+          return `${row}.subject = ${of}${filler === undefined ? "" : ` AND ${filler}`}`;
+        });
+      case "AllValuesFrom": {
+        let held = false;
+        const other = exists(context, expression.property, (row) => {
+          const filler = ofFiller(
+            context,
+            expression.property,
+            expression.filler,
+            `${row}.value`,
+            busy,
+          );
+          held = filler === undefined;
+          return `${row}.subject = ${of} AND NOT (${filler})`;
+        });
+        // Every value is of the filler for being a value at all.
+        return held ? always : `NOT ${other}`;
+      }
       case "HasValue": {
         const range = rangeOf(expression.property);
         const value = literalOf(context, expression.value, typeOf(range));
@@ -748,9 +895,14 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
       case "MaxCardinality":
       case "ExactCardinality": {
         const row = alias(context, "p");
-        const filler = expression.filler;
-        const within =
-          filler === undefined ? "" : ` AND ${conditionOf(context, filler, `${row}.value`, busy)}`;
+        const filler = ofFiller(
+          context,
+          expression.property,
+          expression.filler,
+          `${row}.value`,
+          busy,
+        );
+        const within = filler === undefined ? "" : ` AND ${filler}`;
         // An engine that answers a subquery with a join gives null, not 0, where nothing matches.
         const count = `COALESCE((SELECT COUNT(DISTINCT ${row}.value) FROM (${pairsOf(context, expression.property, new Set())}) ${row} WHERE ${row}.subject = ${of}${within}), 0)`;
         const comparison =
@@ -829,14 +981,30 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     return `SELECT ${row}.id AS id FROM (${listed}) ${row} WHERE ${conditionOf(context, expression, `${row}.id`, busy)}`;
   };
 
+  /**
+   * The subjects that hold a value the expression asks for, read from the
+   * property's pairs once: its values are filtered and counted as they are
+   * read, not asked for again of each subject.
+   */
   const subjectsHolding = (
     context: Context,
-    expression: ClassExpression & { readonly property: PropertyExpression },
+    expression:
+      | Extract<ClassExpression, { readonly _tag: "SomeValuesFrom" | "HasSelf" }>
+      | Extract<ClassExpression, { readonly cardinality: number }>,
     busy: ReadonlySet<string>,
   ): string => {
     const row = alias(context, "p");
-    const subjects = `SELECT DISTINCT ${row}.subject AS id FROM (${pairsOf(context, expression.property, new Set())}) ${row}`;
-    return filtered(context, subjects, expression, busy);
+    const pairs = `(${pairsOf(context, expression.property, new Set())}) ${row}`;
+    if (expression._tag === "HasSelf") {
+      return `SELECT DISTINCT ${row}.subject AS id FROM ${pairs} WHERE ${row}.subject = ${row}.value`;
+    }
+    const filler = ofFiller(context, expression.property, expression.filler, `${row}.value`, busy);
+    const where = filler === undefined ? "" : ` WHERE ${filler}`;
+    if (expression._tag === "SomeValuesFrom") {
+      return `SELECT DISTINCT ${row}.subject AS id FROM ${pairs}${where}`;
+    }
+    const comparison = expression._tag === "MinCardinality" ? ">=" : "=";
+    return `SELECT ${row}.subject AS id FROM ${pairs}${where} GROUP BY ${row}.subject HAVING COUNT(DISTINCT ${row}.value) ${comparison} ${expression.cardinality}`;
   };
 
   const ofDomain = (
@@ -898,7 +1066,11 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
           const listed = listOf(context, operand, busy);
           if (listed === undefined) continue;
           // What was listed is of that operand already: only the others are asked.
-          const others = expression.operands.filter((other) => other !== operand);
+          // And what follows from where it was read needs no asking either.
+          const ends = endsOf(operand);
+          const others = expression.operands.filter(
+            (other) => other !== operand && !followsFrom(ends, other, busy),
+          );
           const row = alias(context, "m");
           const conditions = others.map((other) => conditionOf(context, other, `${row}.id`, busy));
           return conditions.length === 0
@@ -938,8 +1110,8 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
     }
   };
 
-  const query = (build: (context: Context) => string): Query => {
-    const context: Context = { problems: [], next: 0 };
+  const query = (build: (context: Context) => string, kept?: Slots): Query => {
+    const context: Context = { problems: [], next: 0, slots: kept };
     const sql = build(context);
     return { sql, problems: [...new Set(context.problems)] };
   };
@@ -987,22 +1159,22 @@ export const compile = (ontology: Terms, dialect: Dialect): Compiled => {
       const said = declared.get(cls.name);
       return said ? { _tag: "Declared", table: said.table, id: said.id } : undefined;
     },
-    literal: (value, type) => query((context) => literalOf(context, value, type)),
-    members: (expression) => {
+    literal: (value, type, kept) => query((context) => literalOf(context, value, type), kept),
+    members: (expression, kept) => {
       let listable = true;
       const made = query((context) => {
         const listed = listOf(context, expression, new Set());
         if (listed === undefined) listable = false;
         return listed ?? nothing;
-      });
+      }, kept);
       return listable ? made : undefined;
     },
-    has: (expression, individual) =>
+    has: (expression, individual, kept) =>
       query((context) => {
         const of = literalOf(context, individual, typeOf(expression));
         return `SELECT CASE WHEN ${conditionOf(context, expression, of, new Set())} THEN 1 ELSE 0 END AS ok`;
-      }),
-    pairs: (property) => query((context) => pairsOf(context, property, new Set())),
+      }, kept),
+    pairs: (property, kept) => query((context) => pairsOf(context, property, new Set()), kept),
     condition: (expression, of) =>
       query((context) => conditionOf(context, expression, of, new Set())),
   };
