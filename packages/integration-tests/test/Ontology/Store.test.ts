@@ -193,11 +193,19 @@ describe("Ontology reads on behalf of a caller", { tags: ["unit"] }, () => {
         yield* store.assert(HeldBy, account(id), sam);
       }
       expect(yield* Ontology.subjects(HeldBy, sam, Guarded)).toHaveLength(5);
-      // Whether sam may be read, then one read for the five.
-      expect(asked).toEqual({ has: 1, members: 1 });
+      // One read for the five: whether sam may be read is part of it.
+      expect(asked).toEqual({ has: 0, members: 1 });
       asked.has = asked.members = 0;
       expect(yield* Ontology.values(HeldBy, account("a-1"), Guarded)).toEqual([sam]);
-      expect(asked).toEqual({ has: 1, members: 1 });
+      expect(asked).toEqual({ has: 0, members: 1 });
+      asked.has = asked.members = 0;
+      expect(yield* Ontology.has(Overdrawn, account("a-1"), Guarded)).toBe(false);
+      // A no is asked about once more, so it is never what "not yours" looks like.
+      expect(asked).toEqual({ has: 2, members: 0 });
+      yield* store.assert(Balance, account("a-1"), -5);
+      asked.has = asked.members = 0;
+      expect(yield* Ontology.has(Overdrawn, account("a-1"), Guarded)).toBe(true);
+      expect(asked).toEqual({ has: 1, members: 0 });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

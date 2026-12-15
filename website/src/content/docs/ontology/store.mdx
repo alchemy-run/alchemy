@@ -3,7 +3,7 @@ title: Store
 description: A store keeps an ontology's facts and answers its expressions. State and take back facts, list a class's members, follow a property, and find what breaks the ontology's rules.
 ---
 
-A **store** keeps an ontology's facts and answers what its expressions ask of them. Every store has the same nine operations and gives the same answers; they differ in where the facts live.
+A **store** keeps an ontology's facts and answers what its expressions ask of them. Every store has the same ten operations and gives the same answers; they differ in where the facts live.
 
 ```typescript title="src/audit.ts"
 const store = yield* BankOntology.Store;
@@ -35,6 +35,20 @@ A named class with no defining expression has the members you declare:
 yield* store.declare(SavingsAccount, accountId);
 yield* store.undeclare(SavingsAccount, accountId);
 ```
+
+## Make many writes at once
+
+`apply` takes a list of writes and leaves the store as if you had made them one after another. A SQL store sends each table's rows in one statement, inside one transaction, so a hundred facts cost about what one does:
+
+```typescript title="src/audit.ts"
+yield* store.apply([
+  { _tag: "Assert", property: HeldBy, subject: accountId, value: customerId },
+  { _tag: "Assert", property: Balance, subject: accountId, value: 0 },
+  { _tag: "Declare", class: SavingsAccount, individual: accountId },
+]);
+```
+
+A [`Facts.Projection`](/ontology/facts) writes each batch of events this way.
 
 ## List a class's members
 
