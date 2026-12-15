@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeStream from "node:stream";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -102,7 +103,7 @@ interface ProcessHandle {
   /** The OS process ID. */
   readonly pid: number;
   /** Writes the config to the process's stdin. This can be omitted if the config is passed as an argument to the process. */
-  readonly configure?: () => Effect.Effect<void, SystemError>;
+  readonly configure?: () => Effect.Effect<void, ConfigError | SystemError>;
   /** Waits for the process to listen on the given number of sockets. */
   readonly control: (count: number) => Effect.Effect<Array<ControlMessage>, SystemError>;
   /** Resumes with an error if the process fails to start. */
@@ -469,22 +470,36 @@ const makeNode = (fs: FileSystem.FileSystem) =>
         pid: child.pid!,
         configure: () =>
           Effect.callback((resume) => {
-            const onError = (
-              cause: unknown,
-              message: string = "Failed to write to the workerd process stdin.",
-            ) => {
-              resume(SystemError.make({ subtag: "WorkerdSpawn", message, cause }));
-            };
             if (!child.stdin) {
-              return onError(undefined, "The workerd process did not have a stdin.");
+              return resume(
+                SystemError.make({
+                  subtag: "WorkerdSpawn",
+                  message: "The workerd process did not have a stdin.",
+                }),
+              );
             }
-            child.stdin.on("error", onError);
-            child.stdin.end(config, () => {
-              resume(Effect.void);
-              child.stdin?.off("error", onError);
-            });
-            return Effect.sync(() => {
-              child.stdin?.off("error", onError);
+            // Node reports a failed write to `end`'s callback, and may then
+            // emit `error` as well; this listener keeps that from crashing the
+            // process, including after an interrupt.
+            child.stdin.on("error", () => {});
+            child.stdin.end(config, (error?: Error | null) => {
+              if (!error) return resume(Effect.void);
+              // workerd closed its stdin before reading the whole config,
+              // which it does by exiting. Once it has exited and its stderr
+              // has ended, classify what it wrote, as `error` does.
+              NodeStream.finished(child.stderr, () => {
+                const report = () =>
+                  resume(
+                    classifyWorkerdError(
+                      stderrTail.read(),
+                      child.exitCode,
+                      child.signalCode,
+                      configuredAddresses,
+                    ),
+                  );
+                if (child.exitCode !== null || child.signalCode !== null) report();
+                else child.once("exit", report);
+              });
             });
           }),
         control: (count) =>
