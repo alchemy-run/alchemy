@@ -2,7 +2,6 @@
 // effectful Sandbox's two routes (`/echo` and a default text response) so the
 // in-VM workload is identical; everything that differs in time-to-usable is
 // the alchemy/Effect abstraction, not the work the server does.
-// oxlint-disable-next-line node/no-process-env -- a benchmark's plain HTTP server, outside Effect
 const port = Number(process.env.PORT ?? 8080);
 
 Bun.serve({

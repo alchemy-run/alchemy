@@ -145,7 +145,6 @@ function providerApiReferenceEntry(...providers: string[]) {
  * page. Every other page (docs, reference, compare) only gets it when the dev
  * server is launched with `ALCHEMY_DOCS_EDIT=1`. Builds never ship the editor.
  */
-// oxlint-disable-next-line node/no-process-env -- the website's Astro build, outside Effect
 const docsEditing = process.env.ALCHEMY_DOCS_EDIT === "1";
 const copyEditablePage = (pathname: string) => docsEditing || pathname === "/";
 
@@ -2522,6 +2521,7 @@ export default defineConfig({
               items: [
                 { label: "Cloning & pushing", link: "/git/clone-and-push" },
                 { label: "Repositories", link: "/git/repositories" },
+                { label: "Garbage collection", link: "/git/garbage-collection" },
                 { label: "Pull requests", link: "/git/pull-requests" },
                 {
                   label: "GitHub API compatibility",

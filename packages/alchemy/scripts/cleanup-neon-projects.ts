@@ -19,12 +19,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-// oxlint-disable-next-line node/no-process-env -- a maintenance script's top level, outside Effect
 const DRY_RUN = process.env.DRY_RUN === "1";
-// oxlint-disable-next-line node/no-process-env -- a maintenance script's top level, outside Effect
 const CONCURRENCY = Math.max(1, Number(process.env.CONCURRENCY ?? 4));
 
-// oxlint-disable-next-line node/no-process-env -- a maintenance script's top level, outside Effect
 if (!process.env.NEON_API_KEY) {
   console.error("NEON_API_KEY is not set");
   process.exit(1);

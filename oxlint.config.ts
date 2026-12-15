@@ -193,6 +193,21 @@ export default defineConfig({
       },
     },
     {
+      // Tooling, not library code: scripts, benchmarks, the CLI launcher, test
+      // configs and the website build read their environment directly.
+      files: [
+        "scripts/**",
+        "benchmark/**",
+        "stacks/**",
+        "test/**",
+        "website/**",
+        "packages/*/scripts/**",
+        "packages/*/bin/**",
+        "packages/*/vitest.config.ts",
+      ],
+      rules: { "node/no-process-env": "off" },
+    },
+    {
       // Type-erasure boundaries: runtime bridges (Durable Objects, RPC,
       // workflow engines, binding hosts, host bootstraps that load the user's
       // program) and dynamic handler registries move effects across untyped

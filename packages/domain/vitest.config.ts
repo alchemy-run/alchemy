@@ -18,7 +18,6 @@ export default defineConfig({
       reporter: ["text-summary"],
       // Every function and every branch: a branch the code cannot take says why with a v8 ignore hint.
       // CI runs the tests in parts and holds the gate where it merges their coverage.
-      // oxlint-disable-next-line node/no-process-env -- vitest config, outside Effect
       thresholds: process.env.PROVER_PART ? undefined : { functions: 100, branches: 100 },
     },
   },

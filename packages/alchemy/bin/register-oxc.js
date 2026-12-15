@@ -39,7 +39,6 @@ enableCompileCache();
 // env var directly. Bundles never see the condition: a stub `require`s its
 // full module at runtime, which no bundle contains. Installed before
 // anything imports a provider.
-// oxlint-disable-next-line node/no-process-env -- bootstrap: a Node loader hook, before any Effect runtime
 if (process.env.ALCHEMY_FAST_DISTILLED === "1") {
   registerHooks({
     resolve(specifier, context, nextResolve) {
