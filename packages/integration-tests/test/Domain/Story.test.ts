@@ -326,6 +326,55 @@ describe("Domain Story", { tags: ["unit", "local"] }, () => {
     ),
   );
 
+  it.effect("matches nested event keys in any order while preserving array order", () => {
+    class Saved extends Domain.Event("Saved", {
+      items: Schema.Array(Schema.Record(Schema.String, Schema.Number)),
+    }) {}
+    class Save extends Domain.Command("Save", {
+      input: { id: Schema.String },
+      events: [Saved],
+    }) {}
+    class Cart extends Domain.Aggregate("Cart", {
+      id: Schema.String,
+      state: Schema.Struct({}),
+      initial: {},
+      commands: [Save],
+      keyOf: (command) => command.id,
+      decide: {
+        Save: () => [
+          new Saved({
+            items: [
+              { quantity: 2, id: 1 },
+              { id: 2, quantity: 1 },
+            ],
+          }),
+        ],
+      },
+      evolve: { Saved: (state) => state },
+    }) {}
+    class Carts extends Domain.Model("Carts", { aggregates: [Cart] }) {}
+    const cart = Cart.ref("cart");
+    const check = (items: Saved["items"]) =>
+      Story.make(Carts)(
+        Story.when(new Save({ id: cart.id })),
+        Story.then(cart, new Saved({ items })),
+      );
+
+    return Effect.gen(function* () {
+      yield* check([
+        { id: 1, quantity: 2 },
+        { id: 2, quantity: 1 },
+      ]);
+      const failure = yield* Effect.flip(
+        check([
+          { id: 2, quantity: 1 },
+          { quantity: 2, id: 1 },
+        ]),
+      );
+      expect(failure.reason).toContain("Then: on Cart/cart");
+    });
+  });
+
   it.effect("asserts part of an aggregate's state", () =>
     story(
       Story.given(c1, new Incremented({ by: 2, total: 2 })),
@@ -342,7 +391,7 @@ describe("Domain Story", { tags: ["unit", "local"] }, () => {
       Effect.flip,
       Effect.map((failure) =>
         expect(String((failure as any).message)).toContain(
-          'Counter/c-1\n  expected {"total":3}\n  actual   {"total":2,"capped":false}',
+          'Counter/c-1\n  expected {"total":3}\n  actual   {"capped":false,"total":2}',
         ),
       ),
     ),

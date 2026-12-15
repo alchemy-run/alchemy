@@ -4119,7 +4119,7 @@ export class Pay extends Domain.Decision(PayRef, {
 
 In `keyOf`, what `nameOf` returns is an id: the accounts read are the ones it names. Compared with `from.id` it is text, and next to a number or a boolean it is one of those. `Option.isNone(versionOf(cmd.ref))` takes the result for an `Option`: a `None` on one path, and a `Some` of a value the prover does not look inside on another.
 
-A result that is spread, looped over, or read with an array's `map`, `filter` and the like is a list of up to two items, so `keyOf: (cmd) => ({ to: [...partsOf(cmd.to)] })` reads one account for each. Its rule is then checked for short lists only. A number is any number: nothing says the function gives a whole one. It is compared with `<` and `===`, and a sum or a product of it is not supported.
+A result that is spread, looped over, or read with an array's `map`, `filter` and the like is a list of up to two items, so `keyOf: (cmd) => ({ to: [...partsOf(cmd.to)] })`, with `to: Schema.Array(Account)` in `reads`, reads one account for each. Its rule is then checked for short lists only. A number is any number: nothing says the function gives a whole one. It is compared with `<` and `===`, and a sum or a product of it is not supported.
 
 A rule that reads into the result any other way is not proved, and the report says which function stands in the way, and why:
 

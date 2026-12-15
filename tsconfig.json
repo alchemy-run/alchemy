@@ -223,6 +223,9 @@
       "path": "./packages/aws/tsconfig.json"
     },
     {
+      "path": "./packages/aws/test/types/tsconfig.json"
+    },
+    {
       "path": "./packages/domain/tsconfig.json"
     },
     {

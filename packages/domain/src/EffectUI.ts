@@ -10,6 +10,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { Command, Query, Subscription } from "effect/ui";
 import type * as Aggregate from "./Aggregate.ts";
@@ -446,7 +447,13 @@ type QueryCall = (
   options: DomainQuery.RunOptions & { readonly headers?: Headers.Input | undefined },
 ) => Effect.Effect<unknown, unknown>;
 
-/** Look the headers up on each call: under `layer`, else where the Command runs. */
+// Keep middleware and CommandHeaders as defaults. The build scope can close before
+// a call runs, and the calling fiber owns its scope and any per-request overrides.
+const captureDefaults = Effect.gen(function* () {
+  const defaults = Context.omit(Scope.Scope)(yield* Effect.context<never>());
+  return (current: Context.Context<never>) => Context.merge(defaults, current);
+});
+
 const headersFor = (name: string) =>
   Effect.serviceOption(CommandHeaders).pipe(
     Effect.flatMap((headers) =>
@@ -546,9 +553,7 @@ const commandService = (
     Effect.gen(function* () {
       const client = (yield* Effect.service(api.Client)) as AnyClient;
       const held = yield* Held;
-      // The context, not the headers, is captured once per Layer build: the services the command
-      // client needs (its middleware), and `CommandHeaders` when it is provided under `layer`.
-      const context = yield* Effect.context<never>();
+      const withDefaults = yield* captureDefaults;
       return (args: CommandArgs<DomainCommand.Any>) =>
         Effect.gen(function* () {
           const commandId = args.commandId ?? (yield* yield* NewCommandId);
@@ -607,7 +612,7 @@ const commandService = (
               },
             ),
           );
-        }).pipe(Effect.provide(context)) as Effect.Effect<any, any>;
+        }).pipe(Effect.updateContext(withDefaults)) as Effect.Effect<any, any>;
     }) as Effect.Effect<any, never, any>,
   );
   return { service, layer };
@@ -707,17 +712,17 @@ const queryService = (
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, QueryCall>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build: `CommandHeaders` when it
-    // is provided under `layer`.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return query.definition.paged
       ? ({ input }: QueryArgs<DomainQuery.Any>, cursor: Option.Option<string>) =>
           fetchQuery(query, client[name]!, held, input, {
             ...(Option.isSome(cursor) ? { after: cursor.value } : {}),
             ...(config.take === undefined ? {} : { take: config.take }),
-          }).pipe(Effect.provide(context))
+          }).pipe(Effect.updateContext(withDefaults))
       : ({ input }: QueryArgs<DomainQuery.Any>) =>
-          fetchQuery(query, client[name]!, held, input, {}).pipe(Effect.provide(context));
+          fetchQuery(query, client[name]!, held, input, {}).pipe(
+            Effect.updateContext(withDefaults),
+          );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
 };
@@ -792,8 +797,7 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
   const build = Effect.gen(function* () {
     const client = (yield* Effect.service(api.Client)) as Record<string, Api.ViewClient<View.Any>>;
     const held = yield* Held;
-    // The context, not the headers, is captured once per Layer build, as for queries.
-    const context = yield* Effect.context<never>();
+    const withDefaults = yield* captureDefaults;
     return ({ key }: { readonly key: string }) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -827,7 +831,7 @@ const viewQuery = (api: Api.Any, view: View.Any, name: string, config: ViewConfi
             ? Stream.fail(readFailure(guards, cause))
             : Stream.failCause(cause),
         ),
-        Stream.provideContext(context),
+        Stream.updateContext(withDefaults),
       );
   }) as Effect.Effect<any, never, any>;
   return { service, layer: (service as any).toLayer(build) as Layer.Layer<any, never, any> };
