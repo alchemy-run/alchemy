@@ -186,5 +186,35 @@ describe.skipIf(!!process.env.FAST)(
       }).pipe(logLevel),
       { timeout: 150_000 },
     );
+
+    for (const method of [
+      "start",
+      "poll",
+      "resume",
+      "interrupt",
+      "interruptUnsafe",
+      "deferredDone",
+    ]) {
+      test(
+        `the workflow engine retries ${method} on a new stub after the object resets`,
+        Effect.gen(function* () {
+          const { url } = yield* stack;
+          const client = yield* HttpClient.HttpClient;
+          const name = yield* Effect.sync(() => `engine-${method}-${crypto.randomUUID()}`);
+          yield* getJson(client, `${url}/ping`, name, "readiness");
+          // The object resets during the engine's first call, which breaks the
+          // stub it was called on. Retried on that stub, the call failed for
+          // about a minute without reaching the object again.
+          const started = yield* Effect.sync(() => Date.now());
+          const response = yield* withQuery(`${url}/engine/${method}`, name).pipe(
+            Effect.flatMap((url) => client.get(url, { headers: { "cache-control": "no-cache" } })),
+          );
+          const answer = yield* response.text;
+          expect({ status: response.status, answer }).toEqual({ status: 200, answer: "answered" });
+          expect((yield* Effect.sync(() => Date.now())) - started).toBeLessThan(20_000);
+        }).pipe(logLevel),
+        { timeout: 150_000 },
+      );
+    }
   },
 );

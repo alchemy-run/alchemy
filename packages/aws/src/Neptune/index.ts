@@ -23,6 +23,8 @@ export * from "./DescribeEvents.ts";
 export * from "./DescribeEventsHttp.ts";
 export * from "./DescribePendingMaintenanceActions.ts";
 export * from "./DescribePendingMaintenanceActionsHttp.ts";
+export * from "./ExecuteOpenCypherQuery.ts";
+export * from "./ExecuteOpenCypherQueryHttp.ts";
 export * from "./FailoverDBCluster.ts";
 export * from "./FailoverDBClusterHttp.ts";
 export * from "./NeptuneEventSource.ts";
