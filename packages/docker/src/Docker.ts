@@ -1206,8 +1206,14 @@ const makeDocker = (options: DockerOptions) =>
         push,
       },
       volume: {
-        create: ({ context, ...options }) =>
-          run([...dockerTargetArgs(context), "volume", "create", ...formatArgs(options)]),
+        create: ({ context, name, ...options }) =>
+          run([
+            ...dockerTargetArgs(context),
+            "volume",
+            "create",
+            ...formatArgs(options),
+            ...(name ? [name] : []),
+          ]),
         remove: (name, context) => run([...dockerTargetArgs(context), "volume", "rm", name]),
         inspect: (name, context) =>
           runInspect<Docker.Volume>([...dockerTargetArgs(context), "volume", "inspect", name]),
@@ -1464,7 +1470,16 @@ const isMissingDockerResource = (args: string[], stderr: string): boolean => {
       /^get\s+\S+:\s+no such volume\b/i.test(diagnostic)
     );
   }
-  if (/^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*:/i.test(diagnostic)) {
+  // Podman quotes the name instead: `Error: no such volume "<name>"`.
+  if (
+    /^(?:Error:\s*)?no such (?:service|container|image|network|volume)\s*(?::|"[^"]*"\s*$)/i.test(
+      diagnostic,
+    )
+  ) {
+    return true;
+  }
+  // Podman ends a missing image with `failed to find image <ref>: <ref>: image not known`.
+  if (/^Error:\s.*:\s*image not known\s*$/i.test(diagnostic)) {
     return true;
   }
   return (

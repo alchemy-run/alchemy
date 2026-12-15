@@ -1,11 +1,12 @@
 import * as Railway from "@alchemy.run/railway";
 import { RailwayAuth } from "@alchemy.run/railway/AuthProvider";
 import { fromAuthProvider } from "@alchemy.run/railway/Credentials";
-import { describe, expect } from "@alchemy.run/test";
+import { assert, describe, expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import { Query } from "@distilled.cloud/core/query";
 import { GraphQLLive, Railway as RailwayApi } from "@distilled.cloud/railway";
 import * as Alchemy from "alchemy";
+import { adopt, OwnedBySomeoneElse } from "alchemy/AdoptPolicy";
 import * as Provider from "alchemy/Provider";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -13,10 +14,17 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import MongoApi, { Db, Site } from "./fixtures/mongo-api.ts";
 import { railwayApi } from "./limit.ts";
 import { expectFound } from "./lookup.ts";
+import {
+  createForeignDatabase,
+  expectSealedRow,
+  forgetRow,
+  writeLegacyRow,
+} from "./redactedState.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
@@ -24,13 +32,16 @@ const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() }
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
+// Compares hosts, so a failing assertion never prints the password.
+const hostOf = (uri: Redacted.Redacted<string>) => new URL(Redacted.value(uri)).hostname;
+
 const distilled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provide(Layer.merge(GraphQLLive, fromAuthProvider().pipe(Layer.provide(RailwayAuth)))),
   );
 
-const ping = (url: string) =>
-  Railway.pingMongo(url).pipe(
+const ping = (url: Redacted.Redacted<string>) =>
+  Railway.pingMongo(Redacted.value(url)).pipe(
     // Allow the new database and TCP proxy to become ready. Ten retries
     // bound backoff to 50 seconds within the test's overall timeout.
     Effect.retry({ schedule: Schedule.spaced("5 seconds"), times: 10 }),
@@ -150,13 +161,12 @@ test.provider(
     Effect.gen(function* () {
       yield* stack.destroy();
 
-      const created = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.mongo("Db", { project, environment });
-          return { project, environment, db };
-        }),
-      );
+      const program = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", { project, environment });
+        return { project, environment, db };
+      });
+      const created = yield* stack.deploy(program);
       yield* expectFound(
         Railway.Mongo.lookup({
           projectId: created.db.projectId,
@@ -183,10 +193,9 @@ test.provider(
       expect(created.db.tcpProxyDomain).toContain("proxy.rlwy.net");
       expect(created.db.tcpProxyPort).toEqual(expect.any(Number));
       expect(created.db.tcpProxyPort).toBeGreaterThan(0);
-      expect(created.db.connectionUri.includes(`${created.db.name}.railway.internal`)).toEqual(
-        true,
-      );
-      expect(created.db.publicConnectionUri.includes(created.db.tcpProxyDomain!)).toEqual(true);
+      expect(hostOf(created.db.connectionUri)).toEqual(`${created.db.name}.railway.internal`);
+      assert(created.db.tcpProxyDomain !== undefined);
+      expect(hostOf(created.db.publicConnectionUri)).toEqual(created.db.tcpProxyDomain);
 
       const fetched = yield* readService(created.db.serviceId);
       expect(fetched.id).toEqual(created.db.serviceId);
@@ -227,6 +236,13 @@ test.provider(
       expect(vars.MONGOHOST).toEqual("${{RAILWAY_PRIVATE_DOMAIN}}");
       expect(vars.MONGOPORT).toEqual("27017");
 
+      const password = vars.MONGO_INITDB_ROOT_PASSWORD;
+      assert(password !== undefined && password.length > 0);
+      yield* expectSealedRow(stack, "Db", password);
+      // A row written before the URIs were Redacted holds plain strings.
+      yield* writeLegacyRow(stack, "Db", password, ["connectionUri", "publicConnectionUri"]);
+      expect((yield* stack.plan(program)).resources.Db?.action).toEqual("update");
+
       const provider = yield* Provider.findProvider(Railway.Mongo);
       const listed = yield* provider.list();
       const found = listed.find((row) => row.serviceId === created.db.serviceId);
@@ -239,19 +255,20 @@ test.provider(
 
       const nextName = created.db.name.slice(0, -1) + (created.db.name.endsWith("z") ? "y" : "z");
 
-      const updated = yield* stack.deploy(
-        Effect.gen(function* () {
-          const { project, environment } = yield* suitePartition;
-          const db = yield* Railway.mongo("Db", { project, environment, name: nextName });
-          return { project, environment, db };
-        }),
-      );
+      const renamed = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", { project, environment, name: nextName });
+        return { project, environment, db };
+      });
+      const updated = yield* stack.deploy(renamed);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
 
       expect(updated.db.serviceId).toEqual(created.db.serviceId);
       expect(updated.db.name).toEqual(nextName);
       expect(updated.db.projectId).toEqual(created.db.projectId);
       expect(updated.db.volumeId).toEqual(created.db.volumeId);
-      expect(updated.db.connectionUri.includes(`${nextName}.railway.internal`)).toEqual(true);
+      expect(hostOf(updated.db.connectionUri)).toEqual(`${nextName}.railway.internal`);
 
       const fetchedUpdate = yield* readService(updated.db.serviceId);
       expect(fetchedUpdate.id).toEqual(updated.db.serviceId);
@@ -259,6 +276,31 @@ test.provider(
 
       const pongUpdate = yield* ping(updated.db.publicConnectionUri);
       expect(pongUpdate.ok).toEqual(1);
+
+      // Without its row, the next deploy adopts the database by name.
+      yield* forgetRow(stack, "Db");
+      const adopted = yield* stack.deploy(renamed);
+      expect(adopted.db.serviceId).toEqual(created.db.serviceId);
+      expect(adopted.db.volumeId).toEqual(created.db.volumeId);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(renamed)).resources.Db?.action).toEqual("noop");
+
+      // Without public networking the public URI is empty, still Redacted.
+      const internal = Effect.gen(function* () {
+        const { project, environment } = yield* suitePartition;
+        const db = yield* Railway.mongo("Db", {
+          project,
+          environment,
+          name: nextName,
+          public: false,
+        });
+        return { project, environment, db };
+      });
+      const closed = yield* stack.deploy(internal);
+      expect(closed.db.serviceId).toEqual(created.db.serviceId);
+      expect(Redacted.value(closed.db.publicConnectionUri).length).toEqual(0);
+      yield* expectSealedRow(stack, "Db", password);
+      expect((yield* stack.plan(internal)).resources.Db?.action).toEqual("noop");
 
       yield* stack.destroy();
 
@@ -277,7 +319,74 @@ test.provider(
       "provider:railway:variable",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 300_000,
+  },
+);
+
+test.provider(
+  "adopts a mongo created outside the stack only when told to",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+
+      const { environment } = yield* stack.deploy(suitePartition);
+      const foreign = yield* createForeignDatabase({
+        projectId: environment.projectId,
+        environmentId: environment.environmentId,
+        image: Railway.DEFAULT_MONGO_IMAGE,
+        mountPath: Railway.MONGO_MOUNT_PATH,
+        variables: {
+          MONGO_INITDB_ROOT_USERNAME: "mongo",
+          MONGO_INITDB_ROOT_PASSWORD: crypto.randomUUID().replaceAll("-", ""),
+        },
+      });
+      const { name } = foreign;
+      const { MONGO_INITDB_ROOT_PASSWORD: password } = yield* readServiceVariables(
+        environment.projectId,
+        environment.environmentId,
+        foreign.serviceId,
+      );
+      assert(password !== undefined && password.length > 0);
+
+      const program = (allowAdoption: boolean) =>
+        Effect.gen(function* () {
+          const { project, environment } = yield* suitePartition;
+          return yield* Railway.mongo("Foreign", { project, environment, name }).pipe(
+            adopt(allowAdoption),
+          );
+        });
+      const denied = yield* Effect.result(stack.deploy(program(false)));
+      expect(Result.isFailure(denied)).toBe(true);
+      if (Result.isFailure(denied)) {
+        expect(denied.failure).toBeInstanceOf(OwnedBySomeoneElse);
+      }
+
+      const adopted = yield* stack.deploy(program(true));
+      expect(adopted.serviceId).toEqual(foreign.serviceId);
+      expect(adopted.volumeId).toEqual(foreign.volumeId);
+      expect(hostOf(adopted.connectionUri)).toEqual(`${name}.railway.internal`);
+      const { MONGO_INITDB_ROOT_PASSWORD: kept } = yield* readServiceVariables(
+        adopted.projectId,
+        adopted.environmentId,
+        adopted.serviceId,
+      );
+      expect(kept === password).toBe(true);
+      yield* expectSealedRow(stack, "Foreign", password);
+      expect((yield* stack.plan(program(true))).resources.Foreign?.action).toEqual("noop");
+
+      yield* stack.destroy();
+      expect(yield* waitUntilServiceGone(foreign.serviceId)).toEqual("gone");
+      expect(yield* waitUntilVolumeGone(adopted.volumeInstanceId)).toEqual("gone");
+    }).pipe(logLevel),
+  {
+    tags: [
+      "provider:railway",
+      "provider:railway:mongo",
+      "provider:railway:project",
+      "provider:railway:projectenvironment",
+      "live",
+    ],
+    timeout: 300_000,
   },
 );
 

@@ -151,8 +151,9 @@ export interface MemoryBlobStore extends BlobStoreShape {
   readonly gets: Array<{ key: string; offset?: number; length?: number }>;
 }
 
-export const makeMemoryBlobStore = (): MemoryBlobStore => {
+export const makeMemoryBlobStore = (now: () => number = Date.now): MemoryBlobStore => {
   const objects = new Map<string, Uint8Array>();
+  const uploaded = new Map<string, number>();
   const uploads = new Map<string, Map<number, Uint8Array>>();
   const putPart = (uploadId: string, partNumber: number, part: Uint8Array) =>
     Effect.suspend(() => {
@@ -183,8 +184,9 @@ export const makeMemoryBlobStore = (): MemoryBlobStore => {
           whole.subarray(range.offset, Math.min(range.offset + range.length, whole.length)),
         );
       }),
-    put: (key, data) =>
+    put: (key, data, options) =>
       Effect.gen(function* () {
+        uploaded.set(key, now());
         if (data instanceof Uint8Array) {
           objects.set(key, Uint8Array.from(data));
           return;
@@ -193,6 +195,9 @@ export const makeMemoryBlobStore = (): MemoryBlobStore => {
           yield* Stream.runCollect(data as Stream.Stream<Uint8Array, BlobStoreError>),
         );
         const total = parts.reduce((n, p) => n + p.length, 0);
+        if (options?.contentLength !== undefined && options.contentLength !== total) {
+          return yield* new BlobStoreError({ reason: `put ${key}: length mismatch` });
+        }
         const out = new Uint8Array(total);
         let at = 0;
         for (const p of parts) {
@@ -204,7 +209,7 @@ export const makeMemoryBlobStore = (): MemoryBlobStore => {
     head: (key) =>
       Effect.sync((): BlobMeta | null => {
         const o = objects.get(key);
-        return o === undefined ? null : { key, size: o.length };
+        return o === undefined ? null : { key, size: o.length, uploaded: uploaded.get(key) };
       }),
     multipart: (key) =>
       Effect.sync(() => {
@@ -244,6 +249,7 @@ export const makeMemoryBlobStore = (): MemoryBlobStore => {
                 at += p!.length;
               }
               objects.set(key, out);
+              uploaded.set(key, now());
               uploads.delete(uploadId);
               return Effect.void;
             }),
@@ -257,13 +263,14 @@ export const makeMemoryBlobStore = (): MemoryBlobStore => {
       Effect.sync(() => {
         for (const key of typeof keys === "string" ? [keys] : keys) {
           objects.delete(key);
+          uploaded.delete(key);
         }
       }),
     list: (prefix) =>
       Stream.fromIterable(
         Array.from(objects.entries())
           .filter(([k]) => k.startsWith(prefix ?? ""))
-          .map(([key, o]): BlobMeta => ({ key, size: o.length })),
+          .map(([key, o]): BlobMeta => ({ key, size: o.length, uploaded: uploaded.get(key) })),
       ),
   } as MemoryBlobStore;
 };
