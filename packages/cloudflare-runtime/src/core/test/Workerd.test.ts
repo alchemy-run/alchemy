@@ -2,6 +2,7 @@ import * as NodeNet from "node:net";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, layer } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +16,12 @@ import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import type { Config } from "../workerd/Config.ts";
 import { bin as workerdBin } from "../workerd/internal/workerd.ts";
 import * as Workerd from "../workerd/Workerd.ts";
+
+/** Run `effect` with `env` as its configuration, as Workerd reads its settings through `Config`. */
+const withEnv =
+  (env: Record<string, string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown(env));
 
 const services = Layer.provide(Workerd.WorkerdLive, NodeServices.layer);
 
@@ -524,8 +531,9 @@ layer(services)("v8Flags", (it) => {
     `passes the flags in ${Workerd.V8_FLAGS_ENV} to workerd`,
     () =>
       Effect.gen(function* () {
-        vi.stubEnv(Workerd.V8_FLAGS_ENV, "--expose-gc");
-        expect(yield* serveGcProbe()).toBe("function");
+        expect(yield* serveGcProbe().pipe(withEnv({ [Workerd.V8_FLAGS_ENV]: "--expose-gc" }))).toBe(
+          "function",
+        );
       }),
     { timeout: 30_000 },
   );
@@ -538,8 +546,11 @@ layer(services)("v8Flags", (it) => {
       `prefers config flag ${configFlag} over environment flag ${envFlag}`,
       () =>
         Effect.gen(function* () {
-          vi.stubEnv(Workerd.V8_FLAGS_ENV, envFlag);
-          expect(yield* serveGcProbe({ v8Flags: [configFlag] })).toBe(expected);
+          expect(
+            yield* serveGcProbe({ v8Flags: [configFlag] }).pipe(
+              withEnv({ [Workerd.V8_FLAGS_ENV]: envFlag }),
+            ),
+          ).toBe(expected);
         }),
       { timeout: 30_000 },
     );
@@ -583,13 +594,9 @@ layer(services)("bin and env", (it) => {
           `#!/bin/sh\nprintf env > ${JSON.stringify(marker)}\nexec ${JSON.stringify(workerdBin)} "$@"\n`,
         );
         yield* fs.chmod(bin, 0o755);
-        vi.stubEnv(Workerd.PATH_ENV, bin);
-        yield* serveGcProbe();
+        yield* serveGcProbe().pipe(withEnv({ [Workerd.PATH_ENV]: bin }));
         expect(yield* fs.readFileString(marker)).toBe("env");
-      }).pipe(
-        Effect.provide(NodeServices.layer),
-        Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
-      ),
+      }).pipe(Effect.provide(NodeServices.layer)),
     { timeout: 30_000 },
   );
 });
