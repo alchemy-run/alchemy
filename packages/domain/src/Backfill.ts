@@ -443,7 +443,10 @@ const childFor = (path: string, ref: SourceRef) =>
 const parentOf = (path: string) => (path.endsWith(":") ? "" : path.slice(0, -1));
 const refKey = (ref: SourceRef) => `${enc(ref.source)}:${enc(ref.id)}`;
 
-/** A buffered delivery's place in a key's merge: timestamp, then stream, then seq. */
+/**
+ * A buffered delivery's place in a key's merge: timestamp, then stream, then
+ * seq. One source's rows are taken in seq order (see `bySourceKey`).
+ */
 export const orderKey = (target: string, delivery: Delivery) =>
   `bf:b:${enc(target)}:${pad(delivery.envelope.at, 15)}:${enc(delivery.source)}:${pad(delivery.seq, 12)}`;
 
@@ -1083,6 +1086,13 @@ export const makeConsumer = (
   const bufferPrefix = (target: string) => `bf:b:${T(target)}:`;
   /** A buffered delivery held, not counted: see `buffer`. */
   const heldKey = (row: string) => `bf:h:${row.slice("bf:b:".length)}`;
+  /**
+   * The buffer's rows of one source, by seq (each holds its row in the buffer):
+   * the merge takes one source's rows in seq order, whatever their times.
+   */
+  const bySourcePrefix = (target: string, stream: string) => `bf:s:${T(target)}:${enc(stream)}:`;
+  const bySourceKey = (target: string, delivery: Delivery) =>
+    `${bySourcePrefix(target, delivery.source)}${pad(delivery.seq, 12)}`;
   const jobId = (target: string) => `bf-merge:${target}`;
   /** Keyed by its source: it has read its source's log to the end (its history is here). */
   const caughtKey = (target: string) => `bf:caught:${T(target)}`;
@@ -1155,7 +1165,7 @@ export const makeConsumer = (
           }
           continue;
         }
-        yield* storage.put({ [key]: delivery });
+        yield* storage.put({ [key]: delivery, [bySourceKey(target, delivery)]: key });
         if (live && feed.ref !== null && !feed.live) {
           // Live from a source this key is still reading: the source went live before
           // the key had the rows before this one (the answer that said so was lost). Held,
@@ -1289,27 +1299,53 @@ export const makeConsumer = (
           limit: limits.apply,
         });
         const feeds = new Map<string, Feed>();
-        const applied: Array<Delivery> = [];
+        /** Rows applied here; they and their index rows go in one delete, with the feeds. */
+        const applied = new Set<string>();
+        const gone: Array<string> = [];
+        /** Each source's last index row taken here: a source's rows are taken in seq order. */
+        const past = new Map<string, string>();
+        /** Apply one buffered row: `true` if its feed now starves the merge. */
+        const take = (row: string, delivery: Delivery) =>
+          Effect.gen(function* () {
+            const feed =
+              feeds.get(delivery.source) ??
+              (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
+            // A held delivery wasn't counted (see `buffer`).
+            const held = (yield* storage.get(heldKey(row))) !== undefined;
+            if (held) yield* storage.delete([heldKey(row)]);
+            const next = held ? feed : { ...feed, buffered: feed.buffered - 1 };
+            feeds.set(delivery.source, next);
+            yield* host.apply([delivery]);
+            const index = bySourceKey(target, delivery);
+            applied.add(row);
+            gone.push(row, index);
+            past.set(delivery.source, index);
+            return starves(next);
+          });
         let starved = false;
-        for (const [, delivery] of page) {
-          const feed =
-            feeds.get(delivery.source) ??
-            (yield* storage.get<Feed>(feedKey(target, delivery.source)))!;
-          // A held delivery wasn't counted (see `buffer`).
-          const row = orderKey(target, delivery);
-          const held = (yield* storage.get(heldKey(row))) !== undefined;
-          if (held) yield* storage.delete([heldKey(row)]);
-          const next = held ? feed : { ...feed, buffered: feed.buffered - 1 };
-          feeds.set(delivery.source, next);
-          yield* host.apply([delivery]);
-          applied.push(delivery);
-          if (starves(next)) {
+        for (const [row, delivery] of page) {
+          if (applied.has(row)) continue;
+          // An earlier row of its source goes first, even with a later time: a key
+          // takes a source's seq at or below the last it applied as a repeat.
+          while (!starved) {
+            const after = past.get(delivery.source);
+            const [first] = yield* storage.list<string>({
+              prefix: bySourcePrefix(target, delivery.source),
+              limit: 1,
+              ...(after === undefined ? {} : { startAfter: after }),
+            });
+            if (first === undefined || first[1] === row) break;
+            const earlier = yield* storage.get<Delivery>(first[1]);
+            if (earlier === undefined || earlier.seq >= delivery.seq) break;
+            starved = yield* take(first[1], earlier);
+          }
+          if (starved || (yield* take(row, delivery))) {
             starved = true;
             break;
           }
         }
-        if (applied.length > 0) {
-          yield* storage.delete(page.slice(0, applied.length).map(([row]) => row));
+        if (gone.length > 0) {
+          yield* storage.delete(gone);
           for (const [stream, feed] of feeds) yield* putFeed(target, stream, feed);
         }
         if (starved) return "starved" as const;
@@ -1318,7 +1354,12 @@ export const makeConsumer = (
         if ((yield* storage.list({ prefix: pullingPrefix(target), limit: 1 })).length > 0)
           return "starved" as const;
         // Ready, every feed live and the buffer empty: done, atomically with the last apply.
-        for (const prefix of [feedsPrefix(target), starvedPrefix(target), pullingPrefix(target)]) {
+        for (const prefix of [
+          feedsPrefix(target),
+          starvedPrefix(target),
+          pullingPrefix(target),
+          `bf:s:${T(target)}:`,
+        ]) {
           while (true) {
             const rows = yield* storage.list({ prefix, limit: 128 });
             if (rows.length === 0) break;
