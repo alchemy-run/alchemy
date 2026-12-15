@@ -10,6 +10,8 @@ import {
   describeModules,
 } from "@alchemy.run/convex/internal/layers/modules";
 import { expect, layer } from "@alchemy.run/test";
+import * as Test from "@alchemy.run/test/Alchemy";
+import * as Output from "alchemy/Output";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -87,6 +89,45 @@ const APP: App = {
 const specOf = (app: App) => describeModules({ functions: [], ...app });
 
 const backend = { url: "http://127.0.0.1:3210", adminKey: Redacted.make("not-a-key") };
+
+const { test } = Test.make({ providers: Convex.providers() });
+
+test.provider(
+  "planning resolves schema flags and whole or nested auth Effects without losing Outputs",
+  (stack) =>
+    Effect.gen(function* () {
+      const provider = { domain: "https://example.org", applicationID: "convex" };
+      const auth = { providers: [provider] };
+      const flags = {
+        allowUnstagingSchema: Effect.succeed(false),
+        skipLargeIndexesCheck: Effect.succeed(false),
+      };
+      const plan = yield* stack.plan(
+        Effect.gen(function* () {
+          yield* Convex.Functions("Folder", { backend, rootDir: ".", ...flags });
+          yield* Convex.Functions("Whole", { backend, auth: Effect.succeed(auth), ...flags });
+          yield* Convex.Functions("Nested", {
+            backend,
+            auth: {
+              providers: [
+                {
+                  domain: Effect.succeed(provider.domain),
+                  applicationID: Output.literal(provider.applicationID),
+                },
+              ],
+            },
+          });
+        }),
+      );
+      const resolved = { allowUnstagingSchema: false, skipLargeIndexesCheck: false };
+      expect(plan.resources).toMatchObject({
+        Folder: { props: resolved },
+        Whole: { props: { ...resolved, app: { auth } } },
+        Nested: { props: { app: { auth } } },
+      });
+    }),
+  local,
+);
 
 type Refusal = { readonly _tag: string; readonly message: string };
 

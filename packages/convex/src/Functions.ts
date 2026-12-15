@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import * as deployment from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
 import * as Artifacts from "alchemy/Artifacts";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
@@ -15,14 +14,15 @@ import {
   sanitizeKey,
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
-import { yieldDeclared } from "alchemy/Util/effect";
+import { isPlainData, unwrapRedacted } from "alchemy/Util/data";
+import { isEffectOf } from "alchemy/Util/effect";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { initialCwd } from "alchemy/Util/Node";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import type { AuthConfig } from "convex/server";
 import { isArray } from "effect/Array";
 import * as Clock from "effect/Clock";
-import type { ConfigError } from "effect/Config";
+import { type ConfigError, isConfig } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -48,8 +48,10 @@ import {
   type EnvChange,
   envHash,
   planEnvSync,
+  readEnv,
   removedEnvNames,
   resolveEnv,
+  writeEnv,
 } from "./internal/env.ts";
 import {
   type AppSpec,
@@ -176,6 +178,8 @@ export interface FunctionsAttributes {
 }
 
 interface FunctionsState extends FunctionsAttributes {
+  /** Per-name checks survive deferred cleanup and destroy after an interrupted update. */
+  envHashes?: Record<string, string>;
   /** The last successful declaration's mounts, null for a folder, absent in older state. */
   componentNames?: string[] | null;
 }
@@ -334,6 +338,8 @@ type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
  * match the new schema, leaves the earlier code running and puts the variables back.
  * On `ConcurrentPush`, another writer may have changed the variables.
  * Alchemy leaves them in place. Check them before deploying again.
+ * If the push succeeds but Convex refuses to remove a variable, the deploy
+ * succeeds with a warning. Alchemy retries cleanup on the next deploy.
  * If that last request gets no clear answer, the deploy fails with
  * `PushOutcomeUnknown`: the new code may be live, so the variables stay as
  * they are. Deploy again.
@@ -527,17 +533,32 @@ export const Functions = Object.assign(
         const prepared = yield* props.rootDir === undefined
           ? fromFunctions(id, props)
           : fromFolder(id, props);
-        const { env } = prepared;
-        if (!env || Output.isOutput(env)) return prepared;
-        if (Effect.isEffect(env)) return { ...prepared, env: yield* yieldDeclared(env) };
         return {
           ...prepared,
-          env: yield* Effect.all(Record.map(env, (value) => yieldDeclared(value))),
+          env: yield* resolveInput<PushOptions["env"]>(prepared.env),
+          skipLargeIndexesCheck: yield* resolveInput<boolean | undefined>(
+            prepared.skipLargeIndexesCheck,
+          ),
+          allowUnstagingSchema: yield* resolveInput<boolean | undefined>(
+            prepared.allowUnstagingSchema,
+          ),
         };
       }),
     ),
   FunctionsResource,
 ) as FunctionsClass;
+
+// Input<T> permits Effects at any depth. The engine resolves Outputs and
+// Config during planning, but declaration Effects belong to the stack.
+function resolveInput<T>(value: Input<T>): Effect.Effect<Input<T>>;
+function resolveInput(value: unknown): Effect.Effect<unknown> {
+  if (Output.isOutput(value) || isConfig(value)) return Effect.succeed(value);
+  if (isEffectOf(value)) return value;
+  if (!isPlainData(value)) return Effect.succeed(value);
+  return Array.isArray(value)
+    ? Effect.forEach(value, (item) => resolveInput(item))
+    : Effect.all(Record.map(value, (item) => resolveInput(item)));
+}
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
@@ -678,7 +699,7 @@ const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>)
       ...rest,
       boundEnv,
       // The values of `auth` can be outputs: they are resolved with the props.
-      app: auth === undefined ? app : { ...app, auth },
+      app: auth === undefined ? app : { ...app, auth: yield* resolveInput<AuthConfig>(auth) },
     };
   }).pipe(Effect.orDie);
 
@@ -845,6 +866,37 @@ const inheritedOf = Effect.fn(function* (deploymentName: string) {
   return Object.fromEntries(items.map((item) => [item.name, item.value]));
 });
 
+// After an interrupted update, destroy can receive the attempted props.
+// Keep the hashes with the last successful output. Only older state needs olds.
+const managedHashes = (output: FunctionsState, olds: ProviderProps | undefined) =>
+  output.envHashes ??
+  Record.map(unwrapRedacted({ ...olds?.env, ...olds?.boundEnv }), (value, name) =>
+    envHash({ [name]: value }, Redacted.value(output.salt)),
+  );
+
+const checkedRemovals = Effect.fn(function* (
+  changes: ReadonlyArray<EnvChange>,
+  current: Record<string, string | undefined>,
+  expected: Record<string, string>,
+  salt: Redacted.Redacted<string>,
+  onDestroy?: (message: string) => Effect.Effect<void>,
+) {
+  const safe: EnvChange[] = [];
+  for (const change of changes) {
+    const { name } = change;
+    const value = current[name];
+    if (value === undefined) continue;
+    if (envHash({ [name]: value }, Redacted.value(salt)) !== expected[name]) {
+      const message = `Environment variable ${name} changed outside this deployment. Left it in place.`;
+      if (!onDestroy) return yield* new ConcurrentPush({ message });
+      yield* onDestroy(message);
+      continue;
+    }
+    safe.push(change);
+  }
+  return safe;
+});
+
 export const FunctionsProvider = () =>
   Provider.effect(
     FunctionsResource,
@@ -938,7 +990,7 @@ export const FunctionsProvider = () =>
         read: Effect.fn(function* ({ output }) {
           return output;
         }),
-        reconcile: Effect.fn(function* ({ fqn, news, output, session, bindings }) {
+        reconcile: Effect.fn(function* ({ fqn, news, olds, output, session, bindings }) {
           const salt =
             output?.salt ??
             Redacted.make(yield* Effect.sync(() => randomBytes(32).toString("hex")));
@@ -951,27 +1003,51 @@ export const FunctionsProvider = () =>
           );
 
           const url = originOf(urlOf(news));
-          const managed = output?.url === url ? output.envNames : [];
+          const previous: FunctionsState | undefined = output?.url === url ? output : undefined;
+          const managed = previous?.envNames ?? [];
           let after: ReadonlyArray<EnvChange> = [];
-          const remove = (target: PushTarget) =>
-            Effect.gen(function* () {
-              yield* session.note(`Removing ${after.length} environment variables...`);
-              yield* deployment
-                .updateEnvironmentVariables({ changes: [...after] })
-                .pipe(Effect.provide(fromDeployment(target)));
-            });
+          const expected = previous ? managedHashes(previous, olds) : {};
+          const envHashes = Record.map(desired, (value, name) =>
+            envHash({ [name]: value }, Redacted.value(salt)),
+          );
+          const remove = Effect.fn(function* (target: PushTarget) {
+            const on = Effect.provide(fromDeployment(target));
+            const current = yield* on(readEnv());
+            after = yield* checkedRemovals(after, current, expected, salt);
+            if (!after.length) return;
+            yield* session.note(`Removing ${after.length} environment variables...`);
+            yield* on(writeEnv(after));
+          });
+          // Once the code is live, record both new names and outstanding
+          // removals. Their presence in envNames makes diff retry cleanup.
+          const cleanup = <R>(effect: Effect.Effect<void, Provider.ProviderError, R>) =>
+            effect.pipe(
+              Effect.catch((error) => {
+                if (error._tag === "ConcurrentPush") {
+                  return Effect.andThen(
+                    Effect.logWarning(
+                      "Convex accepted the push before cleanup detected another writer. Check the live variables before retrying.",
+                    ),
+                    Effect.fail(error),
+                  );
+                }
+                for (const { name } of after) envHashes[name] = expected[name]!;
+                return Effect.logWarning(
+                  `Convex accepted the push. Cleanup of ${after.map(({ name }) => name).join(", ")} is pending (${error._tag}). Alchemy will retry removal on the next deploy.`,
+                );
+              }),
+            );
           const send = (first: boolean, request: PushRequest) =>
             withTarget(news, (target) =>
               Effect.gen(function* () {
                 const on = Effect.provide(fromDeployment(target));
-                const write = (changes: ReadonlyArray<EnvChange>) =>
-                  on(deployment.updateEnvironmentVariables({ changes: [...changes] }));
+                const write = (changes: ReadonlyArray<EnvChange>) => on(writeEnv(changes));
 
                 // Observe the deployment, never `output`: someone may have changed a value.
-                const { environmentVariables: observed } = yield* on(
-                  deployment.listEnvironmentVariables({}),
-                );
+                const observed = yield* on(readEnv());
                 let plan = planEnvSync(observed, desired, managed);
+                if (first) after = plan.after;
+                if (after.length) yield* checkedRemovals(after, observed, expected, salt);
                 if (!first && plan.before.length > 0) {
                   return yield* new ConcurrentPush({
                     message: "Environment variables changed between pushes. Deploy again.",
@@ -993,7 +1069,6 @@ export const FunctionsProvider = () =>
                   });
                 }
 
-                if (first) after = plan.after;
                 if (first && plan.before.length > 0) {
                   yield* session.note(`Setting ${plan.before.length} environment variables...`);
                   yield* write(plan.before);
@@ -1003,15 +1078,15 @@ export const FunctionsProvider = () =>
                   request,
                   target,
                   secrets: collectRedactedSecrets(Redacted.make([observed, desired])),
-                  skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
-                  allowUnstagingSchema: news.allowUnstagingSchema ?? false,
+                  skipLargeIndexesCheck: news.skipLargeIndexesCheck === true,
+                  allowUnstagingSchema: news.allowUnstagingSchema === true,
                   // Keep the deployment in step with state: the push error is
                   // the one to report, so a failed undo is only logged.
                   undo:
                     !first || plan.restore.length === 0
                       ? Effect.void
-                      : on(deployment.listEnvironmentVariables({})).pipe(
-                          Effect.flatMap(({ environmentVariables: current }) => {
+                      : on(readEnv()).pipe(
+                          Effect.flatMap((current) => {
                             // Convex has no compare-and-swap. Never restore a value
                             // that another writer has already changed or deleted.
                             const safe = plan.restore.filter(
@@ -1021,12 +1096,12 @@ export const FunctionsProvider = () =>
                           }),
                           Effect.catch((error) =>
                             Effect.logWarning(
-                              `Could not put the environment variables of ${target.url} back after the failed push (${error.message}). Deploy again.`,
+                              `Could not put the environment variables of ${target.url} back after the failed push (${error._tag}). Deploy again.`,
                             ),
                           ),
                         ),
                 });
-                if (!strategy && after.length) yield* remove(target);
+                if (!strategy && after.length) yield* cleanup(remove(target));
               }),
             );
 
@@ -1043,12 +1118,13 @@ export const FunctionsProvider = () =>
               Effect.scoped,
             );
             // Intermediate code can still need these names. Wait for the entire strategy.
-            if (after.length) yield* withTarget(news, remove);
+            if (after.length) yield* cleanup(withTarget(news, remove));
           } else yield* commit(true);
 
           return {
             url,
-            envNames: Object.keys(desired).toSorted(),
+            envNames: Object.keys(envHashes).toSorted(),
+            envHashes,
             componentNames: componentNames(news.app),
             hash: hash(deployed),
             salt,
@@ -1059,7 +1135,16 @@ export const FunctionsProvider = () =>
         delete: Effect.fn(function* ({ olds, output, session }) {
           const changes = output.envNames.map((name) => ({ name, value: null }));
           if (changes.length === 0) return;
-          const update = deployment.updateEnvironmentVariables({ changes });
+          const update = Effect.gen(function* () {
+            const safe = yield* checkedRemovals(
+              changes,
+              yield* readEnv(),
+              managedHashes(output, olds),
+              output.salt,
+              (message) => session.note(message),
+            );
+            if (safe.length) yield* writeEnv(safe);
+          });
           yield* (
             olds.backend !== undefined
               ? update.pipe(

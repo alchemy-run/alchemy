@@ -1,12 +1,16 @@
 import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { resolveConvexPackage } from "@alchemy.run/convex/internal/bundle/toolchain";
+import { pushCode } from "@alchemy.run/convex/internal/push";
 import provider from "@alchemy.run/convex/package.json" with { type: "json" };
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import cli from "convex/package.json" with { type: "json" };
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpResponse from "effect/http/HttpClientResponse";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { ADMIN_KEY, requestFromCli } from "./requestFromCli.ts";
 import { addExternalPackage, PUSH_REQUEST_FIXTURE_DIR, scratchApp } from "./support.ts";
 
@@ -29,6 +33,45 @@ const build = Effect.fn(function* (appDir: string) {
 });
 
 layer(PlatformServices)("convex push request", (it) => {
+  it.effect(
+    "a malformed schema evaluation stops before startPush and undoes variable writes",
+    () =>
+      Effect.gen(function* () {
+        const request = yield* buildPushRequest({ spec: { modules: [], auth: { providers: [] } } });
+        const prediction = (index: object) => ({
+          componentSchemaEvaluations: {
+            "": { definitionPath: "", schemaValidation: true, tables: [], indexes: [index] },
+          },
+          newComponentDefinitions: [],
+        });
+        for (const body of [
+          {},
+          prediction({ name: "messages.by_user", change: "dropped", needsBackfill: false }),
+          prediction({ name: "messages.by_user", change: "added", numDocs: 200000 }),
+        ]) {
+          const calls: string[] = [];
+          const client = HttpClient.make((req, url) =>
+            Effect.sync(() => {
+              calls.push(url.pathname);
+              return HttpResponse.fromWeb(req, Response.json(body));
+            }),
+          );
+          const failure = yield* pushCode({
+            request,
+            target: { url: "http://localhost:3210", token: Redacted.make(ADMIN_KEY) },
+            skipLargeIndexesCheck: false,
+            allowUnstagingSchema: false,
+            secrets: [],
+            undo: Effect.sync(() => {
+              calls.push("undo");
+            }),
+          }).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
+          expect(failure).toMatchObject({ _tag: "CodePushFailed", step: "evaluateSchema" });
+          expect(calls).toEqual(["/api/deploy2/evaluate_schema", "undo"]);
+        }
+      }),
+    unit,
+  );
   it.effect(
     "the production build reproduces the CLI file byte for byte",
     () =>

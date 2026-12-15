@@ -10,7 +10,7 @@ import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
 import type { PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
-import { checkSchema } from "./schemaChecks.ts";
+import { checkSchema, hasValidIndexes } from "./schemaChecks.ts";
 
 /** Where the push goes, and the key it is sent with. */
 export interface PushTarget {
@@ -37,7 +37,7 @@ export class SchemaValidationFailed extends Data.TaggedError("SchemaValidationFa
   readonly componentPath: string;
 }> {}
 
-/** Another push or a change of a variable ran at the same time. Nothing was committed. */
+/** Another writer changed the deployment. During cleanup the new code is already live. */
 export class ConcurrentPush extends Data.TaggedError("ConcurrentPush")<{
   readonly message: string;
 }> {}
@@ -142,9 +142,16 @@ export const pushCode = <R>(input: {
     const body = pushBody(adminKey, input.request);
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       const evaluation = yield* Push.evaluateSchema(body).pipe(
+        Effect.provide(ResponseValidation.additionalProperties),
         onTarget,
         Effect.mapError(failed("evaluateSchema")),
       );
+      if (!input.skipLargeIndexesCheck && !hasValidIndexes(evaluation)) {
+        return yield* failed("evaluateSchema")({
+          _tag: "InvalidIndexPrediction",
+          message: "Convex returned incomplete or invalid index predictions.",
+        });
+      }
       yield* checkSchema(evaluation, {
         url,
         skipLargeIndexesCheck: input.skipLargeIndexesCheck,
@@ -152,6 +159,7 @@ export const pushCode = <R>(input: {
       });
     }
     const started = yield* Push.startPush(body).pipe(
+      Effect.provide(ResponseValidation.additionalProperties),
       onTarget,
       Effect.mapError(failed("startPush")),
     );

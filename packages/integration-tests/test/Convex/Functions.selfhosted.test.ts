@@ -75,6 +75,7 @@ const app = (
     url?: string;
     allowUnstagingSchema?: boolean;
     skipLargeIndexesCheck?: boolean;
+    strategy?: Convex.PushStrategy;
   },
 ) =>
   Effect.gen(function* () {
@@ -85,7 +86,7 @@ const app = (
       start: true,
     });
     if (functions !== undefined) {
-      yield* Convex.Functions("Functions", {
+      const resource = Convex.Functions("Functions", {
         // Through the container, so the push waits for it and destroy removes
         // the variables before the container goes.
         backend: {
@@ -97,6 +98,9 @@ const app = (
         allowUnstagingSchema: functions.allowUnstagingSchema,
         skipLargeIndexesCheck: functions.skipLargeIndexesCheck,
       }).pipe(adopt(functions.adopting ?? false));
+      yield* functions.strategy
+        ? resource.pipe(Convex.withPushStrategy(functions.strategy))
+        : resource;
     }
   });
 
@@ -274,6 +278,100 @@ test.provider(
       });
       yield* stack.deploy(app("drop", backend, { rootDir }));
       expect(yield* variables(backend)).not.toHaveProperty("AUTH_DOMAIN");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a rejected environment write keeps its error tag without exposing auth diagnostics",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("rejected-env");
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(
+        (yield* Path.Path).join(rootDir, "convex/auth.config.ts"),
+        'if (process.env.MODE && process.env.MODE !== "ok") throw new Error(process.env.MODE); export default { providers: [] };',
+      );
+      yield* startBackend(stack, "reject", backend);
+      const deploy = (value: string) =>
+        stack.deploy(app("reject", backend, { rootDir, env: { MODE: Redacted.make(value) } }));
+      yield* deploy("ok");
+      const error = yield* deploy("synthetic-private-value").pipe(Effect.flip);
+      expect(error).toMatchObject({ _tag: "BadRequest" });
+      expect(String(error) + JSON.stringify(error)).not.toContain("synthetic-private-value");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "cleanup blocked by auth remains in the plan and a revert removes the new variable",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("pending-cleanup");
+      yield* (yield* FileSystem.FileSystem).writeFileString(
+        (yield* Path.Path).join(rootDir, "convex/auth.config.ts"),
+        READS_AUTH_DOMAIN,
+      );
+      yield* startBackend(stack, "cleanup", backend);
+      const original = app("cleanup", backend, {
+        rootDir,
+        env: { AUTH_DOMAIN: "https://example.org" },
+      });
+      const changed = app("cleanup", backend, { rootDir, env: { NEW: "added" } });
+      yield* stack.deploy(original);
+      yield* stack.deploy(changed);
+      expect(yield* variables(backend)).toMatchObject({
+        NEW: "added",
+        AUTH_DOMAIN: "https://example.org",
+      });
+      expect((yield* stack.plan(changed)).resources.Functions).toMatchObject({
+        action: "update",
+        deletes: [{ name: "environment variable AUTH_DOMAIN" }],
+      });
+      yield* stack.deploy(original);
+      expect(yield* variables(backend)).not.toHaveProperty("NEW");
+      expect((yield* stack.plan(original)).resources.Functions).toMatchObject({ action: "noop" });
+      yield* stack.destroy();
+    }),
+  options,
+);
+
+test.provider(
+  "a concurrent edit survives a multi-push removal and its retry",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const rootDir = yield* scratchApp("edited-removal");
+      yield* startBackend(stack, "edited", backend);
+      const deploy = (value: string) =>
+        stack.deploy(app("edited", backend, { rootDir, env: { MODE: value } }));
+      yield* deploy("ours");
+      const strategy: Convex.PushStrategy = {
+        inputKey: () => Effect.succeed("edit"),
+        run: (push) =>
+          Effect.gen(function* () {
+            yield* push;
+            yield* deployments
+              .updateEnvironmentVariables({ changes: [{ name: "MODE", value: "edited" }] })
+              .pipe(Effect.provide(fromDeployment({ url: backend.url, token: backend.adminKey })));
+            yield* push;
+          }),
+      };
+      for (const attempt of [strategy, undefined]) {
+        const failed = yield* stack
+          .deploy(app("edited", backend, { rootDir, strategy: attempt }))
+          .pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "ConcurrentPush" });
+        expect((yield* variables(backend)).MODE).toBe("edited");
+      }
+      yield* deploy("edited");
       yield* stack.destroy();
     }),
   options,

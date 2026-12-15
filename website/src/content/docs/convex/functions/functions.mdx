@@ -124,7 +124,7 @@ export const AppHttp = Convex.http(routes, { main: import.meta.url });
 
 For a direct push, `main` tells Alchemy where to find each exported function or router. In a conventional folder, use `export default Convex.http(routes)` in `convex/http.ts` and `Convex.serve(fn, layer)` for the functions. Omit `import.meta.url` in both files because Convex isolates reject it.
 
-The `auth` option takes Convex's public provider settings, including outputs from other resources. Alchemy stores these settings in state and bundles them with the app. For a provider that reads a deployment environment variable, keep a conventional `convex/auth.config.ts`.
+The `auth` option takes Convex's public provider settings, including outputs from other resources. You can pass an Effect for the whole configuration or for individual fields. Alchemy stores these settings in state and bundles them with the app. For a provider that reads a deployment environment variable, keep a conventional `convex/auth.config.ts`.
 
 ## Local and npm components
 
@@ -204,7 +204,7 @@ The push goes to the URL of the `deployment` or `backend` you pass, and nowhere 
 
 ## Handle a failed push
 
-Convex makes the new code live in one last request. If a build or validation fails, Alchemy checks the variables again. It restores only values that still match what it wrote. Another deployment can change a value between that check and the restore, so run one deployment at a time per target.
+Convex makes the new code live in one last request. If a build or validation fails, Alchemy checks the variables again. It restores only values that still match what it wrote. Convex checks and writes variables in separate requests, so run one deployment at a time per target.
 
 - `BundleFailed`, `GeneratedCodeMissing` and `InvalidConvexProject`: your code didn't bundle.
 - `CodePushFailed`: Convex refused the push. The error shows Convex's answer with the key and your secret variables removed.
@@ -212,6 +212,10 @@ Convex makes the new code live in one last request. If a build or validation fai
 - `ConcurrentPush`: another push or a variable update ran at the same time. Restoring the previous values could overwrite another writer's changes. Alchemy leaves the variables in place. Check them before deploying again.
 
 If the last request gets no clear answer, the deploy fails with `PushOutcomeUnknown`. The new code may be live, so the variables stay as the deploy set them. Deploy again.
+
+**If the push succeeds but cleanup fails**, the deploy succeeds with a warning that lists the outstanding variable names. For example, Convex can refuse to remove `AUTH_DOMAIN` while the new auth config still reads it. Fix the config and deploy again. Alchemy tracks both new and outstanding names, so a revert can also remove variables added by the last push.
+
+Alchemy checks each value again before removal. If someone edited it, the deploy stops with `ConcurrentPush` and leaves it in place. On destroy, Alchemy skips edited values. Errors from variable updates omit the backend's diagnostic because it can contain secrets.
 
 If a push strategy fails after Convex accepts a push, Alchemy warns that the code and variables may already be live. **Retry the same revision with the same variables before reverting or changing them.** Alchemy records which variables it manages when the deployment finishes. Reverting first can leave a new variable on the deployment.
 
@@ -233,7 +237,7 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-If Convex cannot evaluate the schema, Alchemy stops before pushing and reports `CodePushFailed` with `step: "evaluateSchema"`. This also applies to older backends that lack the endpoint. Alchemy skips evaluation only when both `skipLargeIndexesCheck` and `allowUnstagingSchema` are `true`.
+If Convex cannot evaluate the schema or returns incomplete index predictions, Alchemy stops before pushing and reports `CodePushFailed` with `step: "evaluateSchema"`. This also applies to older backends that lack the endpoint. Each flag must resolve to `true` to skip its check. Alchemy skips evaluation only when both flags resolve to `true`.
 
 ## Bind resources from your functions
 

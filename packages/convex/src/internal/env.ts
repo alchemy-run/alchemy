@@ -1,5 +1,8 @@
 import { createHmac } from "node:crypto";
+import * as deployment from "@distilled.cloud/convex/deployment";
+import * as ResponseValidation from "@distilled.cloud/core/response-validation";
 import { unwrapRedacted } from "alchemy/Util/data";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import { InvalidConvexProject } from "./bundle/errors.ts";
@@ -49,6 +52,28 @@ export interface EnvChange {
   readonly name: string;
   readonly value: string | null;
 }
+
+// An auth config can echo any deployment variable in its diagnostic, even
+// during removal or rollback. Keep the SDK tag, never the response or cause.
+const envError =
+  (operation: string) =>
+  <Tag extends string>({ _tag }: { _tag: Tag }) =>
+    new Data.Error({
+      _tag,
+      message: `Convex could not ${operation} environment variables (${_tag}).`,
+    });
+
+export const readEnv = () =>
+  deployment.listEnvironmentVariables({}).pipe(
+    Effect.provide(ResponseValidation.additionalProperties),
+    Effect.mapError(envError("read")),
+    Effect.map(({ environmentVariables }) => environmentVariables),
+  );
+
+export const writeEnv = (changes: ReadonlyArray<EnvChange>) =>
+  deployment
+    .updateEnvironmentVariables({ changes: [...changes] })
+    .pipe(Effect.mapError(envError("update")));
 
 /** Only names managed by this resource can be removed. */
 export const removedEnvNames = (

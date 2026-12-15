@@ -1,4 +1,3 @@
-import * as deployment from "@distilled.cloud/convex/deployment";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -6,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { fromDeployment } from "./Credentials.ts";
 import { GONE, isConvexCloudUrl, onDeployment } from "./internal/deployment.ts";
-import { envChanges, envHash } from "./internal/env.ts";
+import { envChanges, envHash, readEnv, writeEnv } from "./internal/env.ts";
 import type { Providers } from "./Providers.ts";
 
 export interface EnvironmentVariablesProps {
@@ -76,15 +75,13 @@ export const EnvironmentVariablesProvider = () =>
         const desired = plain(news.env);
 
         // Observe the deployment, never `olds`: someone may have changed a value.
-        const { environmentVariables: observed } = yield* deployment
-          .listEnvironmentVariables({})
-          .pipe(on(news.url, news.token));
+        const observed = yield* readEnv().pipe(on(news.url, news.token));
 
         // Sync
         const changes = envChanges(observed, desired, output?.managed ?? []);
         if (changes.length > 0) {
           yield* session.note(`Updating ${changes.length} environment variables...`);
-          yield* deployment.updateEnvironmentVariables({ changes }).pipe(on(news.url, news.token));
+          yield* writeEnv(changes).pipe(on(news.url, news.token));
         }
         const hash = yield* Effect.sync(() => envHash(desired, Redacted.value(news.token)));
         return { managed: Object.keys(desired).toSorted(), hash };
@@ -94,7 +91,7 @@ export const EnvironmentVariablesProvider = () =>
       delete: Effect.fn(function* ({ olds, output, session }) {
         const changes = output.managed.map((name) => ({ name, value: null }));
         if (changes.length === 0) return;
-        const update = deployment.updateEnvironmentVariables({ changes });
+        const update = writeEnv(changes);
         yield* update.pipe(
           on(olds.url, olds.token),
           // The deploy key may have been revoked. On Convex Cloud the team

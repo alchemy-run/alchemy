@@ -4,9 +4,29 @@
 import type * as Push from "@distilled.cloud/convex/unstable/functions";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 /** The table size from which `convex deploy` asks before it drops or builds an index. */
 export const LARGE_TABLE_DOCUMENTS = 100_000;
+
+// Distilled validates the component response but models each index as
+// Schema.Unknown. Check the fields used below before comparing table sizes.
+const validIndexes = Schema.is(
+  Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      change: Schema.Literals(["added", "identical", "enabled", "disabled", "dropped"]),
+      needsBackfill: Schema.Boolean,
+      staged: Schema.optional(Schema.Boolean),
+      numDocs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    }),
+  ),
+);
+
+export const hasValidIndexes = (evaluation: Push.EvaluateSchemaResponse) =>
+  Object.values(evaluation.componentSchemaEvaluations).every((component) =>
+    validIndexes(component?.indexes),
+  );
 
 export interface IndexOnLargeTable {
   /** The component of the index. Empty for the app. */
