@@ -3,7 +3,7 @@ import * as eventgrid from "@distilled.cloud/azure/eventgrid";
 import * as web from "@distilled.cloud/azure/web";
 import { Unowned } from "alchemy/AdoptPolicy";
 import type * as Bundle from "alchemy/Bundle/Bundle";
-import { isResolved } from "alchemy/Diff";
+import { isResolved, stripExportEffects } from "alchemy/Diff";
 import type { InputProps } from "alchemy/Input";
 import * as Namespace from "alchemy/Namespace";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -703,7 +703,8 @@ export const FunctionProvider = () =>
         stables: ["functionAppName", "functionAppId", "resourceGroup", "location", "managedApp"],
         nuke: { dependsOn: ["Azure.Resources.ResourceGroup", "Azure.Web.AppServicePlan"] },
 
-        diff: Effect.fn(function* ({ news, output }) {
+        diff: Effect.fn(function* ({ news: desired, output }) {
+          const news = stripExportEffects(desired);
           if (!isResolved(news) || output === undefined) return undefined;
           const props = news as FunctionProps;
           const managed = props.app === undefined;

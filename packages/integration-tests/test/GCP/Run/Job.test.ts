@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectSourceChangeUpdates } from "../../Utils/SourceChange.ts";
 import { expectFound } from "../lookup.ts";
 import MarkerJobUnmounted from "./fixtures/job-unmounted.ts";
 import MarkerJob, {
@@ -271,4 +272,20 @@ test.provider(
       expect(gone).toEqual("gone");
     }).pipe(logLevel),
   { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 540_000 },
+);
+
+test.provider(
+  "Effect-native Job updates when an imported module changes",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const { created, updated } = yield* expectSourceChangeUpdates(stack, {
+        fixture: new URL("./fixtures/source-change-job", import.meta.url),
+        resource: "SourceChangeJob",
+      });
+      expect(updated.jobId).toBe(created.jobId);
+      expect(updated.codeHash).not.toBe(created.codeHash);
+      yield* stack.destroy();
+    }).pipe(logLevel),
+  { tags: ["provider:gcp", "provider:gcp:run", "live"], timeout: 600_000 },
 );
