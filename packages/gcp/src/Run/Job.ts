@@ -288,14 +288,8 @@ export type Job = Resource<
     reconciling: boolean;
     /** RFC3339 creation timestamp. */
     createTime: string | undefined;
-    /** RFC3339 last-update timestamp. */
-    updateTime: string | undefined;
-    /** Number of executions created for this job. */
-    executionCount: number | undefined;
     /** Terminal condition state (`CONDITION_SUCCEEDED`, …). */
     terminalConditionState: string | undefined;
-    /** Latest created execution name, if any. */
-    latestCreatedExecutionName: string | undefined;
     /** Image of the first container. */
     image: string | undefined;
     /** Retries per task. */
@@ -603,10 +597,7 @@ const toAttrs = (
     generation: job.generation,
     reconciling: job.reconciling === true,
     createTime: job.createTime,
-    updateTime: job.updateTime,
-    executionCount: job.executionCount,
     terminalConditionState: job.terminalCondition?.state,
-    latestCreatedExecutionName: job.latestCreatedExecution?.name,
     image: container?.image,
     maxRetries: task?.maxRetries,
     timeout: task?.timeout,
