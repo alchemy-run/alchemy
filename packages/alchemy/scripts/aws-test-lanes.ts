@@ -319,6 +319,8 @@ process.stderr.write(`AWS ${lane} lane: ${testFiles.length}/${tests.length} file
 
 const child = Bun.spawn(["bun", "alchemy-test", ...testFiles, ...args], {
   cwd: alchemyDir,
+  // oxlint-disable-next-line node/no-process-env -- a tooling script outside Effect; Bun.spawn's default is the environment at startup, not the current one
+  env: process.env,
   stdin: "inherit",
   stdout: "inherit",
   stderr: "inherit",
