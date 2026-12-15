@@ -40,7 +40,7 @@ export const databaseSuite = (engine: "postgres" | "mysql") => {
       const domain = {
         cloud: `cloud.${place.domain}`,
         site: `site.${place.domain}`,
-        hostedZoneId: zone.id,
+        hostedZoneId: zone.hostedZoneId,
       };
       const backend = yield* Convex.Backend("Backend", {
         image: BACKEND_IMAGE,
