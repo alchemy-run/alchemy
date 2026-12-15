@@ -599,10 +599,10 @@ type MiddlewareFn = (
 // RPC constructs the handler and the middleware chain before any middleware
 // runs. Keep each enriched payload in that invocation's scope, never on the
 // caller's object. A nested request starts with its own wire payload.
-const SuppliedPayload = Context.Service<{
-  readonly original: RequestPayload;
-  readonly current: RequestPayload;
-}>("alchemy/Domain/Api/SuppliedPayload");
+class SuppliedPayload extends Context.Service<
+  SuppliedPayload,
+  { readonly original: RequestPayload; readonly current: RequestPayload }
+>()("alchemy/Domain/Api/SuppliedPayload") {}
 
 const withSupplies = (run: MiddlewareFn, service: RpcMiddleware.AnyService): MiddlewareFn => {
   const source = Middleware.suppliedBy(service);

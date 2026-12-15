@@ -87,7 +87,9 @@ export const payload = <
     visible ??= { ...fields };
     for (const [key, schema] of Object.entries(source.fields)) {
       if (!Object.hasOwn(visible, key) || visible[key] !== schema) {
-        throw new DefinitionError({ reason: new InvalidSuppliedField({ name, field: key }) });
+        throw new DefinitionError({
+          reason: new InvalidSuppliedField({ entity: name, field: key }),
+        });
       }
       delete visible[key];
     }

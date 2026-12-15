@@ -732,3 +732,171 @@ describe("Domain View validate on its Layer", { tags: ["unit", "local"] }, () =>
       }).pipe(Effect.scoped),
   );
 });
+
+// ---------------------------------------------------------------- supplied input
+
+/** The tenant a caller signed in to. */
+class Tenant extends Domain.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+const TenantId = Schema.NonEmptyString;
+/**
+ * Signs a caller in to the tenant its `x-tenant` header names, and supplies
+ * it as the input's `tenant`, so no caller chooses which tenant it writes to.
+ */
+class TenantSession extends RpcMiddleware.Service<TenantSession, { provides: Tenant }>()(
+  "Test/TenantSession",
+) {
+  static readonly supplies = Domain.Middleware.supply(
+    { tenant: TenantId },
+    Effect.map(Tenant, (tenant) => ({ tenant })),
+  );
+}
+const TenantSessionLive = Layer.succeed(TenantSession, (effect, { headers }) =>
+  Effect.provideService(
+    effect,
+    Tenant,
+    Option.getOrElse(Headers.get(headers, "x-tenant"), () => ""),
+  ),
+);
+/** The inputs a middleware listed after TenantSession is given. */
+const audited: Array<unknown> = [];
+class TenantAudit extends RpcMiddleware.Service<TenantAudit, { requires: Tenant }>()(
+  "Test/TenantAudit",
+) {}
+const TenantAuditLive = Layer.succeed(TenantAudit, (effect, { payload }) =>
+  Effect.sync(() => audited.push((payload as { input: unknown }).input)).pipe(
+    Effect.andThen(effect),
+  ),
+);
+
+class Counted extends Domain.Event("Counted", { amount: Schema.Number }) {}
+class Count extends Domain.Command("Count", {
+  input: { tenant: TenantId, amount: Schema.Number },
+  middleware: [TenantSession, TenantAudit],
+  events: [Counted],
+  reply: { total: Schema.Number },
+}) {}
+class TenantCounter extends Domain.Aggregate("TenantCounter", {
+  id: Schema.String,
+  state: Schema.Number,
+  initial: 0,
+  commands: [Count],
+  keyOf: (command) => command.tenant,
+  decide: { Count: (_, { amount }) => [new Counted({ amount })] },
+  evolve: { Counted: (total, e) => total + e.amount },
+  reply: { Count: (total) => ({ total }) },
+}) {}
+class WhoAmI extends Domain.Query("WhoAmI", {
+  input: { tenant: TenantId },
+  middleware: [TenantSession, TenantAudit],
+  success: Schema.String,
+}) {}
+class Tenants extends Domain.Model("Tenants", {
+  aggregates: [TenantCounter],
+  queries: [WhoAmI],
+}) {}
+class TenantsApi extends Domain.Api("TenantsApi", { model: Tenants }) {}
+const TenantsWorld = Layer.mergeAll(
+  Tenants.layer(WhoAmI.toLayer(Effect.succeed(({ tenant }) => Effect.succeed(tenant)))),
+  TenantSessionLive,
+  TenantAuditLive,
+).pipe(Layer.provideMerge(InMemory));
+const asTenant = (tenant: string) => ({ headers: { "x-tenant": tenant } });
+
+describe("Domain middleware-supplied input", { tags: ["unit", "local"] }, () => {
+  it.live(
+    "middleware supplies the routing key per call, before later middleware and handlers",
+    () =>
+      Effect.gen(function* () {
+        audited.length = 0;
+        const tenants = yield* TenantsApi.clientInProcess;
+        // @ts-expect-error the client never takes a field its middleware supplies
+        tenants.Count({ tenant: "b", amount: 1 }, asTenant("a"));
+        const [a, b] = yield* Effect.all(
+          [
+            tenants.Count({ amount: 2 }, asTenant("a")),
+            tenants.Count({ amount: 2 }, asTenant("b")),
+          ],
+          { concurrency: 2 },
+        );
+        expect([a.reply.total, b.reply.total]).toEqual([2, 2]);
+        expect(a.stream).toBe("TenantCounter/a");
+        expect((yield* tenants.Count({ amount: 2 }, asTenant("a"))).reply.total).toBe(4);
+        expect(yield* tenants.WhoAmI({}, asTenant("b"))).toBe("b");
+        // TenantAudit, listed after TenantSession, saw the complete input.
+        expect(audited).toContainEqual({ tenant: "a", amount: 2 });
+        expect(audited).toContainEqual({ tenant: "b" });
+        // A direct send, as from a policy, takes the complete command and provides Tenant itself.
+        const counters = yield* TenantCounter;
+        // oxlint-disable-next-line effecttsgo/new-schema-class -- a generic command class
+        const direct = yield* counters
+          .send(new Count({ tenant: "c", amount: 5 }))
+          .pipe(Effect.provideService(Tenant, "c"));
+        expect(direct.reply).toEqual({ total: 5 });
+      }).pipe(Effect.scoped, Effect.provide(TenantsWorld)),
+  );
+
+  it.live("a caller cannot choose a supplied field over HTTP", () =>
+    Effect.gen(function* () {
+      const server = yield* TenantsApi;
+      const handler = HttpEffect.toWebHandler(server.fetch);
+      const post = (tag: string, payload: unknown) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request("http://tenants.test/", {
+              method: "POST",
+              headers: { "content-type": "application/ndjson", "x-tenant": "sam" },
+              body: JSON.stringify({ _tag: "Request", id: "1", tag, headers: [], payload }) + "\n",
+            }),
+          );
+          return (await response.json()) as { exit: { _tag: string; value?: unknown } };
+        });
+      expect((yield* post("Count", { input: { amount: 1 } })).exit).toMatchObject({
+        _tag: "Success",
+        value: { stream: "TenantCounter/sam", reply: { total: 1 } },
+      });
+      expect((yield* post("WhoAmI", { input: {} })).exit).toEqual({
+        _tag: "Success",
+        value: "sam",
+      });
+      // An override inside the input or beside it fails to decode.
+      for (const [tag, payload] of [
+        ["Count", { input: { amount: 1, tenant: "kim" } }],
+        ["Count", { input: { amount: 1 }, tenant: "kim" }],
+        ["WhoAmI", { input: { tenant: "kim" } }],
+        ["WhoAmI", { input: {}, tenant: "kim" }],
+      ] as const) {
+        expect((yield* post(tag, payload)).exit._tag).toBe("Failure");
+      }
+      const counters = yield* TenantCounter;
+      expect(yield* counters.get(TenantCounter.ref("kim"))).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(TenantsWorld)),
+  );
+
+  it.live("a supplied value that does not match its schema fails the call before dispatch", () =>
+    Effect.gen(function* () {
+      const tenants = yield* TenantsApi.clientInProcess;
+      // No header: TenantSession supplies "", which NonEmptyString refuses.
+      const exit = yield* Effect.exit(tenants.Count({ amount: 10 }));
+      expect(Exit.isFailure(exit)).toBe(true);
+      const counters = yield* TenantCounter;
+      expect(yield* counters.get(TenantCounter.ref(""))).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(TenantsWorld)),
+  );
+
+  it("a command must declare each supplied field with the middleware's schema", () => {
+    expect(
+      () =>
+        class Mismatched extends Domain.Command("Mismatched", {
+          input: { tenant: Schema.String },
+          middleware: [TenantSession],
+        }) {},
+    ).toThrow("Mismatched must declare 'tenant' with the same schema");
+    expect(
+      () =>
+        class Missing extends Domain.Command("Missing", {
+          input: { amount: Schema.Number },
+          middleware: [TenantSession],
+        }) {},
+    ).toThrow("Missing must declare 'tenant' with the same schema");
+  });
+});

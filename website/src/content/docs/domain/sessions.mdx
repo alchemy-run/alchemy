@@ -117,6 +117,55 @@ export class SetNickname extends Domain.Command("SetNickname", {
 
 `decide` then checks the actor against the account. See [Aggregate](/domain/aggregate#decide-each-command).
 
+## Supply input from the session
+
+A command routed by who is asking, such as one keyed by the caller's tenant, must not let the caller choose that key. Declare `supplies` on the middleware: it names the fields it fills in and reads them from what the middleware provides.
+
+```typescript
+// packages/domain/src/TenantSession.middleware.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Effect from "effect/Effect";
+import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import { CurrentTenant } from "./CurrentTenant.context.ts";
+import { TenantId } from "./Tenant.id.ts";
+
+export class TenantSession extends RpcMiddleware.Service<
+  TenantSession,
+  { provides: CurrentTenant }
+>()("App/TenantSession") {
+  static readonly supplies = Domain.Middleware.supply(
+    { tenant: TenantId },
+    Effect.map(CurrentTenant, (tenant) => ({ tenant })),
+  );
+}
+```
+
+The command still declares `tenant` in its input, with the same `TenantId` schema, so `keyOf` and `decide` read it like any other field.
+
+```typescript
+// packages/domain/src/Seats/AddSeats.command.ts
+import * as Domain from "@alchemy.run/domain";
+import * as Schema from "effect/Schema";
+import { TenantSession } from "../TenantSession.middleware.ts";
+import { TenantId } from "../Tenant.id.ts";
+
+export class SeatsAdded extends Domain.Event("SeatsAdded", { seats: Schema.Int }) {}
+
+export class AddSeats extends Domain.Command("AddSeats", {
+  middleware: [TenantSession],
+  input: { tenant: TenantId, seats: Schema.Int },
+  events: [SeatsAdded],
+}) {}
+```
+
+The Api's client, CLI and MCP tools leave `tenant` out, and the Api refuses a request that sends one. Middleware listed after `TenantSession` and the aggregate see the complete input; a direct `send` to the aggregate still takes it whole.
+
+```typescript
+const receipt = yield* client.AddSeats({ seats: 3 });
+```
+
+A command or query that lists the middleware but declares the field with another schema, or leaves it out, fails with a `DefinitionError` when it is declared.
+
 ## Sign browsers in with a cookie
 
 `sessionRoute` sets the session cookie. `HttpOnly` keeps it from scripts, and `SameSite=Strict` keeps it off requests from other sites, WebSocket upgrades included. The Worker sends `/api/session` to it.

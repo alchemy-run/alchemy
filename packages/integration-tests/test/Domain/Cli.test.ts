@@ -216,6 +216,52 @@ const asSam = toCli(WalletApi, {
 
 const json = (text: string): unknown => JSON.parse(text);
 
+/** The tenant a bearer token signs in to; supplied as the input's `tenant`. */
+class Tenant extends Domain.RequestContext<Tenant>()("Test/Tenant", Schema.String) {}
+const TenantId = Schema.NonEmptyString;
+class TenantSession extends RpcMiddleware.Service<TenantSession, { provides: Tenant }>()(
+  "Test/TenantSession",
+) {
+  static readonly supplies = Domain.Middleware.supply(
+    { tenant: TenantId },
+    Effect.map(Tenant, (tenant) => ({ tenant })),
+  );
+}
+class Tallied extends Domain.Event("Tallied", { amount: Schema.Int }) {}
+class Count extends Domain.Command("Count", {
+  input: { tenant: TenantId, amount: Schema.Int },
+  middleware: [TenantSession],
+  events: [Tallied],
+  reply: { total: Schema.Int },
+}) {}
+class Tally extends Domain.Aggregate("Tally", {
+  id: Schema.String,
+  state: Schema.Int,
+  initial: 0,
+  commands: [Count],
+  keyOf: (command) => command.tenant,
+  decide: { Count: (_, { amount }) => [new Tallied({ amount })] },
+  evolve: { Tallied: (total, e) => total + e.amount },
+  reply: { Count: (total) => ({ total }) },
+}) {}
+class WhoAmI extends Domain.Query("WhoAmI", {
+  input: { tenant: TenantId },
+  middleware: [TenantSession],
+  success: Schema.String,
+}) {}
+class Tallies extends Domain.Model("Tallies", { aggregates: [Tally], queries: [WhoAmI] }) {}
+class TenantsApi extends Domain.Api("TenantsApi", { model: Tallies }) {}
+const TenantsLive = Layer.mergeAll(
+  Tallies.layer(WhoAmI.toLayer(Effect.succeed(({ tenant }) => Effect.succeed(tenant)))),
+  Layer.succeed(TenantSession, (effect, { headers }) =>
+    Effect.provideService(
+      effect,
+      Tenant,
+      Option.getOrElse(Headers.get(headers, "authorization"), () => "").replace(/^Bearer /, ""),
+    ),
+  ),
+).pipe(Layer.provide(InMemory));
+
 // ---------------------------------------------------------------- tests
 
 describe("Domain toCli", { tags: ["unit", "local"] }, () => {
@@ -609,6 +655,43 @@ describe("Domain toCli", { tags: ["unit", "local"] }, () => {
         expect(subcommands(none.stdout)).toEqual([]);
       }),
     ),
+  );
+
+  it.live("takes no flag for a field its middleware supplies", () =>
+    Effect.gen(function* () {
+      const run = yield* cliOver;
+      const server = yield* TenantsApi;
+      const handler = HttpEffect.toWebHandler(server.fetch as never);
+      const transport = ((input: RequestInfo | URL, init?: RequestInit) =>
+        handler(new Request(input, init))) as typeof globalThis.fetch;
+      const tenants = toCli(TenantsApi, {
+        name: "tenants",
+        expose: ["Count", "WhoAmI"],
+        headers: { authorization: "Bearer sam" },
+      }) as unknown as typeof asSam;
+      const help = yield* run(tenants, ["count", "--help"], transport);
+      expect(help.stdout).toContain("--amount");
+      expect(help.stdout).not.toContain("--tenant");
+      const count = yield* run(tenants, ["count", "--amount", "3"], transport);
+      expect(count.stderr).toBe("");
+      expect(json(count.stdout)).toMatchObject({ reply: { total: 3 }, stream: "Tally/sam" });
+      // A query whose whole input is supplied takes no flags at all.
+      const whoAmI = yield* run(tenants, ["who-am-i"], transport);
+      expect(whoAmI.stderr).toBe("");
+      expect(json(whoAmI.stdout)).toBe("sam");
+      // Neither a flag nor --json chooses the tenant.
+      expect(
+        (yield* run(tenants, ["count", "--amount", "3", "--tenant", "kim"], transport)).code,
+      ).not.toBe(0);
+      const viaJson = yield* run(
+        tenants,
+        ["count", "--json", '{"amount":3,"tenant":"kim"}'],
+        transport,
+      );
+      expect(viaJson.code).not.toBe(0);
+      const tallies = yield* Tally;
+      expect(yield* tallies.get(Tally.ref("kim"))).toBe(0);
+    }).pipe(Effect.provide(Layer.merge(WalletsLive, TenantsLive))),
   );
 
   it("is an Effect CLI command named after the binary", () => {

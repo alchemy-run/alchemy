@@ -194,7 +194,20 @@ A `RequestContext` has a schema, so its value travels with the command to the ag
 
 The middleware's server half asks your auth library who is signed in, such as better-auth's `auth.getSession(headers)`. See [Sign in with better-auth](https://alchemy.run/domain/better-auth) and `examples/cloudflare-domain-better-auth`.
 
-More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
+To route by who is asking without letting the caller choose, the middleware supplies the field; the command declares it with the same schema, and clients omit it:
+
+```ts
+export class TenantSession extends RpcMiddleware.Service<TenantSession, { provides: CurrentTenant }>()(
+  "App/TenantSession",
+) {
+  static readonly supplies = Domain.Middleware.supply(
+    { tenant: TenantId },
+    Effect.map(CurrentTenant, (tenant) => ({ tenant })),
+  );
+}
+```
+
+More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Supply input from the session](https://alchemy.run/domain/sessions#supply-input-from-the-session), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
 
 ## View
 
