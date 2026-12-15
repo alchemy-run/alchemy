@@ -1,7 +1,7 @@
+import { initialCwd } from "alchemy/Util/Node";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { refuseHandWritten } from "../layers/folder.ts";
 import { type AppSpec, glueOf, localDefinitionPath } from "../layers/modules.ts";
 import { directoryEntries } from "./components.ts";
 import { InvalidConvexProject } from "./errors.ts";
@@ -54,18 +54,17 @@ const defaultDefinition: Entry = {
 const special = new Set(["schema", "auth.config", "convex.config"]);
 
 /** Discover files or synthesize virtual entries, then compile one deployment. */
-export const buildPushRequest = Effect.fn(function* (input: {
-  readonly appDir: string;
-  readonly spec?: AppSpec | undefined;
-}) {
+export const buildPushRequest = Effect.fn(function* (
+  input:
+    | { readonly appDir: string; readonly spec?: never }
+    | { readonly spec: AppSpec; readonly appDir?: never },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { spec } = input;
-  const rootDir =
-    spec === undefined
-      ? yield* fs.realPath(path.resolve(input.appDir))
-      : yield* refuseHandWritten(input.appDir);
-  const { version } = yield* resolveConvexPackage(rootDir);
+  // Virtual entries need a working directory for esbuild's output paths only.
+  const rootDir = spec ? initialCwd : yield* fs.realPath(path.resolve(initialCwd, input.appDir));
+  const { version } = yield* resolveConvexPackage(spec ? import.meta.dirname : rootDir);
   const config: ProjectConfig =
     spec === undefined
       ? yield* readProjectConfig(rootDir)
@@ -88,7 +87,14 @@ export const buildPushRequest = Effect.fn(function* (input: {
       pending.set(localDefinitionPath(component.name), component.modules);
   }
   const local = [...pending.keys()];
-  const allowed = yield* findExternalPackages(rootDir, config.externalPackages, spec !== undefined);
+  const allowed = yield* findExternalPackages(
+    spec
+      ? spec.modules
+          .filter((m) => m.node)
+          .flatMap((m) => m.functions.map((fn) => path.dirname(fn.main)))
+      : rootDir,
+    config.externalPackages,
+  );
   const imported = new Set<string>();
 
   // Compiling a definition discovers its direct imports. Each gets its own
@@ -110,6 +116,7 @@ export const buildPushRequest = Effect.fn(function* (input: {
         sourcesContent: false,
         ...(name === "convex.config"
           ? {
+              mounts: isRoot ? spec?.components : undefined,
               component: (file: string) => {
                 const directory = path.dirname(file);
                 const key = path.relative(functionsDir, directory).split(path.sep).join("/");
@@ -178,12 +185,16 @@ export const buildPushRequest = Effect.fn(function* (input: {
   componentDefinitions.sort((a, b) =>
     a.definitionPath < b.definitionPath ? -1 : a.definitionPath > b.definitionPath ? 1 : 0,
   );
+  const nodeDependencies = yield* externalPackageVersions(allowed, imported);
+  // esbuild resolves imports concurrently. Keep the order stable for the request
+  // hash while preserving the CLI's order for folder projects.
+  if (spec) nodeDependencies.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const request: PushRequest = {
     dryRun: false,
     functions: config.functions,
     appDefinition: { ...app, changedModules, unchangedModuleHashes: [], udfServerVersion },
     componentDefinitions,
-    nodeDependencies: yield* externalPackageVersions(allowed, imported),
+    nodeDependencies,
     ...(config.nodeVersion === undefined ? {} : { nodeVersion: config.nodeVersion }),
     ...(config.nodeDefaultMemoryMb === undefined
       ? {}

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as deployment from "@distilled.cloud/convex/deployment";
 import * as management from "@distilled.cloud/convex/management";
+import * as Artifacts from "alchemy/Artifacts";
 import { hashDirectory, type MemoOptions } from "alchemy/Command/Memo";
 import { isResolved } from "alchemy/Diff";
 import type { Input, InputProps } from "alchemy/Input";
@@ -15,8 +16,10 @@ import {
 } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { yieldDeclared } from "alchemy/Util/effect";
+import { initialCwd } from "alchemy/Util/Node";
 import { collectRedactedSecrets } from "alchemy/Util/Redaction";
 import type { AuthConfig } from "convex/server";
+import { isArray } from "effect/Array";
 import * as Clock from "effect/Clock";
 import type { ConfigError } from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -36,7 +39,7 @@ import type { CronJob } from "./CronJob.ts";
 import type { ServedHttp } from "./Http.ts";
 import { adoptionAllowed } from "./internal/adopt.ts";
 import { InvalidConvexProject } from "./internal/bundle/errors.ts";
-import { buildPushRequest } from "./internal/bundle/pushRequest.ts";
+import { buildPushRequest, type PushRequest } from "./internal/bundle/pushRequest.ts";
 import { GONE, onDeployment } from "./internal/deployment.ts";
 import {
   type EnvChange,
@@ -45,12 +48,10 @@ import {
   removedEnvNames,
   resolveEnv,
 } from "./internal/env.ts";
-import { moduleInputs } from "./internal/layers/memo.ts";
 import {
   type AppSpec,
   type BundlerOptions,
   describeModules,
-  packageDirOf,
   type NodeOptions,
 } from "./internal/layers/modules.ts";
 import { ConcurrentPush, pushCode, type PushTarget } from "./internal/push.ts";
@@ -130,9 +131,9 @@ type PushOptions = {
    */
   env?: Record<string, string | Redacted.Redacted<string>>;
   /**
-   * Which files decide whether to push again. By default every file not
-   * ignored by git in `rootDir`, plus the nearest lockfile. Function source files outside
-   * that folder are tracked too. Include their other dependencies in `memo.include`.
+   * Use false to always push. Folder projects watch non-ignored files and the
+   * nearest lockfile by default. Use memo.include for imports outside the folder.
+   * Explicit declarations track the built request and accept only a boolean.
    * @default true
    */
   memo?: MemoOptions | boolean;
@@ -153,11 +154,12 @@ type PushOptions = {
   allowUnstagingSchema?: boolean;
 };
 
-// Only the provider sees the serializable description of the direct app.
-type ProviderProps = FunctionsProps & {
-  app?: AppSpec;
-  boundEnv?: PushOptions["env"];
-};
+// Normalize both declaration styles to plain resource props.
+type ProviderProps = FunctionsTarget &
+  PushOptions &
+  ({ rootDir: string; app?: never } | { app: AppSpec; rootDir?: never }) & {
+    boundEnv?: PushOptions["env"];
+  };
 
 export interface FunctionsAttributes {
   /** The URL the functions were pushed to. */
@@ -172,7 +174,7 @@ export interface FunctionsAttributes {
 
 export type Functions = Resource<
   "Convex.Functions",
-  FunctionsProps,
+  ProviderProps,
   FunctionsAttributes,
   { kind: "strategy" },
   Providers
@@ -180,7 +182,8 @@ export type Functions = Resource<
 
 /** Control when Alchemy pushes this app during deployment. */
 export interface PushStrategy {
-  /** Read-only. Return a stable key for extra inputs such as build settings. */
+  /** The target directory is the project folder for folder apps and the invocation directory for explicit declarations.
+   * Read-only. Return a stable key for extra inputs such as build settings. */
   inputKey: (
     target: FunctionsTarget & { rootDir: string },
   ) => Effect.Effect<string, Provider.ProviderError, FileSystem.FileSystem | Path.Path>;
@@ -237,7 +240,20 @@ const strategyFor = Effect.fn(function* (
   return strategy;
 });
 
-const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex.Functions");
+const FunctionsResource = Resource<Functions>("Convex.Functions");
+
+// Keep the resource members and replace both call signatures. Only the provider
+// can accept the serialized app as input, including when an Effect supplies it.
+type FunctionsClass = Omit<ResourceClass<Functions>, never> & {
+  <const Fns extends ReadonlyArray<ServedFunction>, R>(
+    id: string,
+    props: Effect.Effect<FunctionsDeclaration<Fns>, never, R>,
+  ): Effect.Effect<Functions, never, Providers | R>;
+  <const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
+    id: string,
+    props: FunctionsDeclaration<Fns>,
+  ): Effect.Effect<Functions, never, Providers>;
+};
 
 /**
  * Sets a deployment's environment variables, then bundles and pushes its
@@ -274,7 +290,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * - It sends all modules in one plain JSON request.
  *
  * It needs `convex` 1.51.2 or a later stable 1.x version, or it fails with
- * `UnsupportedConvexVersion`. The app supplies the Convex runtime. Alchemy
+ * `UnsupportedConvexVersion`. Generated entries use the provider’s Convex peer. Alchemy
  * pins esbuild to the version used by the Convex CLI in the integration tests.
  *
  * ### Environment Variables
@@ -363,7 +379,8 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * key is kept in state. A self-hosted backend uses its admin key.
  *
  * ### Deciding When to Push
- * A push runs when a file not ignored by git changes, or when a variable does.
+ * A change to the target or a variable triggers a push. A folder watches files.
+ * For explicit declarations Alchemy compares the built request, including imports.
  *
  * **Example:** Watch only some files
  * ```typescript
@@ -399,7 +416,8 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * Export each function from its source file with `main: import.meta.url`.
  * The path on its declaration determines its Convex module. For example,
  * `messages:add` and `messages:list` both go into `messages.js`. Alchemy builds
- * these entries in memory. Keep `convex/` and `convex.json` out of this package.
+ * these entries in memory. Omit `rootDir`. No functions are discovered on disk.
+ * A push replaces the full function set, including when switching from a folder.
  *
  * **Example:** Serve a mutation and a query in `src/messages.live.ts`
  * ```typescript
@@ -459,6 +477,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  *   functions: logFunctions,
  * });
  * const Counter = Convex.Component<ComponentApi>("shardedCounter", {
+ *   main: import.meta.url,
  *   from: "@convex-dev/sharded-counter/convex.config",
  * });
  *
@@ -484,10 +503,7 @@ const FunctionsResource = Resource<Functions & { Props: ProviderProps }>("Convex
  * @product Functions
  */
 export const Functions = Object.assign(
-  <R>(
-    id: string,
-    input: FunctionsDeclaration | Effect.Effect<InputProps<FunctionsProps>, never, R>,
-  ) =>
+  <R>(id: string, input: FunctionsDeclaration | Effect.Effect<FunctionsDeclaration, never, R>) =>
     FunctionsResource(
       id,
       Effect.gen(function* () {
@@ -499,12 +515,9 @@ export const Functions = Object.assign(
               message: "Pass a folder or served functions.",
             }),
           );
-        const { functions, schema, crons, http, auth, components, node, bundler } = props;
-        const direct =
-          "modules" in props ||
-          Array.isArray(functions) ||
-          [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined);
-        const prepared = yield* direct ? fromFunctions(id, props) : fromFolder(id, props);
+        const prepared = yield* props.rootDir === undefined
+          ? fromFunctions(id, props)
+          : fromFolder(id, props);
         const { env } = prepared;
         if (!env || Output.isOutput(env)) return prepared;
         if (Effect.isEffect(env)) return { ...prepared, env: yield* yieldDeclared(env) };
@@ -515,11 +528,7 @@ export const Functions = Object.assign(
       }),
     ),
   FunctionsResource,
-) as ResourceClass<Functions> &
-  (<const Fns extends ReadonlyArray<ServedFunction> = readonly []>(
-    id: string,
-    props: FunctionsDeclaration<Fns>,
-  ) => Effect.Effect<Functions, never, Providers>);
+) as FunctionsClass;
 
 /** The Layer of declared functions whose constructors bind resources. See {@link FunctionsDeclaration}. */
 export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
@@ -527,7 +536,7 @@ export type FunctionsLayer = Layer.Layer<any, ConfigError, DeclarationServices>;
 /** A folder supplies the exports. A Layer here only captures config and bindings. */
 type Folder = InputProps<FunctionsProps> & {
   functions?: FunctionsLayer;
-} & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions">]?: never };
+} & { [K in Exclude<keyof Direct<[]>, "rootDir" | "functions" | "memo">]?: never };
 
 /** Deploy either a conventional project or an explicit list of served functions. */
 export type FunctionsDeclaration<
@@ -539,19 +548,15 @@ export type FunctionsDeclaration<
       (
         | { functions: Fns }
         | { http: ServedHttp }
-        | ({ rootDir: Input<string> } & (
-            | { schema: NonNullable<Direct<Fns>["schema"]> }
-            | { auth: Input<AuthConfig> }
-            | { components: ReadonlyArray<AnyComponent> }
-          ))
+        | { schema: NonNullable<Direct<Fns>["schema"]> }
+        | { auth: Input<AuthConfig> }
+        | { components: ReadonlyArray<AnyComponent> }
       ));
 
 type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
-  /**
-   * Package holding the app and its `convex` dependency. For a list of functions
-   * this defaults to the package of the first function by path, or of the HTTP routes.
-   */
-  rootDir?: InputProps<FunctionsProps>["rootDir"];
+  rootDir?: never;
+  /** Compare the deployed modules and config. Set to false to always push. */
+  memo?: boolean;
   /**
    * List the exports made with `Convex.serve(fn, layer, { main: import.meta.url })`.
    * A push replaces all functions, so include every path you want to keep.
@@ -594,29 +599,24 @@ type Direct<Fns extends ReadonlyArray<ServedFunction>> = {
   bundler?: BundlerOptions;
 };
 
-const isList = (value: FunctionsDeclaration["functions"]): value is ReadonlyArray<ServedFunction> =>
-  Array.isArray(value);
-
 /** Build shared Layers once. Only the explicit list determines what Convex exports. */
-const fromFunctions = (id: string, props: FunctionsDeclaration) =>
+const fromFunctions = (id: string, props: Exclude<FunctionsDeclaration, Folder>) =>
   Effect.gen(function* () {
     const { functions = [], schema, crons, http, auth, components, node, bundler, ...rest } = props;
     const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
     if ("modules" in props) {
       return yield* invalid("modules", "Pass a list of served functions in `functions`.");
     }
-    if (!isList(functions)) {
+    if (!isArray(functions)) {
       return yield* invalid(
         "functions",
         "A Layer in `functions` is for a hand-written `convex/` folder. For a direct push, pass a list of served functions.",
       );
     }
-    if (
-      [props.functions, schema, crons, http, auth, components].every((prop) => prop === undefined)
-    ) {
+    if (props.memo !== undefined && typeof props.memo !== "boolean") {
       return yield* invalid(
-        node === undefined ? "bundler" : "node",
-        "A hand-written `convex/` folder has its Node.js and bundler settings in `convex.json`.",
+        "memo",
+        "File patterns apply only to a folder. Explicit declarations track the built request.",
       );
     }
     const layers = new Set<FunctionsLayer>();
@@ -665,20 +665,9 @@ const fromFunctions = (id: string, props: FunctionsDeclaration) =>
       node,
       bundler,
     });
-    const anchor = app.modules[0]?.functions[0] ?? app.http;
-    const rootDir =
-      rest.rootDir ?? (anchor === undefined ? undefined : yield* packageDirOf(anchor.main));
-    if (rootDir === undefined) {
-      return yield* new InvalidConvexProject({
-        path: "rootDir",
-        message:
-          "There is no served function and no `http`, so no file says where the app is. Pass `rootDir`: the folder with the `package.json` that lists `convex`.",
-      });
-    }
     return {
       ...rest,
       boundEnv,
-      rootDir,
       // The values of `auth` can be outputs: they are resolved with the props.
       app: auth === undefined ? app : { ...app, auth },
     };
@@ -745,32 +734,44 @@ const constructed = (id: string, functions: Iterable<FunctionsLayer>) =>
   });
 
 /** The props for an app with a hand-written `convex/` folder, which `rootDir` names. */
-const fromFolder = (id: string, props: FunctionsDeclaration) => {
-  const { functions, ...rest } = props;
-  if (rest.rootDir === undefined) {
+const fromFolder = (id: string, props: Folder) => {
+  const { functions, ...folder } = props;
+  const { schema, crons, http, auth, components, node, bundler } = folder;
+  if (
+    "modules" in props ||
+    (functions !== undefined && !Layer.isLayer(functions)) ||
+    [schema, crons, http, auth, components, node, bundler].some((prop) => prop !== undefined)
+  ) {
     return Effect.die(
       new InvalidConvexProject({
         path: "rootDir",
         message:
-          "Pass `rootDir`: the folder with the app's `convex/` folder and the `package.json` that lists `convex`. Only an app defined by served functions or HTTP routes can omit it.",
+          "Choose a project folder or explicit declarations. Remove `rootDir` to deploy only the declared functions.",
       }),
     );
   }
-  const folder = { ...rest, rootDir: rest.rootDir };
-  return functions === undefined || isList(functions)
+  return functions === undefined
     ? Effect.succeed(folder)
     : constructed(id, [functions]).pipe(Effect.map(({ boundEnv }) => ({ ...folder, boundEnv })));
 };
 
 // A push strategy needs the target and project location, never the app's variables.
-const strategyTarget = ({ rootDir, deployment, backend }: FunctionsProps) =>
+const strategyTarget = ({ rootDir = initialCwd, deployment, backend }: ProviderProps) =>
   deployment
     ? { rootDir, deployment: { deploymentName: deployment.deploymentName, url: deployment.url } }
     : { rootDir, backend };
 
-const urlOf = (props: FunctionsProps) => (props.deployment ?? props.backend).url;
+const urlOf = (props: FunctionsTarget) => (props.deployment ?? props.backend).url;
 
-/** The content identity: watched files, target, data revision and variables. */
+// An ordinary deployment sends the exact request compared in diff. A strategy
+// can generate new code between pushes, so each push builds from scratch.
+const requestFor = (props: ProviderProps, strategy: PushStrategy | undefined) => {
+  if (!props.app) return buildPushRequest({ appDir: props.rootDir });
+  const request = buildPushRequest({ spec: props.app });
+  return strategy ? request : request.pipe(Artifacts.cached("convex-request"));
+};
+
+/** Capture inputs before the strategy runs. Include the final request for explicit apps. */
 const contentHash = Effect.fn(function* (
   props: ProviderProps,
   desired: Record<string, string>,
@@ -780,15 +781,14 @@ const contentHash = Effect.fn(function* (
   const inputKey =
     strategy && props.memo !== false ? yield* strategy.inputKey(strategyTarget(props)) : undefined;
   const files =
-    props.memo === false
+    props.app || props.memo === false
       ? undefined
       : yield* hashDirectory({
           cwd: props.rootDir,
           memo: typeof props.memo === "object" ? props.memo : {},
         });
-  const app = props.app === undefined ? undefined : yield* moduleInputs(props.rootDir, props.app);
   const { version } = yield* Effect.promise(() => import("esbuild"));
-  return yield* Effect.sync(() =>
+  return (app?: PushRequest) =>
     createHash("sha256")
       .update(
         JSON.stringify({
@@ -798,13 +798,11 @@ const contentHash = Effect.fn(function* (
           url: urlOf(props),
           revision: props.backend?.dataRevision,
           env: envHash(desired, Redacted.value(salt)),
-          // Absent for a hand-written folder, whose files are hashed above.
           app,
           esbuild: version,
         }),
       )
-      .digest("hex"),
-  );
+      .digest("hex");
 });
 
 const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : url);
@@ -827,7 +825,7 @@ export const FunctionsProvider = () =>
 
       /** A key for one push, deleted afterwards whatever happens. */
       const withTarget = <A, E, R>(
-        { deployment: target, backend }: FunctionsProps,
+        { deployment: target, backend }: FunctionsTarget,
         use: (target: PushTarget) => Effect.Effect<A, E, R>,
       ) => {
         if (!target) return use({ url: backend.url, token: backend.adminKey });
@@ -860,7 +858,7 @@ export const FunctionsProvider = () =>
 
       return {
         diff: Effect.fn(function* ({ fqn, news, olds, output, newBindings }) {
-          if (!output || !("rootDir" in news)) return;
+          if (!output || !("rootDir" in news || "app" in news)) return;
           const target = news.deployment ?? news.backend;
           const url = target && "url" in target ? target.url : undefined;
           if (typeof url === "string" && originOf(url) !== output.url)
@@ -879,6 +877,12 @@ export const FunctionsProvider = () =>
             name: "environment variable " + name,
             type: "Convex.EnvironmentVariable",
           }));
+          if (olds && Boolean(olds.app) !== Boolean(app)) {
+            deletes.push({
+              name: "previous function set (switching between folder and declarations)",
+              type: "Convex.Functions",
+            });
+          }
           if (olds?.app && app && "modules" in app && isResolved(app.components)) {
             const names = new Set(app.components?.map((c) => c.name));
             for (const { name } of olds.app.components ?? []) {
@@ -895,7 +899,10 @@ export const FunctionsProvider = () =>
           const hash = yield* contentHash(news, desired, output.salt, strategy).pipe(
             Effect.provide(services),
           );
-          return { action: hash === output.hash ? "noop" : "update" } as const;
+          const request = news.app
+            ? yield* requestFor(news, strategy).pipe(Effect.provide(services))
+            : undefined;
+          return { action: hash(request) === output.hash ? "noop" : "update" } as const;
         }),
         read: Effect.fn(function* ({ output }) {
           return output;
@@ -922,8 +929,7 @@ export const FunctionsProvider = () =>
                 .updateEnvironmentVariables({ changes: [...after] })
                 .pipe(Effect.provide(fromDeployment(target)));
             });
-          // Start the key's lifetime at each actual push, after any build.
-          const commit = (first: boolean) =>
+          const send = (first: boolean, request: PushRequest) =>
             withTarget(news, (target) =>
               Effect.gen(function* () {
                 const on = Effect.provide(fromDeployment(target));
@@ -963,7 +969,7 @@ export const FunctionsProvider = () =>
                 }
                 yield* session.note("Pushing functions...");
                 yield* pushCode({
-                  request: buildPushRequest({ appDir: news.rootDir, spec: news.app }),
+                  request,
                   target,
                   secrets: collectRedactedSecrets(Redacted.make([observed, desired])),
                   skipLargeIndexesCheck: news.skipLargeIndexesCheck ?? false,
@@ -988,10 +994,18 @@ export const FunctionsProvider = () =>
                             ),
                           ),
                         ),
-                }).pipe(Effect.provide(services));
+                });
                 if (!strategy && after.length) yield* remove(target);
               }),
             );
+
+          let deployed: PushRequest | undefined;
+          const commit = Effect.fn(function* (first: boolean) {
+            // Finish the build before creating a key or writing variables.
+            const request = yield* requestFor(news, strategy).pipe(Effect.provide(services));
+            yield* send(first, request);
+            if (news.app) deployed = request;
+          });
 
           if (strategy) {
             yield* runPush(fqn, commit, (push) => strategy.run(push, strategyTarget(news))).pipe(
@@ -1001,7 +1015,7 @@ export const FunctionsProvider = () =>
             if (after.length) yield* withTarget(news, remove);
           } else yield* commit(true);
 
-          return { url, envNames: Object.keys(desired).toSorted(), hash, salt };
+          return { url, envNames: Object.keys(desired).toSorted(), hash: hash(deployed), salt };
         }),
         // Variables live on their deployment and go with it.
         list: () => Effect.succeed([]),

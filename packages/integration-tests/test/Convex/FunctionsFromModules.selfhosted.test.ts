@@ -1,5 +1,6 @@
 // Deploy served functions, routes, schedules and components to a local Convex backend.
 import { createSign, generateKeyPairSync } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import * as Convex from "@alchemy.run/convex";
 import { mintAdminKey } from "@alchemy.run/convex/internal/adminKey";
 import * as Docker from "@alchemy.run/docker";
@@ -205,6 +206,84 @@ test.provider(
   options,
 );
 
+test.provider(
+  "planning follows imported code and a strategy pushes each revision of it",
+  (stack) =>
+    Effect.gen(function* () {
+      yield* stack.destroy();
+      const backend = yield* makeBackend;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = MODULES_DIR + "/.alchemy";
+      yield* fs.makeDirectory(directory, { recursive: true });
+      const dir = yield* fs.makeTempDirectoryScoped({ directory, prefix: "imports-" });
+      const write = (value: string) =>
+        fs.writeFileString(dir + "/helper.ts", "export const answer = " + JSON.stringify(value));
+      yield* write("one");
+      yield* fs.makeDirectory(dir + "/app");
+      yield* fs.writeFileString(dir + "/app/package.json", "{}");
+      yield* fs.writeFileString(dir + "/app/convex.json", "unrelated");
+      const file = dir + "/app/query.ts";
+      yield* fs.writeFileString(
+        file,
+        `
+        import * as Convex from "@alchemy.run/convex/Server";
+        import * as Effect from "effect/Effect";
+        import * as Layer from "effect/Layer";
+        import * as Schema from "effect/Schema";
+        import { answer } from "../helper.ts";
+        class Read extends Convex.Query<Read>()("info:read", { args: Schema.Struct({}), returns: Schema.String }) {}
+        export const read = Convex.serve(Read, Layer.succeed(Read, () => Effect.succeed(answer)), { main: import.meta.url });
+      `,
+      );
+      const { read } = yield* Effect.promise(
+        (): Promise<{ read: Convex.ServedFunction }> => import(pathToFileURL(file).href),
+      );
+      const query = () =>
+        Effect.tryPromise(() => new ConvexHttpClient(backend.url).query(anyApi.info!.read!));
+      const withBackend = app("imports", backend);
+      yield* stack.deploy(withBackend);
+      yield* ready(backend);
+      const program = (strategy?: Convex.PushStrategy) =>
+        Effect.gen(function* () {
+          yield* withBackend;
+          const resource = Convex.Functions("Functions", { backend, functions: [read] });
+          yield* strategy ? resource.pipe(Convex.withPushStrategy(strategy)) : resource;
+        });
+      const action = (strategy?: Convex.PushStrategy) =>
+        stack
+          .plan(program(strategy))
+          .pipe(
+            Effect.map(
+              (plan) =>
+                Object.values(plan.resources).find(
+                  (entry) => entry.resource.Type === "Convex.Functions",
+                )?.action,
+            ),
+          );
+      yield* stack.deploy(program());
+      expect(yield* query()).toBe("one");
+      yield* fs.writeFileString(dir + "/app/README.md", "unrelated");
+      expect(yield* action()).toBe("noop");
+      yield* write("two");
+      expect(yield* action()).toBe("update");
+      yield* stack.deploy(program());
+      expect(yield* query()).toBe("two");
+      const strategy: Convex.PushStrategy = {
+        inputKey: () => Effect.succeed("install"),
+        run: Effect.fn(function* (push) {
+          yield* push;
+          yield* write("three");
+          yield* push;
+        }),
+      };
+      yield* stack.deploy(program(strategy));
+      expect(yield* query()).toBe("three");
+      expect(yield* action(strategy)).toBe("noop");
+      yield* stack.destroy();
+    }),
+  options,
+);
+
 interface DeclaredRow {
   readonly _id: string;
   readonly body: string;
@@ -342,7 +421,16 @@ test.provider(
       const fromModules = yield* activeSchema(backend);
 
       // The same table as a schema module that is bundled from code.
-      yield* stack.deploy(app("schema", backend, yield* handWrittenSchema));
+      const folder = app("schema", backend, yield* handWrittenSchema);
+      const plan = yield* stack.plan(folder);
+      const change = Object.values(plan.resources).find(
+        (entry) => entry.resource.Type === "Convex.Functions",
+      );
+      expect(change?.action === "update" ? change.deletes : []).toContainEqual({
+        name: "previous function set (switching between folder and declarations)",
+        type: "Convex.Functions",
+      });
+      yield* stack.deploy(folder);
       const fromCode = yield* activeSchema(backend);
       expect(fromCode).not.toBe(null);
       expect(fromModules).toEqual(fromCode);
@@ -457,7 +545,17 @@ test.provider(
   "an Effect supplying the props cannot bypass function selection and push the folder",
   (stack) =>
     Effect.gen(function* () {
-      const props = Effect.succeed({ backend: NOWHERE, rootDir: MODULES_DIR, functions: selected });
+      const mixed = Effect.succeed({
+        backend: NOWHERE,
+        rootDir: MODULES_DIR,
+        functions: messageFunctions,
+      });
+      // @ts-expect-error check runtime behaviour for untyped callers too
+      const refused = yield* stack.plan(Convex.Functions("Mixed", mixed)).pipe(Effect.exit);
+      expect(Exit.isFailure(refused) ? Cause.pretty(refused.cause) : "").toContain(
+        "Choose a project folder or explicit declarations",
+      );
+      const props = Effect.succeed({ backend: NOWHERE, functions: selected });
       const exit = yield* stack.plan(Convex.Functions("Backend", props)).pipe(Effect.exit);
       expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
         'must export the selected function "messages:list"',
@@ -847,7 +945,6 @@ test.provider(
       const bound = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-component", {
-            rootDir: MODULES_DIR,
             backend: NOWHERE,
             components: [Convex.Component("bound", { functions: declaredFunctions })],
           }),
@@ -866,7 +963,6 @@ test.provider(
       const node = yield* stack
         .deploy(
           Convex.Functions("Functions-invalid-component", {
-            rootDir: MODULES_DIR,
             backend: NOWHERE,
             components: [Convex.Component("names", { functions: [camelCaseAction] })],
           }),

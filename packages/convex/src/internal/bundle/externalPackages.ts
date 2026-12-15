@@ -86,50 +86,65 @@ const findPackageJson = Effect.fn(function* (appDir: string) {
  * the folder `node_modules/<name>` next to the app's `package.json`.
  */
 export const findExternalPackages = Effect.fn(function* (
-  appDir: string,
+  source: string | ReadonlyArray<string>,
   allowList: ReadonlyArray<string>,
-  /** Stop for a listed package that cannot be external, where the CLI bundles it. */
-  strict = false,
 ) {
   const externalPackages = new Map<string, string>();
   if (allowList.length === 0) return externalPackages;
 
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const packageJsonPath = yield* findPackageJson(appDir);
-  const packageJson = yield* fs.readFileString(packageJsonPath).pipe(
-    Effect.flatMap(Schema.decodeEffect(AppPackageJson)),
-    Effect.mapError(
-      (cause) =>
-        new InvalidConvexProject({
-          path: packageJsonPath,
-          message: `Cannot read ${packageJsonPath}: ${cause.message}`,
-        }),
-    ),
-  );
-  for (const dependencies of [
-    packageJson.dependencies,
-    packageJson.devDependencies,
-    packageJson.peerDependencies,
-    packageJson.optionalDependencies,
-  ]) {
-    for (const [name, version] of Object.entries(dependencies ?? {})) {
-      if (externalPackages.has(name) || !shouldMarkExternal(name, version, allowList)) continue;
-      const packagePath = path.join(path.dirname(packageJsonPath), "node_modules", name);
-      if (yield* fs.exists(packagePath)) externalPackages.set(name, packagePath);
+  // Folder projects follow the CLI. For declarations, only Node action owners
+  // can contribute external packages. A deployment has one installation per name.
+  const dirs = typeof source === "string" ? [source] : source;
+  const manifests = new Set(yield* Effect.forEach(new Set(dirs), (dir) => findPackageJson(dir)));
+  for (const packageJsonPath of manifests) {
+    const packageJson = yield* fs.readFileString(packageJsonPath).pipe(
+      Effect.flatMap(Schema.decodeEffect(AppPackageJson)),
+      Effect.mapError(
+        (cause) =>
+          new InvalidConvexProject({
+            path: packageJsonPath,
+            message: `Cannot read ${packageJsonPath}: ${cause.message}`,
+          }),
+      ),
+    );
+    for (const dependencies of [
+      packageJson.dependencies,
+      packageJson.devDependencies,
+      packageJson.peerDependencies,
+      packageJson.optionalDependencies,
+    ]) {
+      for (const [name, version] of Object.entries(dependencies ?? {})) {
+        if (!shouldMarkExternal(name, version, allowList)) continue;
+        const packagePath = path.join(path.dirname(packageJsonPath), "node_modules", name);
+        if (!(yield* fs.exists(packagePath))) continue;
+        const previous = externalPackages.get(name);
+        if (
+          previous &&
+          previous !== packagePath &&
+          !(yield* isExternalPackage(previous, packagePath))
+        ) {
+          return yield* new InvalidConvexProject({
+            path: packageJsonPath,
+            message: `Node actions resolve different installations of "${name}". Use the same installation or bundle the package.`,
+          });
+        }
+        externalPackages.set(name, packagePath);
+      }
     }
   }
   // The CLI says nothing here, and bundles an import of such a package.
   const bundled = allowList.filter((name) => name !== "*" && !externalPackages.has(name));
-  if (bundled.length > 0 && strict) {
+  if (bundled.length > 0 && typeof source !== "string") {
     return yield* new InvalidConvexProject({
-      path: packageJsonPath,
-      message: `\`node.externalPackages\` lists ${bundled.join(", ")}, which cannot be left out of the bundle. A package is external only when ${packageJsonPath} lists it with a version from a registry, it is installed next to that file, and it is not convex.`,
+      path: "node.externalPackages",
+      message: `\`node.externalPackages\` lists ${bundled.join(", ")}, which cannot be left out of the bundle. Declare and install each package in a Node action's package.`,
     });
   }
   if (bundled.length > 0) {
     yield* Effect.logWarning(
-      `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package is external only when ${packageJsonPath} lists it with a version from a registry, it is installed next to that file, and it is not convex.`,
+      `\`node.externalPackages\` of convex.json lists ${bundled.join(", ")}, which the push does not leave out of the bundle. A package must be installed next to its package.json, listed with a registry version and cannot be convex.`,
     );
   }
   return externalPackages;

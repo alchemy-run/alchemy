@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import { fromDeployment } from "../Credentials.ts";
-import type { buildPushRequest, PushRequest } from "./bundle/pushRequest.ts";
+import type { PushRequest } from "./bundle/pushRequest.ts";
 import { createPolicy } from "./retry.ts";
 import { checkSchema } from "./schemaChecks.ts";
 
@@ -96,12 +96,12 @@ export const pushBody = (
 });
 
 /**
- * Builds and sends the supplied push request. `undo` runs when
+ * Sends a prepared push request. `undo` runs when
  * the push fails and the deployment still runs the earlier code. It does not
  * run after a race or an uncertain commit. Either can leave another version live.
  */
 export const pushCode = <R>(input: {
-  readonly request: ReturnType<typeof buildPushRequest>;
+  readonly request: PushRequest;
   readonly target: PushTarget;
   /** More values to keep out of the error text, such as secret variables. */
   readonly secrets: ReadonlyArray<string>;
@@ -139,7 +139,7 @@ export const pushCode = <R>(input: {
 
   // Nothing here is committed: startPush saves the schemas as pending.
   const prepare = Effect.gen(function* () {
-    const body = pushBody(adminKey, yield* input.request);
+    const body = pushBody(adminKey, input.request);
     if (!input.skipLargeIndexesCheck || !input.allowUnstagingSchema) {
       const evaluation = yield* Push.evaluateSchema(body).pipe(
         onTarget,

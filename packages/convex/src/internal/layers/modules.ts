@@ -49,7 +49,7 @@ export interface NodeOptions {
   /**
    * The packages that the bundle of a Node.js module leaves out, by name.
    * Convex installs them on the deployment. `"*"` stands for every
-   * dependency of the app's `package.json`.
+   * eligible dependency of the packages declaring Node.js actions.
    */
   readonly externalPackages?: ReadonlyArray<string>;
 }
@@ -78,6 +78,7 @@ export interface PartSpec {
 export interface PackageComponentSpec {
   readonly name: string;
   readonly from: string;
+  readonly main: string;
 }
 
 /** A component that the app defines: its name and what it holds. */
@@ -144,21 +145,6 @@ export const exportedSchema = (tables: ReadonlyArray<Table<any, any, any>>): str
   return exported;
 };
 
-/** Find the declaring package without walking into or hashing an unrelated root. */
-export const packageDirOf = Effect.fn(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  let dir = path.dirname(file);
-  while (path.dirname(dir) !== dir) {
-    if (yield* fs.exists(path.join(dir, "package.json"))) return dir;
-    dir = path.dirname(dir);
-  }
-  return yield* new InvalidConvexProject({
-    path: file,
-    message: "Cannot find a package.json above " + file + ". Pass rootDir explicitly.",
-  });
-});
-
 /** Check paths and implementations, locate their exports, and keep only plain data in state. */
 export const describeModules = Effect.fn(function* (app: AppInput) {
   const invalid = (path: string, message: string) => new InvalidConvexProject({ path, message });
@@ -176,21 +162,15 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     );
   }
 
-  // Different runtimes cannot safely share a source file, even across components.
-  const placed = new Map<string, { label: string; node: boolean }>();
-  const place = Effect.fn(function* (
-    main: string,
-    label: string,
-    node: boolean,
-    target: ServedFunction | ServedHttp,
-  ) {
+  const source = Effect.fn(function* (main: string, label: string) {
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
     const missing = () =>
       invalid(
         main,
-        `The main entry of ${label} is ${main}, which is not a file. Pass main: import.meta.url in the file that exports it.`,
+        `The main entry of ${label} is ${main}, which is not a file. Pass main: import.meta.url in its source file.`,
       );
+    if (!main) return yield* invalid("main", `Pass main: import.meta.url for ${label}.`);
     const url = main.startsWith("file:")
       ? URL.parse(main)
       : yield* path.toFileUrl(path.resolve(main)).pipe(Effect.mapError(missing));
@@ -199,6 +179,18 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
     const real = yield* fs.realPath(file).pipe(Effect.mapError(missing));
     const stat = yield* fs.stat(real).pipe(Effect.mapError(missing));
     if (stat.type !== "File") return yield* missing();
+    return { url, real, file };
+  });
+
+  // Different runtimes cannot safely share a source file, even across components.
+  const placed = new Map<string, { label: string; node: boolean }>();
+  const place = Effect.fn(function* (
+    main: string,
+    label: string,
+    node: boolean,
+    target: ServedFunction | ServedHttp,
+  ) {
+    const { url, real, file } = yield* source(main, label);
     const sibling = placed.get(real);
     if (sibling !== undefined && sibling.node !== node) {
       return yield* invalid(
@@ -400,7 +392,8 @@ export const describeModules = Effect.fn(function* (app: AppInput) {
         `The component "${name}" comes from "${from}". Name it by the import specifier of a package, such as "@convex-dev/rate-limiter/convex.config". For a component of the app, pass \`functions\` and \`schema\` to \`Convex.Component\`.`,
       );
     }
-    components.push({ name, from });
+    const { real } = yield* source(input.main, `component "${name}"`);
+    components.push({ name, from, main: real });
   }
 
   const memory = app.node?.defaultMemoryMb;
@@ -462,7 +455,7 @@ const configGlue = (components: ReadonlyArray<ComponentSpec>): GlueModule => ({
     `import { defineApp } from "convex/server";`,
     ...components.map(
       (component, index) =>
-        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : component.from)};`,
+        `import component${index} from ${JSON.stringify(isLocalSpec(component) ? componentAddress(localDefinitionPath(component.name)) : `alchemy-component:${index}`)};`,
     ),
     ``,
     `const app = defineApp();`,

@@ -21,11 +21,9 @@ import type { Table } from "./Table.ts";
  * A Convex component from a package that the app mounts: `app.use(...)` in a
  * hand-written `convex.config.ts`.
  */
-export interface Component<Api> {
+export interface Component<Api> extends ComponentProps {
   /** The name the app uses to mount and call this component. */
   readonly name: string;
-  /** The import specifier of the component's definition, such as `@convex-dev/rate-limiter/convex.config`. */
-  readonly from: string;
   /** References to the functions of the component, for `Convex.callQuery` and its siblings. */
   readonly api: Api;
 }
@@ -34,6 +32,8 @@ export interface Component<Api> {
 export interface ComponentProps {
   /** The import specifier of the component's definition: its `convex.config` file. */
   readonly from: string;
+  /** Use `import.meta.url` in the module declaring the component. Its package resolves `from`. */
+  readonly main: string;
 }
 
 /**
@@ -170,6 +170,7 @@ const local = <const Fns extends ReadonlyArray<ServedFunction>>(
  * import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
  *
  * export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
+ *   main: import.meta.url,
  *   from: "@convex-dev/sharded-counter/convex.config",
  * });
  *
@@ -207,6 +208,7 @@ export function Component(
   return {
     name,
     from: props.from,
+    main: props.main,
     api: componentsGeneric()[name],
   };
 }

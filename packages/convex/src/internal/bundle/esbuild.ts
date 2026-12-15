@@ -1,11 +1,12 @@
 // Ported from convex 1.48.0, src/bundler/index.ts, src/bundler/debugBundle.ts
 // and src/cli/lib/components/definition/bundle.ts.
+import { dirname } from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import type { BuildOptions, Plugin } from "esbuild";
 import type { GlueModule } from "../layers/glue.ts";
-import { componentAddress } from "../layers/modules.ts";
+import { componentAddress, type ComponentSpec } from "../layers/modules.ts";
 import type { Environment } from "./entryPoints.ts";
 import { BundleFailed, GeneratedCodeMissing } from "./errors.ts";
 import type { Module } from "./modules.ts";
@@ -31,35 +32,47 @@ interface Options {
     readonly allowed: ReadonlyMap<string, string>;
     readonly imported: Set<string>;
   };
+  readonly mounts?: ReadonlyArray<ComponentSpec> | undefined;
   readonly component?: (definitionFile: string) => string;
 }
 
 /** Convex resolves component imports to deployment addresses instead of inlining them. */
-const components = (register: (file: string) => string): Plugin => ({
+const components = (register: (file: string) => string, mounts: Options["mounts"]): Plugin => ({
   name: "convex-components",
   setup(build) {
     build.onResolve({ filter: /^\.\/_componentDeps\//, namespace: "convex-glue" }, ({ path }) => ({
       path,
       external: true,
     }));
-    build.onResolve({ filter: /(^|\/)convex\.config(\.[jt]s)?$/ }, async (args) => {
-      if (args.kind === "entry-point" || !args.namespace) return;
-      const source = args.path;
-      // Some packages export only the extension-qualified config.
-      const candidates = source.endsWith(".js")
-        ? [source, source.slice(0, -3) + ".ts"]
-        : source.endsWith(".ts")
-          ? [source]
-          : [source, source + ".js", source + ".ts"];
-      for (const candidate of candidates) {
-        const result = await build.resolve(candidate, {
-          kind: args.kind,
-          resolveDir: args.resolveDir,
-        });
-        if (result.path) return { path: componentAddress(register(result.path)), external: true };
-      }
-      return { errors: [{ text: `Cannot resolve component ${source} from ${args.importer}` }] };
-    });
+    build.onResolve(
+      { filter: /^alchemy-component:|(^|\/)convex\.config(\.[jt]s)?$/ },
+      async (args) => {
+        if (args.kind === "entry-point" || !args.namespace) return;
+        let source = args.path;
+        let resolveDir = args.resolveDir;
+        // Each generated import belongs to the module that declared that mount.
+        if (args.namespace === "convex-glue" && source.startsWith("alchemy-component:")) {
+          const mount = mounts?.[Number(source.slice("alchemy-component:".length))];
+          if (!mount || !("from" in mount)) throw new Error("Unknown component " + source);
+          source = mount.from;
+          resolveDir = dirname(mount.main);
+        }
+        // Some packages export only the extension-qualified config.
+        const candidates = source.endsWith(".js")
+          ? [source, source.slice(0, -3) + ".ts"]
+          : source.endsWith(".ts")
+            ? [source]
+            : [source, source + ".js", source + ".ts"];
+        for (const candidate of candidates) {
+          const result = await build.resolve(candidate, {
+            kind: args.kind,
+            resolveDir,
+          });
+          if (result.path) return { path: componentAddress(register(result.path)), external: true };
+        }
+        return { errors: [{ text: `Cannot resolve component ${source} from ${args.importer}` }] };
+      },
+    );
   },
 });
 
@@ -110,12 +123,12 @@ export const bundle = Effect.fn(function* (input: Options) {
         build.onLoad({ filter: /.*/, namespace }, (args) => ({
           contents: texts.get(args.path),
           loader: input.defaultConfig ? "js" : "ts",
-          resolveDir: input.defaultConfig ? dir : rootDir,
+          resolveDir: input.defaultConfig ? dir : import.meta.dirname,
         }));
       },
     });
   }
-  if (component) plugins.push(components(component));
+  if (component) plugins.push(components(component, input.mounts));
   else {
     if (isolate) plugins.push(asyncHooksShimPlugin);
     plugins.push(serverOnlyPlugin);
@@ -124,7 +137,9 @@ export const bundle = Effect.fn(function* (input: Options) {
   }
   const options: BuildOptions = component
     ? {
-        outdir: path.parse(rootDir).root,
+        // Virtual definitions have no disk path. Emit beside the other virtual
+        // outputs so their source maps don't include the checkout's absolute path.
+        outdir: texts.size && !input.defaultConfig ? "out" : path.parse(rootDir).root,
         outbase: path.parse(rootDir).root,
         minify: true,
       }

@@ -14,6 +14,7 @@ import {
   shouldMarkExternal,
 } from "@alchemy.run/convex/internal/bundle/externalPackages";
 import { readProjectConfig } from "@alchemy.run/convex/internal/bundle/projectConfig";
+import { buildPushRequest } from "@alchemy.run/convex/internal/bundle/pushRequest";
 import { expect, layer } from "@alchemy.run/test";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import * as Effect from "effect/Effect";
@@ -283,6 +284,43 @@ layer(PlatformServices)("convex bundle rules", (it) => {
           { name: "native", version: "2.3.4" },
         ]);
         expect(yield* externalPackageVersions(all, new Set())).toEqual([]);
+      }),
+    { tags },
+  );
+
+  it.effect(
+    "Node actions in separate packages contribute their own externals and cannot pick conflicting installs",
+    () =>
+      Effect.gen(function* () {
+        const a = yield* tree({
+          "package.json": JSON.stringify({ dependencies: { socket: "1.0.0" } }),
+          "node_modules/socket/package.json": JSON.stringify({ version: "1.0.0" }),
+        });
+        const b = yield* tree({
+          "package.json": JSON.stringify({ dependencies: { socket: "2.0.0", client: "1.0.0" } }),
+          "node_modules/socket/package.json": JSON.stringify({ version: "2.0.0" }),
+          "node_modules/client/package.json": JSON.stringify({ version: "1.0.0" }),
+          "entry.ts": 'import "socket"; import "client"; export const send = () => 1;',
+        });
+        const allowed = yield* findExternalPackages([a, b], ["client"]);
+        expect([...allowed.keys()]).toEqual(["client"]);
+        const error = yield* findExternalPackages([a, b], ["socket"]).pipe(Effect.flip);
+        expect(error.message).toContain('different installations of "socket"');
+        // Match by name regardless of which import esbuild resolves first.
+        const main = (yield* Path.Path).join(b, "entry.ts");
+        const request = yield* buildPushRequest({
+          spec: {
+            modules: [
+              {
+                module: "mail",
+                node: true,
+                functions: [{ path: "mail:send", name: "send", kind: "action", main }],
+              },
+            ],
+            node: { externalPackages: ["*"] },
+          },
+        });
+        expect(request.nodeDependencies.map((d) => d.name)).toEqual(["client", "socket"]);
       }),
     { tags },
   );

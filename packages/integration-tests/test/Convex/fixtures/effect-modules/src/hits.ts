@@ -6,11 +6,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
+  main: import.meta.url,
   from: "@convex-dev/sharded-counter/convex.config",
 });
 
 /** A second mount can be installed without granting typed access to its functions. */
 export const SecondCounter = Convex.Component("secondCounter", {
+  main: import.meta.url,
   from: "@convex-dev/sharded-counter/convex.config",
 });
 

@@ -32,9 +32,11 @@ yield* Convex.Functions("Functions", {
 });
 ```
 
-`rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package.
+`rootDir` holds `convex/` and a `package.json` that lists `convex`. In a monorepo, point it at the package. A folder can use `Convex.serve(fn, layer)` and pass a Layer in `functions` to capture bindings and configuration. The folder supplies the exports. A function list and `rootDir` are mutually exclusive.
 
 ## Define the app in Alchemy
+
+Omit `rootDir` when declaring the app. Alchemy creates the entry points in memory and reads the selected source files and their imports from disk. It ignores any nearby `convex/` folder and `convex.json`. A schema, HTTP router or component can also stand alone without a function list.
 
 Use `@alchemy.run/convex/Server` in handlers and keep `@alchemy.run/convex` in the stack. esbuild resolves imports before it removes unused code, so importing the package root in an isolate pulls in Node.js dependencies that the isolate cannot load.
 
@@ -144,6 +146,7 @@ import * as Convex from "@alchemy.run/convex/Server";
 import type { ComponentApi } from "@convex-dev/sharded-counter/_generated/component.js";
 
 export const Counter = Convex.Component<ComponentApi>("shardedCounter", {
+  main: import.meta.url,
   from: "@convex-dev/sharded-counter/convex.config",
 });
 ```
@@ -155,7 +158,7 @@ yield* Audit.run(Append, { action: "page.view", detail: "home" });
 yield* Convex.callMutation(Counter.api.public.add, { name: "home", count: 1 });
 ```
 
-Alchemy builds the entry points in memory and reads the source files and installed dependencies from disk. Keep `convex/` and `convex.json` out of this package. Projects with a hand-written `convex/` folder can keep using `Convex.serve(fn, layer)` with two arguments.
+Alchemy resolves the npm component from the file named by `main`. Install it in the package that declares the component. Declare external Node.js dependencies in the packages that contain the actions using them.
 
 ## How it differs from `convex deploy`
 
@@ -167,7 +170,7 @@ Alchemy builds the entry points in memory and reads the source files and install
 - A key of `convex.json` that the push doesn't know stops the deploy with `InvalidConvexProject`, where `convex deploy` warns and goes on.
 - All modules go in one plain JSON request.
 
-Install `convex@^1.51.2` in your app. The provider checks this range before bundling and uses the app’s installed Convex runtime.
+Install `convex@^1.51.2` in your app. The provider checks the folder’s installed Convex version for conventional projects and its Convex peer for generated entries.
 
 ## The key it pushes with
 
@@ -175,7 +178,11 @@ On Convex Cloud, each push gets its own deploy key, limited to pushing and envir
 
 ## When it pushes
 
-A push runs when a file not ignored by git changes in `rootDir`, or when a variable does. An unchanged folder doesn't push. Choose the files yourself with `memo`:
+For explicit declarations, Alchemy compares the built request, including imported code, configuration and external package versions. Ordinary deployments reuse the planned build. A push strategy rebuilds at each push because it can generate files between pushes.
+
+Both styles track changes to deployment variables and support `memo: false` to always push. When switching between a folder and declarations, check the plan and include all functions you want to keep.
+
+Folder projects watch non-ignored files under `rootDir` and the nearest lockfile by default. Use `memo.include` for additional directories, including a functions directory outside `rootDir`.
 
 ```typescript
 yield* Convex.Functions("Functions", {
