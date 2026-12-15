@@ -194,7 +194,15 @@ A `RequestContext` has a schema, so its value travels with the command to the ag
 
 The middleware's server half asks your auth library who is signed in, such as better-auth's `auth.getSession(headers)`. See [Sign in with better-auth](https://alchemy.run/domain/better-auth) and `examples/cloudflare-domain-better-auth`.
 
-More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
+A command that is always for the caller's own instance leaves the id out of its input, and the aggregate's `keyOf` reads it from the context:
+
+```ts
+keyOf: Effect.fn(function* () {
+  return (yield* CurrentTenant).id; // AddSeats takes { seats } on every surface
+}),
+```
+
+More: [Sessions and middleware](https://alchemy.run/domain/sessions), [Route a command by who is asking](https://alchemy.run/domain/sessions#route-a-command-by-who-is-asking), [Sign in with better-auth](https://alchemy.run/domain/better-auth).
 
 ## View
 

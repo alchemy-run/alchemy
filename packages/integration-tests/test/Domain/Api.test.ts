@@ -1,9 +1,11 @@
 import * as Domain from "@alchemy.run/domain";
 import { InMemory } from "@alchemy.run/domain/InMemory";
+import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -18,6 +20,7 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
@@ -730,5 +733,109 @@ describe("Domain View validate on its Layer", { tags: ["unit", "local"] }, () =>
           reason: { _tag: "UnvalidatedRead", entity: "NoteText" },
         });
       }).pipe(Effect.scoped),
+  );
+});
+
+// ---------------------------------------------------------------- routing by request context
+
+class Renamed extends Domain.Event("Renamed", { name: Schema.String }) {}
+/** Renames the caller's own desk: its input names no desk. */
+class RenameDesk extends Domain.Command("RenameDesk", {
+  middleware: [AuthorSession],
+  input: { name: Schema.String },
+  events: [Renamed],
+}) {}
+/** One desk per author: the command's context says whose. */
+class Desk extends Domain.Aggregate("Desk", {
+  id: Schema.String,
+  state: Schema.Struct({ name: Schema.String }),
+  initial: { name: "" },
+  commands: [RenameDesk],
+  keyOf: Effect.fn(function* () {
+    return yield* Author;
+  }),
+  decide: { RenameDesk: (_, cmd) => [new Renamed({ name: cmd.name })] },
+  evolve: { Renamed: (_, e) => ({ name: e.name }) },
+}) {}
+class DeskView extends Domain.View("DeskView", {
+  from: [Desk],
+  key: Desk,
+  state: Schema.Struct({ name: Schema.String }),
+  initial: { name: "" },
+  evolve: { Renamed: (_, e) => ({ name: e.name }) },
+}) {}
+class Desks extends Domain.Model("Desks", { aggregates: [Desk], views: [DeskView] }) {}
+class DesksApi extends Domain.Api("DesksApi", {
+  model: Desks,
+  commands: ["RenameDesk"],
+  views: ["DeskView"],
+}) {}
+const DesksWorld = Desks.layer(Layer.empty).pipe(Layer.provideMerge(InMemory));
+
+describe("Domain keyOf reading request context", { tags: ["unit", "local"] }, () => {
+  it.live("an Api routes each caller's command to the instance its context names", () =>
+    Effect.gen(function* () {
+      const desks = yield* DesksApi.clientInProcess;
+      const sam = yield* desks.RenameDesk({ name: "sam's" }, { headers: { "x-author": "sam" } });
+      const kim = yield* desks.RenameDesk({ name: "kim's" }, { headers: { "x-author": "kim" } });
+      expect([sam.stream, kim.stream]).toEqual(["Desk/sam", "Desk/kim"]);
+      expect(yield* desks.DeskView.get("sam", { atLeast: sam })).toEqual({ name: "sam's" });
+      expect(yield* desks.DeskView.get("kim", { atLeast: kim })).toEqual({ name: "kim's" });
+
+      const refused = yield* desks.RenameDesk({ name: "nobody's" }).pipe(Effect.flip);
+      expect(refused._tag).toBe("Unauthenticated");
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(DesksWorld, AuthorSessionLive))),
+  );
+
+  it.live("a sender with no middleware provides the context, for a send and a schedule", () =>
+    Effect.gen(function* () {
+      const desks = yield* Desk;
+      const sent = yield* desks
+        .send(new RenameDesk({ name: "direct" }))
+        .pipe(Effect.provideService(Author, "ana"));
+      expect(sent.stream).toBe("Desk/ana");
+
+      // The instance is chosen when the command is scheduled, by who schedules it.
+      yield* desks
+        .schedule(new RenameDesk({ name: "later" }), { after: "10 millis" })
+        .pipe(Effect.provideService(Author, "lee"));
+      const views = yield* DeskView;
+      const later = yield* views.get(Desk.ref("lee")).pipe(
+        Effect.repeat({
+          schedule: Schedule.spaced("10 millis"),
+          until: (desk) => Option.isSome(desk) && desk.value.name === "later",
+          times: 100,
+        }),
+      );
+      expect(later).toEqual(Option.some({ name: "later" }));
+      expect(yield* views.get(Desk.ref("ana"))).toEqual(Option.some({ name: "direct" }));
+    }).pipe(Effect.scoped, Effect.provide(DesksWorld)),
+  );
+
+  it.effect("a story routes a command with what it provides", () =>
+    Story.make(Desks)(
+      Story.provide(Author, "sam"),
+      Story.when(new RenameDesk({ name: "mine" })),
+      Story.then(Desk.ref("sam"), new Renamed({ name: "mine" })),
+      Story.provide(Author, "kim"),
+      Story.when(new RenameDesk({ name: "hers" })),
+      Story.then(Desk.ref("kim"), new Renamed({ name: "hers" })),
+    ),
+  );
+
+  it.live("predict routes with the context it is given", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const context = Context.make(Author, "sam");
+      const outcome = Desk.predict({ name: "" }, new RenameDesk({ name: "mine" }), {
+        now,
+        context,
+      });
+      expect(outcome).toMatchObject({
+        _tag: "Accepted",
+        state: { name: "mine" },
+        envelopes: [{ id: "sam", stream: "Desk/sam" }],
+      });
+    }),
   );
 });

@@ -1229,9 +1229,11 @@ const explore = <E, R>(
 const instancesOf = (
   definitions: Model.Any["definitions"],
   command: { readonly _tag: string },
+  /** What the story provides the command: a `keyOf` may read it. */
+  context: Context.Context<never>,
 ): ReadonlyArray<Aggregate.Ref> => {
   for (const aggregate of definitions.aggregates) {
-    const id = Aggregate.targetOf(aggregate, command);
+    const id = Aggregate.targetOf(aggregate, command, context);
     if (id !== undefined) return [Aggregate.makeRef(aggregate, id)];
   }
   const decision = definitions.decisions?.find((d) => d.decisionName === command._tag);
@@ -1465,7 +1467,11 @@ const make = <
             // A command touches the instances it is for: the one its aggregate
             // routes it to, or each one its decision reads.
             if (s._tag === "When") {
-              for (const ref of instancesOf(domain.definitions, s.command)) {
+              for (const ref of instancesOf(
+                domain.definitions,
+                s.command,
+                provided as Context.Context<never>,
+              )) {
                 touched.set(refName(ref), ref);
               }
             }
@@ -1585,7 +1591,11 @@ const make = <
                 for (const [key, { service, make }] of computed) {
                   const made = yield* make({
                     command: s.command,
-                    refs: instancesOf(domain.definitions, s.command),
+                    refs: instancesOf(
+                      domain.definitions,
+                      s.command,
+                      provided as Context.Context<never>,
+                    ),
                   }).pipe(Effect.exit);
                   if (Exit.isFailure(made)) {
                     return yield* fail(

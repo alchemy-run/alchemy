@@ -125,7 +125,14 @@ export const keyOf = (interpreter: Interpreter, definition: Definition, command:
         `${definition.name} has no keyOf, so the instance a command is for is not known`,
       );
     const read = yield* interpreter.evaluate(node, interpreter.moduleEnv(definition.module));
-    return yield* strict(interpreter.call(read, [command], site), site, "keyOf");
+    // A `keyOf` written as an `Effect.fn` reads the command's request context.
+    return yield* strict(
+      interpreter
+        .call(read, [command], site)
+        .pipe(Effect.flatMap((made) => (made._tag === "Effect" ? made.run : Effect.succeed(made)))),
+      site,
+      "keyOf",
+    );
   });
 
 /** What one command does to a state. */
