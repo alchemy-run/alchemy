@@ -1,0 +1,270 @@
+import { layerObjectHost } from "@alchemy.run/dbos";
+import { describe, expect, it, layer } from "@alchemy.run/test";
+import { DBOS } from "@dbos-inc/dbos-sdk";
+import { makeCallback } from "alchemy/Callback";
+import { Stack } from "alchemy/Stack";
+import { type Namespace, ObjectHost, ObjectState } from "alchemy/Workers/ObjectHost";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+
+it.effect(
+  "can plan the same host twice without registering DBOS workflows",
+  () =>
+    Effect.gen(function* () {
+      const plan = ObjectHost.use((host) => host.declare("Counter", Effect.succeed({}))).pipe(
+        Effect.provide(layerObjectHost("Plan")),
+        Effect.provideService(Stack, {
+          name: "App",
+          stage: "test",
+          bindings: {},
+          resources: {},
+          actions: {},
+        }),
+      );
+      yield* plan;
+      yield* plan;
+    }),
+  { tags: ["provider:dbos", "unit"] },
+);
+
+const counter = Effect.gen(function* () {
+  const { storage, waitUntil, exclusive } = yield* ObjectState;
+  const read = storage.get<number>("count").pipe(Effect.map((n) => n ?? 0));
+  const add = Effect.fn(function* (n: number) {
+    const next = (yield* read) + n;
+    yield* storage.put("count", next);
+    return next;
+  });
+  const later = yield* makeCallback("add", add);
+  return {
+    save: () => storage.put({ "": null, "a\0b": new Map([["entry", 42n]]), ["__proto__"]: true }),
+    load: Effect.fn(function* () {
+      const value = yield* storage.get<Map<string, bigint>>("a\0b");
+      return [yield* storage.get(""), String(value?.get("entry")), yield* storage.get("__proto__")];
+    }),
+    add,
+    read: () => exclusive(exclusive(read)),
+    delayedAdd: (by: number) => Effect.sleep("10 millis").pipe(Effect.andThen(add(by))),
+    background: () => waitUntil(Effect.asVoid(add(1))),
+    schedule: Effect.fn(function* () {
+      yield* Effect.all(
+        [
+          later.schedule("cancelled", { after: "1 second", payload: 100 }),
+          later.schedule("kept", { after: "2 seconds", payload: 3 }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* later.cancel("cancelled");
+    }),
+    edit: Effect.fn(function* () {
+      yield* storage.put({ "a/1": 1, "a/2": 2, "a/4": 4, b: 5 });
+      return yield* storage.transaction(
+        Effect.gen(function* () {
+          const deleted = yield* storage.delete(["a/2", "a/2", "absent"]);
+          yield* storage.put("a/3", 3);
+          yield* storage
+            .transaction(
+              Effect.gen(function* () {
+                yield* storage.delete("a/3");
+                yield* storage.put("a/4", 40);
+                return yield* Effect.fail("rollback");
+              }),
+            )
+            .pipe(Effect.ignore);
+          const page = yield* storage.list({
+            prefix: "a/",
+            startAfter: "a/1",
+            end: "b",
+            reverse: true,
+            limit: 2,
+          });
+          return { deleted, page: [...page] };
+        }),
+      );
+    }),
+    rollback: () =>
+      storage
+        .transaction(
+          Effect.gen(function* () {
+            yield* storage.put("a/0", 0);
+            yield* storage.delete("a/4");
+            return yield* Effect.fail("rollback");
+          }),
+        )
+        .pipe(Effect.ignore),
+    entries: () => storage.list().pipe(Effect.map((values) => [...values])),
+  };
+});
+
+class Counters extends Context.Service<Counters, { first: Namespace; second: Namespace }>()(
+  "Counters",
+) {}
+
+const fresh = Effect.sync(() => crypto.randomUUID());
+const launch = Effect.gen(function* () {
+  const url = yield* Config.Redacted("DBOS_TEST_DATABASE_URL");
+  const applicationVersion = yield* fresh;
+  yield* Effect.sync(() =>
+    DBOS.setConfig({
+      name: "alchemy-test",
+      applicationVersion,
+      systemDatabaseUrl: Redacted.value(url),
+      logLevel: "error",
+    }),
+  );
+  yield* Effect.promise(() => DBOS.launch());
+});
+
+const live = Layer.effect(
+  Counters,
+  Effect.gen(function* () {
+    const host = yield* ObjectHost;
+    const first = yield* host.declare("First", counter);
+    const second: Namespace = yield* host.declare(
+      "Second",
+      Effect.map(counter, (methods) => ({
+        ...methods,
+        forward: (key: string) => first.getByName(key).add!(2),
+        recursive: (key: string) =>
+          Effect.exit(second.getByName(key).read!()).pipe(Effect.map((exit) => exit._tag)),
+      })),
+    );
+    yield* Effect.acquireRelease(launch, () =>
+      Effect.promise(() => DBOS.shutdown({ deregister: true })),
+    );
+    return { first, second };
+  }),
+).pipe(Layer.provide(layerObjectHost("Counters")));
+
+// DBOS owns the process-wide registry. Run against a disposable Postgres database.
+describe
+  .skipIf(!process.env.DBOS_TEST_DATABASE_URL)
+  .sequential("DBOS Durable Objects", { tags: ["provider:dbos", "local"] }, () => {
+    layer(live, { excludeTestServices: true })((it) => {
+      it.effect(
+        "serializes increments by class and key",
+        () =>
+          Effect.gen(function* () {
+            const { first, second } = yield* Counters;
+            const key = `a/${yield* fresh}`;
+            const results = yield* Effect.all(
+              Array.from({ length: 8 }, () => first.getByName(key).add!(1)),
+              { concurrency: "unbounded" },
+            );
+            expect(results.sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+            expect(yield* first.getByName(key + "/b").read!()).toBe(0);
+            expect(yield* second.getByName(key).read!()).toBe(0);
+          }),
+        30_000,
+      );
+
+      it.effect(
+        "allows cross-object calls and rejects a call back into the same partition",
+        () =>
+          Effect.gen(function* () {
+            const { first, second } = yield* Counters;
+            const key = yield* fresh;
+            const stub = second.getByName(key);
+            expect(yield* stub.forward!(key)).toBe(2);
+            expect(yield* first.getByName(key).read!()).toBe(2);
+            expect(yield* stub.recursive!(key)).toBe("Failure");
+          }),
+        10_000,
+      );
+
+      it.effect(
+        "round-trips structured values and arbitrary storage keys",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            yield* stub.save!();
+            expect(yield* stub.load!()).toEqual([null, "42", true]);
+          }),
+        10_000,
+      );
+
+      it.effect(
+        "reuses the recorded result when the caller retries a workflow ID",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const key = yield* fresh;
+            const stub = first.getByName(key);
+            const id = yield* fresh;
+            const add = Effect.promise(() =>
+              DBOS.withNextWorkflowID(id, () => Effect.runPromise(stub.delayedAdd!(2))),
+            );
+            expect(yield* add).toBe(2);
+            yield* stub.background!();
+            expect(yield* add).toBe(2);
+            expect(yield* stub.read!()).toBe(3);
+            const steps = yield* Effect.promise(() => DBOS.listWorkflowSteps(id));
+            expect(steps?.map((step) => step.name)).toEqual([
+              "DBOS.sleep",
+              "DBOS.objectState.get",
+              "DBOS.objectState.set",
+            ]);
+            const status = yield* Effect.promise(() => DBOS.getWorkflowStatus(id));
+            expect(status).toMatchObject({
+              objectName: "Counters",
+              objectID: `First/${key}`,
+              status: "SUCCESS",
+            });
+          }),
+        30_000,
+      );
+
+      it.effect(
+        "pages over pending changes and commits only successful transactions",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            expect(yield* stub.edit!()).toEqual({
+              deleted: 1,
+              page: [
+                ["a/4", 4],
+                ["a/3", 3],
+              ],
+            });
+            yield* stub.rollback!();
+            expect(yield* stub.entries!()).toEqual([
+              ["a/1", 1],
+              ["a/3", 3],
+              ["a/4", 4],
+              ["b", 5],
+            ]);
+          }),
+        30_000,
+      );
+
+      it.effect(
+        "runs pending callbacks on a new app version after the scheduling workflow expires",
+        () =>
+          Effect.gen(function* () {
+            const { first } = yield* Counters;
+            const stub = first.getByName(yield* fresh);
+            yield* stub.add!(4);
+            yield* Effect.promise(() =>
+              DBOS.withWorkflowTimeout(1_500, () => Effect.runPromise(stub.schedule!())),
+            );
+            yield* Effect.promise(() => DBOS.shutdown());
+            yield* launch;
+            const count = yield* stub.read!().pipe(
+              Effect.repeat({
+                while: (n) => n === 4,
+                schedule: Schedule.spaced("200 millis"),
+                times: 20,
+              }),
+            );
+            expect(count).toBe(7);
+          }),
+        30_000,
+      );
+    });
+  });

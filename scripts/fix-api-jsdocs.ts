@@ -51,6 +51,7 @@ const packages = [
   "docker",
   "redis",
   "sql",
+  "dbos",
 ];
 
 class UnnormalizedJsdocs extends Data.TaggedError("UnnormalizedJsdocs")<{

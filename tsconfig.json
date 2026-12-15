@@ -175,6 +175,9 @@
       "path": "./packages/rivet/tsconfig.json"
     },
     {
+      "path": "./packages/dbos/tsconfig.json"
+    },
+    {
       "path": "./packages/effect-cluster/tsconfig.json"
     },
     {
